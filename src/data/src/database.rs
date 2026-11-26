@@ -1,3 +1,5 @@
+use crate::cache::CacheClient;
+use crate::cache::HiqliteCache;
 use crate::entity::db_version::DbVersion;
 use crate::fido_mds::dataset::MdsDataset;
 use crate::migration::db_migrate_dev::migrate_dev_data;
@@ -26,6 +28,7 @@ use tracing::{debug, error, info, warn};
 pub type PgClient = deadpool_postgres::Object;
 
 static HIQLITE_CLIENT: OnceLock<hiqlite::Client> = OnceLock::new();
+static CACHE_CLIENT: OnceLock<CacheClient> = OnceLock::new();
 static PG_POOL: OnceLock<deadpool_postgres::Pool> = OnceLock::new();
 
 mod migrations_postgres {
@@ -101,7 +104,9 @@ impl DB {
         }
 
         let _ = HIQLITE_CLIENT.set(client);
-
+        let _ = CACHE_CLIENT.set(CacheClient::Hiqlite(HiqliteCache(
+            HIQLITE_CLIENT.get().unwrap(),
+        )));
         Ok(())
     }
 
@@ -109,6 +114,21 @@ impl DB {
     #[inline]
     pub fn hql() -> &'static hiqlite::Client {
         HIQLITE_CLIENT
+            .get()
+            .expect("cache::start_cache() must be called at startup")
+    }
+
+    /// Returns `true` if this node is the current leader, which must execute leader-only
+    /// scheduled jobs.
+    #[inline]
+    pub async fn is_leader() -> bool {
+        Self::cache().is_leader().await
+    }
+
+    /// Returns the cache client, the backend selected at startup.
+    #[inline]
+    pub fn cache() -> &'static CacheClient {
+        CACHE_CLIENT
             .get()
             .expect("cache::start_cache() must be called at startup")
     }
@@ -130,7 +150,7 @@ impl DB {
     {
         sleep(CACHE_INVALIDATION_DELAY).await;
 
-        let client = Self::hql();
+        let client = Self::cache();
         for (cache, key) in entries {
             match key {
                 Some(key) => client.delete(cache, key).await?,
@@ -637,6 +657,9 @@ pub(crate) fn init_test_hiqlite() {
                 client.wait_until_healthy_db().await;
                 client.migrate::<MigrationsHiqlite>().await.unwrap();
                 let _ = HIQLITE_CLIENT.set(client);
+                let _ = CACHE_CLIENT.set(CacheClient::Hiqlite(HiqliteCache(
+                    HIQLITE_CLIENT.get().unwrap(),
+                )));
                 tx.send(()).unwrap();
 
                 std::future::pending::<()>().await;
