@@ -7,6 +7,7 @@ use std::fmt::{Display, Formatter};
 use std::ops::BitOrAssign;
 
 pub mod api_cookie;
+pub mod cache;
 pub mod database;
 pub mod email;
 pub mod entity;
