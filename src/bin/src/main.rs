@@ -27,6 +27,15 @@ mod version_migration;
 async fn main() -> Result<(), Box<dyn Error>> {
     dotenvy::dotenv().ok();
 
+    // Install the rustls crypto provider explicitly. Hiqlite installs one when it starts, but it is
+    // not started with Postgres and another cache backend.
+    if rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .is_err()
+    {
+        eprintln!("A default rustls crypto provider has been installed already");
+    }
+
     match Args::parse() {
         Args::Serve(args) => {
             let local_test = env::var("LOCAL_TEST")

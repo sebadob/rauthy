@@ -10,6 +10,11 @@ license.workspace = true
 # broken doctest in the webauthn-rs crate
 doctest = false
 
+[features]
+# Cache backends: `cache_be_<name>` builds `src/cache/be/<name>.rs`, see `src/cache/mod.rs`
+default = ["cache_be_hiqlite"]
+cache_be_hiqlite = []
+
 [dependencies]
 rauthy-api-types = { path = "../api_types" }
 rauthy-common = { path = "../common" }

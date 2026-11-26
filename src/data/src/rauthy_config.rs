@@ -1,3 +1,4 @@
+use crate::cache::BackendConfig;
 use crate::email::mailer::{EMail, SmtpConnMode};
 use crate::email::mailer_callback::EMailCallback;
 use crate::entity::clients::Client;
@@ -102,21 +103,39 @@ impl RauthyConfig {
         tx_email: mpsc::Sender<(EMail, EMailCallback)>,
         tx_events: flume::Sender<Event>,
         tx_events_router: flume::Sender<EventRouterMsg>,
-    ) -> Result<(Self, hiqlite::NodeConfig), Box<dyn Error>> {
+    ) -> Result<(Self, Option<hiqlite::NodeConfig>), Box<dyn Error>> {
         let (vars, node_config) = Box::pin(Vars::load(&path_config, path_secrets)).await;
         vars.validate();
-        if let Err(err) = node_config.is_valid() {
+        if let Some(node_config) = &node_config
+            && let Err(err) = node_config.is_valid()
+        {
             panic!("Invalid `[cluster]` config: {err}");
         }
-        if vars.user_pictures.storage_type == "file" && node_config.nodes.len() > 1 {
+        if let Some(node_config) = &node_config
+            && vars.user_pictures.storage_type == "file"
+            && node_config.nodes.len() > 1
+        {
             panic!("You can only use local file storage for User Pictures for a single instance");
         }
-        if env::var("MIGRATE_DB_FROM").is_ok() && node_config.nodes.len() > 1 {
+        if let Some(node_config) = &node_config
+            && env::var("MIGRATE_DB_FROM").is_ok()
+            && node_config.nodes.len() > 1
+        {
             panic!(
                 "`MIGRATE_DB_FROM` only works with a single node in `HQL_NODES`. Remove the other \
                 nodes for the migration and add them again afterwards."
             );
         }
+        let (is_primary_node, is_ha_cluster) = if let Some(c) = &node_config {
+            (c.node_id == 1 || c.nodes.len() == 1, c.nodes.len() > 1)
+        } else {
+            // a single node is always the primary node
+            let is_ha_cluster = vars.cache.ha_cluster();
+            (
+                !is_ha_cluster || vars.cache.primary_node(&vars),
+                is_ha_cluster,
+            )
+        };
 
         let listen_scheme = match vars.server.scheme.as_ref() {
             "http" => {
@@ -245,8 +264,8 @@ impl RauthyConfig {
         let slf = Self {
             argon2_params,
             issuer,
-            is_primary_node: node_config.node_id == 1 || node_config.nodes.len() == 1,
-            is_ha_cluster: node_config.nodes.len() > 1,
+            is_primary_node,
+            is_ha_cluster,
             listen_scheme,
             log_level_access,
             provider_callback_uri,
@@ -342,6 +361,10 @@ pub struct Vars {
     pub logging: VarsLogging,
     pub matrix: VarsMatrix,
     pub mfa: VarsMfa,
+    /// The cache backend, from `cache.backend`, with its config.
+    pub cache: Box<dyn BackendConfig>,
+    /// `cluster.data_dir` with hiqlite, `cache.data_dir` without.
+    pub data_dir: String,
     pub otp: VarsOtp,
     pub pam: VarsPam,
     pub pow: VarsPow,
@@ -697,6 +720,8 @@ impl Default for Vars {
                 optional_select_mfa: false,
                 admin_passkey_only: true,
             },
+            cache: crate::cache::default_config(),
+            data_dir: "data".to_string(),
             otp: VarsOtp {
                 enable: false,
                 length: 6,
@@ -1656,7 +1681,10 @@ Your account has not been compromised and no data was leaked.".into()),
 }
 
 impl Vars {
-    pub async fn load(path_config: &str, path_secrets: String) -> (Self, hiqlite::NodeConfig) {
+    pub async fn load(
+        path_config: &str,
+        path_secrets: String,
+    ) -> (Self, Option<hiqlite::NodeConfig>) {
         let use_vault_config = env::var("USE_VAULT_CONFIG")
             .unwrap_or_else(|_| "false".to_string())
             .parse::<bool>()
@@ -1695,7 +1723,7 @@ impl Vars {
         mut slf: Vars,
         config: String,
         path_secrets: String,
-    ) -> (Self, hiqlite::NodeConfig) {
+    ) -> (Self, Option<hiqlite::NodeConfig>) {
         // Note: these inner parsers are very verbose, but they allow the upfront memory allocation
         // and memory fragmentation, after the quite big toml has been freed and the config stays
         // in static memory.
@@ -1751,8 +1779,18 @@ impl Vars {
         slf.parse_user_values(&mut table);
         slf.parse_webauthn(&mut table);
 
-        let node_config = slf.parse_hiqlite_config(&mut table, secrets).await;
-        slf.resolve_bootstrap_generated_secrets_file(&node_config);
+        // after `[database]`: whether hiqlite is started depends on both
+        slf.parse_cache(&mut table);
+        let node_config = if slf.needs_hiqlite() {
+            Some(slf.parse_hiqlite_config(&mut table, secrets).await)
+        } else {
+            // Postgres + a cache other than hiqlite: hiqlite is not started, so its `[cluster]`
+            // config is not needed. The encryption keys are initialized in
+            // `RauthyConfig::init_static()` either way.
+            Self::ignore_cluster(&mut table);
+            slf.resolve_bootstrap_generated_secrets_file();
+            None
+        };
 
         check_table_empty(&table, "<root>");
 
@@ -2134,10 +2172,11 @@ impl Vars {
         check_table_empty(&table, "bootstrap");
     }
 
-    fn resolve_bootstrap_generated_secrets_file(&mut self, node_config: &NodeConfig) {
+    /// After `data_dir` is known.
+    fn resolve_bootstrap_generated_secrets_file(&mut self) {
         if self.bootstrap.generated_secrets_file.is_empty() {
             self.bootstrap.generated_secrets_file =
-                generated_secrets::default_file_path(&node_config.data_dir).into();
+                generated_secrets::default_file_path(&self.data_dir).into();
         }
     }
 
@@ -3416,13 +3455,55 @@ impl Vars {
         check_table_empty(&table, "hashing");
     }
 
-    async fn parse_hiqlite_config(
-        &mut self,
-        table: &mut toml::Table,
-        secrets: RauthySecrets,
-    ) -> hiqlite::NodeConfig {
-        let table = t_table(table, "cluster");
+    /// `true` if hiqlite must be started, as database or as cache.
+    #[must_use]
+    pub fn needs_hiqlite(&self) -> bool {
+        self.database.hiqlite || self.cache.needs_hiqlite()
+    }
 
+    /// `[cache]`: the backend, which parses its own `[cache.<backend>]` section, and, without
+    /// hiqlite, the node role and the data dir.
+    fn parse_cache(&mut self, root: &mut toml::Table) {
+        let mut table = t_table(root, "cache");
+        let backend = t_str(&mut table, "cache", "backend", "CACHE_BACKEND");
+        self.cache = crate::cache::parse_config(backend.as_deref(), &mut table);
+        let data_dir = self.parse_cache_data_dir(&mut table);
+        check_table_empty(&table, "cache");
+        if !self.needs_hiqlite()
+            && let Some(v) = data_dir.or_else(|| Self::cluster_data_dir(root))
+        {
+            self.data_dir = v;
+        }
+    }
+
+    /// `cache.data_dir`. Hiqlite has its own `cluster.data_dir`, and it is ignored then.
+    fn parse_cache_data_dir(&self, table: &mut toml::Table) -> Option<String> {
+        let data_dir = t_str(table, "cache", "data_dir", "CACHE_DATA_DIR");
+        if self.needs_hiqlite() {
+            if data_dir.is_some() {
+                warn!(
+                    "`cache.data_dir` is only used without hiqlite, which takes it from \
+                    `[cluster]` - ignoring it"
+                );
+            }
+            return None;
+        }
+        data_dir
+    }
+
+    /// `cluster.data_dir`, the default of `cache.data_dir` without hiqlite, so a node keeps its
+    /// data dir when it switches to another cache backend. Taken out of `[cluster]`, the rest of
+    /// which is ignored then.
+    fn cluster_data_dir(root: &mut toml::Table) -> Option<String> {
+        let mut empty = toml::Table::new();
+        let cluster = root
+            .get_mut("cluster")
+            .and_then(toml::Value::as_table_mut)
+            .unwrap_or(&mut empty);
+        t_str(cluster, "cluster", "data_dir", "HQL_DATA_DIR")
+    }
+
+    fn enc_keys(&self) -> cryptr::EncKeys {
         if self.encryption.key_active.is_empty() || self.encryption.keys.is_empty() {
             panic!("Missing `encryption.keys` / `encryption.key_active`");
         }
@@ -3432,11 +3513,34 @@ impl Vars {
         ) else {
             panic!("Invalid ENC_KEYS / ENC_KEY_ACTIVE");
         };
+        enc_keys
+    }
+
+    /// Takes `[cluster]` when hiqlite is not started: all of it belongs to hiqlite, so it is
+    /// ignored.
+    fn ignore_cluster(table: &mut toml::Table) {
+        let cluster = t_table(table, "cluster");
+        if !cluster.is_empty() {
+            warn!("hiqlite is not started, ignoring `[cluster]`");
+        }
+    }
+
+    async fn parse_hiqlite_config(
+        &mut self,
+        table: &mut toml::Table,
+        secrets: RauthySecrets,
+    ) -> NodeConfig {
+        let table = t_table(table, "cluster");
+        let enc_keys = self.enc_keys();
 
         match NodeConfig::from_toml_table(table, "cluster", Some(secrets.cluster), Some(enc_keys))
             .await
         {
-            Ok(config) => config,
+            Ok(config) => {
+                self.data_dir = config.data_dir.to_string();
+                self.resolve_bootstrap_generated_secrets_file();
+                config
+            }
             Err(err) => {
                 panic!("Error parsing `[cluster]` section: {err:?}");
             }
@@ -4806,6 +4910,8 @@ impl Vars {
             panic!("Database set to Postgres but missing `database.pg_*` config");
         }
 
+        self.cache.validate(self);
+
         if self.device_grant.user_code_length > 255 {
             panic!("device_grant.user_code_length must be <=255");
         }
@@ -6101,7 +6207,12 @@ fn parse_duration(input: &str) -> Option<Duration> {
         .map(|v| Duration::from_secs(i64::from(v).saturating_mul(mul) as u64))
 }
 
-fn t_bool(map: &mut toml::Table, parent: &str, key: &str, env_var: &str) -> Option<bool> {
+pub(crate) fn t_bool(
+    map: &mut toml::Table,
+    parent: &str,
+    key: &str,
+    env_var: &str,
+) -> Option<bool> {
     let value = map.remove(key);
 
     if !env_var.is_empty()
@@ -6172,7 +6283,7 @@ fn t_duration(map: &mut toml::Table, parent: &str, key: &str, env_var: &str) -> 
     }
 }
 
-fn t_i64(map: &mut toml::Table, parent: &str, key: &str, env_var: &str) -> Option<i64> {
+pub(crate) fn t_i64(map: &mut toml::Table, parent: &str, key: &str, env_var: &str) -> Option<i64> {
     let value = map.remove(key);
 
     if !env_var.is_empty()
@@ -7462,5 +7573,83 @@ alg = 'ML-DSA-65'
         let mut table: toml::Table = toml::from_str("[server]\nuds_permissions = 'owner'").unwrap();
         vars.parse_server(&mut table);
         assert_eq!(vars.server.uds_permissions, UdsPermissions::Owner);
+    }
+
+    #[test]
+    fn cluster_is_ignored_without_hiqlite() {
+        let mut table: toml::Table = toml::from_str(
+            r#"
+[cluster]
+node_id = 1
+nodes = ["1 localhost:8100 localhost:8200"]
+data_dir = '/var/lib/rauthy'
+secret_raft = 'x'
+"#,
+        )
+        .unwrap();
+        Vars::ignore_cluster(&mut table);
+        assert!(table.is_empty(), "the whole `[cluster]` table is consumed");
+    }
+
+    /// A cache backend without hiqlite, for the config tests.
+    #[derive(Debug)]
+    struct NoHiqliteBackend;
+
+    impl BackendConfig for NoHiqliteBackend {
+        fn name(&self) -> &'static str {
+            "test"
+        }
+
+        fn start<'a>(
+            &'a self,
+            _ctx: &'a crate::cache::StartCtx<'a>,
+        ) -> futures_util::future::BoxFuture<'a, Result<crate::cache::CacheClient, ErrorResponse>>
+        {
+            unimplemented!("only for the config tests")
+        }
+    }
+
+    /// `src` is the content of `[cache]`.
+    fn parse_data_dir(hiqlite: bool, src: &str) -> (Option<String>, toml::Table) {
+        let mut cache: toml::Table = toml::from_str(src).unwrap();
+        let mut vars = Vars::default();
+        vars.database.hiqlite = hiqlite;
+        if !hiqlite {
+            vars.cache = Box::new(NoHiqliteBackend);
+        }
+        let data_dir = vars.parse_cache_data_dir(&mut cache);
+        (data_dir, cache)
+    }
+
+    #[test]
+    fn cache_data_dir_defaults() {
+        let (data_dir, _) = parse_data_dir(false, "");
+        assert_eq!(data_dir, None);
+    }
+
+    #[test]
+    fn cache_data_dir_parses_from_cache() {
+        let (data_dir, cache) = parse_data_dir(false, "data_dir = '/var/lib/rauthy'");
+        assert_eq!(data_dir.as_deref(), Some("/var/lib/rauthy"));
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn cache_data_dir_is_ignored_with_hiqlite() {
+        let (data_dir, cache) = parse_data_dir(true, "data_dir = 'x'");
+        assert_eq!(data_dir, None);
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn cluster_data_dir_is_taken_out_of_cluster() {
+        let mut root: toml::Table =
+            toml::from_str("[cluster]\nnode_id = 1\ndata_dir = '/var/lib/rauthy'").unwrap();
+        assert_eq!(
+            Vars::cluster_data_dir(&mut root).as_deref(),
+            Some("/var/lib/rauthy")
+        );
+        let cluster = root["cluster"].as_table().unwrap();
+        assert_eq!(cluster.keys().collect::<Vec<_>>(), ["node_id"]);
     }
 }

@@ -641,6 +641,26 @@ api_key_secret = 'twUA2M7RZ8H3FyJHbti2AcMADPDCxDqUKbvi8FDnm3nYidwQx57Wfv6iaVTQyn
 # overwritten by: BOOTSTRAP_DIR
 bootstrap_dir = 'bootstrap'
 
+[cache]
+# The cache backend. Hiqlite is the default and is configured in
+# `[cluster]` below. Other cache backends must be included in the
+# build, each with its feature `cache_be_<backend>`, are configured
+# in their own `[cache.<backend>]` section, and are described on
+# their own page under "High Availability" in the documentation.
+#
+# default: 'hiqlite'
+# overwritten by: CACHE_BACKEND
+#backend = 'hiqlite'
+
+# The directory for local data, e.g. the generated bootstrap secrets
+# and a cache backend's persistence. Only used when Hiqlite is not
+# started, with `database.hiqlite = false` and a `backend` other than
+# `hiqlite`. Hiqlite uses its own `cluster.data_dir`.
+#
+# default: `cluster.data_dir` if set, otherwise 'data'
+# overwritten by: CACHE_DATA_DIR
+#data_dir = 'data'
+
 [cluster]
 # Can be set to 'k8s' to try to split off the node id from the hostname
 # when Hiqlite is running as a StatefulSet inside Kubernetes.

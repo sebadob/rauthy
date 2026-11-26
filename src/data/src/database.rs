@@ -1,4 +1,4 @@
-use crate::cache::Cache;
+use crate::cache::{self, Cache, StartCtx};
 use crate::entity::db_version::DbVersion;
 use crate::fido_mds::dataset::MdsDataset;
 use crate::migration::db_migrate_dev::migrate_dev_data;
@@ -38,20 +38,25 @@ struct MigrationsHiqlite;
 pub struct DB;
 
 impl DB {
-    /// Builds the NodeConfig and starts the Hiqlite node
-    pub async fn init(config: hiqlite::NodeConfig) -> Result<(), ErrorResponse> {
-        if HIQLITE_CLIENT.get().is_some() {
+    /// Starts the Hiqlite node, if a `NodeConfig` is given (Hiqlite as database or cache), connects
+    /// to Postgres, and starts the cache backend.
+    pub async fn init(config: Option<hiqlite::NodeConfig>) -> Result<(), ErrorResponse> {
+        if HIQLITE_CLIENT.get().is_some() || cache::is_backend_set() {
             panic!("DB::init() must only be called once at startup");
         }
         // From here on, a fatal error must go through `shutdown::fatal()` or be returned to
         // `main()`, so whatever has been started is shut down cleanly before the process exits.
         shutdown::init();
 
-        // Note: At the time of writing, I have not included the option to not start the DB
-        // layer when the feature is enabled, as this would mean many adoptions and additional
-        // checks in the Hiqlite code.
-        // This means, even if Postgres is configured, this will still create and start the Hiqlite
-        // DB, but it simply won't do anything else than heartbeats between the nodes.
+        let Some(config) = config else {
+            // Postgres + a cache other than hiqlite: Hiqlite is not started at all
+            Self::init_connect_postgres().await?;
+            return Self::init_cache_backend().await;
+        };
+
+        // Note: Hiqlite always starts its DB layer together with the cache. With Postgres + Hiqlite
+        // cache, the Hiqlite DB is started as well, but it won't do anything else than heartbeats
+        // between the nodes.
         let client = hiqlite::start_node_with_cache::<Cache>(config).await?;
         let node = client.clone();
         shutdown::register("Hiqlite", move || async move { Ok(node.shutdown().await?) });
@@ -70,6 +75,16 @@ impl DB {
 
         let _ = HIQLITE_CLIENT.set(client);
 
+        Self::init_cache_backend().await
+    }
+
+    async fn init_cache_backend() -> Result<(), ErrorResponse> {
+        let vars = &RauthyConfig::get().vars;
+        let ctx = StartCtx {
+            data_dir: &vars.data_dir,
+        };
+        cache::set_backend(vars.cache.start(&ctx).await?);
+
         Ok(())
     }
 
@@ -78,7 +93,7 @@ impl DB {
     pub fn hql() -> &'static hiqlite::Client {
         HIQLITE_CLIENT
             .get()
-            .expect("cache::start_cache() must be called at startup")
+            .expect("Hiqlite is not running with this config, or DB::init() was not called")
     }
 
     /// Returns a client from the Postgres connection pool
@@ -578,6 +593,10 @@ pub(crate) fn init_test_hiqlite() {
                 client.wait_until_healthy_db().await;
                 client.migrate::<MigrationsHiqlite>().await.unwrap();
                 let _ = HIQLITE_CLIENT.set(client);
+                #[cfg(feature = "cache_be_hiqlite")]
+                cache::set_backend(cache::CacheClient::Hiqlite(cache::be::hiqlite::Backend(
+                    HIQLITE_CLIENT.get().unwrap(),
+                )));
                 tx.send(()).unwrap();
 
                 std::future::pending::<()>().await;
