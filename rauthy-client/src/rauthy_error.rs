@@ -100,23 +100,22 @@ impl From<tokio::sync::watch::error::SendError<Option<String>>> for RauthyError 
 #[cfg(feature = "axum")]
 impl axum::response::IntoResponse for RauthyError {
     fn into_response(self) -> axum::response::Response {
-        let (status, body) = match self {
-            RauthyError::BadRequest(err) => (400, err.to_string()),
-            RauthyError::Base64(err) => (400, err),
-            RauthyError::Encryption(err) => (400, err.to_string()),
-            RauthyError::Internal(err) => (400, err.to_string()),
-            RauthyError::Init(err) => (400, err.to_string()),
-            RauthyError::InvalidClaims(err) => (400, err.to_string()),
-            RauthyError::InvalidJwt(err) => (400, err.to_string()),
-            RauthyError::JWK(err) => (400, err.to_string()),
-            RauthyError::MalformedJwt(err) => (400, err.to_string()),
-            RauthyError::Provider(err) => (400, err.to_string()),
-            RauthyError::Request(err) => (400, err.to_string()),
-            RauthyError::Serde(err) => (400, err),
-            RauthyError::Token(err) => (400, err.to_string()),
+        let body = match self {
+            RauthyError::Base64(err) | RauthyError::Serde(err) => err,
+            RauthyError::Encryption(err)
+            | RauthyError::Internal(err)
+            | RauthyError::JWK(err)
+            | RauthyError::Provider(err)
+            | RauthyError::Request(err)
+            | RauthyError::Token(err) => err.into(),
+            RauthyError::BadRequest(err)
+            | RauthyError::Init(err)
+            | RauthyError::InvalidClaims(err)
+            | RauthyError::InvalidJwt(err)
+            | RauthyError::MalformedJwt(err) => err.to_string(),
         };
         axum::response::Response::builder()
-            .status(status)
+            .status(400)
             .body(axum::body::Body::from(body))
             .unwrap()
     }

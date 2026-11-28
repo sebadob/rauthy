@@ -79,10 +79,9 @@ pub enum JwtClaimTyp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rauthy_error::RauthyError;
 
     #[test]
-    fn test_claim_mapping() -> Result<(), RauthyError> {
+    fn test_claim_mapping() {
         let mapping = ClaimMapping::None;
         // no matter which roles / group we have - None should always deny access
         assert!(!mapping.matches(&[String::new()], &[String::new()]));
@@ -189,7 +188,5 @@ mod tests {
             },
         ]);
         assert!(!mapping.matches(&test_roles, &test_groups));
-
-        Ok(())
     }
 }

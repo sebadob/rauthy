@@ -577,7 +577,7 @@ mod tests {
         let signing_kp = JwkKeyPair {
             kid: "test-kid".to_string(),
             typ: JwkKeyPairAlg::EdDSA,
-            bytes: kp.sk.to_der().to_vec(),
+            bytes: kp.sk.to_der(),
         };
         let claims = serde_json::json!({
             "iss": iss,
@@ -593,7 +593,7 @@ mod tests {
         let other_kp = JwkKeyPair {
             kid: "test-kid".to_string(),
             typ: JwkKeyPairAlg::EdDSA,
-            bytes: ed25519_compact::KeyPair::generate().sk.to_der().to_vec(),
+            bytes: ed25519_compact::KeyPair::generate().sk.to_der(),
         };
         buf.clear();
         assert!(other_kp.verify_token(&token, &mut buf).is_err());
