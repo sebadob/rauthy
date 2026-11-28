@@ -30,6 +30,8 @@
 //! e.g. in its tests.
 
 mod hiqlite_backend;
+#[cfg(feature = "redis")]
+mod redis_backend;
 
 use crate::database::Cache;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -40,6 +42,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub use hiqlite_backend::HiqliteCache;
+#[cfg(feature = "redis")]
+pub use redis_backend::RedisCache;
 
 /// The bound for values a backend decodes: [`KVCache::get_snapshot`], [`ClusterBus::listen`].
 /// A named trait because `cache_trait!` takes a single path per generic bound. `Send`, since a
@@ -57,6 +61,8 @@ impl<T: Serialize + Sync> EncodeValue for T {}
 /// The cache backend selected at startup, and the cache API for all callers.
 pub enum CacheClient {
     Hiqlite(HiqliteCache),
+    #[cfg(feature = "redis")]
+    Redis(Box<RedisCache>),
 }
 
 /// Forwards to the active backend. All backends implement the same traits, so one expression
@@ -65,6 +71,8 @@ macro_rules! dispatch {
     ($self:ident, $b:ident => $call:expr) => {
         match $self {
             CacheClient::Hiqlite($b) => $call,
+            #[cfg(feature = "redis")]
+            CacheClient::Redis($b) => $call,
         }
     };
 }
@@ -409,6 +417,27 @@ pub(crate) mod tests {
         assert_eq!(ALL.len(), Cache::hiqlite_cache_variants().len());
         for (idx, cache) in ALL.iter().enumerate() {
             assert_eq!(cache.hiqlite_cache_index(), idx);
+        }
+    }
+
+    #[cfg(feature = "redis")]
+    #[test]
+    fn redis_codes_are_unique_and_well_formed() {
+        use std::collections::HashSet;
+
+        let mut seen = HashSet::new();
+        for cache in ALL {
+            let code = cache.redis_code();
+            assert_eq!(code.len(), 2, "{cache:?}: {code}");
+            assert!(
+                code.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+                "{cache:?}: {code}"
+            );
+            assert!(
+                seen.insert(code),
+                "duplicate redis code {code} for {cache:?}"
+            );
         }
     }
 

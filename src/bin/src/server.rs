@@ -222,7 +222,7 @@ pub async fn run(
     if let Err(err) = DB::cache().release_leader().await {
         error!(?err, "Releasing the cache leadership");
     }
-    DB::hql().shutdown().await?;
+    DB::shutdown().await?;
 
     Ok(())
 }

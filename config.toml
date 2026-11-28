@@ -578,6 +578,11 @@ api_key_secret = 'twUA2M7RZ8H3FyJHbti2AcMADPDCxDqUKbvi8FDnm3nYidwQx57Wfv6iaVTQyn
 bootstrap_dir = 'bootstrap'
 
 [cluster]
+# With `database.hiqlite = false` and `database.cache_backend = 'redis'`,
+# Hiqlite is not started at all, and only `data_dir` and the
+# `[cluster.redis]` sub-section below are used. All other values
+# in this section belong to Hiqlite and are ignored in that case.
+#
 # Can be set to 'k8s' to try to split off the node id from the hostname
 # when Hiqlite is running as a StatefulSet inside Kubernetes.
 #
@@ -909,6 +914,27 @@ rate_limit_db_burst = 200000
 # default: false
 #HQL_DANGER_RAFT_STATE_RESET=true
 
+[cluster.redis]
+# Only used with `database.hiqlite = false` and
+# `database.cache_backend = 'redis'`, ignored otherwise.
+
+# `true` if multiple Rauthy nodes share the same Postgres + Redis.
+# Rejects local file storage for user pictures and `MIGRATE_DB_FROM`.
+#
+# default: true
+# overwritten by: REDIS_HA_CLUSTER
+#ha_cluster = true
+
+# Exactly one node must have `primary_node = true`.
+# It runs the one-time work on startup: initializing an empty database
+# (admin password, JWKs, bootstrap data), seeding the FIDO MDS dataset,
+# and version migrations after an upgrade. Start the primary node first.
+# A single node (`ha_cluster = false`) must be the primary node.
+#
+# default: false
+# overwritten by: REDIS_PRIMARY_NODE
+#primary_node = false
+
 [consent]
 # Set to `true` to ask users for their consent to a client on the
 # login page. The consent content comes from `[[consent.sources]]`
@@ -1100,6 +1126,31 @@ scan_window = '5s'
 # default: true
 # overwritten by: HIQLITE
 hiqlite = true
+
+# The cache backend: `hiqlite` or `redis`.
+# `redis` requires Valkey 9.2+ or Redis 8.4+ (for `SET … IFEQ` and
+# `DELEX … IFEQ`, used by the leader election), Rauthy refuses to
+# start otherwise. Redis is not tested. It also requires Rauthy to
+# be built with the `redis` feature (off by default):
+# `cargo build --features redis`
+#
+# default: 'hiqlite'
+# overwritten by: CACHE_BACKEND
+#cache_backend = 'hiqlite'
+
+# The connection URL, mandatory with `cache_backend = 'redis'`,
+# e.g. 'redis://user:password@redis.example.com:6379/0'
+#
+# default: unset
+# overwritten by: REDIS_URL
+#redis_url = ''
+
+# Prefix for all Valkey / Redis keys, to share one server between
+# multiple applications, e.g. 'rauthy:'.
+#
+# default: ''
+# overwritten by: REDIS_PREFIX
+#redis_prefix = ''
 
 # Defines the duration after which the `/health` endpoint
 # includes HA quorum checks. The initial delay solves problems

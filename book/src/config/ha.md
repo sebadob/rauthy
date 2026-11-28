@@ -173,3 +173,23 @@ cluster as long as the other nodes are reachable.
 > Never start node 1 with an empty data directory while the other nodes are down. It does not find
 > an existing cluster, initializes a new one, and bootstraps a second, independent instance with
 > its own keys and admin account. Start the other nodes first.
+
+## Postgres + Redis without Hiqlite
+
+With `database.hiqlite = false` and `database.cache_backend = 'redis'`, Rauthy does not start
+Hiqlite at all. The Hiqlite values in `[cluster]` (`node_id`, `nodes`, secrets, ...) are ignored,
+only `cluster.data_dir` and the `[cluster.redis]` section are used:
+
+```toml
+[cluster]
+data_dir = '/var/lib/rauthy'
+
+[cluster.redis]
+ha_cluster = true
+# `true` on exactly one node. Start it first.
+primary_node = false
+```
+
+The primary node runs the one-time work on startup: initializing an empty database, seeding the
+FIDO MDS dataset, and version migrations after an upgrade. A single node (`ha_cluster = false`)
+must be the primary node.

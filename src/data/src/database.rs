@@ -1,10 +1,12 @@
 use crate::cache::CacheClient;
 use crate::cache::HiqliteCache;
+#[cfg(feature = "redis")]
+use crate::cache::RedisCache;
 use crate::entity::db_version::DbVersion;
 use crate::fido_mds::dataset::MdsDataset;
 use crate::migration::db_migrate_dev::migrate_dev_data;
 use crate::migration::{anti_lockout, bootstrap, db_migrate};
-use crate::rauthy_config::RauthyConfig;
+use crate::rauthy_config::{CacheBackendType, RauthyConfig};
 use crate::shutdown;
 use futures_util::StreamExt;
 use hiqlite::macros::{CacheVariants, embed::*};
@@ -44,7 +46,7 @@ struct MigrationsHiqlite;
 /// CAUTION: DO NOT change the order when adding new entries to now have false-positive
 /// during updates for already existing environments. Caches are not indexed via String / Name,
 /// but via u32 internally.
-#[derive(Debug, Clone, Copy, CacheVariants)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, CacheVariants)]
 pub enum Cache {
     Atproto,
     App,
@@ -75,17 +77,22 @@ pub enum Cache {
 pub struct DB;
 
 impl DB {
-    /// Builds the NodeConfig and starts the Hiqlite node
-    pub async fn init(config: hiqlite::NodeConfig) -> Result<(), ErrorResponse> {
-        if HIQLITE_CLIENT.get().is_some() {
+    /// Starts the Hiqlite node, if a `NodeConfig` is given (Hiqlite as database or cache), and
+    /// connects to Postgres and / or Redis.
+    pub async fn init(config: Option<hiqlite::NodeConfig>) -> Result<(), ErrorResponse> {
+        if HIQLITE_CLIENT.get().is_some() || CACHE_CLIENT.get().is_some() {
             panic!("DB::init() must only be called once at startup");
         }
 
-        // Note: At the time of writing, I have not included the option to not start the DB
-        // layer when the feature is enabled, as this would mean many adoptions and additional
-        // checks in the Hiqlite code.
-        // This means, even if Postgres is configured, this will still create and start the Hiqlite
-        // DB, but it simply won't do anything else than heartbeats between the nodes.
+        let Some(config) = config else {
+            // Postgres + Redis: Hiqlite is not started at all
+            Self::init_connect_postgres().await?;
+            return Self::init_cache_client().await;
+        };
+
+        // Note: Hiqlite always starts its DB layer together with the cache. With Postgres + Hiqlite
+        // cache, the Hiqlite DB is started as well, but it won't do anything else than heartbeats
+        // between the nodes.
         let client = hiqlite::start_node_with_cache::<Cache>(config).await?;
         // From here on, a fatal error must go through `shutdown::fatal()` or be returned to
         // `main()`, so the node is shut down cleanly before the process exits.
@@ -104,9 +111,41 @@ impl DB {
         }
 
         let _ = HIQLITE_CLIENT.set(client);
-        let _ = CACHE_CLIENT.set(CacheClient::Hiqlite(HiqliteCache(
-            HIQLITE_CLIENT.get().unwrap(),
-        )));
+
+        Self::init_cache_client().await
+    }
+
+    // only awaits with the `redis` backend
+    #[cfg_attr(not(feature = "redis"), allow(clippy::unused_async))]
+    async fn init_cache_client() -> Result<(), ErrorResponse> {
+        // Initialize cache client based on configuration
+        let rauthy_config = RauthyConfig::get();
+        let cache_client = match rauthy_config.vars.database.cache_backend {
+            CacheBackendType::Hiqlite => {
+                info!("Using Hiqlite cache backend");
+                CacheClient::Hiqlite(HiqliteCache(HIQLITE_CLIENT.get().unwrap()))
+            }
+            #[cfg(feature = "redis")]
+            CacheBackendType::Redis => {
+                info!("Using the Valkey cache backend");
+                let redis_url = rauthy_config
+                    .vars
+                    .database
+                    .redis_url
+                    .as_ref()
+                    .expect("checked by `Vars::validate()`");
+                let prefix = rauthy_config.vars.database.redis_prefix.clone();
+
+                let redis_cache = RedisCache::new(redis_url, prefix).await?;
+                CacheClient::Redis(Box::new(redis_cache))
+            }
+            // rejected by `Vars::validate()` already
+            #[cfg(not(feature = "redis"))]
+            CacheBackendType::Redis => unreachable!("built without the `redis` feature"),
+        };
+
+        let _ = CACHE_CLIENT.set(cache_client);
+
         Ok(())
     }
 
@@ -115,7 +154,15 @@ impl DB {
     pub fn hql() -> &'static hiqlite::Client {
         HIQLITE_CLIENT
             .get()
-            .expect("cache::start_cache() must be called at startup")
+            .expect("Hiqlite is not running: Postgres + Redis, or DB::init() was not called")
+    }
+
+    /// Shuts down Hiqlite gracefully, if it is running.
+    pub async fn shutdown() -> Result<(), ErrorResponse> {
+        if let Some(client) = HIQLITE_CLIENT.get() {
+            client.shutdown().await?;
+        }
+        Ok(())
     }
 
     /// Returns `true` if this node is the current leader, which must execute leader-only
@@ -130,7 +177,7 @@ impl DB {
     pub fn cache() -> &'static CacheClient {
         CACHE_CLIENT
             .get()
-            .expect("cache::start_cache() must be called at startup")
+            .expect("DB::init() must be called at startup")
     }
 
     /// Deletes cache entries after a database write.

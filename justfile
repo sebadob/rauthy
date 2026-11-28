@@ -548,6 +548,9 @@ pre-pr-checks: build-ui fmt is-clean test-hiqlite test-postgres
     #!/usr/bin/env bash
     set -euxo pipefail
 
+    # optional features must keep compiling
+    cargo clippy --workspace --all-targets --features rauthy/redis
+
 # does a `cargo update` + `npm update` for the UI
 update:
     #!/usr/bin/env bash
