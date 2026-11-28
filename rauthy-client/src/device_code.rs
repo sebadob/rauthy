@@ -103,9 +103,9 @@ impl Display for DeviceCode {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            r#"
+            r"
     Please visit {} and enter your User Code: {}
-"#,
+",
             self.verification_uri, self.user_code
         )
     }
@@ -197,7 +197,7 @@ impl DeviceCode {
                 }),
         )
         .await?;
-        let expires = Utc::now().add(chrono::Duration::seconds(device_code.expires_in as i64));
+        let expires = Utc::now().add(chrono::Duration::seconds(i64::from(device_code.expires_in)));
         let token_endpoint_payload = DeviceGrantTokenRequest {
             client_id,
             client_secret,
@@ -209,7 +209,7 @@ impl DeviceCode {
             client,
             token_endpoint: meta.token_endpoint,
             token_endpoint_payload,
-            interval: device_code.interval.unwrap_or(5) as u64,
+            interval: u64::from(device_code.interval.unwrap_or(5)),
             expires,
             user_code: device_code.user_code,
             verification_uri: device_code.verification_uri,
@@ -250,11 +250,7 @@ impl DeviceCode {
                     wait_for *= 2;
                 }
 
-                OAuth2ErrorTypeResponse::AccessDenied => {
-                    return Err(RauthyError::Provider(Cow::from(format!("{err:?}"))));
-                }
-
-                OAuth2ErrorTypeResponse::ExpiredToken => {
+                OAuth2ErrorTypeResponse::AccessDenied | OAuth2ErrorTypeResponse::ExpiredToken => {
                     return Err(RauthyError::Provider(Cow::from(format!("{err:?}"))));
                 }
 
@@ -314,7 +310,7 @@ struct TokenRequest<'a> {
 }
 
 impl OidcTokenSet {
-    pub async fn access_token() -> Result<String, RauthyError> {
+    pub fn access_token() -> Result<String, RauthyError> {
         if let Some(rx) = RX_ACCESS_TOKEN.get() {
             Ok(rx.borrow().to_string())
         } else {
@@ -322,7 +318,7 @@ impl OidcTokenSet {
         }
     }
 
-    pub async fn id_token() -> Result<Option<String>, RauthyError> {
+    pub fn id_token() -> Result<Option<String>, RauthyError> {
         if let Some(rx) = RX_ID_TOKEN.get() {
             Ok(rx.borrow().clone())
         } else {
@@ -330,7 +326,7 @@ impl OidcTokenSet {
         }
     }
 
-    pub async fn into_refresh_handler(
+    pub fn into_refresh_handler(
         self,
         client_id: String,
         client_secret: Option<String>,
@@ -342,10 +338,9 @@ impl OidcTokenSet {
             RauthyHttpsOnly::Yes,
             DangerAcceptInvalidCerts::No,
         )
-        .await
     }
 
-    pub async fn into_refresh_handler_with(
+    pub fn into_refresh_handler_with(
         self,
         client_id: String,
         client_secret: Option<String>,
@@ -410,7 +405,9 @@ impl OidcTokenSet {
         'main: loop {
             let sleep_for = refresh_claims.common.nbf - Utc::now().timestamp() + 1;
             if sleep_for >= 10 {
-                time::sleep(Duration::from_secs(sleep_for as u64)).await;
+                // the guard above guarantees a positive value
+                let secs = u64::try_from(sleep_for).unwrap_or(0);
+                time::sleep(Duration::from_secs(secs)).await;
             } else {
                 warn!(
                     "refresh_token nbf is < 10 seconds -> you may want to increase access_token \
@@ -424,7 +421,7 @@ impl OidcTokenSet {
 
             let token_url = format!(
                 "{}/oidc/token",
-                refresh_claims.common.iss.trim_end_matches("/")
+                refresh_claims.common.iss.trim_end_matches('/')
             );
             let payload = TokenRequest {
                 grant_type: "refresh_token",
@@ -467,12 +464,11 @@ impl OidcTokenSet {
                                             OidcTokenSet::danger_claims_unvalidated(&refresh_token)
                                                 .unwrap();
                                         break;
-                                    } else {
-                                        warn!(
-                                            "Did not receive a new refresh_token from refresh - exiting refresh handler"
-                                        );
-                                        break 'main;
                                     }
+                                    warn!(
+                                        "Did not receive a new refresh_token from refresh - exiting refresh handler"
+                                    );
+                                    break 'main;
                                 }
                                 Err(err) => {
                                     error!(
@@ -484,16 +480,15 @@ impl OidcTokenSet {
                                     break 'main;
                                 }
                             }
-                        } else {
-                            let body = res.text().await.unwrap_or_default();
-                            error!(
-                                "Error during token refresh: {}: {}\nexiting refresh handler",
-                                status, body
-                            );
-                            // If the IdP denied the refresh, the token will be invalidated anyway.
-                            // -> no need to retry.
-                            break 'main;
                         }
+                        let body = res.text().await.unwrap_or_default();
+                        error!(
+                            "Error during token refresh: {}: {}\nexiting refresh handler",
+                            status, body
+                        );
+                        // If the IdP denied the refresh, the token will be invalidated anyway.
+                        // -> no need to retry.
+                        break 'main;
                     }
                     Err(err) => {
                         // we might get here if the network is currently down -> retry

@@ -48,7 +48,8 @@ Rauthy now refuses to start if `MIGRATE_DB_FROM` is set and:
 RSA key generation, token signing (`RS256` / `RS384` / `RS512`), and RSA signature validation now
 use `aws-lc-rs` instead of the `rsa` crate, which is affected by the Marvin timing side channel
 ([RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071),
-[#197](https://github.com/sebadob/rauthy/issues/197)). Existing keys keep working without any
+[#197](https://github.com/sebadob/rauthy/issues/197)). Rauthy never was vulnerable to this (see
+#197), but using a non-vulnerable version is cleaner. Existing keys keep working without any
 migration. Generating the RSA JWKs is also much faster now, especially in debug builds.
 
 RSA public keys Rauthy validates against (DPoP proofs, upstream backchannel logout tokens) must
@@ -182,7 +183,7 @@ with `requested_token_type=urn:ietf:params:oauth:token-type:id-jag`. The client 
 another authorization server, as used by the MCP Enterprise-Managed Authorization and Okta's Cross
 App Access. It is disabled until a Resource Authorization Server is configured, and the client
 needs the `token_exchange` flow. Token exchange responses now include `issued_token_type`. Check the
-book chapter *Token Exchange* for the details.
+book chapter _Token Exchange_ for the details.
 
 ```toml
 [id_jag]
