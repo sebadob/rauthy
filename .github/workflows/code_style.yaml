@@ -66,7 +66,7 @@ jobs:
         with:
           name: ui-build
       - name: Code Style Backend
-        run: cargo clippy --all-targets
+        run: cargo clippy --all-targets --all-features
 
   backend-test-hiqlite:
     name: "Backend: Integration Tests (Hiqlite)"
