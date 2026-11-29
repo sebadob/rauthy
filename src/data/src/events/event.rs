@@ -406,6 +406,7 @@ impl From<i64> for EventType {
             11 => EventType::SecretsMigrated,
             12 => EventType::UserEmailChange,
             13 => EventType::UserPasswordReset,
+            #[allow(clippy::match_same_arms)]
             14 => EventType::Test,
             15 => EventType::BackchannelLogoutFailed,
             16 => EventType::ScimTaskFailed,
@@ -495,18 +496,26 @@ impl From<&Event> for Notification {
                 value.text.as_deref().unwrap_or_default(),
                 value.ip.as_deref().unwrap_or_default()
             )),
-            EventType::NewRauthyVersion => value.text.clone(),
+            EventType::NewRauthyVersion
+            | EventType::RauthyStarted
+            | EventType::RauthyHealthy
+            | EventType::RauthyUnhealthy
+            | EventType::UserEmailChange
+            | EventType::UserPasswordReset
+            | EventType::Test
+            | EventType::UserLoginRevoke
+            | EventType::SuspiciousApiScan
+            | EventType::LoginNewLocation
+            | EventType::TokenIssued
+            | EventType::EmailSendError
+            | EventType::ConsentRevoked
+            | EventType::LdapLogin
+            | EventType::ConsentGranted => value.text.clone(),
             EventType::PossibleBruteForce => Some(format!(
                 "From IP: `{}`",
                 value.ip.as_deref().unwrap_or_default()
             )),
-            EventType::RauthyStarted => value.text.clone(),
-            EventType::RauthyHealthy => value.text.clone(),
-            EventType::RauthyUnhealthy => value.text.clone(),
             EventType::SecretsMigrated => value.ip.clone(),
-            EventType::UserEmailChange => value.text.clone(),
-            EventType::UserPasswordReset => value.text.clone(),
-            EventType::Test => value.text.clone(),
             EventType::BackchannelLogoutFailed => Some(format!(
                 "Backchannel logout retries ({}) exceeded for: {}",
                 value.data.unwrap_or_default(),
@@ -521,18 +530,10 @@ impl From<&Event> for Notification {
                 "User `{}` was force-logged-out",
                 value.text.as_deref().unwrap_or_default()
             )),
-            EventType::UserLoginRevoke => value.text.clone(),
-            EventType::SuspiciousApiScan => value.text.clone(),
-            EventType::LoginNewLocation => value.text.clone(),
-            EventType::TokenIssued => value.text.clone(),
             EventType::CredentialStuffing => Some(format!(
                 "Potential credential stuffing detected from IP: '{}'",
                 value.ip.as_deref().unwrap_or_default()
             )),
-            EventType::EmailSendError => value.text.clone(),
-            EventType::ConsentRevoked => value.text.clone(),
-            EventType::LdapLogin => value.text.clone(),
-            EventType::ConsentGranted => value.text.clone(),
         };
 
         Self {
@@ -1077,11 +1078,13 @@ impl Event {
                 "Potential CredentialStuffing from IP: '{}'",
                 self.ip.as_deref().unwrap_or_default()
             ),
-            EventType::JwksRotated => String::default(),
-            EventType::NewUserRegistered => {
-                format!("User E-Mail: {}", self.text.as_deref().unwrap_or_default())
+            // PossibleBruteForce is currently not in use
+            EventType::JwksRotated | EventType::PossibleBruteForce | EventType::SecretsMigrated => {
+                String::default()
             }
-            EventType::NewRauthyAdmin => {
+            EventType::NewUserRegistered
+            | EventType::NewRauthyAdmin
+            | EventType::UserEmailChange => {
                 format!("User E-Mail: {}", self.text.as_deref().unwrap_or_default())
             }
             EventType::NewRauthyVersion => {
@@ -1090,14 +1093,8 @@ impl Event {
                     self.text.as_deref().unwrap_or_default()
                 )
             }
-            // PossibleBruteForce is currently not in use
-            EventType::PossibleBruteForce => String::default(),
-            EventType::RauthyStarted => self.text.clone().unwrap(),
-            EventType::RauthyHealthy => self.text.clone().unwrap(),
-            EventType::RauthyUnhealthy => self.text.clone().unwrap(),
-            EventType::SecretsMigrated => String::default(),
-            EventType::UserEmailChange => {
-                format!("User E-Mail: {}", self.text.as_deref().unwrap_or_default())
+            EventType::RauthyStarted | EventType::RauthyHealthy | EventType::RauthyUnhealthy => {
+                self.text.clone().unwrap()
             }
             EventType::UserPasswordReset => {
                 format!(
@@ -1128,14 +1125,14 @@ impl Event {
                     self.text.as_deref().unwrap_or_default()
                 )
             }
-            EventType::UserLoginRevoke => self.text.clone().unwrap_or_default(),
-            EventType::SuspiciousApiScan => self.text.clone().unwrap_or_default(),
-            EventType::LoginNewLocation => self.text.clone().unwrap_or_default(),
-            EventType::TokenIssued => self.text.clone().unwrap_or_default(),
-            EventType::EmailSendError => self.text.clone().unwrap_or_default(),
-            EventType::ConsentRevoked => self.text.clone().unwrap_or_default(),
-            EventType::LdapLogin => self.text.clone().unwrap_or_default(),
-            EventType::ConsentGranted => self.text.clone().unwrap_or_default(),
+            EventType::UserLoginRevoke
+            | EventType::SuspiciousApiScan
+            | EventType::LoginNewLocation
+            | EventType::TokenIssued
+            | EventType::EmailSendError
+            | EventType::ConsentRevoked
+            | EventType::LdapLogin
+            | EventType::ConsentGranted => self.text.clone().unwrap_or_default(),
         }
     }
 

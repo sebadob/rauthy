@@ -127,30 +127,28 @@ impl HtmlTemplate {
     //  -> does askama accept generic traits like `Display`?
     pub fn inner(&self) -> String {
         match self {
-            Self::AdminButtonHide(i) => i.to_string(),
-            Self::AtprotoId(i) => i.clone(),
-            Self::AuthProviders(i) => i.clone(),
-            Self::ClientName(i) => i.clone(),
-            Self::ClientUrl(i) => i.clone(),
+            Self::AdminButtonHide(i)
+            | Self::IsOtpEnabled(i)
+            | Self::IsRegOpen(i)
+            | Self::PasswordResetLinkAlways(i) => i.to_string(),
+            Self::AtprotoId(i)
+            | Self::AuthProviders(i)
+            | Self::ClientName(i)
+            | Self::ClientUrl(i)
+            | Self::CsrfToken(i)
+            | Self::EmailOld(i)
+            | Self::EmailNew(i)
+            | Self::RestrictedEmailDomain(i) => i.clone(),
             Self::ClientFaviconUpdated(i) => i.map(|i| i.to_string()).unwrap_or_default(),
             Self::ClientLogoUpdated(i) => i.map(|i| i.to_string()).unwrap_or_default(),
             Self::ConsentContent(i) => i.to_json_escaped(),
-            Self::CsrfToken(i) => i.clone(),
-            Self::EmailOld(i) => i.clone(),
-            Self::EmailNew(i) => i.clone(),
-            Self::ErrorDetails(i) => i.to_string(),
-            Self::ErrorText(i) => i.to_string(),
-            Self::DeviceUserCodeLength(i) => i.to_string(),
-            Self::IsOtpEnabled(i) => i.to_string(),
-            Self::IsRegOpen(i) => i.to_string(),
+            Self::ErrorDetails(i) | Self::ErrorText(i) => i.to_string(),
+            Self::DeviceUserCodeLength(i) | Self::OtpLength(i) => i.to_string(),
             Self::LoginAction(i) => i.to_string(),
-            Self::OtpLength(i) => i.to_string(),
             Self::PasskeyRegType => RauthyConfig::get().vars.webauthn.passkey_reg_type_str(),
             Self::PasswordReset(i) => serde_json::to_string(i).unwrap(),
             Self::RegAccInitImmediate(i) => serde_json::to_string(i).unwrap(),
-            Self::PasswordResetLinkAlways(i) => i.to_string(),
             Self::StatusCode(i) => i.to_string(),
-            Self::RestrictedEmailDomain(i) => i.clone(),
             Self::UserValues => {
                 serde_json::to_string(&RauthyConfig::get().vars.user_values).unwrap()
             }
