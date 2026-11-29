@@ -140,3 +140,75 @@ jobs:
         # binary plus the already-built frontend. Run them locally
         # after `just build-ui`.
         run: npm run test:webauthn && npm run test:webauthn-reg
+
+  client-fmt:
+    if: github.event.pull_request.draft == false
+    name: "Client: Format"
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261127
+    steps:
+      - uses: actions/checkout@v7
+      - name: Code Format Client
+        working-directory: ./rauthy-client
+        run: cargo fmt --check
+
+  client-clippy:
+    if: github.event.pull_request.draft == false
+    name: "Client: Clippy"
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261127
+    steps:
+      - uses: actions/checkout@v7
+      - name: Code Style Client
+        working-directory: ./rauthy-client
+        run: |
+          cargo clippy --all-targets
+          cargo clippy --all-targets --features actix-web
+          cargo clippy --all-targets --features axum
+          cargo clippy --all-targets --features backchannel-logout
+          cargo clippy --all-targets --features device-code
+          cargo clippy --all-targets --features qrcode
+          cargo clippy --all-targets --features rsa
+          cargo clippy --all-targets --features scim
+          cargo clippy --all-targets --features userinfo
+          cargo clippy --all-targets --features scim,axum
+
+  client-examples:
+    if: github.event.pull_request.draft == false
+    name: "Client: Examples"
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261127
+    steps:
+      - uses: actions/checkout@v7
+      - name: Clippy Examples
+        working-directory: ./rauthy-client
+        run: |
+          cargo clippy --manifest-path examples/actix-web/Cargo.toml --all-targets
+          cargo clippy --manifest-path examples/axum/Cargo.toml --all-targets
+          cargo clippy --manifest-path examples/device-code/Cargo.toml --all-targets
+          cargo clippy --manifest-path examples/generic/Cargo.toml --all-targets
+
+  client-test:
+    if: github.event.pull_request.draft == false
+    name: "Client: Tests"
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261127
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test Client
+        working-directory: ./rauthy-client
+        run: |
+          cargo test --tests
+          cargo test --tests --features actix-web
+          cargo test --tests --features axum
+          cargo test --tests --features backchannel-logout
+          cargo test --tests --features device-code
+          cargo test --tests --features qrcode
+          cargo test --tests --features rsa
+          cargo test --tests --features scim
+          cargo test --tests --features userinfo
+          cargo test --tests --features scim,axum
