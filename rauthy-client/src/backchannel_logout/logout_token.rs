@@ -49,9 +49,10 @@ impl LogoutToken {
         }
 
         let now = Utc::now().timestamp();
-        let iat_limit =
-            now - LOGOUT_TOKEN_ALLOWED_LIFETIME as i64 - LOGOUT_TOKEN_ALLOW_CLOCK_SKEW as i64;
-        let exp_limit = now + LOGOUT_TOKEN_ALLOW_CLOCK_SKEW as i64;
+        let iat_limit = now
+            - i64::from(LOGOUT_TOKEN_ALLOWED_LIFETIME)
+            - i64::from(LOGOUT_TOKEN_ALLOW_CLOCK_SKEW);
+        let exp_limit = now + i64::from(LOGOUT_TOKEN_ALLOW_CLOCK_SKEW);
 
         if slf.common.iat < iat_limit {
             return Err(RauthyError::BadRequest("`iat` is too long ago"));
