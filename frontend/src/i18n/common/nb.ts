@@ -150,6 +150,27 @@ export const I18nNb: I18n = {
             notAvailable: 'This name is not available.',
             preferredUsername: 'Preferred Username',
         },
+        privacy: {
+            clientId: 'Klient-ID',
+            connectedApps: 'Tilkoblede apper',
+            connectedAppsDesc:
+                'Applikasjoner du har gitt samtykke til å få tilgang til kontoen din.',
+            granted: 'Gitt',
+            logoutWarning:
+                'Dette logger deg også ut av alle øktene dine på alle enheter. Du må logge inn på nytt.',
+            noConnectedApps: 'Ingen applikasjon har fått tilgang ennå.',
+            privacy: 'Personvern',
+            resource: 'Ressurs',
+            revoke: 'Trekk tilbake tilgang',
+            revokeAll: 'Trekk tilbake all tilgang',
+            revokeAllDesc:
+                'Trekker tilbake samtykket ditt for alle applikasjonene som er oppført her. Hver applikasjon må be om samtykket ditt på nytt.',
+            revokeDesc:
+                'Tilbaketrekking fjerner samtykket, og applikasjonen kan ikke lenger fornye tilgangen sin. Tilgangstokener som ble utstedt med de slettede oppdateringstokenene, trekkes tilbake ved userinfo og introspeksjon. Applikasjoner som validerer tokenene sine selv, kan fortsatt godta dem til de utløper. Applikasjonen må be om samtykket ditt på nytt.',
+            scopes: 'Scopes',
+            updated: 'Oppdatert',
+            userAgent: 'Brukeragent',
+        },
         providerLink: 'Koble konto',
         providerLinkDesc: `Denne kontoen kan kobles til en av følgende innloggingsleverandører. 
             Etter aktivering blir du videresendt til leverandørens innloggingsside. Ved vellykket 
@@ -177,9 +198,32 @@ export const I18nNb: I18n = {
         zip: 'Postnummer',
     },
     authorize: {
+        busy: 'Serveren er opptatt akkurat nå. Prøv igjen om et øyeblikk.',
         clientForceMfa: `Denne påloggingen krever MFA for økt sikkerhet. For å få tilgang, må du 
             logge inn på kontoen din og legge til minst én passkey.`,
         clientGroupPrefixForbidden: 'Manglende gruppetilhørighet for denne påloggingen',
+        consent: {
+            agree: 'Jeg samtykker til [overføring av mine data]',
+            changed: 'Innholdet i samtykket er endret, sjekk det på nytt.',
+            continue: 'Fortsett',
+            details: 'Detaljer',
+            intro: '{{ CLIENT }} ber om tilgang til:',
+            introResource: '{{ CLIENT }} ber om tilgang til {{ RESOURCE }}:',
+            required: 'alltid',
+            scopes: {
+                address: 'Postadressen din',
+                email: 'E-postadressen din',
+                groups: 'Gruppemedlemskapene dine',
+                openid: 'Bruker-ID-en og rollene dine for innlogging',
+                phone: 'Telefonnummeret ditt',
+                profile:
+                    'Navn, brukernavn (kan være e-postadressen din), bilde, språk, fødselsdato og tidssone',
+                webid: 'WebID-en din',
+            },
+            terms: 'Vilkår',
+            title: 'Samtykke',
+            warning: 'Les nøye',
+        },
         email: 'E-post',
         emailBadFormat: 'Ugyldig e-postformat',
         emailRequired: 'E-post er påkrevd',
@@ -192,10 +236,15 @@ export const I18nNb: I18n = {
         login: 'Logg inn',
         mfaAck: 'Bekreftet',
         mfaOpenApp: 'Åpne appen for å fortsette',
+        mfaSelectionDesc: 'Velg bekreftelsesmetode:',
+        usePasskey: 'Bruk passnøkkel',
+        useEmailCode: 'Bruk e-postkode',
+        emailCodeDesc: 'Motta en engangskode via e-post',
         navigateToAccount: 'Account Dashboard',
         needsUserUpdate: `Some information for this account is missing. You need to update these 
             values before you can proceed with the login.`,
         orLoginWith: 'eller logg inn med',
+        passkey: 'Passkey',
         passkeyNotDiscovered: `Passkeys som ikke er lagt til som Resident Key, kan ikke finnes på
             denne måten. Skriv inn e-postadressen din i stedet.`,
         password: 'Passord',
@@ -311,6 +360,7 @@ export const I18nNb: I18n = {
     passwordReset: {
         accountLogin: 'Konto pålogging',
         badFormat: 'Ugyldig format',
+        continueSignIn: 'Fortsett til pålogging',
         fidoLink: 'https://fidoalliance.org/fido2',
         generate: 'Generer',
         newAccDesc1: 'Du har valget mellom to kontotyper: Passordløs eller tradisjonell passord.',
@@ -328,7 +378,7 @@ export const I18nNb: I18n = {
         required: 'Påkrevd',
         save: 'Lagre',
         success1: 'Passordet ble vellykket tilbakestilt.',
-        success2: 'Du vil bli videresendt snart.',
+        success2: 'Du vil bli videresendt om {{ secs }} sekunder.',
         success3: 'Hvis du ikke blir videresendt, vennligst klikk her:',
         successPasskey1: 'Den nye passkeyen ble vellykket registrert.',
         successPasskey2: `Vennligst logg inn direkte på kontoen din og registrer minst én annen 

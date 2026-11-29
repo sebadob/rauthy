@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 pub mod compression;
 pub mod constants;
 pub mod content_hash;
+pub mod json_path;
 pub mod language;
 pub mod logging;
 pub mod markdown;

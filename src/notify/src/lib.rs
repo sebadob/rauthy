@@ -1,20 +1,15 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
-#![forbid(unsafe_code)]
-
 use async_trait::async_trait;
 use rauthy_common::constants::RAUTHY_VERSION;
 use rauthy_error::ErrorResponse;
 use reqwest::tls;
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
 use std::time::Duration;
 use tracing::info;
 
 pub mod matrix;
 pub mod slack;
-
-static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum NotificationLevel {
@@ -53,16 +48,6 @@ pub struct Notification {
 }
 
 impl Notification {
-    pub async fn client() -> &'static reqwest::Client {
-        if let Some(client) = HTTP_CLIENT.get() {
-            client
-        } else {
-            let client = Self::build_client(false, None).await;
-            let _ = HTTP_CLIENT.set(client);
-            HTTP_CLIENT.get().unwrap()
-        }
-    }
-
     pub async fn build_client(
         disable_tls_validation: bool,
         root_ca_path: Option<&str>,
@@ -72,12 +57,8 @@ impl Notification {
             .timeout(Duration::from_secs(10))
             .user_agent(format!("Rauthy v{RAUTHY_VERSION} Notifier"))
             .min_tls_version(tls::Version::TLS_1_2)
-            .pool_idle_timeout(Duration::from_secs(600))
+            .pool_idle_timeout(Duration::from_mins(10))
             .danger_accept_invalid_certs(disable_tls_validation);
-
-        if disable_tls_validation {
-            builder = builder.danger_accept_invalid_certs(true);
-        }
 
         if let Some(path) = root_ca_path {
             let pem_file = tokio::fs::read(path)

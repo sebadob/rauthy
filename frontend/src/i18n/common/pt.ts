@@ -152,6 +152,26 @@ export const I18nPt: I18n = {
             notAvailable: 'Este nome não está disponível.',
             preferredUsername: 'Nome de utilizador preferido',
         },
+        privacy: {
+            clientId: 'Client ID',
+            connectedApps: 'Aplicações ligadas',
+            connectedAppsDesc: 'Aplicações às quais deu consentimento para aceder à sua conta.',
+            granted: 'Concedido',
+            logoutWarning:
+                'Isto também termina todas as suas sessões em todos os dispositivos. Terá de iniciar sessão novamente.',
+            noConnectedApps: 'Ainda não foi concedido acesso a nenhuma aplicação.',
+            privacy: 'Privacidade',
+            resource: 'Recurso',
+            revoke: 'Revogar acesso',
+            revokeAll: 'Revogar todos os acessos',
+            revokeAllDesc:
+                'Revoga o seu consentimento para todas as aplicações listadas aqui. Cada aplicação terá de pedir novamente o seu consentimento.',
+            revokeDesc:
+                'A revogação remove o consentimento e a aplicação deixa de poder renovar o seu acesso. Os Access Tokens emitidos com os Refresh Tokens eliminados são revogados no userinfo e na introspection. As aplicações que validam os seus tokens por si próprias podem continuar a aceitá-los até expirarem. A aplicação terá de pedir novamente o seu consentimento.',
+            scopes: 'Scopes',
+            updated: 'Atualizado',
+            userAgent: 'Agente do utilizador',
+        },
         providerLink: 'Federar conta',
         providerLinkDesc: `Pode associar esta conta a um dos seguintes fornecedores de início de
             sessão.\nDepois de ativar esta função, será redirecionado para a página de início de sessão
@@ -181,9 +201,32 @@ export const I18nPt: I18n = {
         zip: 'Código postal',
     },
     authorize: {
+        busy: 'O servidor está ocupado neste momento. Tente novamente dentro de momentos.',
         clientForceMfa: `Este início de sessão exige MFA para garantir uma segurança reforçada.\nPara
             obter acesso, tem de iniciar sessão na sua conta e adicionar pelo menos uma Passkey`,
         clientGroupPrefixForbidden: 'Falta a atribuição de grupo para este início de sessão',
+        consent: {
+            agree: 'Concordo com a [transmissão dos meus dados]',
+            changed: 'O conteúdo do consentimento mudou, verifique-o novamente.',
+            continue: 'Continuar',
+            details: 'Detalhes',
+            intro: '{{ CLIENT }} pede acesso a:',
+            introResource: '{{ CLIENT }} pede acesso a {{ RESOURCE }}:',
+            required: 'sempre',
+            scopes: {
+                address: 'O seu endereço postal',
+                email: 'O seu endereço de e-mail',
+                groups: 'Os seus grupos',
+                openid: 'O seu ID de utilizador e as suas funções para iniciar sessão',
+                phone: 'O seu número de telefone',
+                profile:
+                    'O seu nome, nome de utilizador (pode ser o seu endereço de e-mail), imagem, idioma, data de nascimento e fuso horário',
+                webid: 'O seu WebID',
+            },
+            terms: 'Termos',
+            title: 'Consentimento',
+            warning: 'Leia com atenção',
+        },
         email: 'E-mail',
         emailBadFormat: 'Formato de e-mail inválido',
         emailRequired: 'O e-mail é obrigatório',
@@ -196,10 +239,15 @@ export const I18nPt: I18n = {
         login: 'Iniciar sessão',
         mfaAck: 'Confirmado',
         mfaOpenApp: 'Abra o aplicativo para continuar',
+        mfaSelectionDesc: 'Escolha o seu método de verificação:',
+        usePasskey: 'Usar chave de acesso',
+        useEmailCode: 'Usar código por e-mail',
+        emailCodeDesc: 'Receba um código de utilização única por e-mail',
         navigateToAccount: 'Painel da conta',
         needsUserUpdate: `Faltam algumas informações nesta conta. Tem de atualizar estes dados
             antes de continuar com o início de sessão.`,
         orLoginWith: 'ou iniciar sessão com',
+        passkey: 'Passkey',
         passkeyNotDiscovered: `As Passkeys que não foram adicionadas como Resident Key não podem ser
             encontradas desta forma. Introduza antes o seu e-mail.`,
         password: 'Palavra-passe',
@@ -319,6 +367,7 @@ export const I18nPt: I18n = {
     passwordReset: {
         accountLogin: 'Início de sessão na conta',
         badFormat: 'Formato inválido',
+        continueSignIn: 'Continuar para o início de sessão',
         fidoLink: 'https://fidoalliance.org/fido2',
         generate: 'Gerar',
         newAccDesc1:
@@ -336,7 +385,7 @@ export const I18nPt: I18n = {
         required: 'Obrigatório',
         save: 'Guardar',
         success1: 'A palavra-passe foi atualizada com sucesso.',
-        success2: 'Vai ser redirecionado dentro de momentos.',
+        success2: 'Vai ser redirecionado dentro de {{ secs }} segundos.',
         success3: 'Se não for redirecionado, clique aqui:',
         successPasskey1: 'A sua nova Passkey foi registada com sucesso.',
         successPasskey2: `Inicie sessão na sua conta e registe uma segunda chave de reserva\no mais

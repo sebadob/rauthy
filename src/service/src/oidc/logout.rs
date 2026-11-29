@@ -21,7 +21,7 @@ use rauthy_data::entity::users::User;
 use rauthy_data::html::HtmlCached;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
-use rauthy_jwt::claims::{JwtIdClaims, JwtTokenType};
+use rauthy_jwt::claims::JwtIdClaims;
 use rauthy_jwt::token::JwtToken;
 use std::borrow::Cow;
 use std::str::FromStr;
@@ -31,40 +31,14 @@ use tokio::task::JoinSet;
 use tracing::{debug, error, info};
 
 // Allow a small clock-skew margin for logout token validation.
-const LOGOUT_TOKEN_CLOCK_SKEW: Duration = Duration::from_secs(600);
+const LOGOUT_TOKEN_CLOCK_SKEW: Duration = Duration::from_mins(10);
 
 /// Returns the Logout HTML Page for [GET /oidc/logout](crate::handlers::get_logout)
 pub async fn get_logout_html(
     req: HttpRequest,
-    logout_request: LogoutRequest,
     session: Session,
 ) -> Result<HttpResponse, ErrorResponse> {
     let theme_ts = ThemeCssFull::find_theme_ts_rauthy().await?;
-    if logout_request.id_token_hint.is_none() {
-        return HtmlCached::Logout(session.csrf_token)
-            .handle(req, theme_ts, false)
-            .await;
-    }
-
-    // check if the provided token hint is valid
-    let token_raw = logout_request.id_token_hint.unwrap();
-    let mut buf = Vec::with_capacity(512);
-    JwtToken::validate_claims_into(
-        &token_raw,
-        Some(JwtTokenType::Id),
-        LOGOUT_TOKEN_CLOCK_SKEW,
-        &mut buf,
-        false,
-    )
-    .await?;
-    let claims = serde_json::from_slice::<JwtIdClaims>(&buf)?;
-
-    // from here on, the token_hint contains a valid ID token -> skip the logout confirmation
-    if let Some(target) = logout_request.post_logout_redirect_uri {
-        let client = Client::find(claims.common.azp.to_string()).await?;
-        client.validate_post_logout_redirect_uri(&target)?;
-    }
-
     HtmlCached::Logout(session.csrf_token)
         .handle(req, theme_ts, false)
         .await
@@ -83,14 +57,8 @@ pub async fn post_logout_handle(
     let mut buf = Vec::with_capacity(512);
     let (session, user, cors_header, post_logout_redirect_uri) =
         if let Some(id_token_hint) = &params.id_token_hint {
-            JwtToken::validate_claims_into(
-                id_token_hint,
-                Some(JwtTokenType::Id),
-                LOGOUT_TOKEN_CLOCK_SKEW,
-                &mut buf,
-                false,
-            )
-            .await?;
+            JwtToken::validate_id_token_hint_into(id_token_hint, LOGOUT_TOKEN_CLOCK_SKEW, &mut buf)
+                .await?;
             let claims = serde_json::from_slice::<JwtIdClaims>(&buf)?;
             let client = Client::find(claims.common.azp.to_string()).await?;
             let cors_header = client.get_validated_origin_header(&req)?;
@@ -143,10 +111,11 @@ pub async fn post_logout_handle(
 
     if let Some(user) = user {
         if token_revoke {
-            RefreshToken::invalidate_for_user(&user.id).await?;
-            if token_revoke_device_tokens {
-                RefreshTokenDevice::invalidate_all_for_user(&user.id).await?;
-            }
+            RefreshTokenDevice::invalidate_with_refresh_tokens_for_user(
+                &user.id,
+                token_revoke_device_tokens,
+            )
+            .await?;
             IssuedToken::revoke_for_user(&user.id, token_revoke_device_tokens).await?;
         }
         Session::invalidate_for_user(&user.id).await?;
@@ -305,9 +274,7 @@ pub async fn execute_backchannel_logout(
                 sid,
                 kp.as_ref().unwrap(),
                 &mut tasks,
-            )
-            .await
-            {
+            ) {
                 error!("Error executing Backchannel Logout: {}", err);
             }
         }
@@ -373,14 +340,12 @@ pub async fn execute_backchannel_logout_by_client(client: &Client) -> Result<(),
     for state in states {
         if let Err(err) = send_backchannel_logout(
             client.id.clone(),
-            uri.to_string(),
+            uri.clone(),
             Some(state.user_id),
             None,
             &kp,
             &mut tasks,
-        )
-        .await
-        {
+        ) {
             error!(?err, "executing Backchannel Logout");
         }
     }
@@ -401,7 +366,7 @@ pub async fn execute_backchannel_logout_by_client(client: &Client) -> Result<(),
 /// Sends a backchannel logout to the given client. Successful deliveries delete any pending
 /// failure record for this (client_id, sub, sid); failed ones upsert / increment it. Callers
 /// must join their `JoinSet` before assuming all attempts have finished.
-pub async fn send_backchannel_logout(
+pub fn send_backchannel_logout(
     client_id: String,
     backchannel_logout_uri: String,
     sub: Option<String>,

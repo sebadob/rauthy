@@ -2,7 +2,7 @@ use rauthy_client::device_code::DeviceCode;
 use rauthy_client::rauthy_error::RauthyError;
 use rauthy_client::token_set::OidcTokenSet;
 use rauthy_client::{DangerAcceptInvalidCerts, RauthyHttpsOnly};
-use tracing::{subscriber, Level};
+use tracing::{Level, subscriber};
 use tracing_subscriber::FmtSubscriber;
 
 #[tokio::main]
@@ -57,14 +57,13 @@ async fn main() -> Result<(), RauthyError> {
         None,
         RauthyHttpsOnly::No,
         DangerAcceptInvalidCerts::Yes,
-    )
-    .await?;
+    )?;
     // After spawning it, you can get the currently saved tokens with
-    let _access_token = OidcTokenSet::access_token().await?;
-    let _id_token = OidcTokenSet::id_token().await?;
+    let _access_token = OidcTokenSet::access_token()?;
+    let _id_token = OidcTokenSet::id_token()?;
 
     println!("Sleeping now to show token refresh.");
-    tokio::time::sleep(tokio::time::Duration::from_secs(600)).await;
+    tokio::time::sleep(tokio::time::Duration::from_mins(10)).await;
 
     Ok(())
 }

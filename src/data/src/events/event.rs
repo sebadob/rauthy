@@ -2,6 +2,7 @@ use crate::database::DB;
 use crate::email::mailer;
 use crate::entity::failed_scim_tasks::ScimAction;
 use crate::entity::login_locations::LoginLocation;
+use crate::entity::user_consents::PendingConsent;
 use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
 use chrono::{DateTime, Timelike, Utc};
@@ -165,6 +166,9 @@ pub enum EventType {
     TokenIssued,
     CredentialStuffing,
     EmailSendError,
+    ConsentRevoked,
+    LdapLogin,
+    ConsentGranted,
 }
 
 impl Display for EventType {
@@ -194,6 +198,9 @@ impl Display for EventType {
             Self::TokenIssued => write!(f, "JWT Token issued"),
             Self::CredentialStuffing => write!(f, "Possible credential stuffing"),
             Self::EmailSendError => write!(f, "E-Mail send error"),
+            Self::ConsentRevoked => write!(f, "User consent revoked"),
+            Self::LdapLogin => write!(f, "LDAP login"),
+            Self::ConsentGranted => write!(f, "User consent granted"),
         }
     }
 }
@@ -227,6 +234,9 @@ impl From<rauthy_api_types::events::EventType> for EventType {
             rauthy_api_types::events::EventType::TokenIssued => Self::TokenIssued,
             rauthy_api_types::events::EventType::CredentialStuffing => Self::CredentialStuffing,
             rauthy_api_types::events::EventType::EmailSendError => Self::EmailSendError,
+            rauthy_api_types::events::EventType::ConsentRevoked => Self::ConsentRevoked,
+            rauthy_api_types::events::EventType::LdapLogin => Self::LdapLogin,
+            rauthy_api_types::events::EventType::ConsentGranted => Self::ConsentGranted,
         }
     }
 }
@@ -258,6 +268,9 @@ impl From<EventType> for rauthy_api_types::events::EventType {
             EventType::TokenIssued => Self::TokenIssued,
             EventType::CredentialStuffing => Self::CredentialStuffing,
             EventType::EmailSendError => Self::EmailSendError,
+            EventType::ConsentRevoked => Self::ConsentRevoked,
+            EventType::LdapLogin => Self::LdapLogin,
+            EventType::ConsentGranted => Self::ConsentGranted,
         }
     }
 }
@@ -289,6 +302,9 @@ impl EventType {
             Self::TokenIssued => "TokenIssued",
             Self::CredentialStuffing => "CredentialStuffing",
             Self::EmailSendError => "EmailSendError",
+            Self::ConsentRevoked => "ConsentRevoked",
+            Self::LdapLogin => "LdapLogin",
+            Self::ConsentGranted => "ConsentGranted",
         }
     }
 
@@ -321,6 +337,9 @@ impl EventType {
             EventType::TokenIssued => 21,
             EventType::CredentialStuffing => 22,
             EventType::EmailSendError => 23,
+            EventType::ConsentRevoked => 24,
+            EventType::LdapLogin => 25,
+            EventType::ConsentGranted => 26,
         }
     }
 }
@@ -352,6 +371,9 @@ impl From<String> for EventType {
             "TokenIssued" => Self::TokenIssued,
             "CredentialStuffing" => Self::CredentialStuffing,
             "EmailSendError" => Self::EmailSendError,
+            "ConsentRevoked" => Self::ConsentRevoked,
+            "LdapLogin" => Self::LdapLogin,
+            "ConsentGranted" => Self::ConsentGranted,
             // just return test to never panic
             s => {
                 error!("EventType::from() for invalid String: {s}");
@@ -363,7 +385,7 @@ impl From<String> for EventType {
 
 impl From<i16> for EventType {
     fn from(value: i16) -> Self {
-        Self::from(value as i64)
+        Self::from(i64::from(value))
     }
 }
 
@@ -394,6 +416,9 @@ impl From<i64> for EventType {
             21 => EventType::TokenIssued,
             22 => EventType::CredentialStuffing,
             23 => EventType::EmailSendError,
+            24 => EventType::ConsentRevoked,
+            25 => EventType::LdapLogin,
+            26 => EventType::ConsentGranted,
             _ => EventType::Test,
         }
     }
@@ -505,6 +530,9 @@ impl From<&Event> for Notification {
                 value.ip.as_deref().unwrap_or_default()
             )),
             EventType::EmailSendError => value.text.clone(),
+            EventType::ConsentRevoked => value.text.clone(),
+            EventType::LdapLogin => value.text.clone(),
+            EventType::ConsentGranted => value.text.clone(),
         };
 
         Self {
@@ -539,9 +567,9 @@ impl Event {
         let level = self.level.value();
         let typ = self.typ.value();
 
-        let sql = r#"
+        let sql = r"
 INSERT INTO events (id, timestamp, level, typ, ip, data, text)
-VALUES ($1, $2, $3, $4, $5, $6, $7)"#;
+VALUES ($1, $2, $3, $4, $5, $6, $7)";
 
         if is_hiqlite() {
             DB::hql()
@@ -592,10 +620,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)"#;
 
         let res = if let Some(typ) = typ {
             let typ = typ.value();
-            let sql = r#"
+            let sql = r"
 SELECT * FROM events
 WHERE timestamp >= $1 AND timestamp <= $2 AND level >= $3 AND typ = $4
-ORDER BY timestamp DESC"#;
+ORDER BY timestamp DESC";
 
             if is_hiqlite() {
                 DB::hql()
@@ -605,10 +633,10 @@ ORDER BY timestamp DESC"#;
                 DB::pg_query(sql, &[&from, &until, &level, &typ], 32).await?
             }
         } else {
-            let sql = r#"
+            let sql = r"
 SELECT * FROM events
 WHERE timestamp >= $1 AND timestamp <= $2 AND level >= $3
-ORDER BY timestamp DESC"#;
+ORDER BY timestamp DESC";
 
             if is_hiqlite() {
                 DB::hql()
@@ -673,10 +701,10 @@ impl Event {
             _ => events.level_failed_login.clone(),
         };
         Self::new(
-            level.clone(),
+            level,
             EventType::InvalidLogins,
             Some(ip),
-            Some(failed_logins as i64),
+            Some(i64::from(failed_logins)),
             None,
         )
     }
@@ -702,6 +730,44 @@ impl Event {
             Some(ip),
             None,
             None,
+        )
+    }
+
+    /// `revoked_by` names who revoked the consent: the user themselves, an admin by email, or
+    /// an API key by name (see [`ConsentRevokedBy`]).
+    pub fn consent_revoked(
+        user_email: &str,
+        target: ConsentTarget<'_>,
+        revoked_by: ConsentRevokedBy<'_>,
+        ip: IpAddr,
+    ) -> Self {
+        let text = consent_revoked_text(user_email, target, revoked_by);
+        Self::new(
+            RauthyConfig::get()
+                .vars
+                .events
+                .level_consent_revoked
+                .clone(),
+            EventType::ConsentRevoked,
+            Some(ip.to_string()),
+            None,
+            Some(text),
+        )
+    }
+
+    /// A consent given on the login page, with its granted scopes.
+    pub fn consent_granted(user_email: &str, grant: &PendingConsent, ip: IpAddr) -> Self {
+        let text = consent_granted_text(user_email, grant);
+        Self::new(
+            RauthyConfig::get()
+                .vars
+                .events
+                .level_consent_granted
+                .clone(),
+            EventType::ConsentGranted,
+            Some(ip.to_string()),
+            None,
+            Some(text),
         )
     }
 
@@ -819,12 +885,8 @@ impl Event {
         )
     }
 
-    pub fn user_login_revoke(
-        user_email: &str,
-        bad_ip: IpAddr,
-        bad_location: Option<String>,
-    ) -> Self {
-        let loc = bad_location.as_deref().unwrap_or("Unknown Location");
+    pub fn user_login_revoke(user_email: &str, bad_ip: IpAddr, bad_location: Option<&str>) -> Self {
+        let loc = bad_location.unwrap_or("Unknown Location");
         let text = format!("User `{user_email}` revoked illegal login from {bad_ip} ({loc})");
 
         Self::new(
@@ -903,7 +965,7 @@ impl Event {
                 .clone(),
             EventType::BackchannelLogoutFailed,
             None,
-            Some(retries as i64),
+            Some(i64::from(retries)),
             Some(format!("{client_id} / {action:?}")),
         )
     }
@@ -922,8 +984,8 @@ impl Event {
         )
     }
 
-    pub fn suspicious_request(path: &str, ip: IpAddr, location: Option<String>) -> Self {
-        let loc = location.as_deref().unwrap_or("Unknown Location");
+    pub fn suspicious_request(path: &str, ip: IpAddr, location: Option<&str>) -> Self {
+        let loc = location.unwrap_or("Unknown Location");
         let text = format!("Suspicious request to '{path}' from {ip} ({loc})");
 
         Self::new(
@@ -946,6 +1008,16 @@ impl Event {
             Some(ip.to_string()),
             None,
             Some("This is a Test-Event".to_string()),
+        )
+    }
+
+    pub fn ldap_login(client_id: &str, email: &str, ip: IpAddr) -> Self {
+        Self::new(
+            RauthyConfig::get().vars.events.level_ldap_login.clone(),
+            EventType::LdapLogin,
+            Some(ip.to_string()),
+            None,
+            Some(format!("{client_id} {email}")),
         )
     }
 
@@ -1061,13 +1133,16 @@ impl Event {
             EventType::LoginNewLocation => self.text.clone().unwrap_or_default(),
             EventType::TokenIssued => self.text.clone().unwrap_or_default(),
             EventType::EmailSendError => self.text.clone().unwrap_or_default(),
+            EventType::ConsentRevoked => self.text.clone().unwrap_or_default(),
+            EventType::LdapLogin => self.text.clone().unwrap_or_default(),
+            EventType::ConsentGranted => self.text.clone().unwrap_or_default(),
         }
     }
 
     #[inline(always)]
     pub async fn send(self) -> Result<(), ErrorResponse> {
         match RauthyConfig::get().tx_events.send_async(self).await {
-            Ok(_) => Ok(()),
+            Ok(()) => Ok(()),
             Err(err) => {
                 error!(?err, "Event::send()");
                 Err(ErrorResponse::new(
@@ -1090,5 +1165,150 @@ impl From<Event> for EventResponse {
             data: e.data,
             text: e.text,
         }
+    }
+}
+
+/// Who revoked a consent, for [`Event::consent_revoked`]
+#[derive(Debug, Clone, Copy)]
+pub enum ConsentRevokedBy<'a> {
+    User,
+    /// The email of the admin
+    Admin(&'a str),
+    /// The name of the API key
+    ApiKey(&'a str),
+}
+
+/// The client, and the RFC 8707 `resource` if any, of a consent, as event texts name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConsentTarget<'a> {
+    pub client_id: &'a str,
+    pub resource: Option<&'a str>,
+}
+
+impl Display for ConsentTarget<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self.resource {
+            None => write!(f, "client `{}`", self.client_id),
+            Some(resource) => write!(f, "client `{}` / `{resource}`", self.client_id),
+        }
+    }
+}
+
+/// The text of [`Event::consent_revoked`].
+fn consent_revoked_text(
+    user_email: &str,
+    target: ConsentTarget<'_>,
+    revoked_by: ConsentRevokedBy<'_>,
+) -> String {
+    let by = match revoked_by {
+        ConsentRevokedBy::User => "the user".to_string(),
+        ConsentRevokedBy::Admin(admin) => format!("admin `{admin}`"),
+        ConsentRevokedBy::ApiKey(name) => format!("API key `{name}`"),
+    };
+    format!("Consent of `{user_email}` for {target} revoked by {by}")
+}
+
+fn consent_granted_text(user_email: &str, grant: &PendingConsent) -> String {
+    let target = ConsentTarget {
+        client_id: &grant.client_id,
+        resource: grant.resource.as_deref(),
+    };
+    let scopes = grant.scopes.join(" ");
+    format!("Consent of `{user_email}` for {target} granted: {scopes}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn consent_event_types_round_trip() {
+        for (typ, value, name, text) in [
+            (
+                EventType::ConsentRevoked,
+                24,
+                "ConsentRevoked",
+                "User consent revoked",
+            ),
+            (
+                EventType::ConsentGranted,
+                26,
+                "ConsentGranted",
+                "User consent granted",
+            ),
+        ] {
+            assert_eq!(typ.value(), value);
+            assert_eq!(EventType::from(typ.value()), typ);
+            assert_eq!(EventType::from(i64::from(typ.value())), typ);
+            assert_eq!(typ.as_str(), name);
+            assert_eq!(EventType::from(typ.as_str().to_string()), typ);
+            assert_eq!(typ.to_string(), text);
+            assert_eq!(
+                EventType::from(rauthy_api_types::events::EventType::from(typ.clone())),
+                typ
+            );
+        }
+    }
+
+    #[test]
+    fn consent_granted_text_by_target() {
+        let mut grant = PendingConsent {
+            client_id: "c1".to_string(),
+            client_created_micros: None,
+            resource: None,
+            scopes: vec!["email".to_string(), "openid".to_string()],
+            content_hash: String::default(),
+        };
+        assert_eq!(
+            consent_granted_text("u@example.com", &grant),
+            "Consent of `u@example.com` for client `c1` granted: email openid"
+        );
+        grant.resource = Some("https://api.example.com".to_string());
+        assert_eq!(
+            consent_granted_text("u@example.com", &grant),
+            "Consent of `u@example.com` for client `c1` / `https://api.example.com` granted: \
+            email openid"
+        );
+    }
+
+    const C1: ConsentTarget = ConsentTarget {
+        client_id: "c1",
+        resource: None,
+    };
+
+    #[test]
+    fn consent_revoked_text_by_target() {
+        assert_eq!(
+            consent_revoked_text("u@example.com", C1, ConsentRevokedBy::User),
+            "Consent of `u@example.com` for client `c1` revoked by the user"
+        );
+        assert_eq!(
+            consent_revoked_text("u@example.com", C1, ConsentRevokedBy::ApiKey("k1")),
+            "Consent of `u@example.com` for client `c1` revoked by API key `k1`"
+        );
+        let text = consent_revoked_text(
+            "u@example.com",
+            ConsentTarget {
+                client_id: "c1",
+                resource: Some("https://api.example.com"),
+            },
+            ConsentRevokedBy::Admin("admin@example.com"),
+        );
+        assert_eq!(
+            text,
+            "Consent of `u@example.com` for client `c1` / `https://api.example.com` revoked \
+            by admin `admin@example.com`"
+        );
+
+        // the text is what the event shows
+        let event = Event::new(
+            EventLevel::Notice,
+            EventType::ConsentRevoked,
+            Some("127.0.0.1".to_string()),
+            None,
+            Some(text.clone()),
+        );
+        assert_eq!(event.fmt_data(), text);
     }
 }

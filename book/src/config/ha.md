@@ -11,20 +11,20 @@ fine, but at some point, the write throughput will degrade.
 The Cache layer uses [Hiqlite](https://github.com/sebadob/hiqlite). It uses the Raft algorithm under
 the hood to achieve consistency.
 
-```admonish caution
-Even though everything is authenticated, you should not expose the Hiqlite ports to the public, if 
-not really necessary for some reason. You configure these ports with the `cluster.nodes` config 
-value.
-```
+> [!WARNING]
+> Even though everything is authenticated, you should not expose the Hiqlite ports to the public, if
+> 
+> not really necessary for some reason. You configure these ports with the `cluster.nodes` config 
+> value.
 
-```admonish note
-Some container runtimes will force-kill very quickly. When Rauthy is deployed as a HA cluster, it
-will usually take at least 15 seconds to do a graceful shutdown. Depending on the config and current
-cluster state (maybe there is a leader election ongoing and so on), it may take up to 25 - 30 
-seconds.
-
-<b>Makre sure to adjust your container config.</b>
-```
+> [!NOTE]
+> Some container runtimes will force-kill very quickly. When Rauthy is deployed as a HA cluster, it
+> will usually take at least 15 seconds to do a graceful shutdown. Depending on the config and
+> current
+> cluster state (maybe there is a leader election ongoing and so on), it may take up to 25 - 30 
+> seconds.
+>
+> <b>Makre sure to adjust your container config.</b>
 
 ## Configuration
 
@@ -33,22 +33,21 @@ cache layer. While `redhac` was working fine, it had a few design issues I wante
 Since `v0.26.0`, Rauthy uses the above-mentioned [Hiqlite](https://github.com/sebadob/hiqlite)
 instead. You only need to configure a few variables.
 
-```admonish caution
-Even when using Postgres as your DB of choice, you should provide a persistent volume for your 
-Rauthy instances. The reason is that the cache is disk-backed. By default, it will store at least
-WAL logs and snapshots on disk. All working data will be kept in memory for the fastest access.
-Having the WAL logs on disk though is a huge advantage when it comes to restarts or rolling 
-releases. The Raft cluster needs a persistent state, which lives inside the WAL logs. If they are
-being wiped with each restart (no persistent volume), the node has to re-join the Raft cluster 
-each time, which takes time.
-
-However, you can choose to run the cache fully in-memory as well. In that scenario, nodes will 
-gracefully leave the Raft cluster on shutdown and cleanly re-join with the next start. However, it
-is very important that the data dir exists. You don't need to care about this in a container, but
-when running it natively for instance. Even a fully in-memory cache, Rauthy will use the data dir 
-for temporarily storing WAL snapshots. These are necessary when other nodes join the cluster, and
-to clean up WAL logs from memory at some point. 
-```
+> [!WARNING]
+> Even when using Postgres as your DB of choice, you should provide a persistent volume for your 
+> Rauthy instances. The reason is that the cache is disk-backed. By default, it will store at least
+> WAL logs and snapshots on disk. All working data will be kept in memory for the fastest access.
+> Having the WAL logs on disk though is a huge advantage when it comes to restarts or rolling 
+> releases. The Raft cluster needs a persistent state, which lives inside the WAL logs. If they are
+> being wiped with each restart (no persistent volume), the node has to re-join the Raft cluster 
+> each time, which takes time.
+>
+> However, you can choose to run the cache fully in-memory as well. In that scenario, nodes will 
+> gracefully leave the Raft cluster on shutdown and cleanly re-join with the next start. However, it
+> is very important that the data dir exists. You don't need to care about this in a container, but
+> when running it natively for instance. Even a fully in-memory cache, Rauthy will use the data dir 
+> for temporarily storing WAL snapshots. These are necessary when other nodes join the cluster, and
+> to clean up WAL logs from memory at some point. 
 
 ### `node_id`
 
@@ -127,3 +126,50 @@ connections between all pods by default, you can use the HA cache with just plai
 
 However, if you do not have encryption between pods by default, I would highly recommend, that you
 use [TLS](tls.md).
+
+## Changing the number of nodes
+
+### Adding nodes
+
+To go from a single instance to 3 nodes, add the new nodes to `cluster.nodes` on every node,
+including the existing one, and restart it with the new config. Then start the new nodes with an
+empty data directory. They join the cluster and receive the existing data.
+
+`user_pictures.storage_type = "file"` only works with a single node, so you need to change it
+before you add nodes.
+
+### Removing nodes
+
+Removing nodes from `cluster.nodes` does **not** remove them from the Raft membership. If you stop
+2 of 3 nodes and restart the remaining one with only itself in `cluster.nodes`, it waits for a
+quorum that will never come back and does not start.
+
+To go back to a single instance without losing any data, reset the Raft state on node 1. This
+keeps the database and starts a new Raft from log ID 1:
+
+1. Do a clean shutdown of all nodes.
+2. Start node 1 with only itself in `cluster.nodes` and `HQL_DANGER_RAFT_STATE_RESET=true`. On
+   startup, it deletes the Raft WAL, the stored membership and the snapshots by itself and keeps
+   the database, so you do not need to delete or mount anything manually.
+3. Remove `HQL_DANGER_RAFT_STATE_RESET` again once it is up. As long as it is set, the Raft state
+   is reset on every start.
+
+Alternatively, use a backup. Anything written after the backup was taken is lost:
+
+1. Create a backup, either with the scheduled backup task or with `POST /auth/v1/backup`, and copy
+   the backup file somewhere safe.
+2. Stop all nodes.
+3. Start node 1 with only itself in `cluster.nodes`, an **empty** data directory, and
+   `HQL_BACKUP_RESTORE` pointing to the backup, as described in
+   [Disaster Recovery](backup.md#disaster-recovery).
+4. Remove `HQL_BACKUP_RESTORE` again once it is up.
+
+### Lost data volume
+
+A node that lost its data volume can be started again with an empty data directory and joins the
+cluster as long as the other nodes are reachable.
+
+> [!CAUTION]
+> Never start node 1 with an empty data directory while the other nodes are down. It does not find
+> an existing cluster, initializes a new one, and bootstraps a second, independent instance with
+> its own keys and admin account. Start the other nodes first.

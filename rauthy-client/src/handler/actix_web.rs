@@ -24,7 +24,7 @@ use actix_web::{
 ///
 /// # Panics
 /// If the given `enc_key` is not exactly 32 bytes long
-pub async fn validate_redirect_principal(
+pub fn validate_redirect_principal(
     principal: Option<PrincipalOidc>,
     enc_key: actix_web::web::Bytes,
     insecure: OidcCookieInsecure,

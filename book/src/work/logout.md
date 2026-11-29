@@ -13,13 +13,13 @@ it for the Session ID `sid` only. This means only clients where the user logged 
 are associated with this `sid` will receive a Logout Token. All others will not. This is NOT a
 global user logout, only for this very session.
 
-```admonish caution
-The User Initiated Logout does NOT affect already signed and issue stateless(!) tokens. A stateless 
-token, once singned, cannot be revoked by design, even though you might read things like this in 
-many places on the internet.
-
-It is impossible to revoke a stateless JWT token.
-```
+> [!WARNING]
+> The User Initiated Logout does NOT affect already signed and issue stateless(!) tokens. A
+> stateless 
+> token, once singned, cannot be revoked by design, even though you might read things like this in 
+> many places on the internet.
+>
+> It is impossible to revoke a stateless JWT token.
 
 ## Admin-Forced User Logout
 
@@ -33,12 +33,11 @@ specific session only. If you log out a user via the Logout Tab for a selected u
 global User Logout everywhere. This will delete all existing sessions on all devices, delete all
 refresh tokens and trigger a Backchannel Logout for the whole user for all configured clients.
 
-```admonish note
-The global, forced user logout does NOT affect logged in devices via the device flow, which are 
-usually either IoT devices or maybe a CLI tool on a headless server. If you also want to remove 
-access for all of these, do this additionally via the Admin UI -> Users -> select user -> Devices 
-Tab.
-```
+> [!NOTE]
+> The global, forced user logout does NOT affect logged in devices via the device flow, which are 
+> usually either IoT devices or maybe a CLI tool on a headless server. If you also want to remove 
+> access for all of these, do this additionally via the Admin UI -> Users -> select user -> Devices 
+> Tab.
 
 ## RP Initiated Logout
 
@@ -73,7 +72,10 @@ with the exception, that you of course don't need any redirect or state, because
 do this request directly.
 
 In both situations, you at least need a valid `id_token` which has been returned in the past via the
-`/token` endpoint after a successful login or token refresh.
+`/token` endpoint after a successful login or token refresh. The `id_token` does not need to be
+unexpired. Many clients store it at login and only use it at logout, which can be days later, so
+Rauthy accepts an expired `id_token_hint` as long as it has been issued by Rauthy itself. The
+signature, `iss`, `typ`, `iat` and `nbf` are always checked.
 
 The *RP Initiated Logout* will always trigger a Backchannel Logout on configured clients that are
 associated to the `sid` from the `id_token`.
@@ -135,14 +137,15 @@ token_lifetime = '30s'
 # overwritten by: LOGOUT_TOKEN_ALLOW_CLOCK_SKEW
 allow_clock_skew = '5s'
 
-# The maximum allowed lifetime for Logout Tokens. This value is
+# The maximum allowed age for Logout Tokens. This value is
 # a security check for upstream auth providers. If Rauthy
-# receives a Logout Token, it will check and validate, that the
-# difference between `iat` and `exp` is not greater than
-# `allowed_token_lifetime`. This means Rauthy will reject Logout
-# Tokens from clients with a way too long validity and therefore
-# poor implementations. The RFC states that tokens should be
-# valid for at most 120 seconds.
+# receives a Logout Token, it will reject it when its `iat` is
+# older than `allowed_token_lifetime` plus `allow_clock_skew`.
+# A token whose `iat` lies more than `allow_clock_skew` in the
+# future is rejected as well. The `exp` claim is only checked
+# for expiry, not against this value, so providers issuing
+# tokens with a longer validity keep working. The RFC
+# recommends a validity of at most 120 seconds.
 #
 # type: duration
 # default: '120s'
