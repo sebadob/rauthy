@@ -68,6 +68,12 @@ pub struct Common<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_editable_attributes: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attributes: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub string_or_json: Option<&'a str>,
     pub account: &'a str,
     pub acc_type: &'a str,
     pub acc_type_passkey_text1: Cow<'a, str>,
@@ -88,6 +94,8 @@ pub struct Account<'a> {
     pub device_name: &'a str,
     pub devices: &'a str,
     pub devices_desc: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub devices_empty: Option<&'a str>,
     pub email_update_confirm: Cow<'a, str>,
     pub email_verified: &'a str,
     pub family_name: &'a str,
@@ -119,6 +127,7 @@ pub struct Account<'a> {
     pub password_reset: &'a str,
     pub phone: &'a str,
     pub preferred_username: AccountPreferredUsername<'a>,
+    pub privacy: Privacy<'a>,
     pub provider_link: &'a str,
     pub provider_link_desc: Cow<'a, str>,
     pub provider_unlink: &'a str,
@@ -187,8 +196,10 @@ pub struct AccountPreferredUsername<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Authorize<'a> {
+    pub busy: &'a str,
     pub client_force_mfa: Cow<'a, str>,
     pub client_group_prefix_forbidden: &'a str,
+    pub consent: Consent<'a>,
     pub email: &'a str,
     pub email_bad_format: &'a str,
     pub email_required: &'a str,
@@ -199,9 +210,14 @@ pub struct Authorize<'a> {
     pub login: &'a str,
     pub mfa_ack: &'a str,
     pub mfa_open_app: &'a str,
+    pub mfa_selection_desc: &'a str,
+    pub use_passkey: &'a str,
+    pub use_email_code: &'a str,
+    pub email_code_desc: &'a str,
     pub navigate_to_account: &'a str,
     pub needs_user_update: Cow<'a, str>,
     pub or_login_with: &'a str,
+    pub passkey: &'a str,
     pub passkey_not_discovered: Cow<'a, str>,
     pub password: &'a str,
     pub password_expired: &'a str,
@@ -285,6 +301,8 @@ pub struct Mfa<'a> {
     pub passkey_name: &'a str,
     pub passkey_name_err: &'a str,
     pub password_invalid: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_passkey: Option<&'a str>,
     pub test: &'a str,
     pub test_error: &'a str,
     pub test_success: &'a str,
@@ -293,6 +311,8 @@ pub struct Mfa<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MfaWebauthn<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub empty: Option<&'a str>,
     pub title: &'a str,
     pub p1: Cow<'a, str>,
     pub p2: Cow<'a, str>,
@@ -305,6 +325,12 @@ pub struct MfaWebauthn<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MfaOtp<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub empty: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inactive: Option<&'a str>,
     pub title: &'a str,
     pub title_email: &'a str,
     pub activation_code: &'a str,
@@ -345,6 +371,7 @@ pub struct PasswordPolicy<'a> {
 pub struct PasswordReset<'a> {
     pub account_login: &'a str,
     pub bad_format: &'a str,
+    pub continue_sign_in: &'a str,
     pub fido_link: &'a str,
     pub generate: &'a str,
     pub new_acc_desc1: &'a str,
@@ -398,6 +425,54 @@ pub struct UserRevoke<'a> {
     pub desc2: &'a str,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Privacy<'a> {
+    pub client_id: &'a str,
+    pub connected_apps: &'a str,
+    pub connected_apps_desc: &'a str,
+    pub granted: &'a str,
+    pub logout_warning: &'a str,
+    pub no_connected_apps: &'a str,
+    pub privacy: &'a str,
+    pub resource: &'a str,
+    pub revoke: &'a str,
+    pub revoke_all: &'a str,
+    pub revoke_all_desc: &'a str,
+    pub revoke_desc: &'a str,
+    pub scopes: &'a str,
+    pub updated: &'a str,
+    pub user_agent: &'a str,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Consent<'a> {
+    pub agree: &'a str,
+    pub changed: &'a str,
+    pub r#continue: &'a str,
+    pub details: &'a str,
+    pub intro: &'a str,
+    pub intro_resource: &'a str,
+    pub required: &'a str,
+    pub scopes: Scopes<'a>,
+    pub terms: &'a str,
+    pub title: &'a str,
+    pub warning: &'a str,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scopes<'a> {
+    pub address: &'a str,
+    pub email: &'a str,
+    pub groups: &'a str,
+    pub openid: &'a str,
+    pub phone: &'a str,
+    pub profile: &'a str,
+    pub webid: &'a str,
+}
+
 impl I18nCommon<'_> {
     pub fn content_hash(&self) -> String {
         content_hash(serde_json::to_string(self).unwrap())
@@ -438,7 +513,7 @@ mod tests {
     fn round_trip_is_identical_to_original() {
         let original: serde_json::Value =
             serde_json::from_str(EN_COMMON).expect("en_common.json must parse to a Value");
-        let i18n: Common = serde_json::from_str(EN_COMMON).expect("en_common.json must parse");
+        let i18n: I18nCommon = serde_json::from_str(EN_COMMON).expect("en_common.json must parse");
         let reserialized: serde_json::Value = serde_json::to_value(&i18n).expect("serialize back");
 
         // Semantic (order-insensitive) equality of the two JSON trees. Because serde
@@ -455,7 +530,7 @@ mod tests {
         // directly follows an `_`; digits are left untouched. These keys all end in a
         // digit, so this pins down exactly how they convert and guards against a
         // future change to the naming convention silently breaking them.
-        let i18n: Common = serde_json::from_str(EN_COMMON).expect("en_common.json must parse");
+        let i18n: I18nCommon = serde_json::from_str(EN_COMMON).expect("en_common.json must parse");
         let v: serde_json::Value = serde_json::to_value(&i18n).expect("serialize back");
 
         let expected_paths: &[&str] = &[

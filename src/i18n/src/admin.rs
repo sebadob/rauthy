@@ -42,6 +42,14 @@ pub struct I18nAdmin<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiKey<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub validity: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secret: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub examples: Option<&'a str>,
     pub delete1: &'a str,
     pub expires: &'a str,
     pub generate1: &'a str,
@@ -74,6 +82,8 @@ pub struct Attrs<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Backup<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<&'a str>,
     pub create_backup: &'a str,
     pub disabled_desc: &'a str,
     pub last_modified: &'a str,
@@ -85,6 +95,7 @@ pub struct Backup<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Clients<'a> {
+    pub settings: Settings<'a>,
     pub backchannel_logout: &'a str,
     pub branding: ClientsBranding<'a>,
     pub claims: &'a str,
@@ -94,13 +105,16 @@ pub struct Clients<'a> {
     pub confidential: &'a str,
     pub confidential_no_secret: &'a str,
     pub config: &'a str,
+    pub consent: Consent<'a>,
     pub delete1: &'a str,
     pub desc_auth_code: Cow<'a, str>,
     pub desc_client_uri: Cow<'a, str>,
     pub allowed_resources: &'a str,
     pub default_aud: &'a str,
+    pub actor_same_client: &'a str,
     pub desc_allowed_resources: &'a str,
     pub desc_default_aud: &'a str,
+    pub desc_actor_same_client: &'a str,
     pub desc_group_prefix: Cow<'a, str>,
     pub desc_name: Cow<'a, str>,
     pub desc_origin: Cow<'a, str>,
@@ -125,6 +139,17 @@ pub struct Clients<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientsBranding<'a> {
+    pub title: &'a str,
+    pub theme: &'a str,
+    pub light: &'a str,
+    pub dark: &'a str,
+    pub preview: &'a str,
+    pub assets: &'a str,
+    pub logo: &'a str,
+    pub advanced: &'a str,
+    pub reset_theme: &'a str,
+    pub reset_theme_confirm: &'a str,
+    pub assets_immediate: &'a str,
     pub desc_hsl: Cow<'a, str>,
     /// inserted as html
     pub desc_full_css: Cow<'a, str>,
@@ -178,6 +203,18 @@ pub struct ClientsTokenLifetime<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminCommon<'a> {
+    pub about: &'a str,
+    pub date: &'a str,
+    pub time: &'a str,
+    pub preferences: &'a str,
+    pub profile: &'a str,
+    pub contact_details: &'a str,
+    pub access: &'a str,
+    pub activity: &'a str,
+    pub compact_navigation: &'a str,
+    pub administration: &'a str,
+    pub select_entry: &'a str,
+    pub select_entry_hint: &'a str,
     pub account: &'a str,
     pub add_new: &'a str,
     pub back: &'a str,
@@ -186,6 +223,7 @@ pub struct AdminCommon<'a> {
     pub copied_to_clip: &'a str,
     pub details: &'a str,
     pub edit: &'a str,
+    pub discard: &'a str,
     pub enabled: &'a str,
     pub filter: &'a str,
     pub from: &'a str,
@@ -199,6 +237,8 @@ pub struct AdminCommon<'a> {
     pub no_entries: &'a str,
     pub preview: &'a str,
     pub reset: &'a str,
+    pub unsaved_changes: &'a str,
+    pub unsaved_changes_desc: &'a str,
     pub search_options: &'a str,
     pub until: &'a str,
 }
@@ -212,6 +252,7 @@ pub struct Docs<'a> {
     pub hashing: DocsHashing<'a>,
     pub openapi: &'a str,
     pub openapi_note: Cow<'a, str>,
+    pub openapi_enable: Cow<'a, str>,
     pub source: &'a str,
 }
 
@@ -269,6 +310,10 @@ pub struct DocsHashing<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Editor<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plain_text: Option<&'a str>,
     pub bold: &'a str,
     pub code: &'a str,
     pub heading1: &'a str,
@@ -289,12 +334,18 @@ pub struct Editor<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Email<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<&'a str>,
     pub cancel_job: &'a str,
     /// MUST be in the order: 'none', 'in_group', 'not_in_group', 'has_role', 'has_not_role'
     pub filter_type: Vec<&'a str>,
     pub immediate: &'a str,
     pub jobs: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipients: Option<&'a str>,
     pub scheduled: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scheduled_delivery: Option<&'a str>,
     pub send_all_users: &'a str,
     pub send_all_users_filtered: &'a str,
     pub send_mail: &'a str,
@@ -314,6 +365,13 @@ pub struct Error<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Events<'a> {
+    pub search_content: &'a str,
+    pub timestamp: &'a str,
+    pub level: &'a str,
+    #[serde(rename = "type")]
+    pub typ: &'a str,
+    pub all_levels: &'a str,
+    pub send_test: &'a str,
     pub event_level: &'a str,
     pub event_type: &'a str,
 }
@@ -323,6 +381,7 @@ pub struct Events<'a> {
 pub struct Groups<'a> {
     pub delete1: &'a str,
     pub name: &'a str,
+    pub users: GroupsUsers<'a>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -340,6 +399,7 @@ pub struct Jwks<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Kv<'a> {
+    pub limit: &'a str,
     /// inserted as html
     pub access_test_desc: Cow<'a, str>,
     pub add_new_key: &'a str,
@@ -382,6 +442,7 @@ pub struct KvHelp<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Nav<'a> {
+    pub kv_store: &'a str,
     pub api_keys: &'a str,
     pub attributes: &'a str,
     pub blacklist: &'a str,
@@ -438,6 +499,12 @@ pub struct Pam<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PasswordPolicy<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub length_rules: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character_rules: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expiry_rules: Option<&'a str>,
     pub config_desc: &'a str,
     pub reset_set0: &'a str,
     pub valid_for_days: &'a str,
@@ -456,10 +523,14 @@ pub struct Providers<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProvidersConfig<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sections: Option<Sections<'a>>,
     pub allow_insecure_tls: &'a str,
     pub auto_link: &'a str,
     pub auto_link_desc1: Cow<'a, str>,
     pub auto_link_desc2: Cow<'a, str>,
+    pub hide_login: &'a str,
+    pub hide_login_desc: Cow<'a, str>,
     pub client_name: &'a str,
     pub cust_root_ca: &'a str,
     /// inserted as html
@@ -471,6 +542,20 @@ pub struct ProvidersConfig<'a> {
     pub err_no_auth_method: &'a str,
     pub err_confidential: &'a str,
     pub json_path: ProvidersJsonPath<'a>,
+    pub map_role_groups: &'a str,
+    pub add_mapping: &'a str,
+    pub remove_mapping: &'a str,
+    pub mapping_typ: &'a str,
+    pub typ_role: &'a str,
+    pub typ_group: &'a str,
+    pub path_claim: &'a str,
+    pub value_claim: &'a str,
+    pub target_claim: &'a str,
+    pub no_target_selected: &'a str,
+    pub target_missing: &'a str,
+    pub group_admin_target: &'a str,
+    pub max_mappings: &'a str,
+    pub regex_cost: &'a str,
     pub lookup: &'a str,
     pub path_admin_claim: &'a str,
     pub path_mfa_claim: &'a str,
@@ -495,6 +580,8 @@ pub struct ProvidersJsonPath<'a> {
     pub p5: Cow<'a, str>,
     /// inserted as html
     pub p6: Cow<'a, str>,
+    pub p7: &'a str,
+    pub p8: &'a str,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -514,11 +601,14 @@ pub struct Roles<'a> {
     pub admin_no_mod: &'a str,
     pub delete1: &'a str,
     pub name: &'a str,
+    pub users: RolesUsers<'a>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scopes<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_badge: Option<&'a str>,
     pub claims_at_root: &'a str,
     pub claims_at_root_warning: Cow<'a, str>,
     pub default_no_mod: &'a str,
@@ -577,6 +667,7 @@ pub struct TosOptUntil<'a> {
 pub struct Users<'a> {
     pub anti_lockout: UsersAntiLockout<'a>,
     pub attributes: &'a str,
+    pub consents: Consents<'a>,
     pub delete_user: &'a str,
     pub desc_attr: &'a str,
     pub force_logout: Cow<'a, str>,
@@ -659,6 +750,61 @@ pub struct ValidationRedirectUri<'a> {
     pub reserved_key: Cow<'a, str>,
     /// like `reserved_key`, for a post-logout redirect URI
     pub reserved_key_logout: Cow<'a, str>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings<'a> {
+    pub general: &'a str,
+    pub tokens: &'a str,
+    pub integrations: &'a str,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Consent<'a> {
+    pub built_in: &'a str,
+    pub desc: &'a str,
+    pub source: &'a str,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupsUsers<'a> {
+    pub empty: &'a str,
+    pub remove: &'a str,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sections<'a> {
+    pub role_group_mapping: &'a str,
+    pub token_auth: &'a str,
+    pub admin_mapping: &'a str,
+    pub mfa_mapping: &'a str,
+    pub claim_help: &'a str,
+    pub access: &'a str,
+    pub endpoints: &'a str,
+    pub client: &'a str,
+    pub claims: &'a str,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RolesUsers<'a> {
+    pub empty: &'a str,
+    pub remove: &'a str,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Consents<'a> {
+    pub title: &'a str,
+    pub desc: &'a str,
+    pub none: &'a str,
+    pub revoke_desc: &'a str,
+    pub revoke_all_desc: &'a str,
+    pub sessions_warning: &'a str,
 }
 
 impl I18nAdmin<'_> {

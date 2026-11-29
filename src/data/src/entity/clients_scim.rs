@@ -78,11 +78,11 @@ impl ClientScim {
     ) -> Result<(), ErrorResponse> {
         let bearer_encrypted = EncValue::encrypt(bearer_token.as_bytes())?.into_bytes();
 
-        let sql = r#"
+        let sql = r"
 INSERT INTO clients_scim (client_id, bearer_token, base_endpoint, sync_groups, group_sync_prefix)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (client_id) DO UPDATE
-SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix = $5"#;
+SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix = $5";
 
         if is_hiqlite() {
             DB::hql()
@@ -191,7 +191,7 @@ impl ClientScim {
     fn url_groups(&self, start_index: usize, count: usize) -> String {
         format!(
             "{}/Groups?startIndex={start_index}&count={count}",
-            self.base_uri.trim_end_matches("/")
+            self.base_uri.trim_end_matches('/')
         )
     }
 
@@ -267,7 +267,7 @@ impl ClientScim {
     /// and update on remote if necessary.
     pub async fn sync_groups(&self) -> Result<(), ErrorResponse> {
         match self.sync_groups_exec().await {
-            Ok(_) => Ok(()),
+            Ok(()) => Ok(()),
             Err(err) => {
                 let err = format!("Error during sync groups: {err:?}");
                 error!(err);
@@ -392,7 +392,7 @@ impl ClientScim {
     ) -> Result<Option<ScimGroup>, ErrorResponse> {
         let url = format!(
             "{}/Groups?filter=externalId%20eq%20%22{}%22",
-            self.base_uri.trim_end_matches("/"),
+            self.base_uri.trim_end_matches('/'),
             group.id
         );
         match self.get_group_with(group, url).await? {
@@ -402,7 +402,7 @@ impl ClientScim {
                 }
                 let url = format!(
                     "{}/Groups?filter=displayName%20eq%20%22{}%22",
-                    self.base_uri.trim_end_matches("/"),
+                    self.base_uri.trim_end_matches('/'),
                     group.name
                 );
                 self.get_group_with(group, url).await
@@ -497,7 +497,7 @@ impl ClientScim {
                 "Error during update group for SCIM client",
             );
             FailedScimTask::upsert(&ScimAction::GroupCreateUpdate(gid), &self.client_id).await?;
-        };
+        }
 
         Ok(())
     }
@@ -515,7 +515,7 @@ impl ClientScim {
         };
         debug!(?payload, "Creating SCIM group on remote");
         let json = serde_json::to_string(&payload)?;
-        let url = format!("{}/Groups", self.base_uri.trim_end_matches("/"));
+        let url = format!("{}/Groups", self.base_uri.trim_end_matches('/'));
         let res = http_client()
             .post(url)
             .header(AUTHORIZATION, self.auth_header())
@@ -560,15 +560,13 @@ impl ClientScim {
         group_remote: ScimGroup,
         remove_ext_id_link: bool,
     ) -> Result<(), ErrorResponse> {
-        let remote_id = if let Some(id) = group_remote.id {
-            id
-        } else {
+        let Some(remote_id) = group_remote.id else {
             return Err(ErrorResponse::new(
                 ErrorResponseType::Scim,
                 "Remote SCIM group without an ID",
             ));
         };
-        let url = format!("{}/Groups/{remote_id}", self.base_uri.trim_end_matches("/"));
+        let url = format!("{}/Groups/{remote_id}", self.base_uri.trim_end_matches('/'));
 
         let external_id = if remove_ext_id_link {
             None
@@ -635,15 +633,13 @@ impl ClientScim {
             debug!("Should delete remote group but does not exist - nothing to do");
             return Ok(());
         }
-        let remote_id = if let Some(id) = remote_group.unwrap().id {
-            id
-        } else {
+        let Some(remote_id) = remote_group.unwrap().id else {
             return Err(ErrorResponse::new(
                 ErrorResponseType::Scim,
                 "Remote SCIM group without an ID",
             ));
         };
-        let url = format!("{}/Groups/{remote_id}", self.base_uri.trim_end_matches("/"));
+        let url = format!("{}/Groups/{remote_id}", self.base_uri.trim_end_matches('/'));
 
         let res = http_client()
             .delete(url)
@@ -675,7 +671,7 @@ impl ClientScim {
     ) -> Result<Option<ScimUser>, ErrorResponse> {
         let url = format!(
             "{}/Users?filter=externalId%20eq%20%22{}%22",
-            self.base_uri.trim_end_matches("/"),
+            self.base_uri.trim_end_matches('/'),
             user_id
         );
         match self.get_user_with(user_id, user_email, url).await? {
@@ -683,7 +679,7 @@ impl ClientScim {
                 let email = old_email.unwrap_or(user_email);
                 let url = format!(
                     "{}/Users?filter=userName%20eq%20%22{}%22",
-                    self.base_uri.trim_end_matches("/"),
+                    self.base_uri.trim_end_matches('/'),
                     email
                 );
                 self.get_user_with(user_id, user_email, url).await
@@ -754,18 +750,20 @@ impl ClientScim {
         groups_local: &[Group],
         groups_remote: &mut HashMap<String, ScimGroup>,
     ) -> Result<(), ErrorResponse> {
-        let mut last_created_ts = retry_failed_user_ts.unwrap_or(0);
+        // Only the ts is persisted for retries; an empty id re-syncs every user created in that
+        // same second, which is idempotent and never skips one.
+        let mut last_created = (retry_failed_user_ts.unwrap_or(0), String::new());
 
         match self
-            .sync_users_exec(&mut last_created_ts, groups_local, groups_remote)
+            .sync_users_exec(&mut last_created, groups_local, groups_remote)
             .await
         {
-            Ok(_) => Ok(()),
+            Ok(()) => Ok(()),
             Err(err) => {
                 let err = format!("Error during sync users: {err}");
                 error!(err);
 
-                FailedScimTask::upsert(&ScimAction::UsersSync(last_created_ts), &self.client_id)
+                FailedScimTask::upsert(&ScimAction::UsersSync(last_created.0), &self.client_id)
                     .await?;
 
                 Err(ErrorResponse::new(ErrorResponseType::Scim, err))
@@ -775,8 +773,8 @@ impl ClientScim {
 
     pub async fn sync_users_exec(
         &self,
-        // specify for retrying a `failed_scim_task` to resume work
-        last_created_ts: &mut i64,
+        // (created_at, id) of the last synced user; specify for retrying a `failed_scim_task`
+        last_created: &mut (i64, String),
         groups_local: &[Group],
         groups_remote: &mut HashMap<String, ScimGroup>,
     ) -> Result<(), ErrorResponse> {
@@ -785,7 +783,7 @@ impl ClientScim {
         let limit = 100;
         let mut users;
         loop {
-            users = User::find_for_scim_sync(*last_created_ts, limit).await?;
+            users = User::find_for_scim_sync(last_created.0, &last_created.1, limit).await?;
             debug!(users_count = users.len(), "Users count for SCIM update");
             if users.is_empty() {
                 break;
@@ -794,7 +792,7 @@ impl ClientScim {
 
             for (user, values) in users {
                 debug_assert_eq!(user.id, values.id);
-                let created = user.created_at;
+                let cursor = (user.created_at, user.id.clone());
 
                 let is_no_prefix_match = if let Some(prefix) = &self.group_sync_prefix {
                     !user.groups.as_deref().unwrap_or_default().contains(prefix)
@@ -816,8 +814,8 @@ impl ClientScim {
                     )
                     .await
                 } {
-                    Ok(_) => {
-                        *last_created_ts = created;
+                    Ok(()) => {
+                        *last_created = cursor;
                     }
                     Err(err) => {
                         error!(
@@ -825,7 +823,7 @@ impl ClientScim {
                             ?err.message, "Error during sync users for SCIM client",
                         );
                         FailedScimTask::upsert(
-                            &ScimAction::UsersSync(*last_created_ts),
+                            &ScimAction::UsersSync(last_created.0),
                             &self.client_id,
                         )
                         .await?;
@@ -951,7 +949,7 @@ impl ClientScim {
         groups_remote: &mut HashMap<String, ScimGroup>,
     ) -> Result<(), ErrorResponse> {
         let json = serde_json::to_string(&update_payload)?;
-        let base = self.base_uri.trim_end_matches("/");
+        let base = self.base_uri.trim_end_matches('/');
         let res = http_client()
             .post(format!("{}/Users", base))
             .header(AUTHORIZATION, self.auth_header())
@@ -1005,10 +1003,10 @@ impl ClientScim {
 
         // add remote id, required i.e. by vCenter
         let remote_id = user_remote.id.clone().unwrap_or_default();
-        update_payload.id = Some(remote_id.to_owned());
+        update_payload.id = Some(remote_id.clone());
 
         let json = serde_json::to_string(&update_payload)?;
-        let base = self.base_uri.trim_end_matches("/");
+        let base = self.base_uri.trim_end_matches('/');
         let res = http_client()
             .put(format!(
                 "{}/Users/{}",
@@ -1071,9 +1069,7 @@ impl ClientScim {
             debug!("Should delete remote user but does not exist - nothing to do");
             return Ok(());
         }
-        let remote_id = if let Some(id) = remote_user.unwrap().id {
-            id
-        } else {
+        let Some(remote_id) = remote_user.unwrap().id else {
             return Err(ErrorResponse::new(
                 ErrorResponseType::Scim,
                 "Remote SCIM user without an ID",
@@ -1081,7 +1077,7 @@ impl ClientScim {
         };
         let url = format!(
             "{}/Users/{}",
-            self.base_uri.trim_end_matches("/"),
+            self.base_uri.trim_end_matches('/'),
             remote_id
         );
 
@@ -1119,14 +1115,11 @@ impl ClientScim {
         if let Some(prefix) = &self.group_sync_prefix {
             user_groups_local.retain(|g| g.starts_with(prefix));
         }
-        let user_id_remote = match &user_remote.id {
-            Some(id) => id,
-            None => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Scim,
-                    format!("empty remote user id for SCIM user {user_remote:?}"),
-                ));
-            }
+        let Some(user_id_remote) = &user_remote.id else {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::Scim,
+                format!("empty remote user id for SCIM user {user_remote:?}"),
+            ));
         };
         let mut user_groups_remote = user_remote.groups.unwrap_or_default();
         debug!(?user_groups_local);
@@ -1197,7 +1190,7 @@ impl ClientScim {
                 }
                 let url = format!(
                     "{}/Groups/{}",
-                    self.base_uri.trim_end_matches("/"),
+                    self.base_uri.trim_end_matches('/'),
                     remote_group_id
                 );
 
@@ -1240,7 +1233,7 @@ impl ClientScim {
 
             let url = format!(
                 "{}/Groups/{}",
-                self.base_uri.trim_end_matches("/"),
+                self.base_uri.trim_end_matches('/'),
                 group_remote.value
             );
             let res = http_client()

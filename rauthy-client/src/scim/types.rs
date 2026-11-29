@@ -126,7 +126,7 @@ impl Default for ScimUser {
             id: None,
             external_id: None,
             user_name: String::default(),
-            name: Default::default(),
+            name: Option::default(),
             display_name: None,
             preferred_language: None,
             locale: None,
@@ -360,7 +360,7 @@ impl ScimPatchOperations {
                 res.push(ScimOpAddMember {
                     user_id: uid.as_str().unwrap_or_default(),
                     user_email: email.as_str().unwrap_or_default(),
-                })
+                });
             }
             return Ok(res);
         }
@@ -423,7 +423,7 @@ impl ScimPatchOperations {
 
                 res.push(ScimOpRemoveMember {
                     user_id: uid.as_str().unwrap_or_default(),
-                })
+                });
             }
             return Ok(res);
         }

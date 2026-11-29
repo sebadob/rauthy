@@ -34,12 +34,14 @@ use rauthy_data::entity::one_time_password::{
 use rauthy_data::entity::password::PasswordPolicy;
 use rauthy_data::entity::pictures::{PICTURE_STORAGE_TYPE, PictureStorage, UserPicture};
 use rauthy_data::entity::pow::PowEntity;
+use rauthy_data::entity::principal::Principal;
 use rauthy_data::entity::refresh_tokens::RefreshToken;
-use rauthy_data::entity::sessions::Session;
+use rauthy_data::entity::sessions::{MfaAssurance, Session};
 use rauthy_data::entity::theme::ThemeCssFull;
 use rauthy_data::entity::tos::ToS;
 use rauthy_data::entity::tos_user_accept::ToSUserAccept;
 use rauthy_data::entity::user_attr::{UserAttrConfigEntity, UserAttrValueEntity};
+use rauthy_data::entity::user_consents::{ConsentRevoked, UserConsent};
 use rauthy_data::entity::user_revoke::UserRevoke;
 use rauthy_data::entity::users::{AccountType, User};
 use rauthy_data::entity::users_values::UserValues;
@@ -48,7 +50,7 @@ use rauthy_data::entity::webauthn::auth_data::WebauthnAdditionalData;
 use rauthy_data::entity::webauthn::auth_req::WebauthnServiceReq;
 use rauthy_data::entity::webauthn::passkey::PasskeyEntity;
 use rauthy_data::entity::webids::WebId;
-use rauthy_data::events::event::Event;
+use rauthy_data::events::event::{ConsentRevokedBy, ConsentTarget, Event};
 use rauthy_data::html::HtmlCached;
 use rauthy_data::html::templates::{Error3Html, ErrorHtml, UserRevokeHtml};
 use rauthy_data::ipgeo;
@@ -65,6 +67,7 @@ use spow::pow::Pow;
 use std::cmp::max;
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::str::FromStr;
 use std::time::Duration;
 use tokio::task;
 use tracing::{debug, error, info, warn};
@@ -104,12 +107,12 @@ pub async fn get_users(
 
     let user_count = User::count().await?;
     let ssp_threshold = RauthyConfig::get().vars.server.ssp_threshold;
-    if user_count >= ssp_threshold as i64 {
-        let page_size = max(params.page_size.unwrap_or(20), ssp_threshold) as i64;
-        let offset = params.offset.unwrap_or(0) as i64;
+    if user_count >= i64::from(ssp_threshold) {
+        let page_size = i64::from(max(params.page_size.unwrap_or(20), ssp_threshold));
+        let offset = i64::from(params.offset.unwrap_or(0));
         let backwards = params.backwards.unwrap_or(false);
         let continuation_token = if let Some(token) = &params.continuation_token {
-            Some(ContinuationToken::try_from(token.as_str())?)
+            Some(ContinuationToken::from_str(token.as_str())?)
         } else {
             None
         };
@@ -165,7 +168,7 @@ pub async fn post_users(
     payload.validate()?;
     // A group admin may create users too, but only without any role and into at least
     // one group it manages, so the new account stays within its scope.
-    principal.validate_group_admin_user_create(&payload.roles, payload.groups.as_ref())?;
+    principal.validate_group_admin_user_create(&payload.roles, payload.groups.as_deref())?;
     // We are not using the UserValuesValidator on purpose here.
     // When an admin registers a new user, the user details view will be shown immediately anyway,
     // and an admin may have good reason to not set some values, like e.g. the preferred username.
@@ -221,7 +224,7 @@ pub async fn get_cust_attr(principal: ReqPrincipal) -> Result<HttpResponse, Erro
 
     UserAttrConfigEntity::find_all().await.map(|values| {
         HttpResponse::Ok().json(UserAttrConfigResponse {
-            values: values.into_iter().map(|v| v.into()).collect(),
+            values: values.into_iter().map(Into::into).collect(),
         })
     })
 }
@@ -358,7 +361,7 @@ pub async fn get_user_picture_config(
 
     Ok(HttpResponse::Ok().json(UserPictureConfig {
         upload_allowed: *PICTURE_STORAGE_TYPE != PictureStorage::Disabled,
-        content_len_limit: RauthyConfig::get().vars.user_pictures.upload_limit_mb as u32
+        content_len_limit: u32::from(RauthyConfig::get().vars.user_pictures.upload_limit_mb)
             * 1024
             * 1024,
     }))
@@ -397,6 +400,7 @@ pub async fn get_users_register(req: HttpRequest) -> Result<HttpResponse, ErrorR
     request_body = NewUserRegistrationRequest,
     responses(
         (status = 204, description = "NoContent"),
+        (status = 400, description = "BadRequest", body = ErrorResponse),
         (status = 403, description = "Forbidden", body = ErrorResponse),
     ),
 )]
@@ -412,7 +416,7 @@ pub async fn post_users_register(
 #[inline(always)]
 pub async fn post_users_register_handle(
     req: HttpRequest,
-    payload: NewUserRegistrationRequest,
+    mut payload: NewUserRegistrationRequest,
 ) -> Result<HttpResponse, ErrorResponse> {
     if !RauthyConfig::get().vars.user_registration.enable {
         return Err(ErrorResponse::new(
@@ -426,29 +430,31 @@ pub async fn post_users_register_handle(
         given_name: payload.given_name.as_deref(),
         family_name: payload.family_name.as_deref(),
         preferred_username: payload.preferred_username.as_deref(),
-        user_values: &payload.user_values,
+        user_values: payload.user_values.as_ref(),
     }
     .validate()?;
 
     let reg = &RauthyConfig::get().vars.user_registration;
 
-    if let Some(restriction) = &reg.domain_restriction {
-        if !payload.email.ends_with(restriction) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("Domain for the open registration are restricted to '@{restriction}'"),
-            ));
-        }
-    } else if !reg.domain_blacklist.is_empty() {
-        for blacklisted in &reg.domain_blacklist {
-            if payload.email.ends_with(blacklisted) {
+    reg.validate_email_domain(&payload.email)?;
+    reg.validate_email_name(&payload.email)?;
+
+    // Only the deployment config can initialize an account from a password. A password from the
+    // request is dropped when the flag is off, which keeps the Magic Link the only proof of control
+    // over an E-Mail address for every deployment that did not harden itself.
+    let init_pwd = if reg.danger_reg_acc_init_immediate {
+        match payload.password.take() {
+            Some(pwd) => Some(pwd),
+            None => {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
-                    "Domain is blacklisted",
+                    "The user registration requires a password",
                 ));
             }
         }
-    }
+    } else {
+        None
+    };
 
     // Note: Always keep the PoW validation BEFORE any other expensive checks with DB access.
     let challenge = Pow::validate(&payload.pow)?;
@@ -462,7 +468,7 @@ pub async fn post_users_register_handle(
 
     let lang = Language::try_from(&req).unwrap_or_default();
     let email = payload.email.clone();
-    let user = match User::create_from_reg(payload, lang).await {
+    let user = match User::create_from_reg(payload, lang, init_pwd).await {
         Ok(u) => u,
         Err(err) => {
             // email is probably registered already.
@@ -1142,6 +1148,272 @@ pub async fn delete_user_device(
     Ok(HttpResponse::Ok().finish())
 }
 
+/// GET all consents this user has given to clients
+///
+/// `resource` filters by resource, an empty value returns consents without a resource.
+///
+/// **Permissions**
+/// - rauthy_admin
+/// - a group admin, for a user it manages
+/// - the user itself
+/// - an API key with `users: read`
+#[utoipa::path(
+    get,
+    path = "/users/{id}/consents",
+    tag = "users",
+    params(UserConsentsParams),
+    responses(
+        (status = 200, description = "Ok", body = [UserConsentResponse]),
+        (status = 400, description = "BadRequest", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 404, description = "NotFound", body = ErrorResponse),
+    ),
+)]
+#[get("/users/{id}/consents")]
+pub async fn get_user_consents(
+    path: web::Path<String>,
+    principal: ReqPrincipal,
+    Query(params): Query<UserConsentsParams>,
+) -> Result<HttpResponse, ErrorResponse> {
+    let user_id = path.into_inner();
+    validate_consent_access(&principal, &user_id, AccessRights::Read).await?;
+    params.validate()?;
+
+    let consents = UserConsent::find_for_user(&user_id, params.resource.as_deref()).await?;
+    let mut resp = Vec::with_capacity(consents.len());
+    for consent in consents {
+        // the client may be gone or ephemeral
+        let client_name = match Client::find(consent.client_id.clone()).await {
+            Ok(client) => client.name,
+            Err(err) if err.error == ErrorResponseType::NotFound => None,
+            Err(err) => return Err(err),
+        };
+        resp.push(consent.into_response(client_name));
+    }
+
+    Ok(HttpResponse::Ok().json(resp))
+}
+
+/// DELETE a consent, the refresh tokens of this user for the client, and all its sessions
+///
+/// `resource` is left out for a consent without a resource. All sessions of the user are deleted,
+/// with a backchannel logout, whoever revokes and whether or not there was anything to revoke, so
+/// the user signs in again everywhere. Refresh tokens are revoked for the client as a whole,
+/// independent of `resource`. With `consent.enable` on, the user's
+/// legacy refresh tokens issued without a `client_id` are deleted as well; with it off, they are
+/// kept. Only the access token of each deleted refresh token, the one issued with its latest
+/// rotation, is revoked. Access tokens from earlier rotations and access tokens issued without a
+/// refresh token stay valid until they expire. With `consent.enable` off, an authorization code
+/// issued before the revoke can still be exchanged within its lifetime.
+///
+/// The request is idempotent: `consent_deleted` is `false` when there was no consent to delete.
+///
+/// **Permissions**
+/// - rauthy_admin
+/// - a group admin, for a user it manages
+/// - the user itself
+/// - an API key with `users: delete`
+#[utoipa::path(
+    delete,
+    path = "/users/{id}/consents",
+    tag = "users",
+    params(UserConsentDeleteParams),
+    responses(
+        (status = 200, description = "Ok", body = UserConsentDeleteResponse),
+        (status = 400, description = "BadRequest", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 404, description = "NotFound", body = ErrorResponse),
+    ),
+)]
+#[delete("/users/{id}/consents")]
+pub async fn delete_user_consent(
+    path: web::Path<String>,
+    principal: ReqPrincipal,
+    Query(params): Query<UserConsentDeleteParams>,
+    req: HttpRequest,
+) -> Result<HttpResponse, ErrorResponse> {
+    let user_id = path.into_inner();
+    validate_consent_access(&principal, &user_id, AccessRights::Delete).await?;
+    params.validate()?;
+
+    let user = User::find(user_id).await?;
+    let admin_email = find_consent_revoker_email(&principal, &user).await?;
+    let revoked_by = consent_revoked_by(&principal, admin_email.as_deref());
+
+    let target = ConsentTarget {
+        client_id: &params.client_id,
+        resource: params.resource.as_deref(),
+    };
+    let ConsentRevoked {
+        consent_deleted,
+        refresh_tokens_deleted,
+    } = delete_consent(&user, target, revoked_by, real_ip_from_req(&req)?).await?;
+
+    Session::invalidate_for_user(&user.id).await?;
+    logout::execute_backchannel_logout(None, Some(user.id)).await?;
+
+    Ok(HttpResponse::Ok().json(UserConsentDeleteResponse {
+        consent_deleted,
+        refresh_tokens_deleted,
+    }))
+}
+
+/// DELETE all consents of this user, the refresh tokens of the user for each of their clients, and
+/// all sessions of the user
+///
+/// Each consent is revoked like with `DELETE /users/{id}/consents`, with its own event. All
+/// sessions of the user are deleted, with a backchannel logout, also when the user has no consent.
+///
+/// **Permissions**
+/// - rauthy_admin
+/// - a group admin, for a user it manages
+/// - the user itself
+/// - an API key with `users: delete`
+#[utoipa::path(
+    delete,
+    path = "/users/{id}/consents/all",
+    tag = "users",
+    responses(
+        (status = 200, description = "Ok", body = UserConsentsDeleteResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 404, description = "NotFound", body = ErrorResponse),
+    ),
+)]
+#[delete("/users/{id}/consents/all")]
+pub async fn delete_user_consents_all(
+    path: web::Path<String>,
+    principal: ReqPrincipal,
+    req: HttpRequest,
+) -> Result<HttpResponse, ErrorResponse> {
+    let user_id = path.into_inner();
+    validate_consent_access(&principal, &user_id, AccessRights::Delete).await?;
+
+    let user = User::find(user_id).await?;
+    let admin_email = find_consent_revoker_email(&principal, &user).await?;
+    let revoked_by = consent_revoked_by(&principal, admin_email.as_deref());
+
+    let ip = real_ip_from_req(&req)?;
+    let mut resp = UserConsentsDeleteResponse {
+        consents_deleted: 0,
+        refresh_tokens_deleted: 0,
+    };
+    for consent in UserConsent::find_for_user(&user.id, None).await? {
+        let target = ConsentTarget {
+            client_id: &consent.client_id,
+            resource: (!consent.resource.is_empty()).then_some(consent.resource.as_str()),
+        };
+        let revoked = delete_consent(&user, target, revoked_by, ip).await?;
+        resp.consents_deleted += usize::from(revoked.consent_deleted);
+        resp.refresh_tokens_deleted += revoked.refresh_tokens_deleted;
+    }
+
+    Session::invalidate_for_user(&user.id).await?;
+    logout::execute_backchannel_logout(None, Some(user.id)).await?;
+
+    Ok(HttpResponse::Ok().json(resp))
+}
+
+/// The email of the admin or group admin session that revokes the consents of `user`, `None` for
+/// the user itself and for an API key, which authorized the request even with a session, see
+/// `validate_consent_access`.
+async fn find_consent_revoker_email(
+    principal: &Principal,
+    user: &User,
+) -> Result<Option<String>, ErrorResponse> {
+    match (&principal.api_key, principal.user_id()) {
+        (None, Ok(id)) if id != user.id => Ok(Some(User::find(id.to_string()).await?.email)),
+        _ => Ok(None),
+    }
+}
+
+fn consent_revoked_by<'a>(
+    principal: &'a Principal,
+    admin_email: Option<&'a str>,
+) -> ConsentRevokedBy<'a> {
+    match (&principal.api_key, admin_email) {
+        (Some(key), _) => ConsentRevokedBy::ApiKey(&key.name),
+        (None, Some(email)) => ConsentRevokedBy::Admin(email),
+        (None, None) => ConsentRevokedBy::User,
+    }
+}
+
+/// Revokes a consent with [`UserConsent::revoke`] and sends the event when it deleted anything.
+async fn delete_consent(
+    user: &User,
+    target: ConsentTarget<'_>,
+    revoked_by: ConsentRevokedBy<'_>,
+    ip: IpAddr,
+) -> Result<ConsentRevoked, ErrorResponse> {
+    let revoked = UserConsent::revoke(&user.id, target.client_id, target.resource).await?;
+
+    // the revoke is committed at this point, a failing event must not turn it into an error
+    if (revoked.consent_deleted || revoked.refresh_tokens_deleted > 0)
+        && let Err(err) = Event::consent_revoked(&user.email, target, revoked_by, ip)
+            .send()
+            .await
+    {
+        error!(?err, "Cannot send the consent revoked event");
+    }
+    Ok(revoked)
+}
+
+/// An API key with `rights` on users, else the user itself, an admin session or a group admin
+/// session that manages the user. A key without these rights is rejected even with a valid
+/// session. Admin and group admin sessions pass the `admin_force_mfa` gate.
+async fn validate_consent_access(
+    principal: &Principal,
+    user_id: &str,
+    rights: AccessRights,
+) -> Result<(), ErrorResponse> {
+    match principal.validate_api_key(AccessGroup::Users, rights) {
+        Err(err) if err.error == ErrorResponseType::Unauthorized => {}
+        res => return res,
+    }
+
+    match consent_session_role(principal, user_id)? {
+        ConsentSessionRole::Owner => Ok(()),
+        ConsentSessionRole::Admin => principal.validate_admin_session(),
+        ConsentSessionRole::GroupAdmin => {
+            principal.validate_group_admin_session()?;
+            let target = User::find(user_id.to_string()).await?;
+            principal.validate_group_admin_can_manage(target.roles_iter(), target.groups_iter())
+        }
+    }
+}
+
+/// The role a session acts in on the consents of `user_id`, checked in this order.
+#[derive(Debug, PartialEq)]
+enum ConsentSessionRole {
+    /// The user itself, also when it is an admin or a group admin
+    Owner,
+    /// A full admin
+    Admin,
+    /// A group admin, which may only access a user it manages
+    GroupAdmin,
+}
+
+fn consent_session_role(
+    principal: &Principal,
+    user_id: &str,
+) -> Result<ConsentSessionRole, ErrorResponse> {
+    principal.validate_session_auth()?;
+    if principal.is_user(user_id).is_ok() {
+        Ok(ConsentSessionRole::Owner)
+    } else if principal.is_admin() {
+        Ok(ConsentSessionRole::Admin)
+    } else if principal.is_group_admin() {
+        Ok(ConsentSessionRole::GroupAdmin)
+    } else {
+        Err(ErrorResponse::new(
+            ErrorResponseType::Forbidden,
+            "Access is forbidden with this user",
+        ))
+    }
+}
+
 /// Endpoint for resetting passwords
 ///
 /// The `id` is the user id and `reset_id` is a random 64 character long string sent via E-Mail for a
@@ -1328,7 +1600,7 @@ pub async fn get_user_revoke(
         .unwrap_or_default();
 
     let html = match user_revoke_handle(user_id, code, params.ip).await {
-        Ok(_) => UserRevokeHtml::build(&lang, theme_ts),
+        Ok(()) => UserRevokeHtml::build(&lang, theme_ts),
         Err(err) => {
             debug!("Error during user revoke: {err}");
             Error3Html::build(&lang, theme_ts, err.status_code(), "Code not found")
@@ -1360,10 +1632,12 @@ async fn user_revoke_handle(
     let user = User::find(revoke.user_id).await?;
     UserRevoke::delete(user.id).await?;
 
-    let location = ipgeo::get_location_from_db(bad_ip)?;
-    Event::user_login_revoke(&user.email, bad_ip, location)
-        .send()
-        .await?;
+    {
+        let location = ipgeo::get_location_from_db(bad_ip)?;
+        Event::user_login_revoke(&user.email, bad_ip, location.as_deref())
+    }
+    .send()
+    .await?;
 
     Ok(())
 }
@@ -1521,7 +1795,7 @@ pub async fn put_user_otp(
     token.validate(principal.user_id()?, ip)?;
 
     let mut otp = OneTimePassword::find_by_id_for_user(&payload.otp_id, &user_id).await?;
-    otp.validate(&payload.otp_code).await?;
+    otp.validate(&payload.otp_code)?;
     otp.activate().await?;
     Ok(HttpResponse::Ok().finish())
 }
@@ -1817,9 +2091,9 @@ pub async fn post_webauthn_auth_start(
                             ErrorResponseType::BadRequest,
                             "Malformed magic link binding cookie".to_string(),
                         ));
-                    };
+                    }
                 }
-            };
+            }
 
             id.into_inner()
         }
@@ -2169,9 +2443,9 @@ pub async fn post_webauthn_reg_finish(
         // this point, so a flow that gets here without a session (during an initial account setup,
         // for instance) must never have its successful registration turned into an error.
         if let Some(mut session) = principal.into_inner().session
-            && !session.is_mfa
+            && !session.is_mfa_completed()
         {
-            session.set_mfa(true).await?;
+            session.set_mfa(MfaAssurance::Ceremony).await?;
         }
 
         Ok(HttpResponse::Created().finish())
@@ -2350,7 +2624,7 @@ pub async fn post_user_password_request_reset(
         Ok(user) => user
             .request_password_reset(payload.redirect_uri)
             .await
-            .map(|_| HttpResponse::Ok().status(StatusCode::OK).finish()),
+            .map(|()| HttpResponse::Ok().status(StatusCode::OK).finish()),
         Err(_) => {
             // always return OK, no matter what, for username enumeration prevention
             Ok(HttpResponse::Ok().status(StatusCode::OK).finish())
@@ -2419,7 +2693,7 @@ pub async fn put_user_by_id(
         family_name: payload.family_name.as_deref(),
         // has its own endpoint for updates
         preferred_username: None,
-        user_values: &payload.user_values,
+        user_values: payload.user_values.as_ref(),
     }
     .validate()?;
 
@@ -2591,6 +2865,8 @@ async fn handle_put_user_by_id(
     request_body = UpdateUserSelfRequest,
     responses(
         (status = 200, description = "Ok", body = UserResponse),
+        (status = 202, description = "E-Mail change accepted", body = UserResponse),
+        (status = 400, description = "E-Mail change denied", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Forbidden", body = ErrorResponse),
     ),
@@ -2607,6 +2883,19 @@ pub async fn put_user_self(
     // make sure the logged-in user can only update itself
     let id = id.into_inner();
     principal.is_user(&id)?;
+
+    // the payload replaces the stored values, omitted `user_values` delete them
+    let (stored, preferred_username) = User::upd_req_from_db(id.clone()).await?;
+    UserValuesValidator {
+        given_name: payload.given_name.as_deref(),
+        family_name: payload.family_name.as_deref(),
+        preferred_username: preferred_username.as_deref(),
+        user_values: payload.user_values.as_ref(),
+    }
+    .validate_update(&UserValuesValidator::from_update_req(
+        &stored,
+        preferred_username.as_deref(),
+    ))?;
 
     let (user, user_values, email_updated) = User::update_self_req(id, payload).await?;
 
@@ -2927,7 +3216,74 @@ pub async fn delete_user_by_id(
 
 #[cfg(test)]
 mod tests {
-    use super::redirect_uri_matches_client;
+    use super::*;
+    use rauthy_data::entity::sessions::SessionState;
+
+    fn session_principal(user_id: &str, roles: &[&str], is_mfa: bool) -> Principal {
+        let now = Utc::now().timestamp();
+        Principal {
+            session: Some(Session {
+                id: "session_id_0123".to_string(),
+                csrf_token: "csrf_token_0123".to_string(),
+                user_id: Some(user_id.to_string()),
+                roles: Some(roles.join(",")),
+                groups: None,
+                is_mfa,
+                state: SessionState::Auth,
+                exp: now + 3600,
+                last_seen: now,
+                remote_ip: None,
+            }),
+            api_key: None,
+            roles: roles.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_consent_access_plain_user_gets_the_user_error() {
+        let user = session_principal("alice", &["user"], true);
+        let err = validate_consent_access(&user, "bob", AccessRights::Read)
+            .await
+            .unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::Forbidden);
+        assert_eq!(err.message, "Access is forbidden with this user");
+    }
+
+    #[test]
+    fn test_consent_session_role() {
+        // a full admin on another user's consents must go through the admin session gate,
+        // which enforces `admin_force_mfa`
+        let admin = session_principal("admin", &["rauthy_admin"], false);
+        assert_eq!(
+            consent_session_role(&admin, "bob").unwrap(),
+            ConsentSessionRole::Admin
+        );
+        // own consents, also for admins and group admins
+        assert_eq!(
+            consent_session_role(&admin, "admin").unwrap(),
+            ConsentSessionRole::Owner
+        );
+        let ga = session_principal("ga", &["rauthy_admin:dev"], false);
+        assert_eq!(
+            consent_session_role(&ga, "ga").unwrap(),
+            ConsentSessionRole::Owner
+        );
+        assert_eq!(
+            consent_session_role(&ga, "bob").unwrap(),
+            ConsentSessionRole::GroupAdmin
+        );
+        let user = session_principal("alice", &["user"], false);
+        assert_eq!(
+            consent_session_role(&user, "alice").unwrap(),
+            ConsentSessionRole::Owner
+        );
+        let err = consent_session_role(&user, "bob").unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::Forbidden);
+        assert_eq!(err.message, "Access is forbidden with this user");
+        // no session at all
+        let err = consent_session_role(&Principal::default(), "bob").unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::Unauthorized);
+    }
 
     #[test]
     fn test_redirect_uri_matches_client() {

@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::{templates, DEV_MODE};
+use crate::{DEV_MODE, templates};
 use axum::body::Body;
 use axum::extract::Query;
 use axum::http::header::{CONTENT_TYPE, SET_COOKIE};
@@ -51,7 +51,6 @@ pub async fn get_auth_check(config: ConfigExt, principal: Option<PrincipalOidc>)
         // we set this to no to actually show a button for logging in beforehand
         OidcSetRedirectStatus::No,
     )
-    .await
 }
 
 /// OIDC Callback endpoint - must match the `redirect_uri` for the login flow

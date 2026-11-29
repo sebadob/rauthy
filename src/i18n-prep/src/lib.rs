@@ -27,18 +27,18 @@ pub fn execute() -> Result<(), Box<dyn Error>> {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
-    let _ = fs::create_dir(PATH_STATIC).await;
-    let _ = fs::remove_dir_all(format!("{PATH_STATIC}/admin")).await;
-    let _ = fs::remove_dir_all(format!("{PATH_STATIC}/common")).await;
-    let _ = fs::create_dir(format!("{PATH_STATIC}/admin")).await;
-    let _ = fs::create_dir(format!("{PATH_STATIC}/common")).await;
-
     let curr_fp = fs::read_to_string(PATH_FINGERPRINT).await.ok();
     let fingerprint = fingerprint();
     if curr_fp.as_deref() == Some(fingerprint.as_str()) {
         println!("I18n up to date - nothing to do");
         return Ok(());
     }
+
+    let _ = fs::create_dir(PATH_STATIC).await;
+    let _ = fs::remove_dir_all(format!("{PATH_STATIC}/admin")).await;
+    let _ = fs::remove_dir_all(format!("{PATH_STATIC}/common")).await;
+    let _ = fs::create_dir(format!("{PATH_STATIC}/admin")).await;
+    let _ = fs::create_dir(format!("{PATH_STATIC}/common")).await;
 
     let mut hashes_map_rs = String::with_capacity(4096);
 

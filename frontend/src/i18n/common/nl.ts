@@ -150,6 +150,27 @@ export const I18nNl: I18n = {
             notAvailable: 'Deze naam is niet beschikbaar.',
             preferredUsername: 'Gewenste gebruikersnaam',
         },
+        privacy: {
+            clientId: 'Client-ID',
+            connectedApps: 'Verbonden apps',
+            connectedAppsDesc:
+                'Applicaties die u toestemming heeft gegeven om uw account te gebruiken.',
+            granted: 'Verleend',
+            logoutWarning:
+                'Hiermee wordt u ook afgemeld bij al uw sessies op alle apparaten. U moet opnieuw inloggen.',
+            noConnectedApps: 'Er heeft nog geen applicatie toegang gekregen.',
+            privacy: 'Privacy',
+            resource: 'Resource',
+            revoke: 'Toegang intrekken',
+            revokeAll: 'Alle toegang intrekken',
+            revokeAllDesc:
+                'Trekt uw toestemming in voor alle hier vermelde applicaties. Elke applicatie moet opnieuw om uw toestemming vragen.',
+            revokeDesc:
+                'Intrekken verwijdert de toestemming en de applicatie kan haar toegang niet meer vernieuwen. Access tokens die met de verwijderde refresh tokens zijn uitgegeven, worden ingetrokken bij userinfo en introspectie. Applicaties die hun tokens zelf valideren, kunnen ze nog accepteren tot ze verlopen. De applicatie moet opnieuw om uw toestemming vragen.',
+            scopes: 'Scopes',
+            updated: 'Bijgewerkt',
+            userAgent: 'User-agent',
+        },
         providerLink: 'Account koppelen',
         providerLinkDesc: `U kunt dit account koppelen aan een van de volgende inlogproviders.\nNa
             het activeren van deze functie wordt u doorgestuurd naar de inlogpagina van de gekozen\n
@@ -179,9 +200,32 @@ export const I18nNl: I18n = {
         zip: 'Postcode',
     },
     authorize: {
+        busy: 'De server is op dit moment bezet. Probeer het zo meteen opnieuw.',
         clientForceMfa: `Voor deze login is MFA vereist voor hogere veiligheid.\nOm toegang te
             krijgen, moet u inloggen op uw account en minimaal één extra Passkey toevoegen`,
         clientGroupPrefixForbidden: 'Ontbrekende groepstoewijzing voor deze login',
+        consent: {
+            agree: 'Ik stem in met de [overdracht van mijn gegevens]',
+            changed: 'De inhoud van de toestemming is gewijzigd, controleer deze opnieuw.',
+            continue: 'Doorgaan',
+            details: 'Details',
+            intro: '{{ CLIENT }} vraagt toegang tot:',
+            introResource: '{{ CLIENT }} vraagt toegang tot {{ RESOURCE }}:',
+            required: 'altijd',
+            scopes: {
+                address: 'Je postadres',
+                email: 'Je e-mailadres',
+                groups: 'Je groepslidmaatschappen',
+                openid: 'Je gebruikers-ID en rollen om in te loggen',
+                phone: 'Je telefoonnummer',
+                profile:
+                    'Je naam, gebruikersnaam (kan je e-mailadres zijn), foto, taal, geboortedatum en tijdzone',
+                webid: 'Je WebID',
+            },
+            terms: 'Voorwaarden',
+            title: 'Toestemming',
+            warning: 'Lees zorgvuldig',
+        },
         email: 'E-Mail',
         emailBadFormat: 'Ongeldig e-mailformaat',
         emailRequired: 'E-Mail is verplicht',
@@ -194,10 +238,15 @@ export const I18nNl: I18n = {
         login: 'Inloggen',
         mfaAck: 'Bevestigd',
         mfaOpenApp: 'Open de app om verder te gaan',
+        mfaSelectionDesc: 'Kies je verificatiemethode:',
+        usePasskey: 'Passkey gebruiken',
+        useEmailCode: 'E-mailcode gebruiken',
+        emailCodeDesc: 'Ontvang een eenmalige code via e-mail',
         navigateToAccount: 'Account Dashboard',
         needsUserUpdate: `Sommige informatie voor dit account ontbreekt. U moet deze waarden
             bijwerken voordat u kunt doorgaan met inloggen.`,
         orLoginWith: 'of inloggen met',
+        passkey: 'Passkey',
         passkeyNotDiscovered: `Passkeys die niet als Resident Key zijn toegevoegd, kunnen op deze
             manier niet gevonden worden. Voer in plaats daarvan je e-mailadres in.`,
         password: 'Wachtwoord',
@@ -315,6 +364,7 @@ export const I18nNl: I18n = {
     passwordReset: {
         accountLogin: 'Account inloggen',
         badFormat: 'Ongeldig formaat',
+        continueSignIn: 'Doorgaan naar inloggen',
         fidoLink: 'https://fidoalliance.org/fido2',
         generate: 'Genereren',
         newAccDesc1:
@@ -332,7 +382,7 @@ export const I18nNl: I18n = {
         required: 'Verplicht',
         save: 'Opslaan',
         success1: 'Het wachtwoord is succesvol bijgewerkt.',
-        success2: 'U wordt binnenkort doorgestuurd.',
+        success2: 'U wordt over {{ secs }} seconden doorgestuurd.',
         success3: 'Als u niet wordt doorgestuurd, klik dan hier:',
         successPasskey1: 'Uw nieuwe passkey is succesvol geregistreerd.',
         successPasskey2: `Log zo snel mogelijk in op uw account en registreer een tweede

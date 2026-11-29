@@ -144,13 +144,12 @@ bootstrap secret container under `api-key/<name>/token`.
 ]
 ```
 
-```admonish caution
-Only bootstrap short-lived API keys for production automation. Set `exp` to a timestamp
-that expires after your first-start provisioning is complete, for example after about 10
-minutes. Long-lived bootstrap API keys increase the blast radius if the bootstrap files or
-deployment secrets are leaked. The example timestamp above is intentionally finite; replace it
-with a short-lived value for your deployment.
-```
+> [!WARNING]
+> Only bootstrap short-lived API keys for production automation. Set `exp` to a timestamp
+> that expires after your first-start provisioning is complete, for example after about 10
+> minutes. Long-lived bootstrap API keys increase the blast radius if the bootstrap files or
+> deployment secrets are leaked. The example timestamp above is intentionally finite; replace it
+> with a short-lived value for your deployment.
 
 The legacy config documentation for bootstrapping a single API key should explain all further
 questions:
@@ -236,11 +235,10 @@ Authorization: API-Key <API Key name>$<API Key secret>
 Authorization: API-Key bootstrap$twUA2M7RZ8H3FyJHbti2AcMADPDCxDqUKbvi8FDnm3nYidwQx57Wfv6iaVTQynMh
 ```
 
-```admonish caution
-If you bootstrap API keys for production setup, make sure they always auto-expire. Bootstrap
-JSON is only read while initializing an empty production database; changing `api_keys.json`
-later does not reconcile live API keys.
-```
+> [!WARNING]
+> If you bootstrap API keys for production setup, make sure they always auto-expire. Bootstrap
+> JSON is only read while initializing an empty production database; changing `api_keys.json`
+> later does not reconcile live API keys.
 
 ## Generated Bootstrap Secrets
 
@@ -410,3 +408,37 @@ of from the config, is that you can then rely on your IDEs auto-completion and s
 features, which do not work in a TOML string. You can check example
 files [here](https://github.com/sebadob/rauthy/tree/main/bootstrap), or take a look at the
 [Rust definitions](https://github.com/sebadob/rauthy/blob/main/src/data/src/migration/bootstrap/types.rs).
+
+### Reconcile on every start
+
+You can re-apply the bootstrap `groups.json`, `roles.json`, `scopes.json` and `clients.json` on
+every start, and not only against an empty database:
+
+```toml
+[bootstrap]
+# If set to `true`, the `clients.json`, `groups.json`,
+# `roles.json` and `scopes.json` inside `bootstrap_dir` are
+# re-applied on every start, and not only against an empty
+# database. Missing entries are created, changed entries are
+# updated, and nothing is ever deleted. Only the primary node
+# does this. Changes to the files need a restart to be applied.
+# Check the book for the details.
+#
+# default: false
+# overwritten by: BOOTSTRAP_RECONCILE
+reconcile = false
+```
+
+- Missing entries are created, changed entries are updated, nothing is deleted.
+- Clients match by `id`. Groups, roles and scopes match by `id` if given, otherwise by `name`, so
+  only entries with an `id` can be renamed. Renames propagate to users and clients.
+- Client values not covered by the bootstrap format (custom claims, `allowed_resources`,
+  `default_aud`) are kept.
+- Client secrets: `Plain` / `Encrypted` are applied on every start, and the old secret stops
+  working immediately. `"generate"` only creates a secret for a new client and never rotates one.
+  No secret makes the client public.
+- Not reconciled: the default OIDC scopes (`openid`, `profile`, `email`, ...), API keys, users,
+  user attributes and auth providers.
+- Files are parsed and validated first. A client or scope that refers to a scope or user attribute
+  that doesn't exist stops the startup partway through. Fix the file and restart to finish.
+- Only the primary node (`node_id = 1`) reconciles. Changes need a restart.

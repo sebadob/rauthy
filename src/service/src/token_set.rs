@@ -1,12 +1,13 @@
+use aws_lc_rs::digest;
 use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
-use rauthy_api_types::oidc::{Audience, JktClaim};
+use rauthy_api_types::oidc::{ActClaim, Audience, JktClaim, TokenType};
 use rauthy_common::constants::REFRESH_TOKEN_VALIDATION_LEN;
 use rauthy_common::utils::base64_url_no_pad_encode;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::issued_tokens::IssuedToken;
 use rauthy_data::entity::jwk::{JwkKeyPair, JwkKeyPairAlg};
-use rauthy_data::entity::refresh_tokens::RefreshToken;
+use rauthy_data::entity::refresh_tokens::{RefreshToken, RefreshTokenGrant};
 use rauthy_data::entity::refresh_tokens_devices::RefreshTokenDevice;
 use rauthy_data::entity::scopes::Scope;
 use rauthy_data::entity::user_attr::UserAttrValueEntity;
@@ -16,11 +17,10 @@ use rauthy_data::entity::webids::WebId;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{
-    ActClaim, JwtAccessClaims, JwtAmrValue, JwtCommonClaims, JwtIdClaims, JwtTokenType,
+    JwtAccessClaims, JwtAmrValue, JwtCommonClaims, JwtIdClaims, JwtIdJagClaims, JwtTokenType,
     validate_no_reserved_collision,
 };
 use rauthy_jwt::token::{JwtHeaderType, JwtToken};
-use ring::digest;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -31,16 +31,17 @@ use utoipa::ToSchema;
 
 pub struct AccessTokenJti(String);
 
+#[derive(Clone, Copy)]
 pub enum AtHashAlg {
     Sha256,
     Sha384,
     Sha512,
 }
 
-impl TryFrom<&str> for AtHashAlg {
-    type Error = ErrorResponse;
+impl FromStr for AtHashAlg {
+    type Err = ErrorResponse;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let slf = match value {
             "RS256" => Self::Sha256,
             "RS384" => Self::Sha384,
@@ -70,12 +71,30 @@ impl AtHash {
         let (left_bits, _) = bytes.split_at(bytes.len() / 2);
         Self(base64_url_no_pad_encode(left_bits))
     }
+
+    /// OIDC Core 3.1.3.6: `at_hash` uses the hash of the ID token's `alg`.
+    pub fn for_client(access_token: &[u8], client: &Client) -> Result<Self, ErrorResponse> {
+        Ok(Self::build(
+            access_token,
+            AtHashAlg::from_str(client.id_token_alg.as_str())?,
+        ))
+    }
 }
 
 #[derive(Debug, PartialEq)]
 pub enum AuthCodeFlow {
     Yes,
     No,
+}
+
+/// Whether the issued refresh token requires the user's consent grant (with `consent.enable`):
+/// it is only written while the grant exists, and a refresh of it is checked against the grant.
+/// `Exempt` for grants without a consent step (password, device code), carried through rotation
+/// in the refresh token claims.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ConsentCheck {
+    Required,
+    Exempt,
 }
 
 #[derive(Debug, Clone)]
@@ -132,6 +151,9 @@ pub struct TokenSet {
     /// Granted scope, RFC 6749 §5.1; always equals the access token's `scope` claim.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
+    /// RFC 8693 §2.2.1, only set for a token exchange.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issued_token_type: Option<TokenType>,
 }
 
 impl TokenSet {
@@ -246,8 +268,12 @@ impl TokenSet {
                     };
                     for cust_name in csv.split(',') {
                         if let Some(value) = user_attrs.get(cust_name) {
-                            let json = serde_json::from_slice(value.as_slice())
-                                .expect("Converting cust user id attr to json");
+                            let json = serde_json::from_slice(value.as_slice()).map_err(|err| {
+                                ErrorResponse::new(
+                                    ErrorResponseType::Internal,
+                                    format!("Converting cust user id attr to json: {err}"),
+                                )
+                            })?;
                             target.insert(cust_name.to_string(), json);
                         }
                     }
@@ -410,7 +436,7 @@ impl TokenSet {
                 }
 
                 if let Some(zone) = &uv.tz {
-                    claims.zoneinfo = Some(zone)
+                    claims.zoneinfo = Some(zone);
                 }
             }
 
@@ -453,8 +479,12 @@ impl TokenSet {
                     };
                     for cust_name in csv.split(',') {
                         if let Some(value) = user_attrs.get(cust_name) {
-                            let json = serde_json::from_slice(value.as_slice())
-                                .expect("Converting cust user id attr to json");
+                            let json = serde_json::from_slice(value.as_slice()).map_err(|err| {
+                                ErrorResponse::new(
+                                    ErrorResponseType::Internal,
+                                    format!("Converting cust user id attr to json: {err}"),
+                                )
+                            })?;
                             target.insert(cust_name.to_string(), json);
                         }
                     }
@@ -489,6 +519,7 @@ impl TokenSet {
         sid: Option<SessionId>,
         resource: Option<&str>,
         jti: AccessTokenJti,
+        consent_check: ConsentCheck,
     ) -> Result<String, ErrorResponse> {
         let did = if let DeviceCodeFlow::Yes(device_id) = device_code_flow {
             Some(device_id)
@@ -502,7 +533,7 @@ impl TokenSet {
             now
         } else {
             // allow 60 second early usage
-            now.add(access_token_lifetime).sub(Duration::from_secs(60))
+            now.add(access_token_lifetime).sub(Duration::from_mins(1))
         };
         let exp = if did.is_some() {
             nbf.add(config.vars.device_grant.refresh_token_lifetime)
@@ -538,6 +569,7 @@ impl TokenSet {
                 // Could be changed with v1.0.0 maybe.
                 auth_time: Some(auth_time.get()),
                 resource,
+                consent_exempt: consent_check == ConsentCheck::Exempt,
             };
 
             let kp = JwkKeyPair::find_latest(JwkKeyPairAlg::default()).await?;
@@ -570,6 +602,11 @@ impl TokenSet {
                 sid.map(|s| s.0),
                 Some(jti.0),
                 client,
+                if config.vars.consent.enable && consent_check == ConsentCheck::Required {
+                    RefreshTokenGrant::Required { resource }
+                } else {
+                    RefreshTokenGrant::Unchecked
+                },
             )
             .await?;
         }
@@ -592,7 +629,7 @@ impl TokenSet {
             None,
             client,
             dpop_fingerprint,
-            client.access_token_lifetime as i64,
+            i64::from(client.access_token_lifetime),
             TokenScopes::new(scope.as_str()),
             None,
             None,
@@ -609,6 +646,7 @@ impl TokenSet {
             expires_in: client.access_token_lifetime,
             refresh_token: None,
             scope: Some(scope),
+            issued_token_type: None,
         })
     }
 
@@ -616,11 +654,14 @@ impl TokenSet {
     /// refresh token: a refresh must come from the client that owns the original token, with a
     /// fresh exchange on top. There is no id token either, because an exchanged token is meant
     /// for a resource server and not for authenticating an end user.
+    #[allow(clippy::too_many_arguments)]
     pub async fn for_token_exchange(
         user: Option<&User>,
         client: &Client,
+        lifetime: i64,
         dpop_fingerprint: Option<DpopFingerprint>,
         scope: TokenScopes<'_>,
+        sid: Option<SessionId>,
         resource: Option<&str>,
         act: Option<ActClaim<'_>>,
     ) -> Result<Self, ErrorResponse> {
@@ -670,10 +711,10 @@ impl TokenSet {
             user,
             client,
             dpop_fingerprint,
-            client.access_token_lifetime as i64,
+            lifetime,
             TokenScopes::new(scope.0.as_ref()),
             customs_access,
-            None,
+            sid,
             resource,
             act,
             DeviceCodeFlow::No,
@@ -684,9 +725,60 @@ impl TokenSet {
             access_token,
             token_type,
             id_token: None,
-            expires_in: client.access_token_lifetime,
+            expires_in: lifetime as i32,
             refresh_token: None,
             scope: Some(scope.0.into_owned()),
+            issued_token_type: Some(TokenType::AccessToken),
+        })
+    }
+
+    /// Builds the ID-JAG for a token exchange. The `email` is only added if the `subject`
+    /// ID token carried it, and only while it is verified. Always signed with RS256, the only
+    /// algorithm every Resource Authorization Server must support.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn for_id_jag(
+        user: &User,
+        client: &Client,
+        exp: i64,
+        dpop_fingerprint: Option<DpopFingerprint>,
+        subject: &JwtIdClaims<'_>,
+        sid: String,
+        audience: &str,
+        alg: JwkKeyPairAlg,
+        resource: Option<&str>,
+        scope: Option<&str>,
+    ) -> Result<Self, ErrorResponse> {
+        let now = Utc::now().timestamp();
+        let issued = IssuedToken::create(Some(&user.id), None, Some(sid), exp).await?;
+        let claims = JwtIdJagClaims {
+            iss: &RauthyConfig::get().issuer,
+            sub: &user.id,
+            aud: audience,
+            client_id: &client.id,
+            jti: &issued.jti,
+            iat: now,
+            exp,
+            resource,
+            scope,
+            auth_time: subject.auth_time,
+            amr: &subject.amr,
+            email: (subject.email.is_some() && user.email_verified).then_some(user.email.as_str()),
+            cnf: dpop_fingerprint
+                .as_ref()
+                .map(|jkt| JktClaim { jkt: &jkt.0 }),
+        };
+
+        let kp = JwkKeyPair::find_latest(alg).await?;
+        let token = JwtToken::build(&kp, &claims, JwtHeaderType::IdJag)?;
+
+        Ok(Self {
+            access_token: token,
+            token_type: JwtTokenType::NA,
+            id_token: None,
+            expires_in: (exp - now) as i32,
+            refresh_token: None,
+            scope: scope.map(String::from),
+            issued_token_type: Some(TokenType::IdJag),
         })
     }
 
@@ -703,6 +795,7 @@ impl TokenSet {
         resource: Option<String>,
         auth_code_flow: AuthCodeFlow,
         device_code_flow: DeviceCodeFlow,
+        consent_check: ConsentCheck,
     ) -> Result<Self, ErrorResponse> {
         let scopes = scopes.map(|s| s.0);
         let scope = match scopes.as_deref() {
@@ -772,10 +865,10 @@ impl TokenSet {
                 ));
             }
 
-            let client_lt = client.access_token_lifetime.unsigned_abs() as i64;
+            let client_lt = i64::from(client.access_token_lifetime.unsigned_abs());
             if client_lt < diff { client_lt } else { diff }
         } else {
-            client.access_token_lifetime.unsigned_abs() as i64
+            i64::from(client.access_token_lifetime.unsigned_abs())
         };
 
         let token_type = if dpop_fingerprint.is_some() {
@@ -797,10 +890,7 @@ impl TokenSet {
         )
         .await?;
 
-        let at_hash = AtHash::build(
-            access_token.as_bytes(),
-            AtHashAlg::try_from(client.access_token_alg.as_str())?,
-        );
+        let at_hash = AtHash::for_client(access_token.as_bytes(), client)?;
         let id_token = Self::build_id_token(
             user,
             client,
@@ -830,6 +920,7 @@ impl TokenSet {
                     sid,
                     resource.as_deref(),
                     jti,
+                    consent_check,
                 )
                 .await?,
             )
@@ -844,6 +935,7 @@ impl TokenSet {
             expires_in: client.access_token_lifetime,
             refresh_token,
             scope: Some(scope),
+            issued_token_type: None,
         })
     }
 }
@@ -865,5 +957,16 @@ mod tests {
 
         let sha512 = AtHash::build(ref_token, AtHashAlg::Sha512);
         assert_eq!(&sha512.0, "p2LHG4H-8pYDc0hyVOo3iIHvZJUqe9tbj3jESOuXbkY");
+    }
+
+    #[test]
+    fn test_at_hash_uses_id_token_alg() {
+        let client = Client {
+            access_token_alg: "RS256".to_string(),
+            id_token_alg: "EdDSA".to_string(),
+            ..Default::default()
+        };
+        let at_hash = AtHash::for_client(b"token", &client).unwrap();
+        assert_eq!(at_hash.0, AtHash::build(b"token", AtHashAlg::Sha512).0);
     }
 }

@@ -3,9 +3,10 @@ use crate::generic::PasswordPolicyResponse;
 use crate::sessions::SessionState;
 use actix_web::HttpRequest;
 use actix_web::http::header;
+use rauthy_common::constants::PASSWORD_MAX_LEN;
 use rauthy_common::regex::{
-    RE_ALNUM, RE_BASE64, RE_CLIENT_ID, RE_CODE_CHALLENGE_METHOD, RE_CODE_VERIFIER, RE_LOWERCASE,
-    RE_RESOURCE, RE_SCOPE_SPACE, RE_URI,
+    RE_ALNUM, RE_ALNUM_64, RE_BASE64, RE_CLIENT_ID, RE_CODE_CHALLENGE_METHOD, RE_CODE_VERIFIER,
+    RE_LOWERCASE, RE_RESOURCE, RE_SCOPE_SPACE, RE_URI,
 };
 use rauthy_common::utils::base64_decode;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -56,7 +57,7 @@ impl GrantType {
     pub fn csv(flows: &[Self]) -> String {
         flows
             .iter()
-            .map(|f| f.as_str())
+            .map(GrantType::as_str)
             .collect::<Vec<_>>()
             .join(",")
     }
@@ -94,8 +95,9 @@ impl Display for GrantType {
 /// [`GrantType`]: `urn:ietf:params:oauth:token-type:*` rather than
 /// `urn:ietf:params:oauth:grant-type:*`, so the two are not interchangeable.
 ///
-/// Rauthy only ever accepts and issues an access token, but every RFC-defined type is listed so
-/// that "a token type we do not support" can be told apart from "not a token type at all".
+/// Rauthy accepts and issues access tokens, and issues an ID-JAG for an ID token, but every
+/// RFC-defined type is listed so that "a token type we do not support" can be told apart from
+/// "not a token type at all".
 ///
 /// Unlike [`GrantType`], this is deliberately *not* the wire type of `subject_token_type`,
 /// `actor_token_type` and `requested_token_type`. Those stay `Option<String>` and are parsed
@@ -116,6 +118,9 @@ pub enum TokenType {
     Saml2,
     #[serde(rename = "urn:ietf:params:oauth:token-type:jwt")]
     Jwt,
+    /// draft-ietf-oauth-identity-assertion-authz-grant
+    #[serde(rename = "urn:ietf:params:oauth:token-type:id-jag")]
+    IdJag,
 }
 
 impl TokenType {
@@ -128,6 +133,7 @@ impl TokenType {
             Self::Saml1 => "urn:ietf:params:oauth:token-type:saml1",
             Self::Saml2 => "urn:ietf:params:oauth:token-type:saml2",
             Self::Jwt => "urn:ietf:params:oauth:token-type:jwt",
+            Self::IdJag => "urn:ietf:params:oauth:token-type:id-jag",
         }
     }
 }
@@ -143,6 +149,7 @@ impl FromStr for TokenType {
             "urn:ietf:params:oauth:token-type:saml1" => Self::Saml1,
             "urn:ietf:params:oauth:token-type:saml2" => Self::Saml2,
             "urn:ietf:params:oauth:token-type:jwt" => Self::Jwt,
+            "urn:ietf:params:oauth:token-type:id-jag" => Self::IdJag,
             _ => {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
@@ -247,8 +254,8 @@ pub struct LoginRequest {
     /// Validation: `email`
     #[validate(email)]
     pub email: Option<String>,
-    /// Validation: Applies password policy - max 256 characters
-    #[validate(length(max = 256))]
+    /// Validation: Applies password policy - max 1024 characters
+    #[validate(length(max = PASSWORD_MAX_LEN))]
     pub password: Option<String>,
     /// Validation: `^[a-zA-Z0-9,.:/_\-&?=~#!$'()*+%]{2,128}$`
     #[validate(regex(
@@ -291,9 +298,29 @@ pub struct LoginRequest {
     /// Set by Rauthy internally if this was a login triggered via Forward Auth. If set, it will
     /// do additional state lookup checks.
     pub fwda: Option<bool>,
+    /// The consent given on the login page. Required with `consent.enable`, unless the user's
+    /// consent grant already covers the requested scopes for the current consent content.
+    #[validate(nested)]
+    pub consent: Option<LoginConsent>,
+}
+
+/// The consent a user gives on the login page for the consent content shown there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Validate, ToSchema)]
+pub struct LoginConsent {
+    /// The `content_hash` of the consent content that was shown.
+    ///
+    /// Validation: `^[a-zA-Z0-9]{64}$`
+    #[validate(regex(path = "*RE_ALNUM_64", code = "^[a-zA-Z0-9]{64}$"))]
+    pub content_hash: String,
+    /// Must contain all `default_scopes` of the client, and only requested scopes.
+    ///
+    /// Validation: `Vec<^[a-zA-Z0-9-_/,:*.]{2,64}$>`
+    #[validate(custom(function = "validate_vec_scopes"))]
+    pub accepted_scopes: Vec<String>,
 }
 
 #[derive(Deserialize, Validate, ToSchema)]
+#[cfg_attr(debug_assertions, derive(Serialize))]
 pub struct LoginRefreshRequest {
     /// Validation: `^[a-zA-Z0-9,.:/_\-&?=~#!$'()*+%]{2,128}$`
     #[validate(regex(
@@ -328,6 +355,9 @@ pub struct LoginRefreshRequest {
     /// Set by Rauthy internally if this was a login triggered via Forward Auth. If set, it will
     /// do additional state lookup checks.
     pub fwda: Option<bool>,
+    /// The consent given on the login page, see [`LoginRequest::consent`].
+    #[validate(nested)]
+    pub consent: Option<LoginConsent>,
 }
 
 #[derive(Default, Deserialize, Validate, ToSchema, IntoParams)]
@@ -420,8 +450,8 @@ pub struct TokenRequest {
     /// Validation: `email`
     #[validate(email)]
     pub username: Option<String>,
-    /// max 256 characters
-    #[validate(length(max = 256))]
+    /// Validation: Applies password policy - max 1024 characters
+    #[validate(length(max = PASSWORD_MAX_LEN))]
     pub password: Option<String>,
     /// Validation: `[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$`
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$"))]
@@ -435,13 +465,14 @@ pub struct TokenRequest {
     pub resource: Option<String>,
 
     /// RFC 8693 token exchange: the token that represents the identity on whose behalf the
-    /// request is made. Rauthy only accepts an access token here.
+    /// request is made. Rauthy accepts an access token here, or an ID token for an ID-JAG.
     ///
     /// Validation: `[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$`
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$"))]
     pub subject_token: Option<String>,
-    /// RFC 8693 token exchange: the type of the `subject_token`. Rauthy only accepts
-    /// `urn:ietf:params:oauth:token-type:access_token`.
+    /// RFC 8693 token exchange: the type of the `subject_token`. Rauthy accepts
+    /// `urn:ietf:params:oauth:token-type:access_token`, and
+    /// `urn:ietf:params:oauth:token-type:id_token` for an ID-JAG.
     ///
     /// Validation: max length is 256
     #[validate(length(max = 256))]
@@ -459,20 +490,23 @@ pub struct TokenRequest {
     /// Validation: max length is 256
     #[validate(length(max = 256))]
     pub actor_token_type: Option<String>,
-    /// RFC 8693 token exchange: the type of token the client wants back. Rauthy only issues
-    /// `urn:ietf:params:oauth:token-type:access_token`, which is also the default.
+    /// RFC 8693 token exchange: the type of token the client wants back. Rauthy issues
+    /// `urn:ietf:params:oauth:token-type:access_token`, which is also the default, and
+    /// `urn:ietf:params:oauth:token-type:id-jag`.
     ///
     /// Validation: max length is 256
     #[validate(length(max = 256))]
     pub requested_token_type: Option<String>,
     /// RFC 8693 token exchange: the target of the exchanged token. Validated against the
-    /// client's `allowed_resources`, exactly like `resource`.
+    /// client's `allowed_resources`, exactly like `resource`. For an ID-JAG, the required issuer
+    /// of the Resource Authorization Server from `[[id_jag.audiences]]`.
     ///
     /// Validation: `[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$`
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$"))]
     pub audience: Option<String>,
     /// RFC 8693 token exchange: the scopes for the exchanged token. May only narrow the
-    /// scopes of the `subject_token`, never widen them.
+    /// scopes of the `subject_token`, never widen them. For an ID-JAG, the scopes of the
+    /// Resource Authorization Server allowed in `[[id_jag.audiences]]`.
     ///
     /// Validation: `[a-zA-Z0-9-_/:\s*]{0,512}`
     #[validate(regex(path = "*RE_SCOPE_SPACE", code = "[a-zA-Z0-9-_/:\\s*]{0,512}"))]
@@ -552,6 +586,17 @@ pub struct DeviceVerifyResponse {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct JktClaim<'a> {
     pub jkt: &'a str,
+}
+
+/// RFC 8693 §4.1 `act` (actor) claim. Identifies the party acting on behalf of the `sub`.
+/// Nests recursively, so a chain of delegation keeps the whole history: the outermost `act`
+/// is the current actor, and each nested `act` is the one it in turn acts for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ActClaim<'a> {
+    pub sub: &'a str,
+    #[schema(no_recursion)]
+    #[serde(borrow, skip_serializing_if = "Option::is_none")]
+    pub act: Option<Box<ActClaim<'a>>>,
 }
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -729,12 +774,45 @@ pub struct TokenInfo<'a> {
     pub exp: Option<i64>,
     #[serde(borrow, skip_serializing_if = "Option::is_none")]
     pub cnf: Option<JktClaim<'a>>,
+    #[serde(borrow, skip_serializing_if = "Option::is_none")]
+    pub act: Option<ActClaim<'a>>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use validator::Validate;
+
+    /// The consent of a login is validated with the login, for both login requests.
+    #[test]
+    fn login_requests_validate_the_consent() {
+        let consent = |hash: &str, scope: &str| {
+            format!(r#"{{"content_hash": "{hash}", "accepted_scopes": ["{scope}"]}}"#)
+        };
+        let hash = "a".repeat(64);
+        for (consent, is_valid) in [
+            (consent(&hash, "openid"), true),
+            (consent("not-a-hash", "openid"), false),
+            (consent(&hash, "open id"), false),
+        ] {
+            let refresh = format!(
+                r#"{{"client_id": "my-client", "redirect_uri": "https://app.example.com/cb",
+                "consent": {consent}}}"#
+            );
+            let req: LoginRefreshRequest = serde_json::from_str(&refresh).unwrap();
+            assert_eq!(req.validate().is_ok(), is_valid, "{refresh}");
+
+            let login = format!(
+                r#"{{"email": "u@example.com", "pow": "pow", "client_id": "my-client",
+                "redirect_uri": "https://app.example.com/cb", "consent": {consent}}}"#
+            );
+            let req: LoginRequest = serde_json::from_str(&login).unwrap();
+            let has_err = req
+                .validate()
+                .is_err_and(|err| err.errors().contains_key("consent"));
+            assert_eq!(has_err, !is_valid, "{login}");
+        }
+    }
 
     // Regression test for RFC 8707 `resource` being dropped on the silent re-auth path.
     // The refresh authorize request must deserialize and validate a `resource` just like

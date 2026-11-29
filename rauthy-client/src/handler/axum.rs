@@ -26,7 +26,7 @@ use axum_extra::extract::CookieJar;
 ///
 /// # Panics
 /// If the given `enc_key` is not exactly 32 bytes long
-pub async fn validate_redirect_principal(
+pub fn validate_redirect_principal(
     principal: Option<PrincipalOidc>,
     enc_key: &[u8],
     insecure: OidcCookieInsecure,
