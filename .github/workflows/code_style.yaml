@@ -1,56 +1,142 @@
 name: Code Style
 
 on:
-    pull_request:
-        types:
-            - opened
-            - reopened
-            - synchronize
-            - ready_for_review
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
 
 env:
-    CARGO_TERM_COLOR: 'always'
+  CARGO_TERM_COLOR: "always"
 
 jobs:
-    check:
-        if: github.event.pull_request.draft == false
-        name: Check Code Style + Test
-        runs-on: ubuntu-latest
-        container:
-            image: ghcr.io/sebadob/rauthy-builder:20261127
-        steps:
-            - uses: actions/checkout@v4
-            - name: Setup && build UI
-              run: |
-                  just build-wasm
+  setup:
+    if: github.event.pull_request.draft == false
+    name: Setup & Build UI
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261127
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache frontend dependencies
+        id: cache-npm
+        uses: actions/cache@v6
+        with:
+          path: frontend/node_modules
+          key: npm-${{ hashFiles('frontend/package-lock.json', 'frontend/package.json') }}
+      - name: Install frontend dependencies
+        if: steps.cache-npm.outputs.cache-hit != 'true'
+        working-directory: ./frontend
+        run: npm install
+      - name: Build WASM & UI
+        run: |
+          just build-wasm
+          just build-ui
+      - name: Upload UI build
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-build
+          path: |
+            templates/html
+            static/v1
+            frontend/src/wasm
 
-                  cd frontend
-                  npm install
-                  cd ..
+  backend-fmt:
+    name: "Backend: Format"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261127
+    steps:
+      - uses: actions/checkout@v7
+      - name: Code Format Backend
+        run: cargo fmt --check
 
-                  just build-ui
-            - name: Code Format Backend
-              run: cargo fmt --check
-            - name: Code Style Backend
-              run: cargo clippy --all-targets
+  backend-clippy:
+    name: "Backend: Clippy"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261127
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-build
+      - name: Code Style Backend
+        run: cargo clippy --all-targets
 
-            - name: Code Format UI
-              working-directory: ./frontend
-              run: npm run format-check
-            - name: Code Style UI
-              working-directory: ./frontend
-              run: npm run check
-            - name: Frontend Contract Tests
-              working-directory: ./frontend
-              # The Chromium tests (npm run test:password-reset and
-              # test:account-mfa) are not wired here: they need a browser
-              # binary plus the already-built frontend. Run them locally
-              # after `just build-ui`.
-              run: npm run test:webauthn && npm run test:webauthn-reg
+  backend-test-hiqlite:
+    name: "Backend: Integration Tests (Hiqlite)"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261127
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-build
+      - name: Integration Tests against Hiqlite
+        # Only running Hiqlite (for now) because it's a simpler setup.
+        run: just test-hiqlite
 
-            - name: Integration Tests against Hiqlite
-              # We are running integration tests inside the same job to benefit from the already cached
-              # and built assets without requiring a more complicated setup. All of this will only run
-              # for merge requests ready to review anyway. Only running Hiqlite (for now) because it's a
-              # simpler setup.
-              run: just test-hiqlite
+  frontend-fmt:
+    name: "Frontend: Format"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261127
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: frontend/node_modules
+          key: npm-${{ hashFiles('frontend/package-lock.json', 'frontend/package.json') }}
+      - name: Code Format UI
+        working-directory: ./frontend
+        run: npm run format-check
+
+  frontend-check:
+    name: "Frontend: Check"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261127
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-build
+      - uses: actions/cache/restore@v6
+        with:
+          path: frontend/node_modules
+          key: npm-${{ hashFiles('frontend/package-lock.json', 'frontend/package.json') }}
+      - name: Code Style UI
+        working-directory: ./frontend
+        run: npm run check
+
+  frontend-test:
+    name: "Frontend: Contract Tests"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261127
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-build
+      - uses: actions/cache/restore@v6
+        with:
+          path: frontend/node_modules
+          key: npm-${{ hashFiles('frontend/package-lock.json', 'frontend/package.json') }}
+      - name: Frontend Contract Tests
+        working-directory: ./frontend
+        # The Chromium tests (npm run test:password-reset and
+        # test:account-mfa) are not wired here: they need a browser
+        # binary plus the already-built frontend. Run them locally
+        # after `just build-ui`.
+        run: npm run test:webauthn && npm run test:webauthn-reg
