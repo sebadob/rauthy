@@ -2862,8 +2862,9 @@ dependencies = [
 
 [[package]]
 name = "hiqlite"
-version = "0.17.0-20261117"
-source = "git+https://github.com/sebadob/hiqlite.git?branch=main#f54dd94b8c08cb1388daa2a0ac9fb71e51359724"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a0c84b351616f2730781391704284a384d243002c2b98d9628924e7a22392a0"
 dependencies = [
  "argon2",
  "axum",
@@ -2920,8 +2921,9 @@ dependencies = [
 
 [[package]]
 name = "hiqlite-derive"
-version = "0.17.0-20261117"
-source = "git+https://github.com/sebadob/hiqlite.git?branch=main#f54dd94b8c08cb1388daa2a0ac9fb71e51359724"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "482822a94160d9fd65840e33bbc56c1419312d3ac04da2fa68068da05e093f12"
 dependencies = [
  "hex",
  "phf_generator 0.14.0",
@@ -2934,8 +2936,9 @@ dependencies = [
 
 [[package]]
 name = "hiqlite-wal"
-version = "0.17.0-20261117"
-source = "git+https://github.com/sebadob/hiqlite.git?branch=main#f54dd94b8c08cb1388daa2a0ac9fb71e51359724"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "caa1872cb6bfb9ef7f3ef69ec4d8e839ce0835283d35393081acf705324d9d90"
 dependencies = [
  "bincode-next",
  "byteorder",

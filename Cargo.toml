@@ -24,9 +24,9 @@ lto = false
 strip = false
 
 [patch.crates-io]
-hiqlite = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite" }
-hiqlite-derive = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-derive" }
-hiqlite-wal = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-wal" }
+# hiqlite = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite" }
+# hiqlite-derive = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-derive" }
+# hiqlite-wal = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-wal" }
 
 [workspace.dependencies]
 accept-language = "3"
@@ -81,7 +81,7 @@ ldap3_proto = "0.9"
 gethostname = "1"
 hex = { version = "0.4", features = ["serde"] }
 hickory-resolver = "0.26.1"
-hiqlite = { version = "0.17.0-20261117", features = [
+hiqlite = { version = "0.17.0", features = [
   "cache",
   "cast_ints",
   "counters",
