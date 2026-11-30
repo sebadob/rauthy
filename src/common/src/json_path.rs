@@ -421,7 +421,7 @@ fn quoted_name(it: &mut Chars<'_>, path: &str) -> Result<String, ErrorResponse> 
 
 fn unicode_escape(it: &mut Chars<'_>, path: &str) -> Result<char, ErrorResponse> {
     let code = hex4(it, path)?;
-    if !(0xD800..=0xDBFF).contains(&code) {
+    if !(0xd800..=0xdbff).contains(&code) {
         return char::from_u32(code).ok_or_else(|| path_err(path, "invalid `\\u` escape"));
     }
 
@@ -431,10 +431,10 @@ fn unicode_escape(it: &mut Chars<'_>, path: &str) -> Result<char, ErrorResponse>
             let low = hex4(it, path)?;
             // Checked before the combination, so a non-surrogate `low` is an `Err` and never an
             // underflow of the subtraction below.
-            if !matches!(low, 0xDC00..=0xDFFF) {
+            if !matches!(low, 0xdc00..=0xdfff) {
                 return Err(path_err(path, "a high surrogate needs a low surrogate"));
             }
-            let combined = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+            let combined = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
             char::from_u32(combined).ok_or_else(|| path_err(path, "invalid surrogate pair"))
         }
         _ => Err(path_err(path, "a high surrogate needs a low surrogate")),

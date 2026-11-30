@@ -103,14 +103,14 @@ mod tests {
     /// `"fmt" => "none"`, `"attStmt" => {}` and `"authData"` as a CBOR byte string.
     fn attestation_object(auth_data: &[u8]) -> Vec<u8> {
         assert!(auth_data.len() < 256, "fixture assumes a one-byte length");
-        let mut out = vec![0xA3]; // map(3)
+        let mut out = vec![0xa3]; // map(3)
         out.extend_from_slice(&[0x63]); // text(3): "fmt"
         out.extend_from_slice(b"fmt");
         out.extend_from_slice(&[0x64]); // text(4): "none"
         out.extend_from_slice(b"none");
         out.extend_from_slice(&[0x67]); // text(7): "attStmt"
         out.extend_from_slice(b"attStmt");
-        out.push(0xA0); // map(0)
+        out.push(0xa0); // map(0)
         out.extend_from_slice(&[0x68]); // text(8): "authData"
         out.extend_from_slice(b"authData");
         out.push(0x58); // byte string with one-byte length
@@ -177,14 +177,14 @@ mod tests {
     #[test]
     fn extract_missing_auth_data() {
         // a valid CBOR map without an "authData" field
-        let mut out = vec![0xA2]; // map(2)
+        let mut out = vec![0xa2]; // map(2)
         out.extend_from_slice(&[0x63]); // text(3): "fmt"
         out.extend_from_slice(b"fmt");
         out.extend_from_slice(&[0x64]); // text(4): "none"
         out.extend_from_slice(b"none");
         out.extend_from_slice(&[0x67]); // text(7): "attStmt"
         out.extend_from_slice(b"attStmt");
-        out.push(0xA0); // map(0)
+        out.push(0xa0); // map(0)
         assert!(extract_aaguid(&out).is_err());
     }
 }
