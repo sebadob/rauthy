@@ -157,6 +157,10 @@ fmt:
     set -euxo pipefail
 
     cargo +nightly fmt --all
+    cd rauthy-client
+    cargo +nightly fmt --all
+    cd ..
+
     cd frontend
     npm run format
 
