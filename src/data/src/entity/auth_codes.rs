@@ -167,7 +167,6 @@ impl AuthCode {
             id,
             exp,
             client_id,
-            client_created_micros,
             redirect_uri,
             user_id,
             session_id,
@@ -177,6 +176,7 @@ impl AuthCode {
             scopes,
             resource,
             state,
+            client_created_micros,
         }
     }
 

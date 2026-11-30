@@ -143,8 +143,8 @@ impl WebId {
 
         Ok(Self {
             user_id,
-            custom_triples,
             expose_email,
+            custom_triples,
         })
     }
 
