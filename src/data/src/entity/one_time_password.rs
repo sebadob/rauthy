@@ -296,6 +296,7 @@ impl OneTimePassword {
             256 => hmac::HMAC_SHA256,
             384 => hmac::HMAC_SHA384,
             512 => hmac::HMAC_SHA512,
+            #[allow(clippy::match_same_arms)]
             _ => hmac::HMAC_SHA512,
         };
         let key = hmac::Key::new(algorithm, &secret.0);
@@ -492,9 +493,7 @@ impl OtpAdditionalData {
             Self::Login(d) => d.delete().await,
             // The service req data is not deleted here, but actually further down the road
             // after the service req has been made.
-            Self::Service(_) => Ok(()),
-            Self::Test(_) => Ok(()),
-            Self::LoginToSAwait(_) => Ok(()),
+            Self::Service(_) | Self::Test(_) | Self::LoginToSAwait(_) => Ok(()),
         }
     }
 

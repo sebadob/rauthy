@@ -230,9 +230,9 @@ pub async fn reg_finish(
 
             let is_rk = {
                 let props = match cred.extensions.cred_props {
-                    ExtnState::Set(props) => props.rk,
-                    ExtnState::Unsolicited(props) => props.rk,
-                    ExtnState::Unsigned(props) => props.rk,
+                    ExtnState::Set(props)
+                    | ExtnState::Unsolicited(props)
+                    | ExtnState::Unsigned(props) => props.rk,
                     ExtnState::NotRequested | ExtnState::Ignored => None,
                 };
                 if let Some(v) = props {
