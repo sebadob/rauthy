@@ -1,26 +1,20 @@
-use crate::{
-    database::{Cache, DB},
-    entity::auth_providers::{AuthProvider, AuthProviderType},
-    http_client::http_client_builder,
-    rauthy_config::RauthyConfig,
-};
+use crate::database::{Cache, DB};
+use crate::entity::auth_providers::{AuthProvider, AuthProviderType};
+use crate::http_client::http_client_builder;
+use crate::rauthy_config::RauthyConfig;
 use atrium_api::types::string::Did;
 use atrium_api::xrpc::{self, HttpClient};
 use atrium_common::store::Store;
-use atrium_identity::{
-    did::{CommonDidResolver, CommonDidResolverConfig, DEFAULT_PLC_DIRECTORY_URL},
-    handle::{
-        AtprotoHandleResolver, AtprotoHandleResolverConfig, DnsTxtResolver as DnsTxtResolverTrait,
-    },
+use atrium_identity::did::{CommonDidResolver, CommonDidResolverConfig, DEFAULT_PLC_DIRECTORY_URL};
+use atrium_identity::handle::{
+    AtprotoHandleResolver, AtprotoHandleResolverConfig, DnsTxtResolver as DnsTxtResolverTrait,
 };
+use atrium_oauth::store::session::SessionStore;
+use atrium_oauth::store::state::{InternalStateData, StateStore};
+use atrium_oauth::store::{self};
 use atrium_oauth::{
     AtprotoClientMetadata, AuthMethod, GrantType, KnownScope, OAuthClient, OAuthClientConfig,
     OAuthResolverConfig, Scope,
-    store::{
-        self,
-        session::SessionStore,
-        state::{InternalStateData, StateStore},
-    },
 };
 use hickory_resolver::proto::rr::RData;
 use hickory_resolver::{Resolver, TokioResolver};
@@ -29,10 +23,8 @@ use rauthy_common::constants::{
     CACHE_TTL_AUTH_PROVIDER_CALLBACK, CACHE_TTL_SESSION, PROVIDER_ATPROTO,
 };
 use rauthy_error::ErrorResponse;
-use std::{
-    ops::Deref,
-    sync::{Arc, OnceLock},
-};
+use std::ops::Deref;
+use std::sync::{Arc, OnceLock};
 use tracing::info;
 use utoipa::{PartialSchema, ToSchema};
 

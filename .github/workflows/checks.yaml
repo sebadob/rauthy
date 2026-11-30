@@ -17,7 +17,7 @@ jobs:
     name: Setup & Build UI
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/sebadob/rauthy-builder:20261127
+      image: ghcr.io/sebadob/rauthy-builder:20261130
     steps:
       - uses: actions/checkout@v7
       - name: Cache frontend dependencies
@@ -48,18 +48,18 @@ jobs:
     needs: setup
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/sebadob/rauthy-builder:20261127
+      image: ghcr.io/sebadob/rauthy-builder:20261130
     steps:
       - uses: actions/checkout@v7
       - name: Code Format Backend
-        run: cargo fmt --check
+        run: cargo +nightly fmt --check
 
   backend-clippy:
     name: "Backend: Clippy"
     needs: setup
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/sebadob/rauthy-builder:20261127
+      image: ghcr.io/sebadob/rauthy-builder:20261130
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -73,7 +73,7 @@ jobs:
     needs: setup
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/sebadob/rauthy-builder:20261127
+      image: ghcr.io/sebadob/rauthy-builder:20261130
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -88,7 +88,7 @@ jobs:
     needs: setup
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/sebadob/rauthy-builder:20261127
+      image: ghcr.io/sebadob/rauthy-builder:20261130
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
@@ -104,7 +104,7 @@ jobs:
     needs: setup
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/sebadob/rauthy-builder:20261127
+      image: ghcr.io/sebadob/rauthy-builder:20261130
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -123,7 +123,7 @@ jobs:
     needs: setup
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/sebadob/rauthy-builder:20261127
+      image: ghcr.io/sebadob/rauthy-builder:20261130
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -146,19 +146,19 @@ jobs:
     name: "Client: Format"
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/sebadob/rauthy-builder:20261127
+      image: ghcr.io/sebadob/rauthy-builder:20261130
     steps:
       - uses: actions/checkout@v7
       - name: Code Format Client
         working-directory: ./rauthy-client
-        run: cargo fmt --check
+        run: cargo +nightly fmt --check
 
   client-clippy:
     if: github.event.pull_request.draft == false
     name: "Client: Clippy"
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/sebadob/rauthy-builder:20261127
+      image: ghcr.io/sebadob/rauthy-builder:20261130
     steps:
       - uses: actions/checkout@v7
       - name: Code Style Client
@@ -180,7 +180,7 @@ jobs:
     name: "Client: Examples"
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/sebadob/rauthy-builder:20261127
+      image: ghcr.io/sebadob/rauthy-builder:20261130
     steps:
       - uses: actions/checkout@v7
       - name: Clippy Examples
@@ -196,7 +196,7 @@ jobs:
     name: "Client: Tests"
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/sebadob/rauthy-builder:20261127
+      image: ghcr.io/sebadob/rauthy-builder:20261130
     steps:
       - uses: actions/checkout@v7
       - name: Test Client

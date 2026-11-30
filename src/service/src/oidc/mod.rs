@@ -6,11 +6,10 @@ use crate::oidc::grant_types::token_exchange::grant_type_token_exchange;
 use crate::token_set::TokenSet;
 use actix_web::HttpRequest;
 use actix_web::http::header::{HeaderName, HeaderValue};
-use rauthy_api_types::oidc::{GrantType, TokenRequest};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
-
 pub use grant_types::device_code::grant_type_device_code;
+use rauthy_api_types::oidc::{GrantType, TokenRequest};
 use rauthy_data::entity::browser_id::BrowserId;
+use rauthy_error::{ErrorResponse, ErrorResponseType};
 
 pub mod auth_providers;
 pub mod authorize;

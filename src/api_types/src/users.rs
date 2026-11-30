@@ -781,7 +781,8 @@ pub struct UserResponse {
     pub user_expires: Option<i64>,
     pub account_type: UserAccountTypeResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub webauthn_user_id: Option<String>, // TODO get rid of the webauthn user id ? Not needed at all?
+    pub webauthn_user_id: Option<String>, /* TODO get rid of the webauthn user id ? Not needed
+                                           * at all? */
     pub user_values: UserValuesResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth_provider_id: Option<String>,

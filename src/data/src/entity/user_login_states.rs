@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use crate::database::DB;
 use chrono::Utc;
 use hiqlite::macros::params;
@@ -7,6 +5,7 @@ use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;
 use serde::Deserialize;
+use std::time::Duration;
 use tracing::error;
 
 #[derive(Debug, Deserialize, FromPgRow)]

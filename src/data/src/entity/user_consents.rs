@@ -222,16 +222,16 @@ enum PgRevokeStep {
 ///   `User::delete` share with a revoke (below), so that they serialize instead of deadlocking.
 /// - `refresh_tokens_devices` and, with `consent.enable`, the legacy `refresh_tokens` are sources
 ///   in other rows than the `refresh_tokens` of the client. A refresh that deleted one of them
-///   first committed its replacement before the later `refresh_tokens` delete took its snapshot,
-///   so that delete sees it. One that blocks on a row the revoke deleted discards it.
+///   first committed its replacement before the later `refresh_tokens` delete took its snapshot, so
+///   that delete sees it. One that blocks on a row the revoke deleted discards it.
 /// - A source in the `refresh_tokens` of the client itself is locked by
 ///   [`PgRevokeStep::LockTokens`] first. The delete alone cannot cover it: its snapshot is taken
 ///   when it starts, and a refresh that deletes the source before the delete reaches it commits a
-///   replacement the delete cannot see. The lock holds every source that was committed when it
-///   took its snapshot and still exists when it reaches it, so a later rotation of those blocks
-///   and discards its replacement. A source the lock finds deleted by a refresh that was running
-///   when it started was replaced by that refresh; the replacement is not locked, but was
-///   committed before the delete took its snapshot, so the delete sees it.
+///   replacement the delete cannot see. The lock holds every source that was committed when it took
+///   its snapshot and still exists when it reaches it, so a later rotation of those blocks and
+///   discards its replacement. A source the lock finds deleted by a refresh that was running when
+///   it started was replaced by that refresh; the replacement is not locked, but was committed
+///   before the delete took its snapshot, so the delete sees it.
 ///
 /// What remains open: the replacement of such a refresh is a live source the revoke does not
 /// hold between the lock and the delete. A second refresh that rotates it and deletes it before

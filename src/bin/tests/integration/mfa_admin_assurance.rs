@@ -56,8 +56,8 @@ static FIXTURE_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::On
 
 /// The headers of the API key all fixture work runs on. `BOOTSTRAP_API_KEY` and
 /// `BOOTSTRAP_API_KEY_SECRET` are given to the backend and to this test, and an ApiKey is not a
-/// session, so it is the only way to create users at all when `admin_force_mfa` is on: no session of
-/// the MFA-less bootstrap admin can touch any admin endpoint in that mode.
+/// session, so it is the only way to create users at all when `admin_force_mfa` is on: no session
+/// of the MFA-less bootstrap admin can touch any admin endpoint in that mode.
 fn fixture_headers() -> Result<HeaderMap, Box<dyn Error>> {
     let secret = std::env::var("BOOTSTRAP_API_KEY_SECRET").map_err(
         |_| "BOOTSTRAP_API_KEY_SECRET must be set for both the test backend and these tests",
@@ -369,8 +369,8 @@ async fn gated_suite_ready() -> Result<bool, Box<dyn Error>> {
     )
 }
 
-/// `admin_force_mfa` gates sessions only: the fixture's bootstrap ApiKey keeps working, which is the
-/// control for all other tests in this file.
+/// `admin_force_mfa` gates sessions only: the fixture's bootstrap ApiKey keeps working, which is
+/// the control for all other tests in this file.
 #[tokio::test]
 async fn test_mfa_assurance_api_key_is_not_a_gated_session() -> Result<(), Box<dyn Error>> {
     if !gated_suite_ready().await? {

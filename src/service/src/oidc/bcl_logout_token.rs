@@ -5,8 +5,7 @@ use rauthy_common::utils::{base64_url_no_pad_decode, base64_url_no_pad_decode_bu
 use rauthy_data::entity::auth_providers::AuthProvider;
 use rauthy_data::entity::jwk::{JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg};
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
-use rauthy_error::ErrorResponseType;
+use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{JwtCommonClaims, JwtLogoutClaims, JwtTokenType};
 use rauthy_jwt::token::{JwtHeaderType, JwtToken};
 use serde::{Deserialize, Serialize};

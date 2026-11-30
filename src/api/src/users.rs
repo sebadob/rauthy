@@ -1416,8 +1416,8 @@ fn consent_session_role(
 
 /// Endpoint for resetting passwords
 ///
-/// The `id` is the user id and `reset_id` is a random 64 character long string sent via E-Mail for a
-/// pre-authenticated request.
+/// The `id` is the user id and `reset_id` is a random 64 character long string sent via E-Mail for
+/// a pre-authenticated request.
 #[utoipa::path(
     get,
     path = "/users/{id}/email_confirm/{confirm_id}",
@@ -1453,8 +1453,8 @@ pub async fn get_user_email_confirm(
 
 /// Endpoint for resetting passwords
 ///
-/// The `id` is the user id and `reset_id` is a random 64 character long string sent via E-Mail for a
-/// pre-authenticated request.
+/// The `id` is the user id and `reset_id` is a random 64 character long string sent via E-Mail for
+/// a pre-authenticated request.
 #[utoipa::path(
     get,
     path = "/users/{id}/reset/{reset_id}",

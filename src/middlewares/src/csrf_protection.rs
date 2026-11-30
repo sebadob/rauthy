@@ -1,8 +1,6 @@
+use actix_web::Error;
+use actix_web::dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready};
 use actix_web::http::Method;
-use actix_web::{
-    Error,
-    dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready},
-};
 use futures::future::LocalBoxFuture;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_data::rauthy_config::RauthyConfig;

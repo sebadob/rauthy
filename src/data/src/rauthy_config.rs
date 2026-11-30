@@ -40,8 +40,8 @@ static CONFIG: OnceLock<RauthyConfig> = OnceLock::new();
 
 const FROM_SECRETS: &str = "$SECRETS";
 
-/// The difficulty range `spow` accepts. Outside of it, every `Pow::with_difficulty` call returns an `Err`,
-/// which would break the login PoW with a 500 at runtime instead of failing at startup.
+/// The difficulty range `spow` accepts. Outside of it, every `Pow::with_difficulty` call returns an
+/// `Err`, which would break the login PoW with a 500 at runtime instead of failing at startup.
 const POW_DIFFICULTY_MIN: u8 = 10;
 const POW_DIFFICULTY_MAX: u8 = 99;
 
@@ -209,7 +209,8 @@ impl RauthyConfig {
             .expect("Cannot parse `webauthn.rp_origin` to URL");
         let builder = webauthn_rs::WebauthnBuilder::new(&vars.webauthn.rp_id, &rp_origin)
             .expect("Invalid `webauthn.rp_id`")
-            // Set a "nice" relying party name. Has no security properties - may be changed in the future.
+            // Set a "nice" relying party name. Has no security properties - may be changed in the
+            // future.
             .rp_name(&vars.webauthn.rp_name);
         let webauthn = builder.build().expect("Invalid `webauthn.rp_name`");
 
@@ -4940,9 +4941,9 @@ impl Vars {
 
     /// `user_registration.danger_reg_acc_init_immediate` sets the password of a new account in the
     /// registration form itself, so Rauthy hands out control over that mailbox address without ever
-    /// having proven control over it. The only defense is that the address space is fully controlled,
-    /// which is what these values provide, so this rejects anything that is not the hardened set.
-    /// `pow.difficulty` is validated in `validate()` for every configuration.
+    /// having proven control over it. The only defense is that the address space is fully
+    /// controlled, which is what these values provide, so this rejects anything that is not the
+    /// hardened set. `pow.difficulty` is validated in `validate()` for every configuration.
     fn validate_reg_acc_init_immediate(&self) {
         if !self.user_registration.danger_reg_acc_init_immediate {
             return;
@@ -5271,9 +5272,10 @@ pub struct VarsEncryption {
 
 /// The local parts that are reserved when `[user_registration].reserved_names` is not set.
 ///
-/// RFC 2142 defines `allowance`, `abuse`, `help`, `hostmaster`, `postmaster`, `privacy`, `usenet`, and
-/// team addresses like `webmaster` / `ftp`. Mail daemons and system accounts are included because a
-/// self-registration for one of them claims a mailbox that is almost never owned by a real user.
+/// RFC 2142 defines `allowance`, `abuse`, `help`, `hostmaster`, `postmaster`, `privacy`, `usenet`,
+/// and team addresses like `webmaster` / `ftp`. Mail daemons and system accounts are included
+/// because a self-registration for one of them claims a mailbox that is almost never owned by a
+/// real user.
 fn default_reserved_names() -> Vec<String> {
     [
         "abuse",
@@ -6990,7 +6992,8 @@ default_scopes = ['profile']
         vars
     }
 
-    /// The full hardened set `danger_reg_acc_init_immediate` requires on top of `vars_minimally_valid()`.
+    /// The full hardened set `danger_reg_acc_init_immediate` requires on top of
+    /// `vars_minimally_valid()`.
     fn vars_hardened_acc_init_immediate() -> Vars {
         let mut vars = vars_minimally_valid();
         vars.user_registration.danger_reg_acc_init_immediate = true;

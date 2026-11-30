@@ -10,9 +10,8 @@
 //!
 //! - missing or empty, debug profile: an empty placeholder, with a warning. Seeding it is a no-op.
 //! - missing or empty, release profile: a hard error. A release binary that silently ships no
-//!   dataset is
-//!   the failure this is guarding against. To bootstrap from a fresh clone, run
-//!   `just fido-mds-prep` first, which builds the tool in the debug profile.
+//!   dataset is the failure this is guarding against. To bootstrap from a fresh clone, run `just
+//!   fido-mds-prep` first, which builds the tool in the debug profile.
 //! - unreadable for any other reason (permissions, a directory, a partial read): a hard error in
 //!   every profile. Only `NotFound` means "not fetched yet"; everything else is a broken tree.
 

@@ -43,8 +43,8 @@ pub struct Session {
     pub roles: Option<String>,
     pub groups: Option<String>,
     /// A second factor has completed on this exact session, for this exact principal. Only
-    /// [`Session::set_mfa`] and the `MfaAssurance` of a [`Session::set_authenticated`] ever write it,
-    /// read it via [`Session::is_mfa_completed`].
+    /// [`Session::set_mfa`] and the `MfaAssurance` of a [`Session::set_authenticated`] ever write
+    /// it, read it via [`Session::is_mfa_completed`].
     pub is_mfa: bool,
     #[column(parse)]
     pub state: SessionState,

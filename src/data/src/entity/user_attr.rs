@@ -96,7 +96,8 @@ VALUES ($1, $2, $3, $4, $5)"#,
     }
 
     pub async fn delete(name: String) -> Result<(), ErrorResponse> {
-        // we do this empty check beforehand to avoid much more unnecessary work if it does not exist anyway
+        // we do this empty check beforehand to avoid much more unnecessary work if it does not
+        // exist anyway
         let slf = Self::find(name.clone()).await?;
 
         // delete all possible scope mappings
