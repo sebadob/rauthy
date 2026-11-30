@@ -5308,7 +5308,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "bincode-next",
- "blake2 0.11.0",
+ "blake2",
  "chrono",
  "cidr",
  "flume",
@@ -5497,7 +5497,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-i18n"
-version = "0.38.0-20261119"
+version = "0.38.0"
 dependencies = [
  "phf 0.14.0",
  "pretty_assertions",
@@ -5509,10 +5509,10 @@ dependencies = [
 
 [[package]]
 name = "rauthy-i18n-prep"
-version = "0.38.0-20261119"
+version = "0.38.0"
 dependencies = [
  "async-compression",
- "blake2 0.11.0",
+ "blake2",
  "hex",
  "phf_codegen",
  "rauthy-i18n",

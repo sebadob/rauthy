@@ -59,7 +59,8 @@ impl From<&Language> for I18nAdmin<'_> {
         match lang {
             Language::Cs => languages::cs::admin::build(),
             Language::De => languages::de::admin::build(),
-            Language::En => languages::en::admin::build(),
+            // no Polish admin translation exists, Pl falls back to en
+            Language::En | Language::Pl => languages::en::admin::build(),
             Language::Es => languages::es::admin::build(),
             Language::Fr => languages::fr::admin::build(),
             Language::It => languages::it::admin::build(),
@@ -67,7 +68,6 @@ impl From<&Language> for I18nAdmin<'_> {
             Language::Ko => languages::ko::admin::build(),
             Language::Nb => languages::nb::admin::build(),
             Language::Nl => languages::nl::admin::build(),
-            Language::Pl => languages::en::admin::build(),
             Language::Pt => languages::pt::admin::build(),
             Language::Ru => languages::ru::admin::build(),
             Language::Uk => languages::uk::admin::build(),
