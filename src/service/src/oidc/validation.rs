@@ -249,6 +249,23 @@ pub async fn validate_and_refresh_token(
             ));
         }
 
+        // Keep the device's expiries in line with the rotated tokens, like the initial grant
+        // does, so the cleanup does not remove a device that is still in use. This happens
+        // before any token is issued, so a failure leaves the source usable for a retry. The
+        // update skips a device whose refresh tokens have been revoked since `find_opt`, and the
+        // refresh stops there. How a revocation interleaves with each step of this refresh is
+        // drawn at `DeviceEntity::delete_refresh_tokens`.
+        let (access_exp, refresh_exp) = DeviceEntity::expiries(&client, Utc::now());
+        if !DeviceEntity::update_exp(device_id, access_exp, refresh_exp).await? {
+            if let Err(err) = rt.delete().await {
+                error!(?err, "deleting the refresh token of a revoked device");
+            }
+            return Err(ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                "Device Refresh Token not found",
+            ));
+        }
+
         (rt.scope.take(), None, Source::Device(rt))
     } else {
         let mut rt = RefreshToken::find_opt(validation_str)
@@ -365,8 +382,12 @@ pub async fn validate_and_refresh_token(
         // audience binding; a refresh can never widen it
         claims.resource.map(String::from),
         AuthCodeFlow::No,
-        // TODO I guess we need to provide the ID if this is a refresh from a device flow?
-        DeviceCodeFlow::No,
+        // A refreshed device token must stay bound to its device: the access token keeps its
+        // `did`, and the new refresh token is stored as a device refresh token again, so that
+        // a device revocation still invalidates the whole chain.
+        claims.common.did.map_or(DeviceCodeFlow::No, |did| {
+            DeviceCodeFlow::Yes(did.to_string())
+        }),
         consent,
     )
     .await;

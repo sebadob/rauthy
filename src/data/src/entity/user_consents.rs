@@ -555,7 +555,14 @@ impl PendingConsent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::database::pg_test_conn;
+    use crate::database::{pg_test_conn, pg_test_pool};
+    use crate::entity::clients::pg_delete_statements;
+    use crate::entity::refresh_tokens::{
+        PG_DISCARD_STEPS, PgDeletedJtis, PgDiscard, SQL_RT_DISCARD_PG_DELETE, finish_rotation_with,
+        pg_discard_txn,
+    };
+    use crate::entity::refresh_tokens_devices::SQL_RTD_DISCARD_PG_DELETE;
+    use crate::entity::users::{PG_DELETE_STEPS, PgDelete, PgDeleteStep};
     use pretty_assertions::assert_eq;
     use tokio_postgres::types::ToSql;
 
@@ -1096,7 +1103,7 @@ INSERT INTO users (id) VALUES ('u1'), ('u2');
     /// the device refresh token `rtd_src`, and a legacy refresh token of u1. u2 has the device d3
     /// of c1 with the device refresh token `rtd_u2_d3`.
     async fn pg_race_setup() -> (deadpool_postgres::Pool, String) {
-        let (pool, schema) = crate::database::pg_test_pool("uc_race").await;
+        let (pool, schema) = pg_test_pool("uc_race").await;
         let cl = pg_test_conn(&pool, &schema).await;
         cl.batch_execute(
             r"
@@ -1157,7 +1164,7 @@ VALUES ('u1', 'c1', '', 'openid', 'hash', 1, 1, '127.0.0.1');
     /// `RefreshToken::discard` on `cl`: the row deleted and its access token revoked in one
     /// transaction
     async fn pg_discard(cl: &mut deadpool_postgres::Object, id: &str) -> Result<(), ErrorResponse> {
-        crate::entity::refresh_tokens::pg_discard_txn(cl, id).await
+        pg_discard_txn(cl, SQL_RT_DISCARD_PG_DELETE, id).await
     }
 
     /// Runs the revoke of u1 for c1 in `txn` up to and including the `refresh_tokens` delete of
@@ -1201,15 +1208,24 @@ VALUES ('u1', 'c1', '', 'openid', 'hash', 1, 1, '127.0.0.1');
 INSERT INTO refresh_tokens (id, user_id, nbf, exp, access_token_jti, client_id)
 VALUES ('rt_new', 'u1', 1, 2, 'j_new', 'c1')";
 
+    const INSERT_RTD_NEW: &str = r"
+INSERT INTO refresh_tokens_devices (id, device_id, user_id, nbf, exp, access_token_jti)
+VALUES ('rtd_new', 'd1', 'u1', 1, 2, 'j_new')";
+
     /// A device refresh of c1 runs while the consent is revoked: after the revoke deleted the
-    /// `refresh_tokens` of c1, the refresh inserts its replacement there and deletes its source
-    /// from `refresh_tokens_devices` (`RefreshTokenDevice::finish_rotation`), then the revoke
-    /// commits. The replacement must not survive the revoke.
+    /// device and regular refresh tokens of c1, the refresh inserts its replacement into
+    /// `refresh_tokens_devices` and deletes its source there
+    /// (`RefreshTokenDevice::finish_rotation`), then the revoke commits. The replacement must
+    /// not survive the revoke.
     /// Run with `RAUTHY_TEST_PG_URL=postgres://.. cargo test -p rauthy-data -- --ignored`.
     #[tokio::test]
     #[ignore = "needs Postgres via RAUTHY_TEST_PG_URL"]
     async fn test_revoke_device_refresh_race_postgres() {
-        pg_rotation_race("DELETE FROM refresh_tokens_devices WHERE id = 'rtd_src'").await;
+        pg_rotation_race(
+            true,
+            "DELETE FROM refresh_tokens_devices WHERE id = 'rtd_src'",
+        )
+        .await;
     }
 
     /// [`test_revoke_device_refresh_race_postgres`] for the refresh of a legacy refresh token
@@ -1219,13 +1235,14 @@ VALUES ('rt_new', 'u1', 1, 2, 'j_new', 'c1')";
     #[tokio::test]
     #[ignore = "needs Postgres via RAUTHY_TEST_PG_URL"]
     async fn test_revoke_legacy_refresh_race_postgres() {
-        pg_rotation_race("DELETE FROM refresh_tokens WHERE id = 'rt_legacy'").await;
+        pg_rotation_race(false, "DELETE FROM refresh_tokens WHERE id = 'rt_legacy'").await;
     }
 
-    /// A refresh token rotation into `rt_new` for c1, whose checked delete of the source is
-    /// `source_delete`, runs after the revoke (with `consent.enable`) deleted the `refresh_tokens`
-    /// of c1, and before it commits.
-    async fn pg_rotation_race(source_delete: &'static str) {
+    /// A refresh token rotation for c1, whose checked delete of the source is `source_delete`,
+    /// runs after the revoke (with `consent.enable`) deleted the `refresh_tokens` of c1, and
+    /// before it commits. Its replacement is `rtd_new` of d1 for a `device` refresh, `rt_new`
+    /// otherwise.
+    async fn pg_rotation_race(device: bool, source_delete: &'static str) {
         let (pool, schema) = pg_race_setup().await;
         let mut revoker = pg_test_conn(&pool, &schema).await;
         let refresher = pg_test_conn(&pool, &schema).await;
@@ -1240,7 +1257,12 @@ VALUES ('rt_new', 'u1', 1, 2, 'j_new', 'c1')";
         let txn = revoker.transaction().await.unwrap();
         pg_revoke_around(txn, true, async || {
             // `TokenSet::from_user` inserts the replacement
-            refresher.execute(INSERT_RT_NEW, &[]).await.unwrap();
+            let insert = if device {
+                INSERT_RTD_NEW
+            } else {
+                INSERT_RT_NEW
+            };
+            refresher.execute(insert, &[]).await.unwrap();
             // `delete_checked` of the source
             let delete = tokio::spawn(async move {
                 let rows = refresher.execute(source_delete, &[]).await.unwrap();
@@ -1263,8 +1285,12 @@ VALUES ('rt_new', 'u1', 1, 2, 'j_new', 'c1')";
                 ))
             }
         };
-        let res = crate::entity::refresh_tokens::finish_rotation_with(delete_checked, || {
-            pg_discard(&mut refresher, "rt_new")
+        let res = finish_rotation_with(delete_checked, || async {
+            if device {
+                pg_discard_txn(&mut refresher, SQL_RTD_DISCARD_PG_DELETE, "rtd_new").await
+            } else {
+                pg_discard(&mut refresher, "rt_new").await
+            }
         })
         .await;
 
@@ -1372,10 +1398,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_block', 'u1', 2), ('j_r
                 ))
             }
         };
-        let _ = crate::entity::refresh_tokens::finish_rotation_with(delete_checked, || {
-            pg_discard(&mut refresher, "rt_new")
-        })
-        .await;
+        let _ = finish_rotation_with(delete_checked, || pg_discard(&mut refresher, "rt_new")).await;
 
         assert_eq!(
             pg_ids(&monitor, "SELECT id FROM refresh_tokens").await,
@@ -1518,8 +1541,8 @@ VALUES ('u1', 'c1', '', 'openid', 'h', 1, 1, '127.0.0.1'),
     #[derive(Debug, Default)]
     struct PgSideState {
         revoke: PgRevoke,
-        client_delete: crate::entity::refresh_tokens::PgDeletedJtis,
-        user_delete: crate::entity::users::PgDelete,
+        client_delete: PgDeletedJtis,
+        user_delete: PgDelete,
     }
 
     impl PgTxnSide {
@@ -1527,7 +1550,7 @@ VALUES ('u1', 'c1', '', 'openid', 'h', 1, 1, '127.0.0.1'),
             match self {
                 Self::Revoke => pg_revoke_steps(true).len() + 1,
                 Self::ClientDelete => pg_client_delete_len(),
-                Self::UserDelete => crate::entity::users::PG_DELETE_STEPS.len(),
+                Self::UserDelete => PG_DELETE_STEPS.len(),
             }
         }
 
@@ -1552,7 +1575,7 @@ VALUES ('u1', 'c1', '', 'openid', 'h', 1, 1, '127.0.0.1'),
                         pg_client_delete(txn, i..i + 1, &mut state.client_delete).await?;
                     }
                     Self::UserDelete => {
-                        let step = crate::entity::users::PG_DELETE_STEPS[i];
+                        let step = PG_DELETE_STEPS[i];
                         state.user_delete.step(txn, step, "u1").await?;
                     }
                 }
@@ -1689,16 +1712,16 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
     /// The number of statements of the Postgres transaction of `Client::delete` with
     /// `consent.enable`: `pg_delete_statements`, then the revoke of the access tokens
     fn pg_client_delete_len() -> usize {
-        crate::entity::clients::pg_delete_statements(true).len() + 1
+        pg_delete_statements(true).len() + 1
     }
 
     /// Runs the statements `range` of `Client::delete` of c1 (with `consent.enable`) in `txn`.
     async fn pg_client_delete(
         txn: &deadpool_postgres::Transaction<'_>,
         range: std::ops::Range<usize>,
-        jtis: &mut crate::entity::refresh_tokens::PgDeletedJtis,
+        jtis: &mut PgDeletedJtis,
     ) -> Result<(), ErrorResponse> {
-        let stmts = crate::entity::clients::pg_delete_statements(true);
+        let stmts = pg_delete_statements(true);
         for i in range {
             match stmts.get(i) {
                 Some((sql, true)) => jtis.delete(txn, sql, &[&"c1"]).await?,
@@ -1776,7 +1799,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
 
         let txn = first.transaction().await.unwrap();
         let (res_first, res_second) = if delete_first {
-            let mut jtis = crate::entity::refresh_tokens::PgDeletedJtis::default();
+            let mut jtis = PgDeletedJtis::default();
             pg_client_delete(&txn, 0..split, &mut jtis).await.unwrap();
             let revoke = tokio::spawn(async move {
                 pg_revoke(&mut second, true, "u1", "c1", "")
@@ -1797,7 +1820,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
             }
             let delete = tokio::spawn(async move {
                 let txn = second.transaction().await?;
-                let mut jtis = crate::entity::refresh_tokens::PgDeletedJtis::default();
+                let mut jtis = PgDeletedJtis::default();
                 pg_client_delete(&txn, 0..delete_len, &mut jtis).await?;
                 txn.commit().await.map_err(ErrorResponse::from)
             });
@@ -1849,41 +1872,59 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
             .unwrap();
     }
 
-    /// Runs the statements `range` of the discard of `id`.
+    /// The refresh token a discard race drops, with the table its `id` lives in.
+    #[derive(Debug, Clone, Copy)]
+    enum RaceToken {
+        RefreshToken(&'static str),
+        DeviceToken(&'static str),
+    }
+
+    /// Runs the statements `range` of the discard of `token`: both refresh token tables run the
+    /// same statements of
+    /// [`pg_discard_txn`](crate::entity::refresh_tokens::pg_discard_txn).
     async fn pg_discard_run(
         txn: &deadpool_postgres::Transaction<'_>,
-        id: &str,
+        token: RaceToken,
         range: std::ops::Range<usize>,
-        discard: &mut crate::entity::refresh_tokens::PgDiscard,
+        discard: &mut PgDiscard,
     ) -> Result<(), ErrorResponse> {
-        for step in &crate::entity::refresh_tokens::PG_DISCARD_STEPS[range] {
-            discard.step(txn, *step, id).await?;
+        let (sql, id) = match token {
+            RaceToken::RefreshToken(id) => (SQL_RT_DISCARD_PG_DELETE, id),
+            RaceToken::DeviceToken(id) => (SQL_RTD_DISCARD_PG_DELETE, id),
+        };
+        for step in &PG_DISCARD_STEPS[range] {
+            discard.step(txn, *step, sql, id).await?;
         }
         Ok(())
     }
 
-    const PG_DISCARD_LEN: usize = crate::entity::refresh_tokens::PG_DISCARD_STEPS.len();
+    const PG_DISCARD_LEN: usize = PG_DISCARD_STEPS.len();
 
-    /// A discard of the replacement `rt_new` of a failed rotation of u1 for c1 runs at the same
-    /// time as a consent revoke of u1 for c1 (with `consent.enable`): one of them runs its first
-    /// statements, the other one all of its statements, then the first one the rest. Both take
-    /// `refresh_tokens` before `issued_tokens`, so they are serialized and Postgres aborts
-    /// neither as a deadlock, at every split.
+    /// A discard of a refresh token of u1 for c1 (the replacement `rt_new` of a failed rotation,
+    /// or the device refresh token `rtd_src`) runs at the same time as a consent revoke of u1 for
+    /// c1 (with `consent.enable`): one of them runs its first statements, the other one all of its
+    /// statements, then the first one the rest. Both take their refresh token table before
+    /// `issued_tokens`, so they are serialized and Postgres aborts neither as a deadlock, at every
+    /// split.
     /// Run with `RAUTHY_TEST_PG_URL=postgres://.. cargo test -p rauthy-data -- --ignored`.
     #[tokio::test]
     #[ignore = "needs Postgres via RAUTHY_TEST_PG_URL"]
     async fn test_discard_revoke_race_postgres() {
-        for split in 1..=PG_DISCARD_LEN {
-            pg_discard_revoke_race(true, split).await;
-        }
-        for split in 1..=PgTxnSide::Revoke.len() {
-            pg_discard_revoke_race(false, split).await;
+        for token in [
+            RaceToken::RefreshToken("rt_new"),
+            RaceToken::DeviceToken("rtd_src"),
+        ] {
+            for split in 1..=PG_DISCARD_LEN {
+                pg_discard_revoke_race(token, true, split).await;
+            }
+            for split in 1..=PgTxnSide::Revoke.len() {
+                pg_discard_revoke_race(token, false, split).await;
+            }
         }
     }
 
-    async fn pg_discard_revoke_race(discard_first: bool, split: usize) {
-        let id = "rt_new";
-        let case = format!("discard_first: {discard_first}, split: {split}");
+    async fn pg_discard_revoke_race(token: RaceToken, discard_first: bool, split: usize) {
+        let case = format!("token: {token:?}, discard_first: {discard_first}, split: {split}");
         let (pool, schema) = pg_race_setup().await;
         let mut first = pg_test_conn(&pool, &schema).await;
         let mut second = pg_test_conn(&pool, &schema).await;
@@ -1902,9 +1943,9 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
             .await
             .unwrap();
         let mut revoke = PgSideState::default();
-        let mut discard = crate::entity::refresh_tokens::PgDiscard::default();
+        let mut discard = PgDiscard::default();
         let (first_len, second_side) = if discard_first {
-            pg_discard_run(&txn, id, 0..split, &mut discard)
+            pg_discard_run(&txn, token, 0..split, &mut discard)
                 .await
                 .unwrap();
             (PG_DISCARD_LEN, false)
@@ -1922,8 +1963,8 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
                 .start()
                 .await?;
             if second_side {
-                let mut discard = crate::entity::refresh_tokens::PgDiscard::default();
-                pg_discard_run(&txn, id, 0..PG_DISCARD_LEN, &mut discard).await?;
+                let mut discard = PgDiscard::default();
+                pg_discard_run(&txn, token, 0..PG_DISCARD_LEN, &mut discard).await?;
             } else {
                 let mut revoke = PgSideState::default();
                 PgTxnSide::Revoke
@@ -1934,7 +1975,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
         });
         pg_wait_blocked_or_done(&monitor, pid, &task).await;
         let res = if discard_first {
-            pg_discard_run(&txn, id, split..first_len, &mut discard).await
+            pg_discard_run(&txn, token, split..first_len, &mut discard).await
         } else {
             PgTxnSide::Revoke
                 .run(&txn, split..first_len, &mut revoke)
@@ -1978,28 +2019,39 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
             .unwrap();
     }
 
-    /// A discard of the refresh token `rt_c1` of u1 for c1 runs at the same time as a
-    /// `Client::delete` of c1 or a `User::delete` of u1: one of them runs its first statements,
-    /// the other one all of its statements, then the first one the rest. Whichever of them deletes
-    /// a refresh token revokes its access token, so no access token of the deleted refresh tokens
-    /// stays live, at every split, and Postgres aborts neither as a deadlock.
+    /// A discard of a refresh token of u1 for c1 (`rt_c1`, or the device refresh token `rtd_src`)
+    /// runs at the same time as a `Client::delete` of c1 or a `User::delete` of u1: one of them
+    /// runs its first statements, the other one all of its statements, then the first one the rest.
+    /// Whichever of them deletes a refresh token revokes its access token, so no access token of the
+    /// deleted refresh tokens stays live, at every split, and Postgres aborts neither as a deadlock.
     /// Run with `RAUTHY_TEST_PG_URL=postgres://.. cargo test -p rauthy-data -- --ignored`.
     #[tokio::test]
     #[ignore = "needs Postgres via RAUTHY_TEST_PG_URL"]
     async fn test_discard_delete_race_postgres() {
         for side in [PgTxnSide::ClientDelete, PgTxnSide::UserDelete] {
-            for split in 1..=PG_DISCARD_LEN {
-                pg_discard_delete_race(side, true, split).await;
-            }
-            for split in 1..=side.len() {
-                pg_discard_delete_race(side, false, split).await;
+            for token in [
+                RaceToken::RefreshToken("rt_c1"),
+                RaceToken::DeviceToken("rtd_src"),
+            ] {
+                for split in 1..=PG_DISCARD_LEN {
+                    pg_discard_delete_race(side, token, true, split).await;
+                }
+                for split in 1..=side.len() {
+                    pg_discard_delete_race(side, token, false, split).await;
+                }
             }
         }
     }
 
-    async fn pg_discard_delete_race(side: PgTxnSide, discard_first: bool, split: usize) {
-        let id = "rt_c1";
-        let case = format!("side: {side:?}, discard_first: {discard_first}, split: {split}");
+    async fn pg_discard_delete_race(
+        side: PgTxnSide,
+        token: RaceToken,
+        discard_first: bool,
+        split: usize,
+    ) {
+        let case = format!(
+            "side: {side:?}, token: {token:?}, discard_first: {discard_first}, split: {split}"
+        );
         let (pool, schema) = pg_race_setup().await;
         let mut first = pg_test_conn(&pool, &schema).await;
         let mut second = pg_test_conn(&pool, &schema).await;
@@ -2027,9 +2079,9 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
             .await
             .unwrap();
         let mut state = PgSideState::default();
-        let mut discard = crate::entity::refresh_tokens::PgDiscard::default();
+        let mut discard = PgDiscard::default();
         if discard_first {
-            pg_discard_run(&txn, id, 0..split, &mut discard)
+            pg_discard_run(&txn, token, 0..split, &mut discard)
                 .await
                 .unwrap();
         } else {
@@ -2045,14 +2097,14 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
                 let mut state = PgSideState::default();
                 side.run(&txn, 0..side.len(), &mut state).await?;
             } else {
-                let mut discard = crate::entity::refresh_tokens::PgDiscard::default();
-                pg_discard_run(&txn, id, 0..PG_DISCARD_LEN, &mut discard).await?;
+                let mut discard = PgDiscard::default();
+                pg_discard_run(&txn, token, 0..PG_DISCARD_LEN, &mut discard).await?;
             }
             txn.commit().await.map_err(ErrorResponse::from)
         });
         pg_wait_blocked_or_done(&monitor, pid, &task).await;
         let res = if discard_first {
-            pg_discard_run(&txn, id, split..PG_DISCARD_LEN, &mut discard).await
+            pg_discard_run(&txn, token, split..PG_DISCARD_LEN, &mut discard).await
         } else {
             side.run(&txn, split..side.len(), &mut state).await
         };
@@ -2122,7 +2174,6 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
     }
 
     async fn pg_user_delete_refresh_race(device: bool) {
-        use crate::entity::users::{PG_DELETE_STEPS, PgDelete, PgDeleteStep};
         use tokio_postgres::error::SqlState;
 
         let case = format!("device: {device}");
@@ -2219,8 +2270,6 @@ VALUES ('rt_r', 'u1', 1, 2, 'j_r', 'c1')"
     }
 
     async fn pg_user_delete_twice(split: usize) {
-        use crate::entity::users::{PG_DELETE_STEPS, PgDelete};
-
         let case = format!("split: {split}");
         let (pool, schema) = pg_race_setup().await;
         let mut first = pg_test_conn(&pool, &schema).await;

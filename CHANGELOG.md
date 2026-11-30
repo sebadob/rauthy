@@ -225,6 +225,17 @@ not expired), and it checks for a `force_mfa` requirement by the client the user
 device for. This is only a snaptshot in time though, since it's impossible to re-validate if the
 device is allowed to refresh tokens.
 
+#### Refreshed device tokens stay bound to their device
+
+A refresh of a `device_code` refresh token issued the new tokens as if they came from a normal
+login: the access token lost its `did` claim, and the rotated refresh token was stored as a normal
+refresh token with the normal lifetime. From the first refresh on, the chain no longer belonged to
+the device, so revoking the device did not end it. A device refresh now keeps the device binding,
+and it moves the device's expiry forward, so the cleanup does not remove a device that is still in
+use. Like a regular refresh, it keeps its source token until the replacement exists, so a
+revocation that lands during the refresh ends the chain as well. Chains that were refreshed before
+the update stay unbound until they expire, or until the user's refresh tokens are revoked.
+
 #### Token Exchange is limited to the exchanging client's scopes and lifetime
 
 An exchanged token inherited all scopes of the `subject_token`, even ones the exchanging client is

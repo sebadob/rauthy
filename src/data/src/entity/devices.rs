@@ -13,6 +13,20 @@ use serde::{Deserialize, Serialize};
 use std::ops::{Add, Sub};
 use tracing::info;
 
+/// The statements of [`DeviceEntity::delete_refresh_tokens`], in the order its diagram draws them:
+/// [`DeviceEntity::update_exp`] may only move a device's expiries forward while that reset has not
+/// run.
+pub(crate) const SQL_DEVICE_DELETE_REFRESH_TOKENS: [&str; 2] = [
+    "DELETE FROM refresh_tokens_devices WHERE device_id = $1",
+    "UPDATE devices SET refresh_exp = null WHERE id = $1",
+];
+
+/// The statement of [`DeviceEntity::update_exp`], which moves a device's expiries forward. The
+/// parameters are numbered in the order they appear, since SQLite binds `$N` by first appearance.
+pub(crate) const SQL_DEVICE_UPDATE_EXP: &str = r"
+UPDATE devices SET access_exp = $1, refresh_exp = $2
+WHERE id = $3 AND refresh_exp IS NOT NULL";
+
 #[derive(Debug, Deserialize, FromPgRow)]
 pub struct DeviceEntity {
     pub id: String,
@@ -31,6 +45,20 @@ impl DeviceEntity {
     /// `false` if `client` was deleted and recreated since the device was authorized.
     pub fn is_for_client(&self, client: &Client) -> bool {
         self.client_id == client.id && self.client_created_micros == client.created_micros
+    }
+
+    /// The `access_exp` and `refresh_exp` of a device whose tokens are issued at `now` for
+    /// `client`, on the initial grant and on each refresh.
+    pub fn expiries(client: &Client, now: DateTime<Utc>) -> (i64, Option<i64>) {
+        let access_exp = now.add(chrono::Duration::seconds(i64::from(
+            client.access_token_lifetime,
+        )));
+        let refresh_exp = client.allow_refresh_token().then(|| {
+            access_exp
+                .add(RauthyConfig::get().vars.device_grant.refresh_token_lifetime)
+                .timestamp()
+        });
+        (access_exp.timestamp(), refresh_exp)
     }
 
     pub async fn insert(self) -> Result<(), ErrorResponse> {
@@ -130,14 +158,34 @@ WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)";
         Ok(())
     }
 
+    /// Revokes the refresh tokens of a device, in one transaction: the tokens first, the
+    /// `refresh_exp` reset last. Wherever this revocation lands during a device refresh of the
+    /// same device, the refresh ends without a usable token and the reset stays:
+    ///
+    /// ```text
+    ///  device refresh (validate_and_refresh_token)        revocation commits ...
+    ///  -------------------------------------------        ----------------------
+    ///  RefreshTokenDevice::find_opt(source)
+    ///          |                                          <- (A) here
+    ///  DeviceEntity::update_exp ... AND refresh_exp IS NOT NULL
+    ///          |  (A): refresh_exp is null -> 0 rows -> delete the source, stop;
+    ///          |       no token is issued (a revocation still holding the row lock
+    ///          |       counts as (A): Postgres re-checks the condition after the wait)
+    ///          |                                          <- (B) here
+    ///  TokenSet::from_user (inserts the replacement)
+    ///          |                                          <- (C) here
+    ///  RefreshTokenDevice::finish_rotation
+    ///             (B)/(C): the source is gone -> discard the replacement, fail
+    /// ```
+    ///
+    /// In (B) and (C) the expiry update already ran, so the reset is never overwritten.
     pub async fn delete_refresh_tokens(device_id: &str) -> Result<(), ErrorResponse> {
-        let sql_tokens = "DELETE FROM refresh_tokens_devices WHERE device_id = $1";
-        let sql_upd = "UPDATE devices SET refresh_exp = null WHERE id = $1";
+        let [sql_tokens, sql_reset] = SQL_DEVICE_DELETE_REFRESH_TOKENS;
 
         if is_hiqlite() {
             let mut txn = Vec::with_capacity(2);
             txn.push((sql_tokens, params!(device_id)));
-            txn.push((sql_upd, params!(device_id)));
+            txn.push((sql_reset, params!(device_id)));
 
             for res in DB::hql().txn(txn).await? {
                 res?;
@@ -147,11 +195,36 @@ WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)";
             let txn = cl.transaction().await?;
 
             DB::pg_txn_append(&txn, sql_tokens, &[&device_id]).await?;
-            DB::pg_txn_append(&txn, sql_upd, &[&device_id]).await?;
+            DB::pg_txn_append(&txn, sql_reset, &[&device_id]).await?;
             txn.commit().await?;
         }
 
         Ok(())
+    }
+
+    /// Moves the expiries of a device forward on a refresh. Returns `false` if the device is gone
+    /// or its refresh tokens have been revoked (`refresh_exp` reset), which it does not resurrect.
+    pub async fn update_exp(
+        device_id: &str,
+        access_exp: i64,
+        refresh_exp: Option<i64>,
+    ) -> Result<bool, ErrorResponse> {
+        let rows_affected = if is_hiqlite() {
+            DB::hql()
+                .execute(
+                    SQL_DEVICE_UPDATE_EXP,
+                    params!(access_exp, refresh_exp, device_id),
+                )
+                .await?
+        } else {
+            DB::pg_execute(
+                SQL_DEVICE_UPDATE_EXP,
+                &[&access_exp, &refresh_exp, &device_id],
+            )
+            .await?
+        };
+
+        Ok(rows_affected > 0)
     }
 
     pub async fn update_name(
