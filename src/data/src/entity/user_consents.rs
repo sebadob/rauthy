@@ -249,7 +249,7 @@ enum PgRevokeStep {
 /// same order, so that they and a revoke running at the same time are serialized instead of
 /// deadlocking.
 fn pg_revoke_steps(drop_legacy: bool) -> &'static [PgRevokeStep] {
-    use PgRevokeStep::*;
+    use PgRevokeStep::{Consent, DeviceTokens, LegacyTokens, LockTokens, RefreshTokens};
     if drop_legacy {
         &[
             Consent,
