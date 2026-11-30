@@ -12,7 +12,6 @@ use rauthy_error::ErrorResponse;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use semver::Version;
-use std::borrow::Cow;
 use std::env;
 use std::ops::DerefMut;
 use std::sync::{Arc, OnceLock};
@@ -125,7 +124,7 @@ impl DB {
     /// per request.
     pub async fn cache_delete_delayed<K, E>(entries: E) -> Result<(), ErrorResponse>
     where
-        K: Into<Cow<'static, str>>,
+        K: Into<String>,
         E: IntoIterator<Item = (Cache, Option<K>)>,
     {
         sleep(CACHE_INVALIDATION_DELAY).await;

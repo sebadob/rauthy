@@ -18,7 +18,7 @@ pub async fn orphaned_email_jobs() {
     loop {
         interval.tick().await;
 
-        if !DB::hql().is_leader_cache().await {
+        if !DB::hql().is_leader_cache() {
             debug!(
                 "Running HA mode without being the leader - skipping orphaned_email_jobs scheduler"
             );

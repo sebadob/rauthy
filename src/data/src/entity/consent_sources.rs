@@ -1483,6 +1483,8 @@ mod tests {
     }
 
     impl ConsentCache for MemCache {
+        // Only HqlConsentCache is async; this mock answers immediately.
+        #[allow(clippy::unused_async_trait_impl)]
         async fn get(&self, idx: &str) -> Result<Option<Option<RemoteConsent>>, ErrorResponse> {
             let n = self.reads.fetch_add(1, Ordering::SeqCst);
             if self.fail_reads_from.is_some_and(|from| n >= from) {
@@ -1494,6 +1496,7 @@ mod tests {
             Ok(self.value(idx))
         }
 
+        #[allow(clippy::unused_async_trait_impl)]
         async fn put(
             &self,
             idx: &str,
