@@ -12,7 +12,7 @@ tracing = "0.1.40"
 tracing-subscriber = { version = "0.3.23", features = ["tracing"] }
 
 # This example uses actix-web, but shows the generic usage -> no actix-web feature set
-rauthy-client = { path = "../..", features = [] }
+rauthy-client = { path = "../..", features = ["rsa"] }
 
 [lints.rust]
 warnings = { level = "deny", priority = -2 }

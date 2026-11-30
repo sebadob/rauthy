@@ -6,7 +6,7 @@ authors = ["Sebastian Dobe <sebastiandobe@mailbox.org>"]
 license = "Apache-2.0"
 
 [dependencies]
-rauthy-client = { path = "../..", features = ["axum", "backchannel-logout", "scim", "userinfo"] }
+rauthy-client = { path = "../..", features = ["axum", "backchannel-logout", "scim", "userinfo", "rsa"] }
 
 anyhow = "1.0.75"
 axum = { version = "0.8.8", features = ["http2"] }
