@@ -7,7 +7,7 @@ your localhost. The image contains a basic default config which is sufficient fo
 (don't use it in production, it contains hardcoded secrets).
 
 ```
-docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.37.2
+docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.0
 ```
 
 > [!WARNING]
@@ -39,14 +39,13 @@ a minimal setup that is able to send E-Mails. The easiest way (works on localhos
 
 ```yaml
 services:
-
   mailcrab:
     image: marlonb/mailcrab:latest
     ports:
       - "1080:1080"
 
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.37.2
+    image: ghcr.io/sebadob/rauthy:0.38.0
     environment:
       - LOCAL_TEST=true
       - SMTP_URL=mailcrab
@@ -64,7 +63,7 @@ volumes:
 ```
 
 > [!TIP]
-> You can create a `.env` file with `COMPOSE_PROJECT_NAME=myapp` for custom container/volume name 
+> You can create a `.env` file with `COMPOSE_PROJECT_NAME=myapp` for custom container/volume name
 > prefix.
 
 Save this into `docker-compose.yaml` and start with:
@@ -102,7 +101,7 @@ option.
 
 > [!NOTE]
 > The following commands will work on Linux and Mac OS (even though not tested on Mac OS). Since I
-> am 
+> am
 > no Windows user myself, I cannot provide tested commands in this case.
 
 **1. We want to create a new directory for Rauthy's persistent data**
@@ -119,7 +118,7 @@ started. We will use it from inside the container. However, since it's rootless 
 
 ```bash
 sudo chown -R 10001:$(id -g) rauthy
-``` 
+```
 
 Next, we set an `alias` to be able to work with the CLI comfortably.
 
@@ -160,7 +159,7 @@ rauthy serve -c data/config-generated.toml
 ```
 
 > [!NOTE]
-> If you answered during the config generation that you want to run Rauthy with your own TLS 
+> If you answered during the config generation that you want to run Rauthy with your own TLS
 > certificates, make sure to copy them in place. By default in `rauthy/tls/*`.
 
 When everything is working as expected, move the generated config in the final location:
@@ -197,7 +196,7 @@ docker run -d \
     -v $(pwd)/rauthy/data:/app/data \
     -p 8443:8443 \
     --name rauthy \
-    ghcr.io/sebadob/rauthy:0.37.2
+    ghcr.io/sebadob/rauthy:0.38.0
 ```
 
 - `-v $(pwd)/rauthy/config.toml:/app/config.toml` mounts the config in the correct place

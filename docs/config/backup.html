@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-9d116cea.js";
+            window.path_to_searchindex_js = "../searchindex-d9a252b3.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a3da8eef.js"></script>
@@ -253,6 +253,16 @@ backup.</li>
 <p>After a successful restore, you <strong>MUST</strong> remove the env var again! If you don’t do it, Rauthy will</p>
 <p>re-apply the same backup with each following restart over and over again.</p>
 </blockquote>
+<p>If you run a HA cluster, set <code>HQL_BACKUP_RESTORE</code> to the same value on <strong>every</strong> node. Node 1
+applies the backup, and all other nodes delete their own data and join the restored cluster. A node
+started without it keeps its old state, which does not belong to the restored cluster. Afterward,
+remove the value from every node.</p>
+<p>A restore also reverts everything that changed after the backup was taken. Sessions that were
+logged out and refresh tokens that were revoked are valid again, and users or clients that were
+deleted or disabled are back as they were.
+Once Rauthy is up again, invalidate all sessions and refresh tokens (Admin UI -&gt; Sessions -&gt;
+<code>Invalidate All Sessions</code>, or <code>DELETE /auth/v1/sessions</code>) and re-apply any changes made after the
+backup.</p>
 <p>You only need to set this single value:</p>
 <pre><code class="language-toml"># If you ever need to restore from a backup, the process is simple.
 # 1. Have the cluster shut down. This is probably the case anyway, if

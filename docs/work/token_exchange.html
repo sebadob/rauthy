@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-9d116cea.js";
+            window.path_to_searchindex_js = "../searchindex-d9a252b3.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a3da8eef.js"></script>
@@ -179,12 +179,14 @@
 one. The typical case is a service that receives an access token from a caller and needs to call a
 second service downstream: instead of forwarding the original token, which was minted for itself, it
 exchanges it for a token whose audience is the downstream service.</p>
-<p>Rauthy supports two shapes of this:</p>
+<p>Rauthy supports three shapes of this:</p>
 <ul>
 <li><strong>Impersonation</strong>: the new token looks like a token for the original subject. A downstream service
 cannot tell that somebody exchanged it.</li>
 <li><strong>Delegation</strong>: the new token additionally carries an <code>act</code> (actor) claim naming the acting party,
 so a downstream service can distinguish “A acting on behalf of B” from “B”.</li>
+<li><strong>ID-JAG</strong>: an ID token is exchanged for an Identity Assertion JWT Authorization Grant, which the
+client redeems at another authorization server. See <a href="#id-jag">ID-JAG</a> below.</li>
 </ul>
 <h2 id="the-token-exchange-request"><a class="header" href="#the-token-exchange-request">The token exchange request</a></h2>
 <p>The exchange happens on the normal token endpoint (<code>POST /oidc/token</code>) with</p>
@@ -199,23 +201,22 @@ exchange is only allowed for confidential clients.</p>
 </thead>
 <tbody>
 <tr><td><code>subject_token</code></td><td>required</td><td>The token representing the identity the new token should act for.</td></tr>
-<tr><td><code>subject_token_type</code></td><td>required</td><td>Must be <code>urn:ietf:params:oauth:token-type:access_token</code>.</td></tr>
+<tr><td><code>subject_token_type</code></td><td>required</td><td>Must be <code>urn:ietf:params:oauth:token-type:access_token</code>, or <code>urn:ietf:params:oauth:token-type:id_token</code> for an ID-JAG.</td></tr>
 <tr><td><code>actor_token</code></td><td>optional</td><td>Presence turns the exchange into a delegation and adds the <code>act</code> claim.</td></tr>
 <tr><td><code>actor_token_type</code></td><td>required with <code>actor_token</code></td><td>Must be <code>urn:ietf:params:oauth:token-type:access_token</code>.</td></tr>
-<tr><td><code>audience</code></td><td>optional</td><td>The target the new token is for. Validated against <code>allowed_resources</code>.</td></tr>
-<tr><td><code>resource</code></td><td>optional</td><td>Same as <code>audience</code>. Only one of the two may be given.</td></tr>
-<tr><td><code>scope</code></td><td>optional</td><td>Narrows the scopes. It can never widen the <code>subject_token</code>’s scopes.</td></tr>
-<tr><td><code>requested_token_type</code></td><td>optional</td><td>Only <code>urn:ietf:params:oauth:token-type:access_token</code> is supported, which is also the default.</td></tr>
+<tr><td><code>audience</code></td><td>optional</td><td>The target the new token is for. Validated against <code>allowed_resources</code>. Required for an ID-JAG.</td></tr>
+<tr><td><code>resource</code></td><td>optional</td><td>Same as <code>audience</code>. Only one of the two may be given, except for an ID-JAG.</td></tr>
+<tr><td><code>scope</code></td><td>optional</td><td>Narrows the scopes. It can never widen the <code>subject_token</code>’s scopes. See below for an ID-JAG.</td></tr>
+<tr><td><code>requested_token_type</code></td><td>optional</td><td><code>urn:ietf:params:oauth:token-type:access_token</code>, which is also the default, or <code>urn:ietf:params:oauth:token-type:id-jag</code>.</td></tr>
 </tbody>
 </table>
 </div>
 <blockquote class="blockquote-tag blockquote-tag-note">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path></svg>Note</p>
-<p>Rauthy only accepts <strong>access tokens</strong> as <code>subject_token</code> / <code>actor_token</code>, and the exchanged token
-is
-always an access token. The exchanged token never comes with a refresh token: a refresh must come
-from the client that owns the original token, with a fresh exchange on top. The <code>may_act</code> claim is
-not supported yet.</p>
+<p>Apart from the ID-JAG, Rauthy only accepts <strong>access tokens</strong> as <code>subject_token</code> / <code>actor_token</code>,
+and the exchanged token is always an access token. The exchanged token never comes with a refresh
+token: a refresh must come from the client that owns the original token, with a fresh exchange on
+top. The <code>may_act</code> claim is not supported yet.</p>
 </blockquote>
 <h2 id="per-client-configuration"><a class="header" href="#per-client-configuration">Per-client configuration</a></h2>
 <p>The exchange is <strong>deny by default</strong> and needs two things configured on the exchanging client, in the
@@ -254,6 +255,46 @@ to 32 actors.</p>
 <p>An exchanged token belongs to the same session as its <code>subject_token</code>. If the tokens of that session
 are revoked, on a logout with <code>access.token_revoke_on_logout</code> or when an admin deletes the session,
 the exchanged token is revoked as well.</p>
+<h2 id="id-jag"><a class="header" href="#id-jag">ID-JAG</a></h2>
+<p>An <a href="https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-assertion-authz-grant/">Identity Assertion JWT Authorization Grant</a> lets a client get an access token from
+another authorization server for the logged-in user, without a second login there. The client
+exchanges the user’s ID token at Rauthy for an ID-JAG, and then redeems the ID-JAG at the other
+authorization server with the <code>urn:ietf:params:oauth:grant-type:jwt-bearer</code> grant. This is used
+by the MCP <a href="https://modelcontextprotocol.io/extensions/auth/enterprise-managed-authorization">Enterprise-Managed Authorization</a> and Okta’s Cross App Access.</p>
+<pre><code class="language-text">grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+requested_token_type=urn:ietf:params:oauth:token-type:id-jag
+subject_token=&lt;id token&gt;
+subject_token_type=urn:ietf:params:oauth:token-type:id_token
+audience=https://as.example.com/
+resource=https://mcp.example.com/mcp
+scope=chat.read
+</code></pre>
+<p>Nothing is issued until the other authorization server is configured as a <code>[[id_jag.audiences]]</code>
+entry in the config. Each entry lists the clients that may request an ID-JAG for it, and the
+<code>resource</code> and <code>scope</code> values they may request. The client’s <code>allowed_resources</code> are not used here.</p>
+<ul>
+<li>The client needs <code>token_exchange</code> in its Authentication Flows, just like for any other exchange.</li>
+<li>The <code>subject_token</code> must be an ID token Rauthy issued to the exchanging client, with a session
+that is still valid. ID tokens without a session, like the ones from the <code>password</code> grant, are
+rejected, and so is an ID token after a logout.</li>
+<li>An ID token bound to a DPoP key needs a DPoP proof with the same key.</li>
+<li><code>audience</code> is required and is the issuer of the other authorization server. An unknown
+<code>audience</code> or <code>resource</code>, or a client that is not allowed for the <code>audience</code>, is rejected with
+<code>invalid_target</code>, a <code>scope</code> that is not allowed with <code>invalid_scope</code>.</li>
+<li><code>scope</code> has the meaning of the other authorization server.</li>
+<li>An <code>actor_token</code> is not supported.</li>
+</ul>
+<p>The <code>client_id</code> claim is the Rauthy client id, so the client must be registered with the same id at
+the other authorization server.</p>
+<p>The ID-JAG has the header <code>typ: oauth-id-jag+jwt</code> and is signed with RS256, which every
+authorization server must support for an ID-JAG, or with the <code>alg</code> of its <code>[[id_jag.audiences]]</code>
+entry. It contains <code>iss</code>, <code>sub</code>, <code>aud</code>, <code>client_id</code>, <code>jti</code>, <code>iat</code>, <code>exp</code>, <code>auth_time</code>, <code>amr</code>, plus
+<code>resource</code> and <code>scope</code> if requested. <code>email</code> is added if the ID token contained it and it is verified. A DPoP proof on the
+request adds a <code>cnf</code> claim with the key thumbprint. The ID-JAG never outlives the ID token or its
+session and is never accepted by Rauthy itself. Like an exchanged access token, it is tracked as an
+issued token of the session of the ID token.</p>
+<p>The response has <code>issued_token_type: urn:ietf:params:oauth:token-type:id-jag</code> and
+<code>token_type: N_A</code>, and the ID-JAG is in <code>access_token</code>.</p>
 
                     </main>
 
