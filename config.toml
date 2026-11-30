@@ -522,7 +522,7 @@ api_key_secret = 'twUA2M7RZ8H3FyJHbti2AcMADPDCxDqUKbvi8FDnm3nYidwQx57Wfv6iaVTQyn
 # local container before their matching database rows are
 # inserted. Later bootstrap phases use it for generated
 # client secrets, user passwords, and API-key secrets that
-# cannot be reconstructed from the database after insertion.
+# cannot be reconructed from the database after insertion.
 #
 # The file is a single AEAD-encrypted JSON payload. The expiry
 # deadline lives inside that encrypted payload, so expiry
@@ -1023,6 +1023,7 @@ enable = true
 # used for a client's own consent source from the Admin UI.
 #name = 'Example API'
 
+[[consent.sources]]
 # The local dev server serves a custom consent document in `en`
 # and `de` from `GET /auth/v1/dev/consent`, in debug builds with
 # `dev_mode` only, `404` otherwise. Any debug build accepts this
@@ -1031,7 +1032,6 @@ enable = true
 # a client that has this `resource` in its `allowed_resources` and
 # requests it with `resource=https://dev-api.localhost`. The same
 # URL works as the consent source of a client in the Admin UI.
-[[consent.sources]]
 resource = 'https://dev-api.localhost'
 source = 'http://localhost:8080/auth/v1/dev/consent'
 name = 'Rauthy Dev API'
