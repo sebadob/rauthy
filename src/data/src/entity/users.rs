@@ -7,8 +7,7 @@ use crate::entity::groups::Group;
 use crate::entity::magic_links::{MagicLink, MagicLinkUsage};
 use crate::entity::one_time_password::OneTimePassword;
 use crate::entity::pam::users::PamUser;
-use crate::entity::password::PasswordPolicy;
-use crate::entity::password::RecentPasswordsEntity;
+use crate::entity::password::{PasswordPolicy, RecentPasswordsEntity};
 use crate::entity::pictures::UserPicture;
 use crate::entity::pwd_exp_mails::PasswordExpMail;
 use crate::entity::refresh_tokens::{PgDeletedJtis, RefreshToken};
@@ -1984,7 +1983,8 @@ LIMIT $2"
             None
         };
         let req = UpdateUserRequest {
-            // never update the email directly here, only via email confirmation action from the user
+            // never update the email directly here, only via email confirmation action from the
+            // user
             email: user.email.clone(),
             given_name: upd_user.given_name,
             family_name: upd_user.family_name,

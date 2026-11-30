@@ -940,7 +940,8 @@ impl ClientScim {
         Ok(())
     }
 
-    /// Directly send update requests to all SCIM configured clients. Makes sense after a local update.
+    /// Directly send update requests to all SCIM configured clients. Makes sense after a local
+    /// update.
     async fn create_user(
         &self,
         groups_expected: Vec<String>,
@@ -987,7 +988,8 @@ impl ClientScim {
         }
     }
 
-    /// Directly send update requests to all SCIM configured clients. Makes sense after a local update.
+    /// Directly send update requests to all SCIM configured clients. Makes sense after a local
+    /// update.
     async fn update_user(
         &self,
         groups_expected: Vec<String>,
@@ -1148,8 +1150,8 @@ impl ClientScim {
                             mapping"
                         );
                         // Will happen if the ScimGroup is needed for the first time, since the map
-                        // will be empty at first. We need to fetch or create it and make sure it exists
-                        // afterward.
+                        // will be empty at first. We need to fetch or create it and make sure it
+                        // exists afterward.
                         let group_local = groups_local.iter().find(|g| g.name == expected_name);
                         if group_local.is_none() {
                             error!(

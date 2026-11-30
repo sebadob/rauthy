@@ -34,8 +34,7 @@ use rauthy_data::entity::devices::DeviceAuthCode;
 use rauthy_data::entity::fed_cm::FedCMLoginStatus;
 use rauthy_data::entity::ip_rate_limit::DeviceIpRateLimit;
 use rauthy_data::entity::jwk::{JWKS, JWKSPublicKey, JwkKeyPair, JwkKeyPairType};
-use rauthy_data::entity::logos::LogoRes;
-use rauthy_data::entity::logos::{Logo, LogoType};
+use rauthy_data::entity::logos::{Logo, LogoRes, LogoType};
 use rauthy_data::entity::mfa_cookie::MfaCookie;
 use rauthy_data::entity::pow::PowEntity;
 use rauthy_data::entity::sessions::Session;
@@ -389,7 +388,8 @@ fn build_authorize_resp(
 /// POST login credentials to proceed with the authorization_code flow
 ///
 /// This is the 2nd step of the authorization_code flow.<br>
-/// The already validated params from the GET /auth/v1/oidc/authorize + Username + Password + CSRF Token
+/// The already validated params from the GET /auth/v1/oidc/authorize + Username + Password + CSRF
+/// Token
 /// + *rauthy-session* Cookie will be validated. On success, it will return an empty body but with
 /// **Location** and possibly **Allowed-Origins** header set.<br>
 /// If the user has MFA configured, this will be requested after a successful login via credentials
@@ -487,8 +487,8 @@ pub async fn post_authorize_handle(
             // to prevent information enumeration. The exceptions, all returned only after the user
             // checks, are a missing MFA while the credentials were correct, an expired password, a
             // client group prefix mismatch, and, above, `ConsentRequired` and the back pressure of
-            // the consent source or ephemeral client fetcher. In those cases, we return the original error to be able
-            // to display the info in the UI.
+            // the consent source or ephemeral client fetcher. In those cases, we return the
+            // original error to be able to display the info in the UI.
             if user_needs_mfa {
                 // in this case, we can return directly without any login delay
                 return Err(err);
@@ -899,8 +899,8 @@ pub async fn post_device_verify(
 
 /// Logout HTML page
 ///
-/// Returns an HTML page which can be used for logging the user out. Invalidates the session and deletes
-/// all possibly existing refresh tokens from the database. Does an automatic logout if the
+/// Returns an HTML page which can be used for logging the user out. Invalidates the session and
+/// deletes all possibly existing refresh tokens from the database. Does an automatic logout if the
 /// `id_token_hint` is given.
 #[utoipa::path(
     get,
@@ -925,8 +925,9 @@ pub async fn get_logout(
     if params.id_token_hint.is_some() {
         logout::post_logout_handle(req, params, None).await
     } else if let Some(principal) = principal {
-        // If we get any logout errors, maybe because there is no session anymore or whatever happens,
-        // just redirect to Rauthys root page, since the user is not logged-in anyway anymore.
+        // If we get any logout errors, maybe because there is no session anymore or whatever
+        // happens, just redirect to Rauthys root page, since the user is not logged-in anyway
+        // anymore.
         if principal.validate_session_auth().is_err() {
             return Ok(HttpResponse::build(StatusCode::from_u16(302).unwrap())
                 .insert_header(("location", "/auth/v1/"))
@@ -978,8 +979,8 @@ pub async fn post_logout(
 ///
 /// Rotates all currently exiting JWKs (Json Web Keys) for signing new tokens. This is a manual
 /// operation currently, but this may be handled by a scheduler in the future.<br>
-/// When the JWKs are rotated, all newly signed tokens from that point on will use the completely random
-/// secure new JWKs.
+/// When the JWKs are rotated, all newly signed tokens from that point on will use the completely
+/// random secure new JWKs.
 ///
 /// **Permissions**
 /// - rauthy_admin
@@ -1058,8 +1059,8 @@ pub async fn post_session(
 
 /// OIDC sessioninfo
 ///
-/// Returns information about the current session. This is currently only used in the Rauthy Admin UI
-/// and does not make much sense anywhere else. Only works with a fully authenticated session.
+/// Returns information about the current session. This is currently only used in the Rauthy Admin
+/// UI and does not make much sense anywhere else. Only works with a fully authenticated session.
 #[utoipa::path(
     get,
     path = "/oidc/sessioninfo",
@@ -1113,11 +1114,11 @@ pub async fn get_session_info(principal: ReqPrincipal) -> HttpResponse {
         .json(info)
 }
 
-// TODO maybe generate a new csrf token each time this endpoint is used. This would boost the security
-// but at the same time make it impossible to have 2 windows of rauthy open in 2 browsers at the
-// same time, since they would invalidate each others XSRF tokens. Additionally, external clients
-// could just use this endpoint (which they usually should not by specification) and generate a new
-// token without the user knowing about it. --> Think about it
+// TODO maybe generate a new csrf token each time this endpoint is used. This would boost the
+// security but at the same time make it impossible to have 2 windows of rauthy open in 2 browsers
+// at the same time, since they would invalidate each others XSRF tokens. Additionally, external
+// clients could just use this endpoint (which they usually should not by specification) and
+// generate a new token without the user knowing about it. --> Think about it
 /// Session CSRF Token
 ///
 /// Returns the CSRF token for the current session in exchange for a valid `access_token`.
@@ -1158,9 +1159,9 @@ pub async fn get_session_xsrf(principal: ReqPrincipal) -> Result<HttpResponse, E
 /// The token endpoint for the OAuth2 / OIDC workflow.
 ///
 /// The accepted options and values depend on the clients config.<br>
-/// Username enumeration will be prevented and no matter if the request was successful or not, it will
-/// always take about the same amount of time, except for the first 5-7 (successful) request after
-/// a fresh restart of the application.
+/// Username enumeration will be prevented and no matter if the request was successful or not, it
+/// will always take about the same amount of time, except for the first 5-7 (successful) request
+/// after a fresh restart of the application.
 #[utoipa::path(
     post,
     path = "/oidc/token",

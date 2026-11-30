@@ -6,8 +6,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use std::time::Duration;
 use time::OffsetDateTime;
-use tokio::fs;
-use tokio::task;
+use tokio::{fs, task};
 use tracing::{error, info};
 
 static SELF_SIGNED_DIR: &str = "tls";

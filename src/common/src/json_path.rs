@@ -21,11 +21,11 @@
 //!
 //! Two deliberate deviations from RFC 9535, both for claim-mapping UX:
 //!
-//! * A trailing wildcard on a non-collection selects the node itself: `$.role.*` matches a
-//!   `"role": "engineering"` claim, the RFC selects 0 nodes. Admins do not have to know whether a
-//!   claim is an array or a single value.
-//! * Shorthand names may start with an uppercase letter (`$.UserGroups`), which RFC 9535 allows
-//!   and `serde_json_path` 0.7 rejected.
+//! * A trailing wildcard on a non-collection selects the node itself: `$.role.*` matches a `"role":
+//!   "engineering"` claim, the RFC selects 0 nodes. Admins do not have to know whether a claim is
+//!   an array or a single value.
+//! * Shorthand names may start with an uppercase letter (`$.UserGroups`), which RFC 9535 allows and
+//!   `serde_json_path` 0.7 rejected.
 
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use regex::Regex;

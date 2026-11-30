@@ -1,17 +1,16 @@
 use crate::database::{Cache, DB};
 use crate::entity::clients::Client;
+use crate::rauthy_config::RauthyConfig;
 use chrono::{DateTime, Utc};
 use hiqlite::macros::params;
 use rauthy_api_types::users::DeviceResponse;
 use rauthy_common::constants::DEVICE_KEY_LENGTH;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::get_rand;
+use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};
 use std::ops::{Add, Sub};
-
-use crate::rauthy_config::RauthyConfig;
-use rauthy_derive::FromPgRow;
 use tracing::info;
 
 /// The statements of [`DeviceEntity::delete_refresh_tokens`], in the order its diagram draws them:
@@ -277,11 +276,11 @@ pub struct DeviceAuthCode {
     pub nonce: Option<String>,
     // TODO we should probably save it hashed, even though it is only very short-lived
     //  saved additionally here to have fewer cache requests during client polling
-    // TODO 2 we should not store the secret at all, and instead favor the additional cache lookups.
-    //  The reason is simply client secret rotation. We should only save the information if the
-    //  linked client is confidential. If so, we lookup its secret and on mismatch, even try the
-    //  fallback secret which is saved after a rotation. Only this way we can make graceful secret
-    //  rotation possible even with lots of devices.
+    // TODO 2 we should not store the secret at all, and instead favor the additional cache
+    // lookups.  The reason is simply client secret rotation. We should only save the information
+    // if the  linked client is confidential. If so, we lookup its secret and on mismatch, even try
+    // the  fallback secret which is saved after a rotation. Only this way we can make graceful
+    // secret  rotation possible even with lots of devices.
     pub client_secret: Option<String>,
     // The warning counter will increase if a client does not stick to
     // the given interval and gets 'slow_down' from us. If this happens

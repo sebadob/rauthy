@@ -1,11 +1,11 @@
 use crate::principal::PrincipalOidc;
-use axum::extract::OptionalFromRequestParts;
-use axum::response::IntoResponse;
-use axum::{body::Body, extract::FromRequestParts, http::request::Parts, response::Response};
-use axum_extra::{
-    TypedHeader,
-    headers::{Authorization, authorization::Bearer},
-};
+use axum::body::Body;
+use axum::extract::{FromRequestParts, OptionalFromRequestParts};
+use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
+use axum_extra::TypedHeader;
+use axum_extra::headers::Authorization;
+use axum_extra::headers::authorization::Bearer;
 
 impl PrincipalOidc {
     #[allow(clippy::result_large_err)]

@@ -1,16 +1,14 @@
 use crate::constants::{PEER_IP_HEADER_NAME, PROXY_MODE, TRUSTED_PROXIES};
 use actix_web::HttpRequest;
 use actix_web::dev::ServiceRequest;
-use actix_web::http::header::AsHeaderName;
-use actix_web::http::header::HeaderMap;
-use actix_web::http::header::HeaderName;
-use base64::{Engine as _, engine, engine::general_purpose};
+use actix_web::http::header::{AsHeaderName, HeaderMap, HeaderName};
+use base64::engine::general_purpose;
+use base64::{Engine as _, engine};
 use gethostname::gethostname;
 use rand::RngExt;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use std::fmt::Debug;
-use std::net::IpAddr;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::str::FromStr;
 use tracing::error;
 

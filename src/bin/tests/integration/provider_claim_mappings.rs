@@ -577,8 +577,9 @@ async fn test_provider_claim_mappings() -> Result<(), Box<dyn Error>> {
 const ISSUER_LOGIN: &str = "http://localhost:1/claim-mapping-login";
 static ROLE_LOGIN: LazyLock<String> = LazyLock::new(|| format!("cm_login_role_{}", *SUFFIX));
 static GROUP_LOGIN: LazyLock<String> = LazyLock::new(|| format!("cm login group {}", *SUFFIX));
-/// The delegated admin of `GROUP_LOGIN_ADMIN.as_str()`, granted by a generic rule. The group name has no
-/// space, because the group admin target is a role name and the role rules forbid whitespace.
+/// The delegated admin of `GROUP_LOGIN_ADMIN.as_str()`, granted by a generic rule. The group name
+/// has no space, because the group admin target is a role name and the role rules forbid
+/// whitespace.
 static GROUP_LOGIN_ADMIN: LazyLock<String> =
     LazyLock::new(|| format!("cm_login_admin_{}", *SUFFIX));
 static GROUP_ADMIN_ROLE: LazyLock<String> =

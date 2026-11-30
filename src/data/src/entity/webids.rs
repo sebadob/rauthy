@@ -135,7 +135,8 @@ impl WebId {
                 ntriples_fmt.serialize_triple(triple?.as_ref())?;
             }
 
-            // as long as the formatter itself is not buggy, this String conversion should never panic
+            // as long as the formatter itself is not buggy, this String conversion should never
+            // panic
             Some(String::from_utf8(ntriples_fmt.finish()).expect("Must be valid string."))
         } else {
             None

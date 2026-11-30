@@ -909,7 +909,8 @@ async fn test_client_credentials_flow() -> Result<(), Box<dyn Error>> {
 /// Fires the failing and the successful logins of the same session at the same time and prints how
 /// long the backend takes for all of them. It ends with a failing assertion on purpose: it is a
 /// measurement, not a pass/fail test, and it is heavy on a CI runner, so it stays `#[ignore]` and
-/// runs manually with `cargo test -p rauthy --test integration -- --ignored test_concurrent_logins`.
+/// runs manually with `cargo test -p rauthy --test integration -- --ignored
+/// test_concurrent_logins`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "manual load measurement ending in a deliberate failure"]
 async fn test_concurrent_logins() -> Result<(), Box<dyn Error>> {

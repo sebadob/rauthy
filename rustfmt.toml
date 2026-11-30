@@ -1,2 +1,17 @@
+# necessary for group_imports and imports_granularity
+unstable_features = true
+group_imports = "One"
+imports_granularity = "Module"
+
+newline_style = "Unix"
+
+reorder_imports = true
+
+wrap_comments = true
+comment_width = 100
+normalize_comments = true
+format_code_in_doc_comments = true
+
 hex_literal_case = "Lower"
-use_try_shorthand = true
+float_literal_trailing_zero = "Always"
+condense_wildcard_suffixes = true

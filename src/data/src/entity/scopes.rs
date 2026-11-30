@@ -499,10 +499,9 @@ impl From<Scope> for ScopeResponse {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use pretty_assertions::assert_eq;
     use serde_json::Value;
+    use std::collections::HashMap;
 
     #[tokio::test]
     async fn test_generic_json() {

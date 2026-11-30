@@ -1,6 +1,5 @@
 use crate::common::{USER_PASSWORD, get_auth_headers, get_backend_url, session_headers_with};
-use crate::expect_status;
-use crate::expect_status_json;
+use crate::{expect_status, expect_status_json};
 use pretty_assertions::assert_eq;
 use rauthy_api_types::api_keys::{AccessGroup, AccessRights, ApiKeyAccess, ApiKeyRequest};
 use rauthy_api_types::generic::Language;
@@ -10,7 +9,8 @@ use rauthy_api_types::users::{
     NewUserRequest, UpdateUserRequest, UserResponse, UserResponseSimple,
 };
 use rauthy_common::utils::{get_rand, new_store_id};
-use rauthy_data::entity::{groups::Group, roles::Role};
+use rauthy_data::entity::groups::Group;
+use rauthy_data::entity::roles::Role;
 use reqwest::Client;
 use reqwest::header::{AUTHORIZATION, HeaderMap};
 use std::error::Error;
@@ -500,8 +500,8 @@ async fn test_group_admin_delegation() -> Result<(), Box<dyn Error>> {
 
     // 11. the "add an unmanaged user to my groups" flow: a groups-only PATCH that brings the
     // outsider into a managed group is allowed, even though the admin could not see it before.
-    // The PATCH only sends the in-scope group; the unmanaged membership of the other group the admin
-    // cannot see must be preserved.
+    // The PATCH only sends the in-scope group; the unmanaged membership of the other group the
+    // admin cannot see must be preserved.
     let patch = serde_json::json!({
         "put": [{ "key": "groups", "value": [&setup.group] }],
         "del": [],
