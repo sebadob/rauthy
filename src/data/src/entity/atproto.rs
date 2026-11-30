@@ -124,7 +124,9 @@ impl Client {
                     dns_txt_resolver: DnsTxtResolver::default(),
                     http_client: resolver_http_client,
                 }),
+                #[allow(clippy::default_trait_access)]
                 authorization_server_metadata: Default::default(),
+                #[allow(clippy::default_trait_access)]
                 protected_resource_metadata: Default::default(),
             },
             state_store: DB,
