@@ -168,18 +168,7 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
             });
         }
 
-        let access_exp = now.add(chrono::Duration::seconds(i64::from(
-            client.access_token_lifetime,
-        )));
-        let refresh_exp = if client.allow_refresh_token() {
-            Some(
-                access_exp
-                    .add(RauthyConfig::get().vars.device_grant.refresh_token_lifetime)
-                    .timestamp(),
-            )
-        } else {
-            None
-        };
+        let (access_exp, refresh_exp) = DeviceEntity::expiries(&client, now);
 
         // Claim immediately before issuing tokens.
         let code: DeviceAuthCode = match DeviceAuthCode::find(code.user_code().to_string()).await {
@@ -207,7 +196,7 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
             client_id: code.client_id,
             user_id: Some(user.id.clone()),
             created: now.timestamp(),
-            access_exp: access_exp.timestamp(),
+            access_exp,
             refresh_exp,
             peer_ip: peer_ip.to_string(),
             // The very first name will just always be the id.

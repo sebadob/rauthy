@@ -1,0 +1,256 @@
+//! A device flow's token chain stays bound to its device through every refresh: every access
+//! token and every rotated refresh token carries the device's `did`, the rotated token is stored
+//! as a device refresh token again, the device's expiries follow the chain, and revoking the
+//! device ends it.
+
+use crate::common::{
+    DEVICE_POLL_INTERVAL, DeviceUser, create_client, decode_claims, delete_client, device_auth,
+    device_http, get_auth_headers, get_backend_url, get_client, get_solved_pow, put_client,
+    update_request,
+};
+use crate::{expect_status, expect_status_json};
+use rauthy_api_types::clients::{NewClientRequest, UpdateClientRequest};
+use rauthy_api_types::oidc::{GrantType, TokenRequest};
+use rauthy_common::utils::new_store_id;
+use rauthy_service::token_set::TokenSet;
+use reqwest::Response;
+use reqwest::header::HeaderMap;
+use std::error::Error;
+use std::time::Duration;
+
+/// The device's `access_exp` has a seconds resolution, so rotations need to be further apart than
+/// this before the expiries of a device visibly move.
+const ROTATION_GAP: Duration = Duration::from_millis(1100);
+
+/// A public client with the `device_code` and the `refresh_token` flows. Its access token
+/// lifetime is the shortest allowed one, because a refresh token is only valid from its `nbf`,
+/// which is the access token lifetime minus one minute.
+struct DeviceClient {
+    id: String,
+}
+
+impl DeviceClient {
+    async fn new() -> Result<Self, Box<dyn Error>> {
+        let http = device_http()?;
+        let admin = get_auth_headers().await?;
+        let id = format!("test_{}", new_store_id());
+        create_client(
+            &http,
+            &admin,
+            &NewClientRequest {
+                id: id.clone(),
+                secret: None,
+                name: Some("Device Refresh Test".to_string()),
+                confidential: false,
+                redirect_uris: vec![format!("http://{id}.test.example/callback")],
+                post_logout_redirect_uris: None,
+                consent: None,
+            },
+        )
+        .await?;
+
+        let req = UpdateClientRequest {
+            flows_enabled: vec![GrantType::DeviceCode, GrantType::RefreshToken],
+            access_token_lifetime: 60,
+            ..update_request(get_client(&admin, &id).await?)
+        };
+        put_client(&http, &admin, &id, &req).await?;
+
+        Ok(Self { id })
+    }
+
+    async fn delete(&self) -> Result<(), Box<dyn Error>> {
+        delete_client(&get_auth_headers().await?, &self.id).await
+    }
+
+    fn token_req(&self, device_code: &str) -> TokenRequest {
+        TokenRequest {
+            grant_type: GrantType::DeviceCode,
+            client_id: Some(self.id.clone()),
+            device_code: Some(device_code.to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn refresh_req(&self, refresh_token: &str) -> TokenRequest {
+        TokenRequest {
+            grant_type: GrantType::RefreshToken,
+            client_id: Some(self.id.clone()),
+            refresh_token: Some(refresh_token.to_string()),
+            ..Default::default()
+        }
+    }
+}
+
+/// Runs a full device authorization grant, approved by `user`, and returns its tokens.
+async fn device_login(
+    http: &reqwest::Client,
+    client: &DeviceClient,
+    user: &DeviceUser,
+) -> Result<TokenSet, Box<dyn Error>> {
+    let res = device_auth(http, &[("client_id", client.id.as_str())]).await?;
+    let auth = expect_status_json!(res, 200, serde_json::Value);
+    let device_code = auth["device_code"].as_str().unwrap().to_string();
+    let user_code = auth["user_code"].as_str().unwrap().to_string();
+
+    let res = http
+        .post(format!("{}/oidc/device/verify", get_backend_url()))
+        .headers(user.headers.clone())
+        .json(&serde_json::json!({
+            "user_code": user_code,
+            "pow": get_solved_pow().await,
+            "device_accepted": "accept",
+        }))
+        .send()
+        .await?;
+    expect_status!(res, 202, format!("accept the device code {user_code}"));
+
+    tokio::time::sleep(DEVICE_POLL_INTERVAL).await;
+    let res = http
+        .post(format!("{}/oidc/token", get_backend_url()))
+        .form(&client.token_req(&device_code))
+        .send()
+        .await?;
+    Ok(expect_status_json!(res, 200, TokenSet))
+}
+
+/// `POST /oidc/token` with `grant_type=refresh_token`.
+async fn refresh(
+    http: &reqwest::Client,
+    client: &DeviceClient,
+    refresh_token: &str,
+) -> Result<Response, Box<dyn Error>> {
+    Ok(http
+        .post(format!("{}/oidc/token", get_backend_url()))
+        .form(&client.refresh_req(refresh_token))
+        .send()
+        .await?)
+}
+
+/// The device row of `device_id` of `user_id`, from `GET /users/{id}/devices`.
+async fn device_row(
+    http: &reqwest::Client,
+    admin: &HeaderMap,
+    user_id: &str,
+    device_id: &str,
+) -> Result<serde_json::Value, Box<dyn Error>> {
+    let res = http
+        .get(format!("{}/users/{user_id}/devices", get_backend_url()))
+        .headers(admin.clone())
+        .send()
+        .await?;
+    let devices = expect_status_json!(res, 200, Vec<serde_json::Value>);
+    let device = devices
+        .into_iter()
+        .find(|d| d["id"] == device_id)
+        .unwrap_or_else(|| panic!("the device row {device_id} of user {user_id}"));
+    Ok(device)
+}
+
+/// Revokes the refresh tokens of a device with `DELETE /users/{id}/devices`.
+async fn revoke_device(
+    http: &reqwest::Client,
+    admin: &HeaderMap,
+    user_id: &str,
+    device_id: &str,
+) -> Result<(), Box<dyn Error>> {
+    let res = http
+        .delete(format!("{}/users/{user_id}/devices", get_backend_url()))
+        .headers(admin.clone())
+        .json(&serde_json::json!({ "device_id": device_id }))
+        .send()
+        .await?;
+    expect_status!(res, 200, format!("revoke the device {device_id}"));
+    Ok(())
+}
+
+/// A device refresh keeps the device binding: the rotated refresh token is a device refresh token
+/// again, so each further refresh looks it up in `refresh_tokens_devices` and only succeeds there,
+/// and the rotation consumes its source, so a replay fails. Revoking the device ends the whole
+/// chain, also one that has been refreshed many times, and keeps its `refresh_exp` reset.
+#[tokio::test]
+async fn test_device_refresh_keeps_device_binding() -> Result<(), Box<dyn Error>> {
+    let admin = get_auth_headers().await?;
+    let http = device_http()?;
+    let client = DeviceClient::new().await?;
+    let user = DeviceUser::new("device-refresh").await?;
+
+    let initial = device_login(&http, &client, &user).await?;
+    let claims = decode_claims(&initial.access_token);
+    let device_id = claims["did"]
+        .as_str()
+        .expect("a `did` in the device access token")
+        .to_string();
+    let user_id = claims["sub"]
+        .as_str()
+        .expect("a `sub` in the device access token")
+        .to_string();
+    let access_exp_initial = device_row(&http, &admin, &user_id, &device_id).await?["access_exp"]
+        .as_i64()
+        .expect("an `access_exp` on the device row");
+
+    let mut tokens = initial;
+    for round in 0..2 {
+        tokio::time::sleep(ROTATION_GAP).await;
+        let res = refresh(&http, &client, tokens.refresh_token.as_deref().unwrap()).await?;
+        let rotated = expect_status_json!(res, 200, TokenSet, format!("refresh round {round}"));
+
+        // the rotation consumed its source
+        let res = refresh(&http, &client, tokens.refresh_token.as_deref().unwrap()).await?;
+        let body = expect_status!(res, 404, "the replay of a consumed refresh token")
+            .text()
+            .await?;
+        assert!(body.contains("Device Refresh Token not found"), "{body}");
+
+        // the access token is still bound to the device
+        assert_eq!(
+            decode_claims(&rotated.access_token)["did"],
+            device_id.as_str(),
+            "access token of refresh round {round}"
+        );
+        // the `did` of the refresh token is what makes the next refresh look it up in
+        // `refresh_tokens_devices` - it only answers 200 if it was stored there
+        assert_eq!(
+            decode_claims(rotated.refresh_token.as_deref().unwrap())["did"],
+            device_id.as_str(),
+            "refresh token of refresh round {round}"
+        );
+
+        tokens = rotated;
+    }
+
+    // the device row follows the rotations like it does on the initial grant
+    let device = device_row(&http, &admin, &user_id, &device_id).await?;
+    assert!(
+        device["access_exp"].as_i64().unwrap() > access_exp_initial,
+        "the rotated tokens must move the device's `access_exp`"
+    );
+    assert!(
+        device["refresh_exp"].as_i64().is_some(),
+        "the device must keep a `refresh_exp` while its chain is in use"
+    );
+
+    // revoking the device deletes its rows in `refresh_tokens_devices` -> the refreshed chain is
+    // gone with them
+    revoke_device(&http, &admin, &user_id, &device_id).await?;
+
+    let res = refresh(&http, &client, tokens.refresh_token.as_deref().unwrap()).await?;
+    let body = expect_status!(res, 404, "the chain of a revoked device")
+        .text()
+        .await?;
+    assert!(
+        body.contains("Device Refresh Token not found"),
+        "{body} - the revoked device must have taken its refreshed chain with it"
+    );
+
+    let device = device_row(&http, &admin, &user_id, &device_id).await?;
+    assert!(
+        device["refresh_exp"].is_null(),
+        "the revocation must keep the device's `refresh_exp` reset: {device}"
+    );
+
+    client.delete().await?;
+    user.delete().await?;
+
+    Ok(())
+}
