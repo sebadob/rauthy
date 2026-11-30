@@ -160,7 +160,7 @@ here: [rauthy-pam-nss](https://github.com/sebadob/rauthy-pam-nss).
 
 Rauthy has no issue handling even millions of users. Everything keeps being fast and responsive,
 apart from the search function for users in the Admin UI when you reach the 10+ million users, where
-searching usually takes ~3 seconds (depending on your server, of course).   
+searching usually takes ~3 seconds (depending on your server, of course).  
 The only limiting factor at that point will be your configuration and needs for password hashing
 security. It really depends on how many resources you want to use for hashing (more resources ==
 more secure) and how many concurrent logins at the exact same time you need to support.
@@ -188,7 +188,7 @@ more secure) and how many concurrent logins at the exact same time you need to s
 - [x] Ephemeral (CIMD), dynamic clients for decentralized login flows
 - [x] SCIM v2 for downstream clients
 - [x] All End-User facing sites support i18n server-side translation with the possibility to add
-  more languages
+      more languages
 - [x] Simple per-client branding for the login page
 - [x] Custom roles
 - [x] Custom groups
@@ -201,14 +201,14 @@ more secure) and how many concurrent logins at the exact same time you need to s
 - [x] Events and alerting system
 - [x] Optional event persistence
 - [x] Dedicated `forward_auth` endpoint, in addition to the existing userinfo, with support for
-  configurable trusted auth headers
+      configurable trusted auth headers
 - [x] Optional event notifications via: E-Mail, Matrix, Slack
 - [x] Optional Force MFA for the Admin UI
 - [x] Optional Force MFA for each client
 - [x] Restrict logins to clients via group prefix
 - [x] Additional encryption inside the database for the most critical entries
 - [x] Automatic database backups with configurable retention and auto-cleanup
-  ([Hiqlite](https://github.com/sebadob/hiqlite) only)
+      ([Hiqlite](https://github.com/sebadob/hiqlite) only)
 - [x] auto-encrypted backups ([Hiqlite](https://github.com/sebadob/hiqlite) only)
 - [x] Ability to push [Hiqlite](https://github.com/sebadob/hiqlite) backups to S3 storage
 - [x] auto-restore [Hiqlite](https://github.com/sebadob/hiqlite) backups from file or s3
@@ -217,7 +217,7 @@ more secure) and how many concurrent logins at the exact same time you need to s
 - [x] Session client peer IP binding
 - [x] IP blacklisting feature
 - [x] Auto-IP blacklisting for login endpoints
-- [X] Brute-Force and Credential Stuffing detection
+- [x] Brute-Force and Credential Stuffing detection
 - [x] Geolocation-based access restriction
 - [x] Namespaced K/V store for arbitrary JSON data
 - [x] Argon2ID with config helper UI utility
@@ -231,8 +231,8 @@ more secure) and how many concurrent logins at the exact same time you need to s
 - [x] Configurable E-Mail templates for NewPassword + ResetPassword events
 - [x] Prometheus `/metrics` endpoint on separate port
 - [x] No-Setup migrations between different databases (Yes, even
-  between [Hiqlite](https://github.com/sebadob/hiqlite)
-  and Postgres)
+      between [Hiqlite](https://github.com/sebadob/hiqlite)
+      and Postgres)
 - [x] Hot-Reload TLS certificates without restart
 - [x] Can serve a basic `webid` document
 - [x] Experimental FedCM support
@@ -245,7 +245,7 @@ setting for very quick and easy local testing and taking a first look. By settin
 a demo config is being loaded at startup.
 
 ```
-docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.37.2
+docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.0
 ```
 
 > [!CAUTION]

@@ -981,6 +981,12 @@ disable_ip_brute_force_protection = false
 max_connections = 1000
 ```
 
+> CAUTION: See this as experimental for now. Since each client is different, they might use more
+> or less functions, or others. The current impl does not mean every client will work for logins,
+> it means this is a starting point. We only want to implement the minimum of functionality we
+> actually need. If you have an LDAP client that does not work, we need to know the functionality
+> it's missing, so it can be added.
+
 [#1852](https://github.com/sebadob/rauthy/issues/1852)
 
 #### Compatibility for iOS Resident Keys
@@ -3068,12 +3074,12 @@ This means when you had set custom attributes before, they were returned like th
 
 ```json
 {
-    "custom": {
-        "str": "some string",
-        "arr": "[1, 2, 3]",
-        "num": "1337",
-        "obj": "{\"key\": \"value\", \"key2\": 123}"
-    }
+  "custom": {
+    "str": "some string",
+    "arr": "[1, 2, 3]",
+    "num": "1337",
+    "obj": "{\"key\": \"value\", \"key2\": 123}"
+  }
 }
 ```
 
@@ -3081,15 +3087,15 @@ Now instead, since the UI can parse and type the input properly, you will get:
 
 ```json
 {
-    "custom": {
-        "arr": [1, 2, 3],
-        "num": 1337,
-        "obj": {
-            "key": "value",
-            "key2": 123
-        },
-        "str": "some string"
-    }
+  "custom": {
+    "arr": [1, 2, 3],
+    "num": 1337,
+    "obj": {
+      "key": "value",
+      "key2": 123
+    },
+    "str": "some string"
+  }
 }
 ```
 
@@ -4350,54 +4356,54 @@ ports before ready, like so:
 apiVersion: v1
 kind: Service
 metadata:
-    name: rauthy-headless
+  name: rauthy-headless
 spec:
-    type: ClusterIP
-    clusterIP: None
-    # Make sure to only publish them on the headless service
-    # and NOT the one you are using via your reverse proxy!
-    publishNotReadyAddresses: true
-    sessionAffinity: None
-    selector:
-        app: rauthy
-    ports:
-        - name: hiqlite-raft
-          protocol: TCP
-          port: 8100
-          targetPort: 8100
-        - name: hiqlite-api
-          protocol: TCP
-          port: 8200
-          targetPort: 8200
+  type: ClusterIP
+  clusterIP: None
+  # Make sure to only publish them on the headless service
+  # and NOT the one you are using via your reverse proxy!
+  publishNotReadyAddresses: true
+  sessionAffinity: None
+  selector:
+    app: rauthy
+  ports:
+    - name: hiqlite-raft
+      protocol: TCP
+      port: 8100
+      targetPort: 8100
+    - name: hiqlite-api
+      protocol: TCP
+      port: 8200
+      targetPort: 8200
 ```
 
 Then you can make use of the new readiness check in the `StatefulSet`:
 
 ```yaml
 readinessProbe:
-    httpGet:
-        scheme: HTTP
-        # Hiqlite API port
-        port: 8200
-        path: /ready
-    initialDelaySeconds: 5
-    # Do NOT increase this period, because otherwise K8s may not catch
-    # a shutting down pod fast enough and may keep routing requests to
-    # it while is will be unable to handle them properly because of
-    # the shutdown.
-    periodSeconds: 3
-    # We may get a single failure during leader switches
-    failureThreshold: 2
+  httpGet:
+    scheme: HTTP
+    # Hiqlite API port
+    port: 8200
+    path: /ready
+  initialDelaySeconds: 5
+  # Do NOT increase this period, because otherwise K8s may not catch
+  # a shutting down pod fast enough and may keep routing requests to
+  # it while is will be unable to handle them properly because of
+  # the shutdown.
+  periodSeconds: 3
+  # We may get a single failure during leader switches
+  failureThreshold: 2
 livenessProbe:
-    httpGet:
-        scheme: HTTP
-        # Rauthy API port
-        port: 8080
-        path: /auth/v1/health
-    initialDelaySeconds: 60
-    periodSeconds: 30
-    # We may get a single failure during leader switches
-    failureThreshold: 2
+  httpGet:
+    scheme: HTTP
+    # Rauthy API port
+    port: 8080
+    path: /auth/v1/health
+  initialDelaySeconds: 60
+  periodSeconds: 30
+  # We may get a single failure during leader switches
+  failureThreshold: 2
 ```
 
 Apart from that, the `hiqlite-wal` had a bug where the `last_purged_log_id` was overwritten with
@@ -9029,7 +9035,7 @@ The new scope `address` adds:
 
 - `address` in JSON format
 
-    The new scope `phone` adds:
+  The new scope `phone` adds:
 
 - `phone`
 
@@ -9712,11 +9718,11 @@ flow will be started:
 
 - A user changes the E-Mail in the Account view.
 - The E-Mail will not be updated immediately, but:
-    - A verification mail will be sent to the new address with an expiring magic link.
-    - After the user clicked the link in the mail, the new address will be verified.
+  - A verification mail will be sent to the new address with an expiring magic link.
+  - After the user clicked the link in the mail, the new address will be verified.
 - Once a user verifies the new E-Mail:
-    - The address will finally be updated in the users profile.
-    - Information E-Mails about the change will be sent to the old and the new address
+  - The address will finally be updated in the users profile.
+  - Information E-Mails about the change will be sent to the old and the new address
 
 #### `EMAIL_SUB_PREFIX` config variable
 
@@ -9823,9 +9829,9 @@ Webauthn / FIDO 2 updates and features coming in the near future.
 - Removed duplicate `sub` claims from JWT ID Tokens
   [a35db33](https://github.com/sebadob/rauthy/commit/a35db330ff7c6ee680a7d834f08a3db077e08073)
 - Small UI improvements:
-    - Show loading indicator when doing a password change
-    - The Loading animation was changes from JS to a CSS animation
-      [abd0a06](https://github.com/sebadob/rauthy/commit/abd0a06280de4fedef9028f142b6e844bf132d80)
+  - Show loading indicator when doing a password change
+  - The Loading animation was changes from JS to a CSS animation
+    [abd0a06](https://github.com/sebadob/rauthy/commit/abd0a06280de4fedef9028f142b6e844bf132d80)
 - Upgrades to actix-web 4.4 + rustls 0.21 (and all other minor upgrades)
   [070a453](https://github.com/sebadob/rauthy/commit/070a453aaa584ff8d024284de91477626fe5ea6c)
 
@@ -9861,10 +9867,10 @@ hub free tier is.
   [77886a9](https://github.com/sebadob/rauthy/commit/77886a958655b721e96c092df739627d0d5d9172)
   [1061fc2](https://github.com/sebadob/rauthy/commit/1061fc212bb684b153ae99f1439ea312091e32cd)
 - Update the users language in different places:
-    - Language switch in the Account page
-    - Fetch users chosen language from User Registration
-    - Selector from Registration in Admin UI
-      [5ade849](https://github.com/sebadob/rauthy/commit/5ade849dd5a0b139c73a61b8fefde03eff3036bf)
+  - Language switch in the Account page
+  - Fetch users chosen language from User Registration
+  - Selector from Registration in Admin UI
+    [5ade849](https://github.com/sebadob/rauthy/commit/5ade849dd5a0b139c73a61b8fefde03eff3036bf)
 
 ## v0.14.2
 
