@@ -113,19 +113,19 @@ impl JwkPublicKey {
 
     #[cfg(feature = "rsa")]
     #[inline(always)]
-    fn e(&self) -> Result<rsa::BigUint, RauthyError> {
+    fn e(&self) -> Result<rsa::BoxedUint, RauthyError> {
         match &self.e_bytes {
             None => Err(RauthyError::JWK("Missing 'e' in JWK".into())),
-            Some(bytes) => Ok(rsa::BigUint::from_bytes_be(bytes)),
+            Some(bytes) => Ok(rsa::BoxedUint::from_be_slice_vartime(bytes)),
         }
     }
 
     #[cfg(feature = "rsa")]
     #[inline(always)]
-    fn n(&self) -> Result<rsa::BigUint, RauthyError> {
+    fn n(&self) -> Result<rsa::BoxedUint, RauthyError> {
         match &self.n_bytes {
             None => Err(RauthyError::JWK("Missing 'n' in JWK".into())),
-            Some(bytes) => Ok(rsa::BigUint::from_bytes_be(bytes)),
+            Some(bytes) => Ok(rsa::BoxedUint::from_be_slice_vartime(bytes)),
         }
     }
 
@@ -165,14 +165,9 @@ impl JwkPublicKey {
             JwkKeyPairAlg::RS256 => {
                 #[cfg(feature = "rsa")]
                 {
-                    let hash = hmac_sha256::Hash::hash(message.as_bytes());
-                    let rsa_pk = rsa::RsaPublicKey::new(self.n()?, self.e()?)?;
+                    let rsa_pk = rsa::PublicKey::new(self.n()?, self.e()?)?;
                     if rsa_pk
-                        .verify(
-                            rsa::Pkcs1v15Sign::new::<sha2::Sha256>(),
-                            hash.as_slice(),
-                            buf,
-                        )
+                        .pkcs1v15_verify::<rsa::sha2::Sha256>(message.as_bytes(), buf)
                         .is_ok()
                     {
                         return Ok(());
@@ -185,14 +180,9 @@ impl JwkPublicKey {
             JwkKeyPairAlg::RS384 => {
                 #[cfg(feature = "rsa")]
                 {
-                    let hash = hmac_sha512::sha384::Hash::hash(message.as_bytes());
-                    let rsa_pk = rsa::RsaPublicKey::new(self.n()?, self.e()?)?;
+                    let rsa_pk = rsa::PublicKey::new(self.n()?, self.e()?)?;
                     if rsa_pk
-                        .verify(
-                            rsa::Pkcs1v15Sign::new::<sha2::Sha384>(),
-                            hash.as_slice(),
-                            buf,
-                        )
+                        .pkcs1v15_verify::<rsa::sha2::Sha384>(message.as_bytes(), buf)
                         .is_ok()
                     {
                         return Ok(());
@@ -205,14 +195,9 @@ impl JwkPublicKey {
             JwkKeyPairAlg::RS512 => {
                 #[cfg(feature = "rsa")]
                 {
-                    let hash = hmac_sha512::Hash::hash(message.as_bytes());
-                    let rsa_pk = rsa::RsaPublicKey::new(self.n()?, self.e()?)?;
+                    let rsa_pk = rsa::PublicKey::new(self.n()?, self.e()?)?;
                     if rsa_pk
-                        .verify(
-                            rsa::Pkcs1v15Sign::new::<sha2::Sha512>(),
-                            hash.as_slice(),
-                            buf,
-                        )
+                        .pkcs1v15_verify::<rsa::sha2::Sha512>(message.as_bytes(), buf)
                         .is_ok()
                     {
                         return Ok(());

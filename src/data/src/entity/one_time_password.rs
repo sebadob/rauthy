@@ -20,9 +20,7 @@ use actix_web::http::header::{
     self, ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_METHODS, HeaderValue,
 };
 use actix_web::{HttpRequest, HttpResponse, HttpResponseBuilder};
-use aws_lc_rs::digest;
-use aws_lc_rs::hmac;
-use aws_lc_rs::rand;
+use aws_lc_rs::{digest, hmac, rand};
 use chrono::Utc;
 use hiqlite::macros::params;
 use image::EncodableLayout;
@@ -296,6 +294,7 @@ impl OneTimePassword {
             256 => hmac::HMAC_SHA256,
             384 => hmac::HMAC_SHA384,
             512 => hmac::HMAC_SHA512,
+            #[allow(clippy::match_same_arms)]
             _ => hmac::HMAC_SHA512,
         };
         let key = hmac::Key::new(algorithm, &secret.0);
@@ -492,9 +491,7 @@ impl OtpAdditionalData {
             Self::Login(d) => d.delete().await,
             // The service req data is not deleted here, but actually further down the road
             // after the service req has been made.
-            Self::Service(_) => Ok(()),
-            Self::Test(_) => Ok(()),
-            Self::LoginToSAwait(_) => Ok(()),
+            Self::Service(_) | Self::Test(_) | Self::LoginToSAwait(_) => Ok(()),
         }
     }
 

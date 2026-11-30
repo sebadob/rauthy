@@ -2,8 +2,7 @@ use crate::common::{
     TestClientSetup, USER_PASSWORD, create_login_user, create_pwd_reset_link, create_test_client,
     delete_test_client, get_auth_headers, get_backend_url, password_token_set_for,
 };
-use crate::expect_status;
-use crate::expect_status_json;
+use crate::{expect_status, expect_status_json};
 use pretty_assertions::assert_eq;
 use rauthy_api_types::oidc::GrantType;
 use rauthy_api_types::users::{PasswordResetRequest, UserResponse};

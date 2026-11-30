@@ -19,6 +19,7 @@ use reqwest::{Response, StatusCode, header};
 use serde_json::json;
 use spow::pow::Pow;
 use std::error::Error;
+use std::time::Duration;
 use tokio::sync::OnceCell;
 
 /// Set once the admin has given its consent to the `rauthy` client in this test binary.
@@ -34,6 +35,10 @@ pub const STALE_HASH: &str = "00000000000000000000000000000000000000000000000000
 /// The password for every user a test creates: the test backend's password policy requires at
 /// least 14 characters, which the seeded [`PASSWORD`] of `init_admin` does not satisfy.
 pub const USER_PASSWORD: &str = "Login-TEST.1234!#$";
+
+/// The device code poll interval of the test config, which a device must respect before it can
+/// redeem its code.
+pub const DEVICE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Asserts the status code of a response and returns it. Only use this when the body is *not*
 /// needed — to get the JSON body, use [`expect_status_json!`]. The `panic!` reports this macro's
@@ -1010,4 +1015,51 @@ pub async fn create_pwd_reset_link(
         .await?;
 
     Ok(expect_status!(res, 200).text().await?)
+}
+
+/// The HTTP client for the device code tests. Those wait out the poll interval between requests,
+/// and a pooled connection can be closed by the backend exactly during that wait, which answers
+/// the next request with a connection reset. Without idle pooling every request connects fresh.
+pub fn device_http() -> Result<reqwest::Client, Box<dyn Error>> {
+    Ok(reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .build()?)
+}
+
+/// A user that accepts the device codes of a test, and the authenticated session whose
+/// `user_id` the accepted devices end up belonging to.
+pub struct DeviceUser {
+    pub email: String,
+    pub headers: HeaderMap,
+}
+
+impl DeviceUser {
+    pub async fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+        let http = reqwest::Client::new();
+        let admin = get_auth_headers().await?;
+        let email = format!("{}-{}@localhost", name, new_store_id().to_lowercase());
+        create_login_user(&http, &admin, &email, name, USER_PASSWORD).await?;
+        let headers = session_headers_with(&email, USER_PASSWORD).await;
+        Ok(Self { email, headers })
+    }
+
+    /// Deletes the user again, which cascades to its devices and their refresh tokens.
+    pub async fn delete(&self) -> Result<(), Box<dyn Error>> {
+        delete_user(&get_auth_headers().await?, &self.email).await
+    }
+}
+
+/// `POST /oidc/device`, waiting out the per-IP rate limit of the endpoint.
+pub async fn device_auth(
+    http: &reqwest::Client,
+    form: &[(&str, &str)],
+) -> Result<Response, Box<dyn Error>> {
+    let url = format!("{}/oidc/device", get_backend_url());
+    loop {
+        let res = http.post(&url).form(form).send().await?;
+        if res.status() != 429 {
+            return Ok(res);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }

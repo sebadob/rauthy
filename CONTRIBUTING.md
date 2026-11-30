@@ -11,10 +11,10 @@ This document should help you to contribute to Rauthy and setting up your local 
 - **Use safe Rust only**. All crates forbid the usage of unsafe code globally. We do not care about
   the very last tiny bit of performance in special places when we would give up memory safety for
   that. - **Stick to idiomatic Rust**. Stick to idiomatic Rust semantics and always use rust the
-  `cargo fmt`   for your code.
+  `cargo +nightly fmt` for your code.
 - **Use meaningful names**. For instance, a function that returns a `bool` should have a name like
-  `is_admin` or   `has_access`. All functions that do any database lookup currently use keywords
-  like `find`,   `create`, `update`, `save`   and `delete` and have their own `impl` block for the
+  `is_admin` or `has_access`. All functions that do any database lookup currently use keywords
+  like `find`, `create`, `update`, `save` and `delete` and have their own `impl` block for the
   structs to be "easily" interchangeable. Basically, you should have a general idea what a function
   does if you just read its name.
 - Simple and readable code is way better than making everything generic without a good reason just
@@ -22,15 +22,15 @@ This document should help you to contribute to Rauthy and setting up your local 
 - Any function that returns a `Result<_>` should return Rauthys custom `ErrorResponse` from
   `rauthy-common` as the error type. This decision was made instead of just simple `anyhow` error
   Strings for instance to actually make errors understandable by external code by using the `error`
-  field and by humans by using the   `message` field.
+  field and by humans by using the `message` field.
 
 ### Code Style
 
-For a uniform code style, this project makes use of `cargo fmt` for all Rust code, and `prettier`
-for all other frontend-related files. There is also a `.editorconfig`, if your editor can make use
-of it. If your IDE auto-formats code, make sure it uses `cargo fmt` for Rust code, the
-`frontend/.prettierrc` for the UI, and optionally the `.editorconfig`, even though the other 2
-should have you covered.
+For a uniform code style, this project makes use of `cargo +nightly fmt` for all Rust code, and
+`prettier` for all other frontend-related files. There is also a `.editorconfig`, if your editor
+can make use of it. If your IDE auto-formats code, make sure it uses `cargo +nightly fmt` for Rust
+code, the `frontend/.prettierrc` for the UI, and optionally the `.editorconfig`, even though the
+other 2 should have you covered.
 
 You can also use `just fmt` manually to make sure all code is formatted properly. Before submitting
 a PR ready for review, all code must be formatted.
@@ -141,6 +141,7 @@ always mentioned.
 > The default config is set up in a way that local development with a UI served on port `5173` will
 > work properly. If you want to work with pre-built HTML from the backend only, you probably need to
 > adjust:
+>
 > - `PUB_URL`
 > - `RP_ORIGIN`
 > - `DEV_MODE_PROVIDER_CALLBACK_URL`
@@ -322,8 +323,7 @@ time of writing). Basically in the block beginning with `templates: VarsTemplate
 #### Adding a new Language
 
 In the frontend, as mentioned before, just take a look at `frontend/src/i18n`. In the backend, the
-compiler is your best friend. If you update the `Language` enum in  `src/common/src/language.rs`
-with
+compiler is your best friend. If you update the `Language` enum in `src/common/src/language.rs` with
 a new value, the compiler will yell at you about all the locations that need an update. The code was
 written in a way that everywhere where you might need it, it will do a `match` on the `Language`
 `enum`. This way, you cannot forget to update anything.

@@ -1,12 +1,9 @@
+use crate::email::i18n::otp::I18nEmailOtp;
+use crate::email::mailer::{EMail, EmailType};
 use crate::email::mailer_callback::EMailCallback;
-use crate::{
-    email::{
-        i18n::otp::I18nEmailOtp,
-        mailer::{EMail, EmailType},
-    },
-    entity::{theme::ThemeCssFull, users::User},
-    rauthy_config::RauthyConfig,
-};
+use crate::entity::theme::ThemeCssFull;
+use crate::entity::users::User;
+use crate::rauthy_config::RauthyConfig;
 use askama::Template;
 use std::time::Duration;
 use tracing::error;

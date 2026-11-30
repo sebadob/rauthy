@@ -5,9 +5,8 @@ use actix_web::{HttpRequest, HttpResponse, delete, get, post, put, web};
 use actix_web_lab::__reexports::futures_util::StreamExt;
 use rauthy_api_types::auth_providers::{
     ProviderCallbackRequest, ProviderLinkedUserResponse, ProviderLoginRequest,
-    ProviderLookupRequest, ProviderRequest,
+    ProviderLookupRequest, ProviderLookupResponse, ProviderRequest, ProviderResponse,
 };
-use rauthy_api_types::auth_providers::{ProviderLookupResponse, ProviderResponse};
 use rauthy_api_types::generic::LogoParams;
 use rauthy_api_types::users::{LoginResponse, UserResponse};
 use rauthy_common::constants::{HEADER_JSON, PROVIDER_ATPROTO};

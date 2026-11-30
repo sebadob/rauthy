@@ -120,7 +120,9 @@ pub struct EphemeralClientRequest {
     /// *after* deserialization. Typing this as the enum would make `serde` reject the whole
     /// document before the strip could run, which would defeat the opt-in entirely.
     ///
-    /// Validation: `Vec<^(authorization_code|client_credentials|urn:ietf:params:oauth:grant-type:device_code|urn:ietf:params:oauth:grant-type:token-exchange|password|refresh_token)$>`
+    /// Validation:
+    /// `Vec<^(authorization_code|client_credentials|urn:ietf:params:oauth:grant-type:
+    /// device_code|urn:ietf:params:oauth:grant-type:token-exchange|password|refresh_token)$>`
     #[validate(custom(function = "validate_vec_grant_type"))]
     pub grant_types: Option<Vec<String>>,
     /// Validation: `60 <= access_token_lifetime <= 86400`

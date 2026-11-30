@@ -154,7 +154,8 @@ pub async fn get_fed_cm_config(req: HttpRequest) -> Result<HttpResponse, ErrorRe
 //
 //     // TODO like it is defined in the spec now, the disconnect endpoint does not really work with
 //     // revoking OIDC refresh tokens, since we only get a `client_id` and an `account_id`, but for
-//     // these 2 we don't keep any persistent links. Something like an `id_token` hint would be helpful.
+//     // these 2 we don't keep any persistent links. Something like an `id_token` hint would be
+// helpful.
 //
 //     Ok(HttpResponse::Ok().finish())
 // }

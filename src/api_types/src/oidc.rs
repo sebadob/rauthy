@@ -514,7 +514,8 @@ pub struct TokenRequest {
 }
 
 impl TokenRequest {
-    // by RFC, the client auth can be either sent inside the POST body, or as an Authorization header
+    // by RFC, the client auth can be either sent inside the POST body, or as an Authorization
+    // header
     pub fn try_get_client_id_secret(
         &self,
         req: &HttpRequest,

@@ -30,7 +30,7 @@ pub async fn jwks_auto_rotate() {
     loop {
         sleep_schedule_next(&schedule).await;
 
-        if !DB::hql().is_leader_cache().await {
+        if !DB::hql().is_leader_cache() {
             debug!("Running HA mode without being the leader - skipping jwks_cleanup scheduler");
             continue;
         }
@@ -48,7 +48,7 @@ pub async fn jwks_cleanup() {
     loop {
         interval.tick().await;
 
-        if !DB::hql().is_leader_cache().await {
+        if !DB::hql().is_leader_cache() {
             debug!("Running HA mode without being the leader - skipping jwks_cleanup scheduler");
             continue;
         }
@@ -86,7 +86,8 @@ pub async fn jwks_cleanup() {
         for jwk in jwks_all {
             let signature = jwk.signature.to_string();
             if found.contains(&signature) {
-                // We already found the first JWK for the current key type -> check created timestamp
+                // We already found the first JWK for the current key type -> check created
+                // timestamp
                 if jwk.created_at < cleanup_threshold {
                     to_delete.insert(jwk.kid);
                 }

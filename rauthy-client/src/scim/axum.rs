@@ -4,8 +4,7 @@ use crate::scim::types::{
 };
 use crate::scim::{CONTENT_TYPE_SCIM, is_content_type_scim, validate_scim_token};
 use axum::extract::{FromRequest, FromRequestParts, Query, Request};
-use axum::response::IntoResponse;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use http::header::CONTENT_TYPE;
 use http::request::Parts;
 use tracing::error;

@@ -34,8 +34,8 @@ pub struct AuthCode {
     /// non-self-describing format), so the field must always be present.
     ///
     /// Note: This is only used for Forward Auth, because in this case, we are also our own client.
-    /// We will not save the state during normal logins, because it does not make any sense. We will
-    /// not get anything from the client we could compare it to.
+    /// We will not save the state during normal logins, because it does not make any sense. We
+    /// will not get anything from the client we could compare it to.
     pub state: Option<Vec<u8>>,
     pub client_created_micros: Option<i64>,
 }
@@ -167,7 +167,6 @@ impl AuthCode {
             id,
             exp,
             client_id,
-            client_created_micros,
             redirect_uri,
             user_id,
             session_id,
@@ -177,6 +176,7 @@ impl AuthCode {
             scopes,
             resource,
             state,
+            client_created_micros,
         }
     }
 
@@ -205,7 +205,8 @@ impl AuthCode {
         redirect_uri: &str,
         rfc_8252_enable: bool,
     ) -> Result<(), ErrorResponse> {
-        // The `client.validate_redirect_uri()` already prevents an empty URI, this makes it obvious.
+        // The `client.validate_redirect_uri()` already prevents an empty URI, this makes it
+        // obvious.
         debug_assert!(!self.redirect_uri.is_empty());
 
         // Technically, this additional validation is not necessary, but it does not hurt either,

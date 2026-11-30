@@ -1,17 +1,15 @@
-use std::ops::Add;
-
+use crate::api_cookie::ApiCookie;
+use crate::rauthy_config::RauthyConfig;
+use crate::{MfaMethod, MfaMethods};
 use actix_web::cookie::Cookie;
 use chrono::Utc;
 use cryptr::EncValue;
-use rauthy_common::{
-    constants::COOKIE_MFA,
-    utils::{base64_decode, base64_encode, deserialize, serialize},
-};
+use rauthy_common::constants::COOKIE_MFA;
+use rauthy_common::utils::{base64_decode, base64_encode, deserialize, serialize};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
+use std::ops::Add;
 use time::OffsetDateTime;
-
-use crate::{MfaMethod, MfaMethods, api_cookie::ApiCookie, rauthy_config::RauthyConfig};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct MfaCookie {

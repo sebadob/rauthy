@@ -1,0 +1,214 @@
+name: Code Style
+
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+
+env:
+  CARGO_TERM_COLOR: "always"
+
+jobs:
+  setup:
+    if: github.event.pull_request.draft == false
+    name: Setup & Build UI
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache frontend dependencies
+        id: cache-npm
+        uses: actions/cache@v6
+        with:
+          path: frontend/node_modules
+          key: npm-${{ hashFiles('frontend/package-lock.json', 'frontend/package.json') }}
+      - name: Install frontend dependencies
+        if: steps.cache-npm.outputs.cache-hit != 'true'
+        working-directory: ./frontend
+        run: npm install
+      - name: Build WASM & UI
+        run: |
+          just build-wasm
+          just build-ui
+      - name: Upload UI build
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-build
+          path: |
+            templates/html
+            static/v1
+            frontend/src/wasm
+
+  backend-fmt:
+    name: "Backend: Format"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    steps:
+      - uses: actions/checkout@v7
+      - name: Code Format Backend
+        run: cargo +nightly fmt --check
+
+  backend-clippy:
+    name: "Backend: Clippy"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-build
+      - name: Code Style Backend
+        run: cargo clippy --all-targets --all-features
+
+  backend-test-hiqlite:
+    name: "Backend: Integration Tests (Hiqlite)"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-build
+      - name: Integration Tests against Hiqlite
+        # Only running Hiqlite (for now) because it's a simpler setup.
+        run: just test-hiqlite
+
+  frontend-fmt:
+    name: "Frontend: Format"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: frontend/node_modules
+          key: npm-${{ hashFiles('frontend/package-lock.json', 'frontend/package.json') }}
+      - name: Code Format UI
+        working-directory: ./frontend
+        run: npm run format-check
+
+  frontend-check:
+    name: "Frontend: Check"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-build
+      - uses: actions/cache/restore@v6
+        with:
+          path: frontend/node_modules
+          key: npm-${{ hashFiles('frontend/package-lock.json', 'frontend/package.json') }}
+      - name: Code Style UI
+        working-directory: ./frontend
+        run: npm run check
+
+  frontend-test:
+    name: "Frontend: Contract Tests"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-build
+      - uses: actions/cache/restore@v6
+        with:
+          path: frontend/node_modules
+          key: npm-${{ hashFiles('frontend/package-lock.json', 'frontend/package.json') }}
+      - name: Frontend Contract Tests
+        working-directory: ./frontend
+        # The Chromium tests (npm run test:password-reset and
+        # test:account-mfa) are not wired here: they need a browser
+        # binary plus the already-built frontend. Run them locally
+        # after `just build-ui`.
+        run: npm run test:webauthn && npm run test:webauthn-reg
+
+  client-fmt:
+    if: github.event.pull_request.draft == false
+    name: "Client: Format"
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    steps:
+      - uses: actions/checkout@v7
+      - name: Code Format Client
+        working-directory: ./rauthy-client
+        run: cargo +nightly fmt --check
+
+  client-clippy:
+    if: github.event.pull_request.draft == false
+    name: "Client: Clippy"
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    steps:
+      - uses: actions/checkout@v7
+      - name: Code Style Client
+        working-directory: ./rauthy-client
+        run: |
+          cargo clippy --all-targets
+          cargo clippy --all-targets --features actix-web
+          cargo clippy --all-targets --features axum
+          cargo clippy --all-targets --features backchannel-logout
+          cargo clippy --all-targets --features device-code
+          cargo clippy --all-targets --features qrcode
+          cargo clippy --all-targets --features rsa
+          cargo clippy --all-targets --features scim
+          cargo clippy --all-targets --features userinfo
+          cargo clippy --all-targets --features scim,axum
+
+  client-examples:
+    if: github.event.pull_request.draft == false
+    name: "Client: Examples"
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    steps:
+      - uses: actions/checkout@v7
+      - name: Clippy Examples
+        working-directory: ./rauthy-client
+        run: |
+          cargo clippy --manifest-path examples/actix-web/Cargo.toml --all-targets
+          cargo clippy --manifest-path examples/axum/Cargo.toml --all-targets
+          cargo clippy --manifest-path examples/device-code/Cargo.toml --all-targets
+          cargo clippy --manifest-path examples/generic/Cargo.toml --all-targets
+
+  client-test:
+    if: github.event.pull_request.draft == false
+    name: "Client: Tests"
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test Client
+        working-directory: ./rauthy-client
+        run: |
+          cargo test --tests
+          cargo test --tests --features actix-web
+          cargo test --tests --features axum
+          cargo test --tests --features backchannel-logout
+          cargo test --tests --features device-code
+          cargo test --tests --features qrcode
+          cargo test --tests --features rsa
+          cargo test --tests --features scim
+          cargo test --tests --features userinfo
+          cargo test --tests --features scim,axum

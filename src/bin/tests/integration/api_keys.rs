@@ -1,6 +1,5 @@
 use crate::common::{get_auth_headers, get_backend_url};
-use crate::expect_status;
-use crate::expect_status_json;
+use crate::{expect_status, expect_status_json};
 use chrono::Utc;
 use rauthy_api_types::api_keys::{AccessGroup, AccessRights, ApiKeyAccess, ApiKeyRequest};
 use rauthy_api_types::groups::GroupRequest;

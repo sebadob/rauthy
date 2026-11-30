@@ -136,8 +136,7 @@ RETURNING *
             PamGroupType::User => {
                 Some("User groups are automatically managed and cannot be deleted")
             }
-            PamGroupType::Generic => None,
-            PamGroupType::Local => None,
+            PamGroupType::Generic | PamGroupType::Local => None,
         } {
             return Err(ErrorResponse::new(ErrorResponseType::BadRequest, err));
         }

@@ -8,7 +8,7 @@ set `DANGER_VAULT_INSECURE=true` — use this only for development/testing, neve
 
 ## Load config from Vault
 
-1) Put your config into Vault (KV)  
+1. Put your config into Vault (KV)  
    Store the Rauthy config values under a KV path (most examples assume KV v2).
 
 - Mount: secret
@@ -17,7 +17,7 @@ set `DANGER_VAULT_INSECURE=true` — use this only for development/testing, neve
 
 So the effective secret would be at something like secret/data/rauthy (KV v2 layout).
 
-2) Provide Vault connection info to Rauthy via environment variables.
+2. Provide Vault connection info to Rauthy via environment variables.
    When Vault token is available, Rauthy loads its config from Vault.
 
    Set:
@@ -30,7 +30,7 @@ So the effective secret would be at something like secret/data/rauthy (KV v2 lay
    VAULT_VERSION="2"
    ```
 
-3) Start Rauthy normally
+3. Start Rauthy normally
    Run Rauthy as usual; it will decide whether to load config locally vs remotely based on the Vault
    env setup (e.g., if `USE_VAULT_CONFIG=true` is set, it uses the Vault path).
 
@@ -75,16 +75,16 @@ services:
     image: hashicorp/vault:1.20.0
     container_name: dev-vault
     cap_add:
-      - IPC_LOCK  # Lock memory to prevent sensitive data from swapping to disk
+      - IPC_LOCK # Lock memory to prevent sensitive data from swapping to disk
     environment:
       - VAULT_DEV_ROOT_TOKEN_ID=unsafe
       - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
-      - VAULT_ADDR=http://${DOCKER_MACHINE_IP}  # Set the Vault address
+      - VAULT_ADDR=http://${DOCKER_MACHINE_IP} # Set the Vault address
     ports:
-      - "8202:8200"  # Expose Vault port 8200 on host port 8202
-    command: server -dev  # Start Vault in development mode
+      - "8202:8200" # Expose Vault port 8200 on host port 8202
+    command: server -dev # Start Vault in development mode
     healthcheck:
-      test: [ "CMD", "vault", "status" ]
+      test: ["CMD", "vault", "status"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -172,7 +172,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.37.2
+    image: ghcr.io/sebadob/rauthy:0.38.0
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -230,16 +230,16 @@ services:
     image: hashicorp/vault:1.20.0
     container_name: dev-vault
     cap_add:
-      - IPC_LOCK  # Lock memory to prevent sensitive data from swapping to disk
+      - IPC_LOCK # Lock memory to prevent sensitive data from swapping to disk
     environment:
       - VAULT_DEV_ROOT_TOKEN_ID=unsafe
       - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
       - VAULT_ADDR=http://${DOCKER_MACHINE_IP}
     ports:
-      - "8202:8200"  # Expose Vault port 8200 on host port 8202
-    command: server -dev  # Start Vault in development mode
+      - "8202:8200" # Expose Vault port 8200 on host port 8202
+    command: server -dev # Start Vault in development mode
     healthcheck:
-      test: [ "CMD", "vault", "status" ]
+      test: ["CMD", "vault", "status"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -345,7 +345,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.37.2
+    image: ghcr.io/sebadob/rauthy:0.38.0
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443

@@ -14,7 +14,7 @@ npm := `echo ${NPM:-npm}`
 cargo_home := `echo ${CARGO_HOME:-$HOME/.cargo}`
 node_image := "node:22"
 builder_image := "ghcr.io/sebadob/rauthy-builder"
-builder_tag_date := "20260519"
+builder_tag_date := "20261130"
 container_mailcrab := "rauthy-mailcrab"
 container_postgres := "rauthy-db-postgres"
 container_cargo_registry := "/usr/local/cargo/registry"
@@ -151,12 +151,16 @@ nginx-start:
             --name nginx-rauthy-test \
             nginx
 
-# Just uses `cargo fmt --all`
+# Just uses `cargo +nightly fmt --all`
 fmt:
     #!/usr/bin/env bash
     set -euxo pipefail
 
-    cargo fmt --all
+    cargo +nightly fmt --all
+    cd rauthy-client
+    cargo +nightly fmt --all
+    cd ..
+
     cd frontend
     npm run format
 
@@ -164,7 +168,7 @@ clippy:
     #!/usr/bin/env bash
     set -euxo pipefail
     clear
-    cargo clippy --all-targets
+    cargo clippy --all-targets --all-features
 
 # fetch the FIDO MDS dataset from the live metadata service into the embedded asset
 fido-mds-prep source="https://mds.fidoalliance.org/" out="assets/fido_mds/dataset.bin":
@@ -514,8 +518,8 @@ is-clean:
     npm run check
     cd ..
 
-    cargo clippy --all-targets
-    cargo fmt --check
+    cargo clippy --all-targets --all-features
+    cargo +nightly fmt --check
 
     # make sure everything has been committed
     git diff --exit-code
@@ -570,7 +574,8 @@ update:
     #CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo +nightly update
 
     # We always want the latest versions of crates we control
-    cargo update hiqlite cryptr s3-simple spow tls-hot-reload
+    CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update \
+        hiqlite hiqlite-derive hiqlite-wal cryptr s3-simple spow tls-hot-reload
 
     cd frontend
     # min release is set via `frontend/.npmrc`

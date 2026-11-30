@@ -5,8 +5,7 @@ use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fmt::Write;
-use std::fmt::{Display, Formatter};
+use std::fmt::{Display, Formatter, Write};
 use std::str::FromStr;
 use utoipa::ToSchema;
 
@@ -125,6 +124,8 @@ pub struct JwtAccessClaims<'a> {
     // user part
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<&'a str>,
+    /// Emitted whenever a user owns the token, with or without the `email` scope. Absent only on
+    /// tokens without a user, like `client_credentials`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -157,6 +158,8 @@ pub struct JwtIdClaims<'a> {
     pub sid: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<&'a str>,
+    /// Emitted in every ID token, with or without the `email` scope. `None` only happens when
+    /// this parses a foreign ID token that carries no such claim.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -284,8 +287,8 @@ pub const RESERVED_ROOT_CLAIMS: &[&str] = &[
 /// [`RESERVED_ROOT_CLAIMS`] name. On collision, returns an error listing the
 /// offending keys so the misconfigured scope can be fixed; the token is never
 /// issued with a shadowed claim.
-pub fn validate_no_reserved_collision(
-    flattened: &HashMap<String, serde_json::Value>,
+pub fn validate_no_reserved_collision<S: ::std::hash::BuildHasher>(
+    flattened: &HashMap<String, serde_json::Value, S>,
 ) -> Result<(), ErrorResponse> {
     // Hot path: this runs on every token issuance, so avoid any allocation in the
     // overwhelmingly common no-collision case. `.any()` short-circuits and collects
