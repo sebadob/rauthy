@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-9d116cea.js";
+            window.path_to_searchindex_js = "searchindex-d9a252b3.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a3da8eef.js"></script>
@@ -409,7 +409,7 @@ the <a href="#minimal-production-config">Minimal Production Config</a>.</p>
 <p>For getting a first look at Rauthy, you can start it with docker (or any other container runtime) on
 your localhost. The image contains a basic default config which is sufficient for local testing
 (don’t use it in production, it contains hardcoded secrets).</p>
-<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.37.2
+<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.0
 </code></pre>
 <blockquote class="blockquote-tag blockquote-tag-warning">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Warning</p>
@@ -437,14 +437,13 @@ because it is assigned to the <code>rauthy_admin</code> role.</p>
 a minimal setup that is able to send E-Mails. The easiest way (works on localhost only) is the below
 <code>docker-compose.yaml</code>:</p>
 <pre><code class="language-yaml">services:
-
   mailcrab:
     image: marlonb/mailcrab:latest
     ports:
       - "1080:1080"
 
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.37.2
+    image: ghcr.io/sebadob/rauthy:0.38.0
     environment:
       - LOCAL_TEST=true
       - SMTP_URL=mailcrab
@@ -551,7 +550,7 @@ the <a href="#production-config">Production Config</a> section.</p>
     -v $(pwd)/rauthy/data:/app/data \
     -p 8443:8443 \
     --name rauthy \
-    ghcr.io/sebadob/rauthy:0.37.2
+    ghcr.io/sebadob/rauthy:0.38.0
 </code></pre>
 <ul>
 <li><code>-v $(pwd)/rauthy/config.toml:/app/config.toml</code> mounts the config in the correct place</li>
@@ -718,7 +717,7 @@ spec:
         port: 8443
         targetPort: 8443
 ---
-# The headless service is used for the Raft Cluster setup, so Nodes 
+# The headless service is used for the Raft Cluster setup, so Nodes
 # can connect to each other without any load balancer in between.
 apiVersion: v1
 kind: Service
@@ -728,7 +727,7 @@ metadata:
 spec:
   type: ClusterIP
   clusterIP: None
-  # Make sure to only publish them on the headless service 
+  # Make sure to only publish them on the headless service
   # and NOT the one you are using via your reverse proxy!
   publishNotReadyAddresses: true
   sessionAffinity: None
@@ -793,12 +792,12 @@ spec:
         fsGroup: 10001
       containers:
         - name: rauthy
-          image: ghcr.io/sebadob/rauthy:0.37.2
+          image: ghcr.io/sebadob/rauthy:0.38.0
           securityContext:
             capabilities:
               drop:
                 - ALL
-            # User ID 10001 is actually built into the container 
+            # User ID 10001 is actually built into the container
             # at the creation for better security
             runAsUser: 10001
             runAsGroup: 10001
@@ -808,7 +807,7 @@ spec:
             # Hiqlite internal ports
             - containerPort: 8100
             - containerPort: 8200
-            # You may need to adjust this, if you decide to start 
+            # You may need to adjust this, if you decide to start
             # in https only mode or use another port
             - containerPort: 8080
             - containerPort: 8443
@@ -871,7 +870,7 @@ spec:
             #memory:
             # A CPU limit may make sense in case of DDoS attacks or something
             # like this, if you do not have external rate limiting or other
-            # mechanisms. Otherwise, `MAX_HASH_THREADS` is the main mechanism 
+            # mechanisms. Otherwise, `MAX_HASH_THREADS` is the main mechanism
             # to limit resources.
             #cpu: 1000m
       volumes:
@@ -1156,16 +1155,16 @@ services:
     image: hashicorp/vault:1.20.0
     container_name: dev-vault
     cap_add:
-      - IPC_LOCK  # Lock memory to prevent sensitive data from swapping to disk
+      - IPC_LOCK # Lock memory to prevent sensitive data from swapping to disk
     environment:
       - VAULT_DEV_ROOT_TOKEN_ID=unsafe
       - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
-      - VAULT_ADDR=http://${DOCKER_MACHINE_IP}  # Set the Vault address
+      - VAULT_ADDR=http://${DOCKER_MACHINE_IP} # Set the Vault address
     ports:
-      - "8202:8200"  # Expose Vault port 8200 on host port 8202
-    command: server -dev  # Start Vault in development mode
+      - "8202:8200" # Expose Vault port 8200 on host port 8202
+    command: server -dev # Start Vault in development mode
     healthcheck:
-      test: [ "CMD", "vault", "status" ]
+      test: ["CMD", "vault", "status"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -1253,7 +1252,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.37.2
+    image: ghcr.io/sebadob/rauthy:0.38.0
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -1308,16 +1307,16 @@ services:
     image: hashicorp/vault:1.20.0
     container_name: dev-vault
     cap_add:
-      - IPC_LOCK  # Lock memory to prevent sensitive data from swapping to disk
+      - IPC_LOCK # Lock memory to prevent sensitive data from swapping to disk
     environment:
       - VAULT_DEV_ROOT_TOKEN_ID=unsafe
       - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
       - VAULT_ADDR=http://${DOCKER_MACHINE_IP}
     ports:
-      - "8202:8200"  # Expose Vault port 8200 on host port 8202
-    command: server -dev  # Start Vault in development mode
+      - "8202:8200" # Expose Vault port 8200 on host port 8202
+    command: server -dev # Start Vault in development mode
     healthcheck:
-      test: [ "CMD", "vault", "status" ]
+      test: ["CMD", "vault", "status"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -1423,7 +1422,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.37.2
+    image: ghcr.io/sebadob/rauthy:0.38.0
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -2620,6 +2619,16 @@ backup.</li>
 <p>After a successful restore, you <strong>MUST</strong> remove the env var again! If you don’t do it, Rauthy will</p>
 <p>re-apply the same backup with each following restart over and over again.</p>
 </blockquote>
+<p>If you run a HA cluster, set <code>HQL_BACKUP_RESTORE</code> to the same value on <strong>every</strong> node. Node 1
+applies the backup, and all other nodes delete their own data and join the restored cluster. A node
+started without it keeps its old state, which does not belong to the restored cluster. Afterward,
+remove the value from every node.</p>
+<p>A restore also reverts everything that changed after the backup was taken. Sessions that were
+logged out and refresh tokens that were revoked are valid again, and users or clients that were
+deleted or disabled are back as they were.
+Once Rauthy is up again, invalidate all sessions and refresh tokens (Admin UI -&gt; Sessions -&gt;
+<code>Invalidate All Sessions</code>, or <code>DELETE /auth/v1/sessions</code>) and re-apply any changes made after the
+backup.</p>
 <p>You only need to set this single value:</p>
 <pre><code class="language-toml"># If you ever need to restore from a backup, the process is simple.
 # 1. Have the cluster shut down. This is probably the case anyway, if
@@ -3535,6 +3544,46 @@ connections between all pods by default, you can use the HA cache with just plai
 <code>linkerd</code> will encapsulate the traffic anyway. In this case, there is nothing to do.</p>
 <p>However, if you do not have encryption between pods by default, I would highly recommend, that you
 use <a href="#tls">TLS</a>.</p>
+<h2 id="changing-the-number-of-nodes"><a class="header" href="#changing-the-number-of-nodes">Changing the number of nodes</a></h2>
+<h3 id="adding-nodes"><a class="header" href="#adding-nodes">Adding nodes</a></h3>
+<p>To go from a single instance to 3 nodes, add the new nodes to <code>cluster.nodes</code> on every node,
+including the existing one, and restart it with the new config. Then start the new nodes with an
+empty data directory. They join the cluster and receive the existing data.</p>
+<p><code>user_pictures.storage_type = "file"</code> only works with a single node, so you need to change it
+before you add nodes.</p>
+<h3 id="removing-nodes"><a class="header" href="#removing-nodes">Removing nodes</a></h3>
+<p>Removing nodes from <code>cluster.nodes</code> does <strong>not</strong> remove them from the Raft membership. If you stop
+2 of 3 nodes and restart the remaining one with only itself in <code>cluster.nodes</code>, it waits for a
+quorum that will never come back and does not start.</p>
+<p>To go back to a single instance without losing any data, reset the Raft state on node 1. This
+keeps the database and starts a new Raft from log ID 1:</p>
+<ol>
+<li>Do a clean shutdown of all nodes.</li>
+<li>Start node 1 with only itself in <code>cluster.nodes</code> and <code>HQL_DANGER_RAFT_STATE_RESET=true</code>. On
+startup, it deletes the Raft WAL, the stored membership and the snapshots by itself and keeps
+the database, so you do not need to delete or mount anything manually.</li>
+<li>Remove <code>HQL_DANGER_RAFT_STATE_RESET</code> again once it is up. As long as it is set, the Raft state
+is reset on every start.</li>
+</ol>
+<p>Alternatively, use a backup. Anything written after the backup was taken is lost:</p>
+<ol>
+<li>Create a backup, either with the scheduled backup task or with <code>POST /auth/v1/backup</code>, and copy
+the backup file somewhere safe.</li>
+<li>Stop all nodes.</li>
+<li>Start node 1 with only itself in <code>cluster.nodes</code>, an <strong>empty</strong> data directory, and
+<code>HQL_BACKUP_RESTORE</code> pointing to the backup, as described in
+<a href="#disaster-recovery">Disaster Recovery</a>.</li>
+<li>Remove <code>HQL_BACKUP_RESTORE</code> again once it is up.</li>
+</ol>
+<h3 id="lost-data-volume"><a class="header" href="#lost-data-volume">Lost data volume</a></h3>
+<p>A node that lost its data volume can be started again with an empty data directory and joins the
+cluster as long as the other nodes are reachable.</p>
+<blockquote class="blockquote-tag blockquote-tag-caution">
+<p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M4.47.22A.749.749 0 0 1 5 0h6c.199 0 .389.079.53.22l4.25 4.25c.141.14.22.331.22.53v6a.749.749 0 0 1-.22.53l-4.25 4.25A.749.749 0 0 1 11 16H5a.749.749 0 0 1-.53-.22L.22 11.53A.749.749 0 0 1 0 11V5c0-.199.079-.389.22-.53Zm.84 1.28L1.5 5.31v5.38l3.81 3.81h5.38l3.81-3.81V5.31L10.69 1.5ZM8 4a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 4Zm0 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path></svg>Caution</p>
+<p>Never start node 1 with an empty data directory while the other nodes are down. It does not find
+an existing cluster, initializes a new one, and bootstraps a second, independent instance with
+its own keys and admin account. Start the other nodes first.</p>
+</blockquote>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="bootstrapping"><a class="header" href="#bootstrapping">Bootstrapping</a></h1>
 <p>Rauthy can bootstrap most values that are not statically configured. There are only very few
@@ -5094,12 +5143,14 @@ automatically, using the same single-string-or-array shape as the token.</p>
 one. The typical case is a service that receives an access token from a caller and needs to call a
 second service downstream: instead of forwarding the original token, which was minted for itself, it
 exchanges it for a token whose audience is the downstream service.</p>
-<p>Rauthy supports two shapes of this:</p>
+<p>Rauthy supports three shapes of this:</p>
 <ul>
 <li><strong>Impersonation</strong>: the new token looks like a token for the original subject. A downstream service
 cannot tell that somebody exchanged it.</li>
 <li><strong>Delegation</strong>: the new token additionally carries an <code>act</code> (actor) claim naming the acting party,
 so a downstream service can distinguish “A acting on behalf of B” from “B”.</li>
+<li><strong>ID-JAG</strong>: an ID token is exchanged for an Identity Assertion JWT Authorization Grant, which the
+client redeems at another authorization server. See <a href="#id-jag">ID-JAG</a> below.</li>
 </ul>
 <h2 id="the-token-exchange-request"><a class="header" href="#the-token-exchange-request">The token exchange request</a></h2>
 <p>The exchange happens on the normal token endpoint (<code>POST /oidc/token</code>) with</p>
@@ -5114,23 +5165,22 @@ exchange is only allowed for confidential clients.</p>
 </thead>
 <tbody>
 <tr><td><code>subject_token</code></td><td>required</td><td>The token representing the identity the new token should act for.</td></tr>
-<tr><td><code>subject_token_type</code></td><td>required</td><td>Must be <code>urn:ietf:params:oauth:token-type:access_token</code>.</td></tr>
+<tr><td><code>subject_token_type</code></td><td>required</td><td>Must be <code>urn:ietf:params:oauth:token-type:access_token</code>, or <code>urn:ietf:params:oauth:token-type:id_token</code> for an ID-JAG.</td></tr>
 <tr><td><code>actor_token</code></td><td>optional</td><td>Presence turns the exchange into a delegation and adds the <code>act</code> claim.</td></tr>
 <tr><td><code>actor_token_type</code></td><td>required with <code>actor_token</code></td><td>Must be <code>urn:ietf:params:oauth:token-type:access_token</code>.</td></tr>
-<tr><td><code>audience</code></td><td>optional</td><td>The target the new token is for. Validated against <code>allowed_resources</code>.</td></tr>
-<tr><td><code>resource</code></td><td>optional</td><td>Same as <code>audience</code>. Only one of the two may be given.</td></tr>
-<tr><td><code>scope</code></td><td>optional</td><td>Narrows the scopes. It can never widen the <code>subject_token</code>’s scopes.</td></tr>
-<tr><td><code>requested_token_type</code></td><td>optional</td><td>Only <code>urn:ietf:params:oauth:token-type:access_token</code> is supported, which is also the default.</td></tr>
+<tr><td><code>audience</code></td><td>optional</td><td>The target the new token is for. Validated against <code>allowed_resources</code>. Required for an ID-JAG.</td></tr>
+<tr><td><code>resource</code></td><td>optional</td><td>Same as <code>audience</code>. Only one of the two may be given, except for an ID-JAG.</td></tr>
+<tr><td><code>scope</code></td><td>optional</td><td>Narrows the scopes. It can never widen the <code>subject_token</code>’s scopes. See below for an ID-JAG.</td></tr>
+<tr><td><code>requested_token_type</code></td><td>optional</td><td><code>urn:ietf:params:oauth:token-type:access_token</code>, which is also the default, or <code>urn:ietf:params:oauth:token-type:id-jag</code>.</td></tr>
 </tbody>
 </table>
 </div>
 <blockquote class="blockquote-tag blockquote-tag-note">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path></svg>Note</p>
-<p>Rauthy only accepts <strong>access tokens</strong> as <code>subject_token</code> / <code>actor_token</code>, and the exchanged token
-is
-always an access token. The exchanged token never comes with a refresh token: a refresh must come
-from the client that owns the original token, with a fresh exchange on top. The <code>may_act</code> claim is
-not supported yet.</p>
+<p>Apart from the ID-JAG, Rauthy only accepts <strong>access tokens</strong> as <code>subject_token</code> / <code>actor_token</code>,
+and the exchanged token is always an access token. The exchanged token never comes with a refresh
+token: a refresh must come from the client that owns the original token, with a fresh exchange on
+top. The <code>may_act</code> claim is not supported yet.</p>
 </blockquote>
 <h2 id="per-client-configuration-1"><a class="header" href="#per-client-configuration-1">Per-client configuration</a></h2>
 <p>The exchange is <strong>deny by default</strong> and needs two things configured on the exchanging client, in the
@@ -5169,6 +5219,46 @@ to 32 actors.</p>
 <p>An exchanged token belongs to the same session as its <code>subject_token</code>. If the tokens of that session
 are revoked, on a logout with <code>access.token_revoke_on_logout</code> or when an admin deletes the session,
 the exchanged token is revoked as well.</p>
+<h2 id="id-jag"><a class="header" href="#id-jag">ID-JAG</a></h2>
+<p>An <a href="https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-assertion-authz-grant/">Identity Assertion JWT Authorization Grant</a> lets a client get an access token from
+another authorization server for the logged-in user, without a second login there. The client
+exchanges the user’s ID token at Rauthy for an ID-JAG, and then redeems the ID-JAG at the other
+authorization server with the <code>urn:ietf:params:oauth:grant-type:jwt-bearer</code> grant. This is used
+by the MCP <a href="https://modelcontextprotocol.io/extensions/auth/enterprise-managed-authorization">Enterprise-Managed Authorization</a> and Okta’s Cross App Access.</p>
+<pre><code class="language-text">grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+requested_token_type=urn:ietf:params:oauth:token-type:id-jag
+subject_token=&lt;id token&gt;
+subject_token_type=urn:ietf:params:oauth:token-type:id_token
+audience=https://as.example.com/
+resource=https://mcp.example.com/mcp
+scope=chat.read
+</code></pre>
+<p>Nothing is issued until the other authorization server is configured as a <code>[[id_jag.audiences]]</code>
+entry in the config. Each entry lists the clients that may request an ID-JAG for it, and the
+<code>resource</code> and <code>scope</code> values they may request. The client’s <code>allowed_resources</code> are not used here.</p>
+<ul>
+<li>The client needs <code>token_exchange</code> in its Authentication Flows, just like for any other exchange.</li>
+<li>The <code>subject_token</code> must be an ID token Rauthy issued to the exchanging client, with a session
+that is still valid. ID tokens without a session, like the ones from the <code>password</code> grant, are
+rejected, and so is an ID token after a logout.</li>
+<li>An ID token bound to a DPoP key needs a DPoP proof with the same key.</li>
+<li><code>audience</code> is required and is the issuer of the other authorization server. An unknown
+<code>audience</code> or <code>resource</code>, or a client that is not allowed for the <code>audience</code>, is rejected with
+<code>invalid_target</code>, a <code>scope</code> that is not allowed with <code>invalid_scope</code>.</li>
+<li><code>scope</code> has the meaning of the other authorization server.</li>
+<li>An <code>actor_token</code> is not supported.</li>
+</ul>
+<p>The <code>client_id</code> claim is the Rauthy client id, so the client must be registered with the same id at
+the other authorization server.</p>
+<p>The ID-JAG has the header <code>typ: oauth-id-jag+jwt</code> and is signed with RS256, which every
+authorization server must support for an ID-JAG, or with the <code>alg</code> of its <code>[[id_jag.audiences]]</code>
+entry. It contains <code>iss</code>, <code>sub</code>, <code>aud</code>, <code>client_id</code>, <code>jti</code>, <code>iat</code>, <code>exp</code>, <code>auth_time</code>, <code>amr</code>, plus
+<code>resource</code> and <code>scope</code> if requested. <code>email</code> is added if the ID token contained it and it is verified. A DPoP proof on the
+request adds a <code>cnf</code> claim with the key thumbprint. The ID-JAG never outlives the ID token or its
+session and is never accepted by Rauthy itself. Like an exchanged access token, it is tracked as an
+issued token of the session of the ID token.</p>
+<p>The response has <code>issued_token_type: urn:ietf:params:oauth:token-type:id-jag</code> and
+<code>token_type: N_A</code>, and the ID-JAG is in <code>access_token</code>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="e-mail-templates"><a class="header" href="#e-mail-templates">E-Mail Templates</a></h1>
 <p>The templates for E-Mails being sent by Rauthy are baked into the binary. This is the most efficient
@@ -5485,7 +5575,10 @@ simpler though. You only would do a
 with the exception, that you of course don’t need any redirect or state, because your backend would
 do this request directly.</p>
 <p>In both situations, you at least need a valid <code>id_token</code> which has been returned in the past via the
-<code>/token</code> endpoint after a successful login or token refresh.</p>
+<code>/token</code> endpoint after a successful login or token refresh. The <code>id_token</code> does not need to be
+unexpired. Many clients store it at login and only use it at logout, which can be days later, so
+Rauthy accepts an expired <code>id_token_hint</code> as long as it has been issued by Rauthy itself. The
+signature, <code>iss</code>, <code>typ</code>, <code>iat</code> and <code>nbf</code> are always checked.</p>
 <p>The <em>RP Initiated Logout</em> will always trigger a Backchannel Logout on configured clients that are
 associated to the <code>sid</code> from the <code>id_token</code>.</p>
 <h2 id="backchannel-logout---client-side"><a class="header" href="#backchannel-logout---client-side">Backchannel Logout - Client Side</a></h2>
@@ -8887,6 +8980,37 @@ filter_lang_common = [
 filter_lang_admin = [
   'en', 'cs', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'nb', 'nl', 'pt', 'ru', 'uk', 'zhhans',
 ]
+
+[id_jag]
+#[[id_jag.audiences]]
+# A Resource Authorization Server that the token exchange may
+# issue an ID-JAG for, with `requested_token_type`
+# `urn:ietf:params:oauth:token-type:id-jag`. Without an entry,
+# no ID-JAG is ever issued.
+#
+# NOTE: This is an array value, and you can specify it multiple
+# times for different audiences. Each `audience` may only exist
+# once.
+#
+# The issuer of the Resource Authorization Server, matched
+# verbatim against the requested `audience`.
+#audience = 'https://as.example.com/'
+# The clients that may request an ID-JAG for this `audience`.
+# They also need the `token_exchange` flow. The ID-JAG carries
+# the Rauthy `client_id`, so the client must be registered under
+# the same id at the Resource Authorization Server.
+#clients = ['mcp-client']
+# The resources that may be requested. Empty rejects any
+# `resource`.
+#resources = ['https://mcp.example.com/mcp']
+# The scopes that may be requested, with the meaning of the
+# Resource Authorization Server. Empty rejects any `scope`.
+#scopes = ['chat.read']
+# The signing algorithm of the ID-JAG. RS256 is the only one
+# every Resource Authorization Server must support.
+# Possible values: RS256, RS384, RS512, EdDSA, Ed25519
+# default: 'RS256'
+#alg = 'RS256'
 
 [lifetimes]
 # Set the grace time duration for how long in seconds the refresh

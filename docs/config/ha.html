@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-9d116cea.js";
+            window.path_to_searchindex_js = "../searchindex-d9a252b3.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a3da8eef.js"></script>
@@ -278,6 +278,46 @@ connections between all pods by default, you can use the HA cache with just plai
 <code>linkerd</code> will encapsulate the traffic anyway. In this case, there is nothing to do.</p>
 <p>However, if you do not have encryption between pods by default, I would highly recommend, that you
 use <a href="tls.html">TLS</a>.</p>
+<h2 id="changing-the-number-of-nodes"><a class="header" href="#changing-the-number-of-nodes">Changing the number of nodes</a></h2>
+<h3 id="adding-nodes"><a class="header" href="#adding-nodes">Adding nodes</a></h3>
+<p>To go from a single instance to 3 nodes, add the new nodes to <code>cluster.nodes</code> on every node,
+including the existing one, and restart it with the new config. Then start the new nodes with an
+empty data directory. They join the cluster and receive the existing data.</p>
+<p><code>user_pictures.storage_type = "file"</code> only works with a single node, so you need to change it
+before you add nodes.</p>
+<h3 id="removing-nodes"><a class="header" href="#removing-nodes">Removing nodes</a></h3>
+<p>Removing nodes from <code>cluster.nodes</code> does <strong>not</strong> remove them from the Raft membership. If you stop
+2 of 3 nodes and restart the remaining one with only itself in <code>cluster.nodes</code>, it waits for a
+quorum that will never come back and does not start.</p>
+<p>To go back to a single instance without losing any data, reset the Raft state on node 1. This
+keeps the database and starts a new Raft from log ID 1:</p>
+<ol>
+<li>Do a clean shutdown of all nodes.</li>
+<li>Start node 1 with only itself in <code>cluster.nodes</code> and <code>HQL_DANGER_RAFT_STATE_RESET=true</code>. On
+startup, it deletes the Raft WAL, the stored membership and the snapshots by itself and keeps
+the database, so you do not need to delete or mount anything manually.</li>
+<li>Remove <code>HQL_DANGER_RAFT_STATE_RESET</code> again once it is up. As long as it is set, the Raft state
+is reset on every start.</li>
+</ol>
+<p>Alternatively, use a backup. Anything written after the backup was taken is lost:</p>
+<ol>
+<li>Create a backup, either with the scheduled backup task or with <code>POST /auth/v1/backup</code>, and copy
+the backup file somewhere safe.</li>
+<li>Stop all nodes.</li>
+<li>Start node 1 with only itself in <code>cluster.nodes</code>, an <strong>empty</strong> data directory, and
+<code>HQL_BACKUP_RESTORE</code> pointing to the backup, as described in
+<a href="backup.html#disaster-recovery">Disaster Recovery</a>.</li>
+<li>Remove <code>HQL_BACKUP_RESTORE</code> again once it is up.</li>
+</ol>
+<h3 id="lost-data-volume"><a class="header" href="#lost-data-volume">Lost data volume</a></h3>
+<p>A node that lost its data volume can be started again with an empty data directory and joins the
+cluster as long as the other nodes are reachable.</p>
+<blockquote class="blockquote-tag blockquote-tag-caution">
+<p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M4.47.22A.749.749 0 0 1 5 0h6c.199 0 .389.079.53.22l4.25 4.25c.141.14.22.331.22.53v6a.749.749 0 0 1-.22.53l-4.25 4.25A.749.749 0 0 1 11 16H5a.749.749 0 0 1-.53-.22L.22 11.53A.749.749 0 0 1 0 11V5c0-.199.079-.389.22-.53Zm.84 1.28L1.5 5.31v5.38l3.81 3.81h5.38l3.81-3.81V5.31L10.69 1.5ZM8 4a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 4Zm0 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path></svg>Caution</p>
+<p>Never start node 1 with an empty data directory while the other nodes are down. It does not find
+an existing cluster, initializes a new one, and bootstraps a second, independent instance with
+its own keys and admin account. Start the other nodes first.</p>
+</blockquote>
 
                     </main>
 
