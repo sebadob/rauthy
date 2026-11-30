@@ -74,21 +74,36 @@ impl RauthyConfig {
         tx_email: mpsc::Sender<(EMail, EMailCallback)>,
         tx_events: flume::Sender<Event>,
         tx_events_router: flume::Sender<EventRouterMsg>,
-    ) -> Result<(Self, hiqlite::NodeConfig), Box<dyn Error>> {
+    ) -> Result<(Self, Option<hiqlite::NodeConfig>), Box<dyn Error>> {
         let (vars, node_config) = Vars::load(&path_config, path_secrets).await;
         vars.validate();
-        if let Err(err) = node_config.is_valid() {
+        if let Some(node_config) = &node_config
+            && let Err(err) = node_config.is_valid()
+        {
             panic!("Invalid `[cluster]` config: {err}");
         }
-        if vars.user_pictures.storage_type == "file" && node_config.nodes.len() > 1 {
+        if let Some(node_config) = &node_config
+            && vars.user_pictures.storage_type == "file"
+            && node_config.nodes.len() > 1
+        {
             panic!("You can only use local file storage for User Pictures for a single instance");
         }
-        if env::var("MIGRATE_DB_FROM").is_ok() && node_config.nodes.len() > 1 {
+        if let Some(node_config) = &node_config
+            && env::var("MIGRATE_DB_FROM").is_ok()
+            && node_config.nodes.len() > 1
+        {
             panic!(
                 "`MIGRATE_DB_FROM` only works with a single node in `HQL_NODES`. Remove the other \
                 nodes for the migration and add them again afterwards."
             );
         }
+        let (is_primary_node, is_ha_cluster) = match &node_config {
+            Some(c) => (c.node_id == 1 || c.nodes.len() == 1, c.nodes.len() > 1),
+            None => (
+                vars.cluster_redis.primary_node,
+                vars.cluster_redis.ha_cluster,
+            ),
+        };
 
         let listen_scheme = match vars.server.scheme.as_ref() {
             "http" => {
@@ -216,8 +231,8 @@ impl RauthyConfig {
         let slf = Self {
             argon2_params,
             issuer,
-            is_primary_node: node_config.node_id == 1 || node_config.nodes.len() == 1,
-            is_ha_cluster: node_config.nodes.len() > 1,
+            is_primary_node,
+            is_ha_cluster,
             listen_scheme,
             log_level_access,
             provider_callback_uri,
@@ -313,6 +328,7 @@ pub struct Vars {
     pub logging: VarsLogging,
     pub matrix: VarsMatrix,
     pub mfa: VarsMfa,
+    pub cluster_redis: VarsClusterRedis,
     pub otp: VarsOtp,
     pub pam: VarsPam,
     pub pow: VarsPow,
@@ -406,6 +422,9 @@ impl Default for Vars {
             database: VarsDatabase {
                 hiqlite: true,
                 health_check_delay: Duration::from_secs(30),
+                cache_backend: CacheBackendType::Hiqlite,
+                redis_url: None,
+                redis_prefix: String::new(),
                 pg_host: None,
                 pg_port: 5432,
                 pg_user: None,
@@ -664,6 +683,10 @@ impl Default for Vars {
                 admin_force_mfa: true,
                 optional_select_mfa: false,
                 admin_passkey_only: true,
+            },
+            cluster_redis: VarsClusterRedis {
+                ha_cluster: true,
+                primary_node: false,
             },
             otp: VarsOtp {
                 enable: false,
@@ -1619,7 +1642,10 @@ Your account has not been compromised and no data was leaked.".into()),
 }
 
 impl Vars {
-    pub async fn load(path_config: &str, path_secrets: String) -> (Self, hiqlite::NodeConfig) {
+    pub async fn load(
+        path_config: &str,
+        path_secrets: String,
+    ) -> (Self, Option<hiqlite::NodeConfig>) {
         let use_vault_config = env::var("USE_VAULT_CONFIG")
             .unwrap_or_else(|_| "false".to_string())
             .parse::<bool>()
@@ -1658,7 +1684,7 @@ impl Vars {
         mut slf: Vars,
         config: String,
         path_secrets: String,
-    ) -> (Self, hiqlite::NodeConfig) {
+    ) -> (Self, Option<hiqlite::NodeConfig>) {
         // Note: these inner parsers are very verbose, but they allow the upfront memory allocation
         // and memory fragmentation, after the quite big toml has been freed and the config stays
         // in static memory.
@@ -1714,8 +1740,17 @@ impl Vars {
         slf.parse_user_values(&mut table);
         slf.parse_webauthn(&mut table);
 
-        let node_config = slf.parse_hiqlite_config(&mut table, secrets).await;
-        slf.resolve_bootstrap_generated_secrets_file(&node_config);
+        let node_config = if slf.needs_hiqlite() {
+            let node_config = slf.parse_hiqlite_config(&mut table, secrets).await;
+            slf.resolve_bootstrap_generated_secrets_file(&node_config.data_dir);
+            Some(node_config)
+        } else {
+            // Postgres + Redis: hiqlite is not started, so its `[cluster]` config is not needed.
+            // The encryption keys are initialized in `RauthyConfig::init_static()` either way.
+            let data_dir = slf.parse_cluster_redis(&mut table);
+            slf.resolve_bootstrap_generated_secrets_file(&data_dir);
+            None
+        };
 
         check_table_empty(&table, "<root>");
 
@@ -2078,10 +2113,10 @@ impl Vars {
         check_table_empty(&table, "bootstrap");
     }
 
-    fn resolve_bootstrap_generated_secrets_file(&mut self, node_config: &NodeConfig) {
+    fn resolve_bootstrap_generated_secrets_file(&mut self, data_dir: &str) {
         if self.bootstrap.generated_secrets_file.is_empty() {
             self.bootstrap.generated_secrets_file =
-                generated_secrets::default_file_path(&node_config.data_dir).into();
+                generated_secrets::default_file_path(data_dir).into();
         }
     }
 
@@ -2191,6 +2226,21 @@ impl Vars {
             "HEALTH_CHECK_DELAY",
         ) {
             self.database.health_check_delay = v;
+        }
+
+        // Cache backend configuration
+        if let Some(v) = t_str(&mut table, "database", "cache_backend", "CACHE_BACKEND") {
+            self.database.cache_backend = match v.as_str() {
+                "hiqlite" => CacheBackendType::Hiqlite,
+                "redis" => CacheBackendType::Redis,
+                _ => panic!("`cache_backend` must be one of: hiqlite, redis"),
+            };
+        }
+        if let Some(v) = t_str(&mut table, "database", "redis_url", "REDIS_URL") {
+            self.database.redis_url = Some(v);
+        }
+        if let Some(v) = t_str(&mut table, "database", "redis_prefix", "REDIS_PREFIX") {
+            self.database.redis_prefix = v;
         }
 
         if let Some(v) = t_str(&mut table, "database", "pg_host", "PG_HOST") {
@@ -3361,13 +3411,12 @@ impl Vars {
         check_table_empty(&table, "hashing");
     }
 
-    async fn parse_hiqlite_config(
-        &mut self,
-        table: &mut toml::Table,
-        secrets: RauthySecrets,
-    ) -> hiqlite::NodeConfig {
-        let table = t_table(table, "cluster");
+    /// `true` if hiqlite must be started, as database or as cache.
+    pub fn needs_hiqlite(&self) -> bool {
+        self.database.hiqlite || self.database.cache_backend == CacheBackendType::Hiqlite
+    }
 
+    fn enc_keys(&self) -> cryptr::EncKeys {
         if self.encryption.key_active.is_empty() || self.encryption.keys.is_empty() {
             panic!("Missing `encryption.keys` / `encryption.key_active`");
         }
@@ -3377,6 +3426,65 @@ impl Vars {
         ) else {
             panic!("Invalid ENC_KEYS / ENC_KEY_ACTIVE");
         };
+        enc_keys
+    }
+
+    /// Parses `[cluster.redis]` and `cluster.data_dir` for Postgres + Redis, where hiqlite is not
+    /// started. All other `[cluster]` values belong to hiqlite and are ignored. Returns the data
+    /// dir.
+    fn parse_cluster_redis(&mut self, table: &mut toml::Table) -> String {
+        let mut cluster = t_table(table, "cluster");
+        let mut redis = t_table(&mut cluster, "redis");
+
+        if let Some(v) = t_bool(
+            &mut redis,
+            "cluster.redis",
+            "ha_cluster",
+            "REDIS_HA_CLUSTER",
+        ) {
+            self.cluster_redis.ha_cluster = v;
+        }
+        if let Some(v) = t_bool(
+            &mut redis,
+            "cluster.redis",
+            "primary_node",
+            "REDIS_PRIMARY_NODE",
+        ) {
+            self.cluster_redis.primary_node = v;
+        }
+        check_table_empty(&redis, "cluster.redis");
+
+        let data_dir =
+            t_str(&mut cluster, "cluster", "data_dir", "HQL_DATA_DIR").unwrap_or("data".into());
+
+        if !cluster.is_empty() {
+            let keys = cluster.keys().map(String::as_str).collect::<Vec<_>>();
+            warn!(
+                ?keys,
+                "Running with Postgres + Redis: hiqlite is not started, ignoring these `[cluster]` \
+                values"
+            );
+        }
+
+        data_dir
+    }
+
+    async fn parse_hiqlite_config(
+        &mut self,
+        table: &mut toml::Table,
+        secrets: RauthySecrets,
+    ) -> hiqlite::NodeConfig {
+        let mut table = t_table(table, "cluster");
+        // Rauthy's own sub-section, unknown to hiqlite, which rejects unknown keys
+        if let Some(redis) = table.remove("redis")
+            && redis.as_table().is_none_or(|t| !t.is_empty())
+        {
+            warn!(
+                "`[cluster.redis]` is only used with `database.hiqlite = false` and \
+                `database.cache_backend = redis` - ignoring it"
+            );
+        }
+        let enc_keys = self.enc_keys();
 
         match NodeConfig::from_toml_table(table, "cluster", Some(secrets.cluster), Some(enc_keys))
             .await
@@ -4709,6 +4817,28 @@ impl Vars {
             panic!("Database set to Postgres but missing `database.pg_*` config");
         }
 
+        if !self.needs_hiqlite()
+            && !self.cluster_redis.ha_cluster
+            && !self.cluster_redis.primary_node
+        {
+            panic!(
+                "`cluster.redis.ha_cluster = false` requires `cluster.redis.primary_node = true`: a \
+                single node must be the primary node"
+            );
+        }
+
+        if self.database.cache_backend == CacheBackendType::Redis && !cfg!(feature = "redis") {
+            panic!(
+                "`database.cache_backend = redis` requires Rauthy to be built with the `redis` \
+                feature"
+            );
+        }
+        if self.database.cache_backend == CacheBackendType::Redis
+            && self.database.redis_url.is_none()
+        {
+            panic!("`database.cache_backend = redis` requires `database.redis_url`");
+        }
+
         if self.device_grant.user_code_length > 255 {
             panic!("device_grant.user_code_length must be <=255");
         }
@@ -5141,7 +5271,9 @@ pub struct VarsCredStuff {
 pub struct VarsDatabase {
     pub hiqlite: bool,
     pub health_check_delay: Duration,
-
+    pub cache_backend: CacheBackendType,
+    pub redis_url: Option<String>,
+    pub redis_prefix: String,
     pub pg_host: Option<String>,
     pub pg_user: Option<String>,
     pub pg_port: u16,
@@ -5160,6 +5292,12 @@ pub struct VarsDatabase {
 
     pub sched_user_exp: Duration,
     pub sched_user_exp_delete: Option<Duration>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheBackendType {
+    Hiqlite,
+    Redis,
 }
 
 #[derive(Debug)]
@@ -5517,6 +5655,13 @@ pub struct VarsMfa {
     pub admin_force_mfa: bool,
     pub optional_select_mfa: bool,
     pub admin_passkey_only: bool,
+}
+
+/// `[cluster.redis]`: cluster settings for Postgres + Redis, where hiqlite is not started.
+#[derive(Debug)]
+pub struct VarsClusterRedis {
+    pub ha_cluster: bool,
+    pub primary_node: bool,
 }
 
 #[derive(Debug)]
@@ -7065,5 +7210,85 @@ default_scopes = ['profile']
 
         let reg = parse_user_reg("[user_registration]\nreject_plus_subaddressing = false");
         assert!(reg.validate_email_name("ceo+news@mail.example").is_ok());
+    }
+
+    #[cfg(not(feature = "redis"))]
+    #[test]
+    #[should_panic(expected = "requires Rauthy to be built with the `redis` feature")]
+    fn redis_cache_backend_requires_feature() {
+        let mut vars = Vars::default();
+        vars.database.cache_backend = CacheBackendType::Redis;
+        vars.validate();
+    }
+
+    #[cfg(feature = "redis")]
+    #[test]
+    #[should_panic(expected = "requires `database.redis_url`")]
+    fn redis_cache_backend_requires_url() {
+        let mut vars = Vars::default();
+        vars.database.cache_backend = CacheBackendType::Redis;
+        vars.validate();
+    }
+
+    fn parse_cr(toml_src: &str) -> (Vars, String) {
+        let mut table: toml::Table = toml::from_str(toml_src).unwrap();
+        let mut vars = Vars::default();
+        vars.database.hiqlite = false;
+        vars.database.cache_backend = CacheBackendType::Redis;
+        let data_dir = vars.parse_cluster_redis(&mut table);
+        assert!(table.is_empty(), "the whole `[cluster]` table is consumed");
+        (vars, data_dir)
+    }
+
+    #[test]
+    fn cluster_redis_defaults() {
+        let (vars, data_dir) = parse_cr("");
+        assert!(!vars.needs_hiqlite());
+        assert!(vars.cluster_redis.ha_cluster);
+        assert!(!vars.cluster_redis.primary_node);
+        assert_eq!(data_dir, "data");
+    }
+
+    #[test]
+    fn cluster_redis_parses_and_ignores_hiqlite_values() {
+        let (vars, data_dir) = parse_cr(
+            r#"
+[cluster]
+node_id = 1
+nodes = ["1 localhost:8100 localhost:8200"]
+data_dir = '/var/lib/rauthy'
+secret_raft = 'x'
+
+[cluster.redis]
+ha_cluster = false
+primary_node = true
+"#,
+        );
+        assert!(!vars.cluster_redis.ha_cluster);
+        assert!(vars.cluster_redis.primary_node);
+        assert_eq!(data_dir, "/var/lib/rauthy");
+    }
+
+    #[test]
+    #[should_panic(expected = "Unknown data in section: 'cluster.redis'")]
+    fn cluster_redis_rejects_unknown_keys() {
+        parse_cr(
+            "[cluster.redis]
+is_primary_node = true
+",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a single node must be the primary node")]
+    fn cluster_redis_single_node_must_be_primary() {
+        let mut vars = Vars::default();
+        vars.database.hiqlite = false;
+        vars.database.pg_host = Some("localhost".to_string());
+        vars.database.pg_user = Some("rauthy".to_string());
+        vars.database.pg_password = Some("secret".to_string());
+        vars.database.cache_backend = CacheBackendType::Redis;
+        vars.cluster_redis.ha_cluster = false;
+        vars.validate();
     }
 }

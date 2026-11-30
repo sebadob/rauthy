@@ -16,6 +16,8 @@ autotests = false
 [features]
 default = ["jemalloc"]
 jemalloc = ["dep:tikv-jemallocator"]
+# Valkey as cache backend (`database.cache_backend = redis`)
+redis = ["rauthy-data/redis"]
 
 profiling = []
 
