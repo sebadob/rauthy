@@ -6,11 +6,8 @@ use crate::provider::OidcProvider;
 use crate::rauthy_error::RauthyError;
 use crate::token_set::OidcTokenSet;
 use crate::tokens::claims::IdToken;
-use actix_web::{
-    HttpRequest, HttpResponse, Responder,
-    http::header::{LOCATION, SET_COOKIE},
-    web,
-};
+use actix_web::http::header::{LOCATION, SET_COOKIE};
+use actix_web::{HttpRequest, HttpResponse, Responder, web};
 
 /// Check the authentication
 ///
