@@ -1,9 +1,8 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
-use rauthy_common::language::Language;
-
 pub use crate::admin::I18nAdmin;
 pub use crate::common::I18nCommon;
+use rauthy_common::language::Language;
 
 pub mod admin;
 pub mod common;
