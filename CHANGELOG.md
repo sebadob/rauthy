@@ -1,6 +1,6 @@
 # Changelog
 
-## UNRELEASED
+## v0.38.0
 
 ### Breaking
 
