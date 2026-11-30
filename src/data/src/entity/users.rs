@@ -1599,18 +1599,32 @@ LIMIT $2"
         Ok(res)
     }
 
+    /// Sets the `email_verified` flag. The stored email is returned and the cached user is
+    /// dropped under id and email, because the flag is minted into ID tokens from that cache.
     pub async fn set_email_verified(
         user_id: String,
         email_verified: bool,
     ) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE users SET email_verified = $1 WHERE id = $2";
-        if is_hiqlite() {
+        let sql = "UPDATE users SET email_verified = $1 WHERE id = $2 RETURNING email";
+        let email: Option<String> = if is_hiqlite() {
             DB::hql()
-                .execute(sql, params!(email_verified, user_id))
-                .await?;
+                .execute_returning(sql, params!(email_verified, &user_id))
+                .await?
+                .into_iter()
+                .next()
+                .transpose()?
+                .map(|mut row| row.get("email"))
         } else {
-            DB::pg_execute(sql, &[&email_verified, &user_id]).await?;
+            DB::pg_query_rows(sql, &[&email_verified, &user_id], 1)
+                .await?
+                .first()
+                .map(|row| row.get("email"))
+        };
+
+        if let Some(email) = email {
+            Self::invalidate_cache(&user_id, &email).await?;
         }
+
         Ok(())
     }
 

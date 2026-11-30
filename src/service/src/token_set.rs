@@ -181,11 +181,9 @@ impl TokenSet {
         } else {
             None
         };
-        let email_verified = if scope.contains("email") {
-            user.as_ref().map(|u| u.email_verified)
-        } else {
-            None
-        };
+        // The flag describes the user that owns the token, so it does not depend on the `email`
+        // scope. It is absent only on tokens without a user, like `client_credentials`.
+        let email_verified = user.as_ref().map(|u| u.email_verified);
         let roles = user.map(|u| u.roles_iter().collect());
         let groups = if scope.contains("groups") {
             user.map(|u| u.groups_iter().collect())
@@ -390,7 +388,7 @@ impl TokenSet {
             at_hash: at_hash.0.as_str(),
             sid: sid.as_ref().map(|sid| sid.0.as_str()),
             email: None,
-            email_verified: None,
+            email_verified: Some(user.email_verified),
             preferred_username: None,
             name: None,
             given_name: None,
@@ -412,7 +410,6 @@ impl TokenSet {
 
         if scope.contains("email") {
             claims.email = Some(user.email.as_str());
-            claims.email_verified = Some(user.email_verified);
         }
         if scope.contains("profile") {
             claims.given_name = Some(user.given_name.as_str());

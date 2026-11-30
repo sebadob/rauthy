@@ -9,7 +9,7 @@ license = "Apache-2.0"
 tokio = { version = "1.50.0", features = ["full"] }
 tracing = "0.1.40"
 tracing-subscriber = { version = "0.3.23", features = ["tracing"] }
-rauthy-client = { path = "../..", features = ["device-code", "qrcode"] }
+rauthy-client = { path = "../..", features = ["device-code", "qrcode", "rsa"] }
 
 [lints.rust]
 warnings = { level = "deny", priority = -2 }
