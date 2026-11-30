@@ -55,7 +55,10 @@ pub async fn post_dev_only_endpoints(
     browser_id: rauthy_data::entity::browser_id::BrowserId,
     payload: actix_web::web::Payload,
 ) -> Result<HttpResponse, ErrorResponse> {
-    dev_handler::post_dev_only_endpoints(typ, req, browser_id, payload).await
+    Box::pin(dev_handler::post_dev_only_endpoints(
+        typ, req, browser_id, payload,
+    ))
+    .await
 }
 
 #[cfg(not(debug_assertions))]

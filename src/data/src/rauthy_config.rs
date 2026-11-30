@@ -75,7 +75,7 @@ impl RauthyConfig {
         tx_events: flume::Sender<Event>,
         tx_events_router: flume::Sender<EventRouterMsg>,
     ) -> Result<(Self, hiqlite::NodeConfig), Box<dyn Error>> {
-        let (vars, node_config) = Vars::load(&path_config, path_secrets).await;
+        let (vars, node_config) = Box::pin(Vars::load(&path_config, path_secrets)).await;
         vars.validate();
         if let Err(err) = node_config.is_valid() {
             panic!("Invalid `[cluster]` config: {err}");
@@ -1652,7 +1652,7 @@ impl Vars {
             }
         };
 
-        Self::parse(slf, config, path_secrets).await
+        Box::pin(Self::parse(slf, config, path_secrets)).await
     }
 
     async fn parse(

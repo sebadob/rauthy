@@ -31,7 +31,7 @@ pub async fn app_version_check() {
 }
 
 async fn check_app_version(last_version_notification: &mut Option<Version>) {
-    if !DB::hql().is_leader_cache().await {
+    if !DB::hql().is_leader_cache() {
         debug!("Running HA mode without being the leader - skipping app_version_check scheduler");
         return;
     }

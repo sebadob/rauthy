@@ -4,7 +4,7 @@ members = ["src/*"]
 exclude = ["rauthy-client"]
 
 [workspace.package]
-version = "0.38.0-20261119"
+version = "0.38.0-20261130"
 edition = "2024"
 authors = ["Sebastian Dobe <sebastiandobe@mailbox.org>"]
 license = "Apache-2.0"
@@ -223,7 +223,6 @@ cast_sign_loss = "allow"
 doc_markdown = "allow"
 if_not_else = "allow"
 inline_always = "allow"
-large_futures = "allow"
 map_unwrap_or = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
@@ -232,5 +231,4 @@ pub_underscore_fields = "allow"
 struct_excessive_bools = "allow"
 struct_field_names = "allow"
 unsafe_derive_deserialize = "allow"
-unused_async_trait_impl = "allow"
 wildcard_imports = "allow"

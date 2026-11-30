@@ -416,7 +416,7 @@ mod tests {
 
             let msg = lettre::Message::builder()
                 .from("rauthy@example.com".parse().unwrap())
-                .to(to.clone())
+                .to(to)
                 .subject("test")
                 .body(String::new())
                 .unwrap();
