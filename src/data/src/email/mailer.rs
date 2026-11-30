@@ -4,10 +4,11 @@ use crate::email::smtp_oauth_token::SmtpOauthToken;
 use crate::events::event::Event;
 use crate::rauthy_config::{EmailTlsMode, RauthyConfig};
 use crate::shutdown;
+use lettre::address::AddressError;
 use lettre::message::{MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Mechanism;
 use lettre::transport::smtp::{authentication, client};
-use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor, message};
+use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Tokio1Executor, message};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::Deserialize;
 use std::fmt::{Display, Formatter};
@@ -119,13 +120,25 @@ async fn sender_default_smtp(smtp_url: &str, mut rx: mpsc::Receiver<(EMail, EMai
         if let Some((req, callback)) = rx.recv().await {
             debug!("New E-Mail for address: {:?}", req.address);
 
-            let to = format!("{} <{}>", req.recipient_name, req.address);
+            let to = match recipient(&req.recipient_name, &req.address) {
+                Ok(to) => to,
+                Err(err) => {
+                    error!(
+                        ?err,
+                        "Invalid E-Mail recipient '{}' - dropping it", req.address
+                    );
+                    if let Err(err) = Event::email_send_err(req.typ, &req.address).send().await {
+                        error!(?err, "Could not push EmailSendError event");
+                    }
+                    continue;
+                }
+            };
 
             let email = if req.html.is_some() && req.text.is_some() {
                 #[allow(clippy::unnecessary_unwrap)]
                 lettre::Message::builder()
                     .from(from.clone())
-                    .to(to.parse().unwrap())
+                    .to(to)
                     .subject(req.subject)
                     .multipart(MultiPart::alternative_plain_html(
                         req.text.unwrap(),
@@ -134,20 +147,20 @@ async fn sender_default_smtp(smtp_url: &str, mut rx: mpsc::Receiver<(EMail, EMai
             } else if let Some(html) = req.html {
                 lettre::Message::builder()
                     .from(from.clone())
-                    .to(to.parse().unwrap())
+                    .to(to)
                     .subject(req.subject)
                     .singlepart(SinglePart::html(html))
             } else if let Some(text) = req.text {
                 lettre::Message::builder()
                     .from(from.clone())
-                    .to(to.parse().unwrap())
+                    .to(to)
                     .subject(req.subject)
                     .singlepart(SinglePart::plain(text))
             } else {
                 warn!("Sending E-Mail with empty body!");
                 lettre::Message::builder()
                     .from(from.clone())
-                    .to(to.parse().unwrap())
+                    .to(to)
                     .subject(req.subject)
                     .singlepart(SinglePart::plain(String::default()))
             };
@@ -205,6 +218,14 @@ async fn sender_default_smtp(smtp_url: &str, mut rx: mpsc::Receiver<(EMail, EMai
             break;
         }
     }
+}
+
+/// Builds the recipient without string formatting, so lettre quotes any display name itself.
+fn recipient(name: &str, address: &str) -> Result<message::Mailbox, AddressError> {
+    Ok(message::Mailbox::new(
+        Some(name.to_string()),
+        address.parse::<Address>()?,
+    ))
 }
 
 /// Connects to SMTP.
@@ -372,5 +393,37 @@ async fn conn_test_smtp_insecure(
                 "Could not connect to localhost SMTP relay",
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_recipient_with_hostile_names() {
+        for name in [
+            ".x",
+            ".",
+            "Doe, John",
+            "a<b",
+            "Max Mustermann",
+            "Jürgen",
+            "",
+        ] {
+            let to = recipient(name, "u@example.com").unwrap();
+            assert_eq!(to.name.as_deref(), Some(name));
+
+            let msg = lettre::Message::builder()
+                .from("rauthy@example.com".parse().unwrap())
+                .to(to.clone())
+                .subject("test")
+                .body(String::new())
+                .unwrap();
+            let raw = String::from_utf8(msg.formatted()).unwrap();
+            assert!(raw.contains("u@example.com"), "{raw}");
+        }
+
+        assert!(recipient("x", "not an address").is_err());
     }
 }
