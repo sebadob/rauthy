@@ -151,12 +151,12 @@ nginx-start:
             --name nginx-rauthy-test \
             nginx
 
-# Just uses `cargo fmt --all`
+# Just uses `cargo +nightly fmt --all`
 fmt:
     #!/usr/bin/env bash
     set -euxo pipefail
 
-    cargo fmt --all
+    cargo +nightly fmt --all
     cd frontend
     npm run format
 
@@ -510,7 +510,7 @@ is-clean:
     cd ..
 
     cargo clippy --all-targets --all-features
-    cargo fmt --check
+    cargo +nightly fmt --check
 
     # make sure everything has been committed
     git diff --exit-code

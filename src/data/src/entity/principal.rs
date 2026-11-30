@@ -114,8 +114,8 @@ impl Principal {
     /// Classifies whether a group admin may manage a user with the given `target_roles` and
     /// `target_groups`, distinguishing the two failure modes so callers can map them to
     /// different responses. Encodes the v1 escalation guards:
-    /// - the target must not itself be any kind of `rauthy_admin` (neither a full admin nor a
-    ///   group admin), and
+    /// - the target must not itself be any kind of `rauthy_admin` (neither a full admin nor a group
+    ///   admin), and
     /// - the target must be a member of at least one group this admin manages.
     ///
     /// This does **not** verify that `self` has a valid session or is a group admin at all;
@@ -356,10 +356,10 @@ impl Principal {
     ///
     /// No-op for full `rauthy_admin`s and ApiKeys. For a group admin it enforces the
     /// v1 field-level guards:
-    /// - the roles must match the target's current roles (a group admin can never modify
-    ///   any role), and
-    /// - group memberships may only be added or removed for groups this admin manages;
-    ///   any membership in an unmanaged group must stay exactly as it was.
+    /// - the roles must match the target's current roles (a group admin can never modify any role),
+    ///   and
+    /// - group memberships may only be added or removed for groups this admin manages; any
+    ///   membership in an unmanaged group must stay exactly as it was.
     pub fn validate_group_admin_user_change<'a, CR, CG>(
         &self,
         current_roles: CR,

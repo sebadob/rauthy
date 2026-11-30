@@ -42,7 +42,7 @@ The whole suite is **one** test binary:
 [src/bin/tests/integration/main.rs](./src/bin/tests/integration/main.rs) with one module per area,
 pinned by `autotests = false` and two `[[test]]` blocks in
 [src/bin/Cargo.toml](./src/bin/Cargo.toml). Cargo compiles and links the whole dependency graph once
-per test *target*, so a loose test file is not free: each one adds a full link step over ~1400
+per test _target_, so a loose test file is not free: each one adds a full link step over ~1400
 units. One target means one of each, which is exactly what this layout is built for; how the tests
 of a target are then spread over processes is the runner's business, below.
 
@@ -436,7 +436,7 @@ document it like the library it may become.
   (`.to_lowercase()` for emails: Rauthy lowercases them, and the email rules reject a space), work
   on it, assert on it, delete it. A test that only passes alone, in a specific order, or on a
   backend it wiped itself, is a bug in the test, not a property of the suite. The `#[ignore]` tests
-  are the ones whose subject *is* a global mutation (`test_certs`) and a heavy measurement
+  are the ones whose subject _is_ a global mutation (`test_certs`) and a heavy measurement
   (`test_concurrent_logins`).
 - **Every password a test sets satisfies the strictest policy the suite installs.** The policy is
   global, and `password_policy::STRICT_RULES` is live while other tests run: len 12, 2 lower, 3
@@ -517,12 +517,12 @@ senders, the config.
   `Du` would be right and in enterprise setups where `Sie` would be right, so any salutation
   reads wrong in one of them. Write impersonal instead: infinitives and passive constructions.
   `Wählen Sie Ihre Bestätigungsmethode` becomes `Bestätigungsmethode wählen`, `Ihre E-Mail
-  Adresse` becomes `die E-Mail Adresse`, `Bitte prüfen Sie Ihren Posteingang` becomes `Bitte
-  den E-Mail Posteingang prüfen`. This applies to the UI locale files in
+Adresse` becomes `die E-Mail Adresse`, `Bitte prüfen Sie Ihren Posteingang` becomes `Bitte
+den E-Mail Posteingang prüfen`. This applies to the UI locale files in
   [frontend/src/i18n](./frontend/src/i18n/) and to the email strings in
   [src/data/src/email/i18n](./src/data/src/email/i18n/) plus the defaults in
-  [src/data/src/rauthy_config.rs](./src/data/src/rauthy_config.rs). A `Sie` that means *they*
-  or *it* (`Diese Gruppe ist speziell. Sie ist unveränderlich`) is not a salutation and stays.
+  [src/data/src/rauthy_config.rs](./src/data/src/rauthy_config.rs). A `Sie` that means _they_
+  or _it_ (`Diese Gruppe ist speziell. Sie ist unveränderlich`) is not a salutation and stays.
 - **Translate, do not copy.** A German locale value that is still the English string is a bug,
   not a fallback.
 
@@ -530,7 +530,7 @@ senders, the config.
 
 Before returning Rust code, confirm:
 
-- `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`, and `just test` are clean
+- `cargo +nightly fmt --all`, `cargo clippy --all-targets -- -D warnings`, and `just test` are clean
 - Nothing that can fail at runtime is `unwrap()`ed; every `expect`, `assert`, and `panic` in
   production code has a message with the relevant values. `debug_assert!` guards the
   invariants the types cannot express, and unwraps in tests (or on provably infallible

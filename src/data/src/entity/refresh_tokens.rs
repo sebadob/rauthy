@@ -451,9 +451,9 @@ pub(crate) enum PgDiscardStep {
     RevokeAccessToken,
 }
 
-/// The statements of the Postgres transaction of [`RefreshToken::discard`], in order. The refresh token
-/// table goes before `issued_tokens`, in the order `UserConsent::revoke` takes them, so that a
-/// discard and a revoke of the same refresh token at the same time are serialized instead of
+/// The statements of the Postgres transaction of [`RefreshToken::discard`], in order. The refresh
+/// token table goes before `issued_tokens`, in the order `UserConsent::revoke` takes them, so that
+/// a discard and a revoke of the same refresh token at the same time are serialized instead of
 /// deadlocking. The access token is revoked in the same transaction as the delete.
 ///
 /// The discard revokes the access token only if its own delete removed the row. If another

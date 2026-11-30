@@ -2,8 +2,7 @@ use crate::common::{
     TestClientSetup, create_test_client, delete_test_client, get_auth_headers, get_backend_url,
     init_client_bcl_uri,
 };
-use crate::expect_status;
-use crate::expect_status_json;
+use crate::{expect_status, expect_status_json};
 use pretty_assertions::assert_eq;
 use rauthy_api_types::clients::{ClientResponse, UpdateClientRequest};
 use rauthy_api_types::oidc::GrantType;

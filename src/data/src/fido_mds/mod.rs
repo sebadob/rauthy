@@ -11,8 +11,8 @@ mod tests {
     use crate::fido_mds::masks::{AttachmentHint, AttestationType, KeyProtection, MdsCertLevel};
     use rauthy_common::utils::base64_url_encode;
 
-    /// Wrap a JSON payload into a JWT shape the transform can read (`header.payload.signature`). The
-    /// header and signature are ignored, so they are just placeholders.
+    /// Wrap a JSON payload into a JWT shape the transform can read (`header.payload.signature`).
+    /// The header and signature are ignored, so they are just placeholders.
     fn jwt(payload_json: &str) -> String {
         format!("aaaa.{}.zzzz", base64_url_encode(payload_json.as_bytes()))
     }
@@ -137,7 +137,8 @@ mod tests {
         // 2026-08-01T00:00:00Z
         assert_eq!(ds.next_update_ts, 1_785_542_400);
 
-        // kept: entries 1, 2, 6, 7. dropped: 3 (revoked), 4 (no cert), 5 (no aaguid), 8 (compromised)
+        // kept: entries 1, 2, 6, 7. dropped: 3 (revoked), 4 (no cert), 5 (no aaguid), 8
+        // (compromised)
         assert_eq!(ds.entries.len(), 4);
         let descriptions: Vec<&str> = ds.entries.iter().map(|e| e.description.as_str()).collect();
         assert!(!descriptions.iter().any(|d| d.contains("Revoked")));
@@ -183,7 +184,8 @@ mod tests {
 
     #[test]
     fn unknown_is_pinned_to_the_low_bit_of_every_mask() {
-        // persisted bit positions: `Unknown` must stay at bit 0 so the columns can widen past 32 bits
+        // persisted bit positions: `Unknown` must stay at bit 0 so the columns can widen past 32
+        // bits
         assert_eq!(KeyProtection::Unknown as u32, 1);
         assert_eq!(AttachmentHint::Unknown as u32, 1);
         assert_eq!(AttestationType::Unknown as u32, 1);

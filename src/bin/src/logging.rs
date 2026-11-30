@@ -2,12 +2,10 @@ use chrono::{Duration, NaiveDate, Utc};
 use rauthy_common::compression::compress_file_gzip;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_schedulers::sleep_schedule_next;
-use std::env;
 use std::fs::create_dir_all;
-use std::mem;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::time;
+use std::{env, mem, time};
 use tokio::fs;
 use tracing::{Level, debug, info, warn};
 

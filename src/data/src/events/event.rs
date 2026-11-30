@@ -676,7 +676,8 @@ impl Event {
         data: Option<i64>,
         text: Option<String>,
     ) -> Self {
-        // These short random strings are enough "id" because the PK in the DB is 'id + timestamp_millis'
+        // These short random strings are enough "id" because the PK in the DB is 'id +
+        // timestamp_millis'
         let id = get_rand(8);
 
         Self {

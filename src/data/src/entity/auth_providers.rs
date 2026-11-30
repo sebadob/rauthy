@@ -950,8 +950,8 @@ impl AuthProvider {
 
         Ok(ProviderLookupResponse {
             issuer: well_known.issuer,
-            // TODO optimization (and possibly security enhancement): strip issuer url from all of these?
-            // what does the RFC mention about it? MUST they always be on the same sub path?
+            // TODO optimization (and possibly security enhancement): strip issuer url from all of
+            // these? what does the RFC mention about it? MUST they always be on the same sub path?
             authorization_endpoint: well_known.authorization_endpoint,
             token_endpoint: well_known.token_endpoint,
             userinfo_endpoint: well_known.userinfo_endpoint,
@@ -1197,7 +1197,8 @@ impl AuthProviderCallback {
 
         if let Some(access_token) = ts.access_token {
             // the id_token only exists, if we actually have an OIDC provider.
-            // If we only get an access token, we need to do another request to the userinfo endpoint
+            // If we only get an access token, we need to do another request to the userinfo
+            // endpoint
             let res = http_client()
                 .get(&provider.userinfo_endpoint)
                 .header(AUTHORIZATION, format!("Bearer {access_token}"))

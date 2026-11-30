@@ -13,16 +13,14 @@ use std::ops::Add;
 use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 
-/**
-Handles the login delay.
-
-With every successful login, a new average login time is calculated for how
-long it took for a successful login. If a login failed though, the answer will be delayed by the
-current average for a successful login, to prevent things like username enumeration.
-
-With `ip_checks = false`, the per-IP failed login counter is neither read nor touched and the IP is
-never blacklisted. The delay then only grows with `user_failed_logins`.
- */
+/// Handles the login delay.
+///
+/// With every successful login, a new average login time is calculated for how
+/// long it took for a successful login. If a login failed though, the answer will be delayed by the
+/// current average for a successful login, to prevent things like username enumeration.
+///
+/// With `ip_checks = false`, the per-IP failed login counter is neither read nor touched and the IP
+/// is never blacklisted. The delay then only grows with `user_failed_logins`.
 pub async fn handle_login_delay<T>(
     peer_ip: IpAddr,
     start: Instant,

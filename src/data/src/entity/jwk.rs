@@ -32,10 +32,8 @@ use std::str::FromStr;
 use time::OffsetDateTime;
 use tracing::{error, info, warn};
 
-/**
-The Json Web Keys are saved encrypted inside the database. The encryption is the same as for a
-Client secret -> *ChaCha20Poly1305*
- */
+/// The Json Web Keys are saved encrypted inside the database. The encryption is the same as for a
+/// Client secret -> *ChaCha20Poly1305*
 #[derive(Serialize, Deserialize, FromPgRow)]
 pub struct Jwk {
     pub kid: String,
@@ -362,8 +360,8 @@ impl JWKSPublicKey {
     /// Tries to fetch a JWKS from a remote location, parses the whole content and caches it by
     /// `kid`. If the given `kid` exists in the remote JWKS, it will be returned.
     /// This function implements a way of caching that makes a DoS impossible, because it will
-    /// cache fetch / deserialization errors as well without making endless requests to invalid URLs.
-    /// A JWK will be cached for 1 hour.
+    /// cache fetch / deserialization errors as well without making endless requests to invalid
+    /// URLs. A JWK will be cached for 1 hour.
     pub async fn fetch_remote(jwks_uri: &str, kid: String) -> Result<Self, ErrorResponse> {
         if let Some(res) = DB::hql()
             .get::<_, _, Result<Self, ErrorResponse>>(Cache::JwksRemote, kid.clone())

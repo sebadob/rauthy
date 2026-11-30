@@ -86,7 +86,8 @@ pub async fn jwks_cleanup() {
         for jwk in jwks_all {
             let signature = jwk.signature.to_string();
             if found.contains(&signature) {
-                // We already found the first JWK for the current key type -> check created timestamp
+                // We already found the first JWK for the current key type -> check created
+                // timestamp
                 if jwk.created_at < cleanup_threshold {
                     to_delete.insert(jwk.kid);
                 }

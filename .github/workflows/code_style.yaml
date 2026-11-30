@@ -52,7 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Code Format Backend
-        run: cargo fmt --check
+        run: cargo +nightly fmt --check
 
   backend-clippy:
     name: "Backend: Clippy"
@@ -151,7 +151,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Code Format Client
         working-directory: ./rauthy-client
-        run: cargo fmt --check
+        run: cargo +nightly fmt --check
 
   client-clippy:
     if: github.event.pull_request.draft == false

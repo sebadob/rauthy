@@ -1,11 +1,7 @@
-use actix_web::{
-    HttpResponse, get,
-    http::header::{self, HeaderValue},
-};
-use rauthy_data::{
-    entity::atproto::{self},
-    rauthy_config::RauthyConfig,
-};
+use actix_web::http::header::{self, HeaderValue};
+use actix_web::{HttpResponse, get};
+use rauthy_data::entity::atproto::{self};
+use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 
 /// ATProto public client metadata
