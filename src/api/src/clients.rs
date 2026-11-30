@@ -583,7 +583,7 @@ pub async fn put_generate_client_secret(
     let payload = if let Some(p) = payload {
         p.into_inner()
     } else {
-        Default::default()
+        ClientSecretRequest::default()
     };
     payload.validate()?;
 
