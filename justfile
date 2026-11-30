@@ -565,7 +565,8 @@ update:
     #CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo +nightly update
 
     # We always want the latest versions of crates we control
-    cargo update hiqlite cryptr s3-simple spow tls-hot-reload
+    CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update \
+        hiqlite hiqlite-derive hiqlite-wal cryptr s3-simple spow tls-hot-reload
 
     cd frontend
     # min release is set via `frontend/.npmrc`
