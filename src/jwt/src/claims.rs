@@ -284,8 +284,8 @@ pub const RESERVED_ROOT_CLAIMS: &[&str] = &[
 /// [`RESERVED_ROOT_CLAIMS`] name. On collision, returns an error listing the
 /// offending keys so the misconfigured scope can be fixed; the token is never
 /// issued with a shadowed claim.
-pub fn validate_no_reserved_collision(
-    flattened: &HashMap<String, serde_json::Value>,
+pub fn validate_no_reserved_collision<S: ::std::hash::BuildHasher>(
+    flattened: &HashMap<String, serde_json::Value, S>,
 ) -> Result<(), ErrorResponse> {
     // Hot path: this runs on every token issuance, so avoid any allocation in the
     // overwhelmingly common no-collision case. `.any()` short-circuits and collects
