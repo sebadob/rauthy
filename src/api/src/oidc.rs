@@ -418,7 +418,7 @@ pub async fn post_authorize(
     principal: ReqPrincipal,
     browser_id: BrowserId,
 ) -> Result<HttpResponse, ErrorResponse> {
-    post_authorize_handle(req, payload, principal, browser_id).await
+    Box::pin(post_authorize_handle(req, payload, principal, browser_id)).await
 }
 
 // extracted to be easily usable by post_dev_only_endpoints()
