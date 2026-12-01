@@ -438,14 +438,13 @@ pub(crate) async fn finish_authorize(
                     let kept = grant
                         .as_ref()
                         .filter(|grant| grant.is_content_current(&docs))
-                        .map(|grant| {
+                        .map_or_default(|grant| {
                             grant
                                 .scopes()
                                 .filter(|g| !scopes.iter().any(|s| s == g))
                                 .map(String::from)
                                 .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default();
+                        });
                     scopes.retain(|s| accepted.contains(s));
                     let mut grant_scopes = Vec::with_capacity(scopes.len() + kept.len());
                     // the auth code owns the requested scopes

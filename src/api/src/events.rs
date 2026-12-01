@@ -84,7 +84,7 @@ pub async fn sse_events(
     let params = params.into_inner();
     let (tx, rx) = mpsc::channel(10);
 
-    let level = params.level.map(Into::into).unwrap_or_default();
+    let level = params.level.map_or_default(Into::into);
     if let Err(err) = RauthyConfig::get()
         .tx_events_router
         .send_async(EventRouterMsg::ClientReg {

@@ -227,14 +227,12 @@ impl LogoutToken<'_> {
         let alg = JwkKeyPairAlg::from_str(
             header
                 .get("alg")
-                .map(|a| a.as_str().unwrap_or_default())
-                .unwrap_or_default(),
+                .map_or_default(|a| a.as_str().unwrap_or_default()),
         )?;
 
         let kid = header
             .get("kid")
-            .map(|a| a.as_str().unwrap_or_default())
-            .unwrap_or_default()
+            .map_or_default(|a| a.as_str().unwrap_or_default())
             .to_string();
         if kid.is_empty() {
             return Err(ErrorResponse::new(

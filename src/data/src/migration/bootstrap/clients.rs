@@ -305,8 +305,7 @@ async fn to_entity(
         default_aud: existing.and_then(|e| e.default_aud.clone()),
         actor_same_client: existing.is_some_and(|e| e.actor_same_client),
         created_micros: existing
-            .map(|e| e.created_micros)
-            .unwrap_or_else(|| Some(Utc::now().timestamp_micros())),
+            .map_or_else(|| Some(Utc::now().timestamp_micros()), |e| e.created_micros),
         consent: existing.and_then(|e| e.consent.clone()),
     })
 }

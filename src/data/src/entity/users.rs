@@ -1707,27 +1707,18 @@ LIMIT $2"
                     upd_req.language = Some(lang);
                 }
                 "roles" => {
-                    upd_req.roles = put
-                        .value
-                        .as_array()
-                        .map(|arr| {
-                            arr.iter()
-                                .map(|v| v.as_str().unwrap_or_default().to_string())
-                                .collect()
-                        })
-                        .unwrap_or_default();
+                    upd_req.roles = put.value.as_array().map_or_default(|arr| {
+                        arr.iter()
+                            .map(|v| v.as_str().unwrap_or_default().to_string())
+                            .collect()
+                    });
                 }
                 "groups" => {
-                    upd_req.groups = Some(
-                        put.value
-                            .as_array()
-                            .map(|arr| {
-                                arr.iter()
-                                    .map(|v| v.as_str().unwrap_or_default().to_string())
-                                    .collect()
-                            })
-                            .unwrap_or_default(),
-                    );
+                    upd_req.groups = Some(put.value.as_array().map_or_default(|arr| {
+                        arr.iter()
+                            .map(|v| v.as_str().unwrap_or_default().to_string())
+                            .collect()
+                    }));
                 }
                 "enabled" => upd_req.enabled = put.value.as_bool().unwrap_or(true),
                 "email_verified" => upd_req.email_verified = put.value.as_bool().unwrap_or(true),
@@ -2495,9 +2486,7 @@ impl User {
             user_expires: self.user_expires,
             account_type,
             webauthn_user_id: self.webauthn_user_id,
-            user_values: user_values
-                .map(UserValuesResponse::from)
-                .unwrap_or_default(),
+            user_values: user_values.map_or_default(UserValuesResponse::from),
             auth_provider_id: self.auth_provider_id,
             federation_uid: self.federation_uid,
             picture_id: self.picture_id,

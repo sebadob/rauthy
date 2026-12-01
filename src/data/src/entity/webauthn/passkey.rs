@@ -31,7 +31,7 @@ pub struct PasskeyEntity {
 
 impl Debug for PasskeyEntity {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        let aaguid = self.aaguid.as_deref().map(hex::encode).unwrap_or_default();
+        let aaguid = self.aaguid.as_deref().map_or_default(hex::encode);
         write!(
             f,
             "PasskeyEntity {{ user_id: {}, name: {}, passkey_user_id: {}, passkey: <hidden>, \

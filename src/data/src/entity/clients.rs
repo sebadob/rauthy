@@ -1931,15 +1931,9 @@ fn validate_no_backchannel_logout_uri(opt: Option<&str>) -> Result<(), ErrorResp
 
 pub fn validate_dyn_client_redirect_uri(url: &str) -> Result<(), ErrorResponse> {
     let uri = validate_redirect_uri(url, false, true)?;
-    let loopback = uri
-        .host_str()
-        .map(|h| {
-            h.eq_ignore_ascii_case("localhost")
-                || h.parse::<IpAddr>()
-                    .map(|ip| ip.is_loopback())
-                    .unwrap_or(false)
-        })
-        .unwrap_or(false);
+    let loopback = uri.host_str().is_some_and(|h| {
+        h.eq_ignore_ascii_case("localhost") || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    });
     if uri.scheme() != "https" && !(uri.scheme() == "http" && loopback) {
         return Err(ErrorResponse::new(
             ErrorResponseType::BadRequest,
