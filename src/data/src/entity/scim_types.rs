@@ -45,6 +45,7 @@ pub struct ScimAddress {
 }
 
 impl ScimAddress {
+    #[must_use]
     pub fn try_build(values: &UserValues) -> Option<ScimAddress> {
         let mut slf = ScimAddress {
             street_address: None,

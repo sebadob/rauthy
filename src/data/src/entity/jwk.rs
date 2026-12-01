@@ -93,6 +93,7 @@ VALUES ($1, $2, $3, $4, $5)";
 }
 
 impl Jwk {
+    #[must_use]
     pub fn new(
         kid: String,
         created_at: time::OffsetDateTime,
@@ -248,6 +249,7 @@ impl JWKS {
     }
 
     #[inline]
+    #[must_use]
     pub fn into_certs(self, fmt_rfc_9864: bool) -> JWKSCerts {
         let mut keys = Vec::with_capacity(self.keys.len());
         for k in self.keys {
@@ -547,6 +549,7 @@ impl JWKSPublicKey {
         }
     }
 
+    #[must_use]
     pub fn into_pub_cert(self, fmt_rfc_9864: bool) -> JWKSPublicKeyCerts {
         let kty = match self.kty {
             JwkKeyPairType::RSA => rauthy_api_types::oidc::JwkKeyPairType::RSA,
@@ -770,6 +773,7 @@ pub enum JwkKeyPairType {
 
 impl JwkKeyPairType {
     #[inline]
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             JwkKeyPairType::RSA => "RSA",
@@ -826,6 +830,7 @@ impl postgres_types::FromSql<'_> for JwkKeyPairAlg {
 
 impl JwkKeyPairAlg {
     #[inline]
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             JwkKeyPairAlg::RS256 => "RS256",
@@ -842,6 +847,7 @@ impl JwkKeyPairAlg {
     /// tokens carrying either spelling must validate against keys of that family. All other
     /// algorithms only match themselves exactly — no confusion between families is possible.
     #[inline]
+    #[must_use]
     pub fn is_compatible_with(&self, other: &Self) -> bool {
         match self {
             JwkKeyPairAlg::EdDSA | JwkKeyPairAlg::Ed25519 => {

@@ -408,6 +408,7 @@ const HQL_REVOKE_ROWS: [RevokeRows; 4] = [
 ];
 
 impl UserConsent {
+    #[must_use]
     pub fn into_response(self, client_name: Option<String>) -> UserConsentResponse {
         UserConsentResponse {
             scopes: self.scopes_vec(),
@@ -431,6 +432,7 @@ impl UserConsent {
     }
 
     /// `true` if the grant contains all `scopes` and [`Self::is_content_current`].
+    #[must_use]
     pub fn covers(&self, docs: &ConsentDocs, scopes: &[String]) -> bool {
         scopes.iter().all(|s| self.scopes().any(|g| g == s)) && self.is_content_current(docs)
     }
@@ -438,6 +440,7 @@ impl UserConsent {
     /// `true` if the consent content of all granted scopes in `docs` is still the one the grant
     /// was given for: the same language, intro, terms and every scope. Never for a grant without
     /// a `content_hash`.
+    #[must_use]
     pub fn is_content_current(&self, docs: &ConsentDocs) -> bool {
         let Some(hash) = self.content_hash.as_deref() else {
             return false;

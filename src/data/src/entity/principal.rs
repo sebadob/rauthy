@@ -62,6 +62,7 @@ impl Principal {
     }
 
     #[inline(always)]
+    #[must_use]
     pub fn is_admin(&self) -> bool {
         self.roles.iter().any(|r| r.as_str() == RAUTHY_ADMIN_ROLE)
     }
@@ -69,6 +70,7 @@ impl Principal {
     /// `true` if this principal holds at least one delegated group-admin role
     /// (`rauthy_admin:<prefix>`), regardless of whether it is also a full admin.
     #[inline]
+    #[must_use]
     pub fn is_group_admin(&self) -> bool {
         self.roles
             .iter()
@@ -79,6 +81,7 @@ impl Principal {
     /// admin, but neither a full `rauthy_admin` nor authenticated via an ApiKey. Used
     /// to apply the group-admin field-level restrictions only when they should apply.
     #[inline]
+    #[must_use]
     pub fn is_session_group_admin(&self) -> bool {
         self.api_key.is_none() && !self.is_admin() && self.is_group_admin()
     }

@@ -184,6 +184,7 @@ ON CONFLICT(id) DO UPDATE SET data = $1";
 }
 
 impl DbVersion {
+    #[must_use]
     pub fn app_version() -> Version {
         Version::from_str(RAUTHY_VERSION).expect("bad format for RAUTHY_VERSION")
     }

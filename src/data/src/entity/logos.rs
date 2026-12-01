@@ -53,6 +53,7 @@ impl From<String> for LogoRes {
 }
 
 impl LogoRes {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             LogoRes::Small => "small",

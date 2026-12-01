@@ -118,6 +118,7 @@ impl From<SessionState> for rauthy_api_types::sessions::SessionState {
 }
 
 impl SessionState {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             SessionState::Init => "init",
@@ -629,6 +630,7 @@ WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)";
 
 impl Session {
     /// exp_in will be the time in seconds when the session will expire
+    #[must_use]
     pub fn new(exp_in: Duration, remote_ip: Option<IpAddr>) -> Self {
         let id = get_rand(32);
         let csrf_token = get_rand(32);
@@ -693,11 +695,13 @@ impl Session {
         })
     }
 
+    #[must_use]
     pub fn client_cookie(&self) -> cookie::Cookie<'_> {
         let max_age = self.exp - Utc::now().timestamp();
         ApiCookie::build(COOKIE_SESSION, Cow::from(&self.id), max_age)
     }
 
+    #[must_use]
     pub fn client_cookie_fed_cm(&self) -> cookie::Cookie<'_> {
         ApiCookie::build_with_same_site(
             COOKIE_SESSION_FED_CM,
@@ -730,6 +734,7 @@ impl Session {
         Ok(s)
     }
 
+    #[must_use]
     pub fn get_csrf_header(token: &str) -> (HeaderName, HeaderValue) {
         (
             HeaderName::from_str(CSRF_HEADER).unwrap(),
@@ -891,6 +896,7 @@ impl Session {
 
     /// True when a second factor has completed on this session for its current principal.
     #[inline]
+    #[must_use]
     pub fn is_mfa_completed(&self) -> bool {
         self.is_mfa
     }

@@ -49,6 +49,7 @@ impl ErrorResponse {
         Self::new(ErrorResponseType::Internal, message)
     }
 
+    #[must_use]
     pub fn error_response_html(&self, body: String) -> HttpResponse {
         HttpResponseBuilder::new(self.status_code())
             .append_header(HEADER_HTML)

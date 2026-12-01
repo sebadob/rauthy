@@ -291,6 +291,7 @@ pub struct ScimError {
 }
 
 impl ScimError {
+    #[must_use]
     pub fn new(status: u16, detail: Option<Cow<'static, str>>) -> Self {
         Self {
             schemas: vec![SCIM_SCHEMA_ERROR.into()],

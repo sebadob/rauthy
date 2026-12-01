@@ -119,6 +119,7 @@ impl From<i64> for EventLevel {
 }
 
 impl EventLevel {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             EventLevel::Info => "INFO",
@@ -128,6 +129,7 @@ impl EventLevel {
         }
     }
 
+    #[must_use]
     pub fn value(&self) -> i16 {
         match self {
             EventLevel::Info => 0,
@@ -276,6 +278,7 @@ impl From<EventType> for rauthy_api_types::events::EventType {
 }
 
 impl EventType {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::InvalidLogins => "InvalidLogins",
@@ -311,6 +314,7 @@ impl EventType {
     // CAUTION: DO NOT change the order of these values! If new types should be added, always
     // add them to the end! To save space in the DB, these are not saved as String's but
     // as integers instead and deserialization of older events will fail, if the order is mixed up!
+    #[must_use]
     pub fn value(&self) -> i16 {
         match self {
             EventType::InvalidLogins => 0,
@@ -663,12 +667,14 @@ ORDER BY timestamp DESC";
         Ok(res)
     }
 
+    #[must_use]
     pub fn as_json(&self) -> String {
         serde_json::to_string(self).unwrap()
     }
 }
 
 impl Event {
+    #[must_use]
     pub fn new(
         level: EventLevel,
         typ: EventType,
@@ -692,6 +698,7 @@ impl Event {
     }
 
     /// The EventLevel will change depending on the amount of invalid logins
+    #[must_use]
     pub fn invalid_login(failed_logins: u32, ip: String) -> Self {
         let events = &RauthyConfig::get().vars.events;
         let level = match failed_logins {
@@ -711,6 +718,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn backchannel_logout_failed(client_id: &str, user_id: &str, retries: i64) -> Self {
         Self::new(
             RauthyConfig::get()
@@ -725,6 +733,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn brute_force(ip: String) -> Self {
         Self::new(
             EventLevel::Critical,
@@ -737,6 +746,7 @@ impl Event {
 
     /// `revoked_by` names who revoked the consent: the user themselves, an admin by email, or
     /// an API key by name (see [`ConsentRevokedBy`]).
+    #[must_use]
     pub fn consent_revoked(
         user_email: &str,
         target: ConsentTarget<'_>,
@@ -758,6 +768,7 @@ impl Event {
     }
 
     /// A consent given on the login page, with its granted scopes.
+    #[must_use]
     pub fn consent_granted(user_email: &str, grant: &PendingConsent, ip: IpAddr) -> Self {
         let text = consent_granted_text(user_email, grant);
         Self::new(
@@ -773,6 +784,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn cred_stuff(ip: String) -> Self {
         Self::new(
             RauthyConfig::get().vars.events.level_cred_stuff.clone(),
@@ -783,6 +795,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn email_send_err(typ: mailer::EmailType, address: &str) -> Self {
         Self::new(
             RauthyConfig::get()
@@ -797,6 +810,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn force_logout(user_email: String) -> Self {
         Self::new(
             RauthyConfig::get().vars.events.level_force_logout.clone(),
@@ -807,6 +821,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn ip_blacklisted(exp: DateTime<Utc>, ip: String) -> Self {
         Self::new(
             RauthyConfig::get().vars.events.level_ip_blacklisted.clone(),
@@ -817,6 +832,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn ip_blacklist_removed(ip: String) -> Self {
         Self::new(
             RauthyConfig::get().vars.events.level_ip_blacklisted.clone(),
@@ -827,6 +843,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn new_login_location(user: &User, loc: &LoginLocation) -> Self {
         let text = if let Some(location) = &loc.location {
             format!("{} / {} / {}", user.email, loc.user_agent, location)
@@ -847,6 +864,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn new_user(email: String, ip: String) -> Self {
         Self::new(
             RauthyConfig::get().vars.events.level_new_user.clone(),
@@ -857,6 +875,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn new_rauthy_admin(email: String, ip: String) -> Self {
         Self::new(
             RauthyConfig::get().vars.events.level_rauthy_admin.clone(),
@@ -867,6 +886,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn new_rauthy_version(version_url: String) -> Self {
         Self::new(
             RauthyConfig::get().vars.events.level_rauthy_version.clone(),
@@ -877,6 +897,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn jwks_rotated() -> Self {
         Self::new(
             RauthyConfig::get().vars.events.level_jwks_rotate.clone(),
@@ -887,6 +908,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn user_login_revoke(user_email: &str, bad_ip: IpAddr, bad_location: Option<&str>) -> Self {
         let loc = bad_location.unwrap_or("Unknown Location");
         let text = format!("User `{user_email}` revoked illegal login from {bad_ip} ({loc})");
@@ -904,6 +926,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn rauthy_started() -> Self {
         let text = format!("Rauthy has been started on host {}", get_local_hostname());
         Self::new(
@@ -915,6 +938,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn rauthy_healthy() -> Self {
         let text = format!("Rauthy is healthy now on host {}", get_local_hostname());
         Self::new(
@@ -926,6 +950,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn rauthy_unhealthy_cache() -> Self {
         let text = format!(
             "The HA Cache layer is unhealthy on host {}",
@@ -944,6 +969,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn rauthy_unhealthy_db() -> Self {
         Self::new(
             RauthyConfig::get()
@@ -958,6 +984,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn scim_task_failed(client_id: &str, action: &ScimAction, retries: i32) -> Self {
         Self::new(
             RauthyConfig::get()
@@ -972,6 +999,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn secrets_migrated(ip: IpAddr) -> Self {
         Self::new(
             RauthyConfig::get()
@@ -986,6 +1014,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn suspicious_request(path: &str, ip: IpAddr, location: Option<&str>) -> Self {
         let loc = location.unwrap_or("Unknown Location");
         let text = format!("Suspicious request to '{path}' from {ip} ({loc})");
@@ -1003,6 +1032,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn test(ip: IpAddr) -> Self {
         Self::new(
             EventLevel::Info,
@@ -1013,6 +1043,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn ldap_login(client_id: &str, email: &str, ip: IpAddr) -> Self {
         Self::new(
             RauthyConfig::get().vars.events.level_ldap_login.clone(),
@@ -1023,6 +1054,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn token_issued(flow: &str, client_id: &str, email: Option<&str>) -> Self {
         Self::new(
             RauthyConfig::get().vars.events.level_token_issued.clone(),
@@ -1038,6 +1070,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn user_email_change(text: String, ip: Option<IpAddr>) -> Self {
         Self::new(
             RauthyConfig::get()
@@ -1052,6 +1085,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn user_password_reset(text: String, ip: Option<String>) -> Self {
         Self::new(
             RauthyConfig::get()
@@ -1066,6 +1100,7 @@ impl Event {
         )
     }
 
+    #[must_use]
     pub fn fmt_data(&self) -> String {
         match self.typ {
             EventType::InvalidLogins => format!("Counter: {}", self.data.unwrap_or_default()),

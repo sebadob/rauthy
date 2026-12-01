@@ -55,6 +55,7 @@ pub enum AuthProviderType {
 }
 
 impl AuthProviderType {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Custom => "custom",
@@ -153,6 +154,7 @@ impl AuthProviderLinkCookie {
         Ok(ApiCookie::build(PROVIDER_LINK_COOKIE, value, 300))
     }
 
+    #[must_use]
     pub fn deletion_cookie<'a>() -> Cookie<'a> {
         ApiCookie::build(PROVIDER_LINK_COOKIE, "", 0)
     }
@@ -267,6 +269,7 @@ impl CompiledMappings {
 
     /// True when the provider manages any role name at all. The login path skips the whole
     /// reconcile when a provider has no admin claim, no MFA claim and no rules.
+    #[must_use]
     pub fn has_rules(&self) -> bool {
         self.admin.is_some()
             || self.mfa.is_some()
@@ -581,6 +584,7 @@ WHERE id = $23";
 
 impl AuthProvider {
     #[inline(always)]
+    #[must_use]
     pub fn cache_idx(id: &str) -> String {
         format!("{IDX_AUTH_PROVIDER}_{id}")
     }

@@ -143,6 +143,7 @@ impl AuthCode {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[must_use]
     pub fn new(
         user_id: String,
         client_id: String,
@@ -182,6 +183,7 @@ impl AuthCode {
 
     /// `false` if `client` was deleted and recreated since the code was issued.
     #[inline]
+    #[must_use]
     pub fn is_for_client(&self, client: &Client) -> bool {
         self.client_id == client.id && self.client_created_micros == client.created_micros
     }
@@ -265,6 +267,7 @@ impl AuthCodeToSAwait {
     }
 
     #[inline]
+    #[must_use]
     pub fn generate_code() -> String {
         get_rand(64)
     }

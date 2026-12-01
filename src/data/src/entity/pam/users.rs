@@ -241,6 +241,7 @@ VALUES ($1, $2, $3)
 }
 
 impl PamUser {
+    #[must_use]
     pub fn build_response(self, authorized_keys: Option<Vec<AuthorizedKey>>) -> PamUserResponse {
         let home_dir = self.home_dir();
 
@@ -259,6 +260,7 @@ impl PamUser {
         }
     }
 
+    #[must_use]
     pub fn home_dir(&self) -> String {
         self.home_dir
             .clone()

@@ -12,6 +12,7 @@ use wasm_bindgen::prelude::*;
 /// Calculates the Proof of Work for the given challenge
 #[cfg(feature = "spow")]
 #[wasm_bindgen]
+#[must_use]
 pub fn pow_work_wasm(challenge: &str) -> Option<String> {
     #[cfg(debug_assertions)]
     utils::set_panic_hook();

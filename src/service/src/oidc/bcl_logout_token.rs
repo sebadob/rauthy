@@ -42,6 +42,7 @@ pub struct LogoutToken<'a> {
 }
 
 impl LogoutToken<'_> {
+    #[must_use]
     pub fn new<'a>(
         issuer: &'a str,
         aud: &'a str,

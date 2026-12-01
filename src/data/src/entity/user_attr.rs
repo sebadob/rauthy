@@ -432,6 +432,7 @@ impl UserAttrConfigEntity {
         Ok(set)
     }
 
+    #[must_use]
     pub fn names_hash_set(mut slf: Vec<Self>) -> HashSet<String> {
         let mut res = HashSet::with_capacity(slf.len());
         slf.drain(..).for_each(|s| {

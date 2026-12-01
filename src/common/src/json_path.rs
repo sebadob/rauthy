@@ -219,6 +219,7 @@ impl Matcher {
 }
 
 impl<'a> ClaimNodes<'a> {
+    #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             cur: Vec::with_capacity(capacity),
@@ -227,6 +228,7 @@ impl<'a> ClaimNodes<'a> {
     }
 
     /// The nodes the last evaluation selected.
+    #[must_use]
     pub fn selected(&self) -> &[&'a Value] {
         &self.cur
     }
