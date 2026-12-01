@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::time;
 use tokio::time::Instant;
-use tracing::trace;
+use tracing::{trace, warn};
 use zeroize::Zeroize;
 
 // The time taken between a "user does not exists" and a "user needs to provide password".
@@ -489,18 +489,26 @@ pub(crate) async fn finish_authorize(
     let state = data.state.as_deref();
     let state_hash = if data.is_forward_auth == Some(true) {
         let state = state.unwrap_or_default();
-        let cb = ForwardAuthCallbackState::from_str(state)?;
+        let cb: ForwardAuthCallbackState = ForwardAuthCallbackState::from_str(state)?;
         if client.id != cb.client_id {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
                 "Mismatch in client_id for forward auth state",
             ));
         }
-        if cb.peer_ip.to_string().as_str() != session.remote_ip.as_deref().unwrap_or_default() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Mismatch in peer_ip for forward auth state",
-            ));
+        if config.vars.access.session_validate_ip {
+            let peer_ip = cb.peer_ip.to_string();
+            let session_ip = session.remote_ip.as_deref().unwrap_or_default();
+            if peer_ip.as_str() != session_ip {
+                warn!(
+                    "Mismatch in forward auth peer_ip for forward auth state. peer IP: {} / Session IP: {}",
+                    peer_ip, session_ip
+                );
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "Mismatch in peer_ip for forward auth state",
+                ));
+            }
         }
         Some(sha256!(state.as_bytes()).to_vec())
     } else {
