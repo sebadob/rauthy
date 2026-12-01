@@ -489,7 +489,7 @@ pub(crate) async fn finish_authorize(
     let state = data.state.as_deref();
     let state_hash = if data.is_forward_auth == Some(true) {
         let state = state.unwrap_or_default();
-        let cb: ForwardAuthCallbackState = ForwardAuthCallbackState::from_str(state)?;
+        let cb = ForwardAuthCallbackState::from_str(state)?;
         if client.id != cb.client_id {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
