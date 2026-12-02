@@ -3,6 +3,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 /// Renders the given markdown input to a sanitized HTML.
 #[wasm_bindgen]
+#[must_use]
 pub fn render_markdown(markdown: &str) -> String {
     let parser = Parser::new_ext(markdown, Options::all());
     // this capacity is not exactly right, but it is a lot closer than just `String::new()`
@@ -24,6 +25,7 @@ pub fn render_markdown(markdown: &str) -> String {
 /// Sanitizes HTML. Only leaves data that would fit into a `div` and gets rid of `head`, `body`,
 /// and so on. Keeps inline `style`s.
 #[wasm_bindgen]
+#[must_use]
 pub fn sanitize_html(input: &str) -> String {
     ammonia::Builder::default()
         .add_generic_attributes(&["align", "cellpadding", "cellspacing", "id", "style"])

@@ -31,6 +31,7 @@ pub enum JwtHeaderType {
 }
 
 impl JwtHeaderType {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Jwt => "JWT",

@@ -60,14 +60,17 @@ impl MfaMethod {
 pub struct MfaMethods(u8);
 
 impl MfaMethods {
+    #[must_use]
     pub const fn empty() -> Self {
         Self(0)
     }
 
+    #[must_use]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
 
+    #[must_use]
     pub const fn contains(self, method: MfaMethod) -> bool {
         self.0 & method as u8 != 0
     }

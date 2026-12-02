@@ -34,6 +34,7 @@ impl FromStr for PamGroupType {
 }
 
 impl PamGroupType {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Immutable => "immutable",

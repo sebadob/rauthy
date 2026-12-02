@@ -1475,8 +1475,7 @@ pub async fn get_user_password_reset(
     let accept = req
         .headers()
         .get(ACCEPT)
-        .map(|v| v.to_str().unwrap_or("text/html"))
-        .unwrap_or("text/html");
+        .map_or("text/html", |v| v.to_str().unwrap_or("text/html"));
     let no_html = accept == "application/json";
 
     match password_reset::handle_get_pwd_reset(req, user_id, reset_id, no_html).await {

@@ -615,6 +615,7 @@ pub struct OtpServiceReq {
 
 // CRUD
 impl OtpServiceReq {
+    #[must_use]
     pub fn new(user_id: String) -> Self {
         Self {
             code: get_rand(48),

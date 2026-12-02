@@ -11,6 +11,7 @@ pub struct I18nEmailLoginLocation<'a> {
 }
 
 impl I18nEmailLoginLocation<'_> {
+    #[must_use]
     pub fn build(lang: &Language) -> Self {
         match lang {
             Language::Cs => Self::build_cs(),

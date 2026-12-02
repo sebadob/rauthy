@@ -147,6 +147,7 @@ pub enum TokenType {
 }
 
 impl TokenType {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Bearer => "Bearer",

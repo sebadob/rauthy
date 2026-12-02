@@ -54,8 +54,7 @@ pub async fn update_db() -> Result<(), ErrorResponse> {
             let etag_header = res
                 .headers()
                 .get("etag")
-                .map(|v| v.to_str().unwrap_or_default())
-                .unwrap_or_default();
+                .map_or_default(|v| v.to_str().unwrap_or_default());
             if etag == etag_header {
                 info!("Maxmind DB is up to date");
 
@@ -101,8 +100,7 @@ pub async fn update_db() -> Result<(), ErrorResponse> {
     let etag = res
         .headers()
         .get("etag")
-        .map(|v| v.to_str().unwrap_or_default())
-        .unwrap_or_default()
+        .map_or_default(|v| v.to_str().unwrap_or_default())
         .to_string();
     debug!("New GeoLite ETAG: {etag}");
 

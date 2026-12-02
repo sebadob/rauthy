@@ -31,7 +31,7 @@ pub struct PasskeyEntity {
 
 impl Debug for PasskeyEntity {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        let aaguid = self.aaguid.as_deref().map(hex::encode).unwrap_or_default();
+        let aaguid = self.aaguid.as_deref().map_or_default(hex::encode);
         write!(
             f,
             "PasskeyEntity {{ user_id: {}, name: {}, passkey_user_id: {}, passkey: <hidden>, \
@@ -472,6 +472,7 @@ WHERE user_id = $3 AND name = $4";
 
 impl PasskeyEntity {
     #[inline]
+    #[must_use]
     pub fn get_pk(&self) -> Passkey {
         // Passkeys cannot be serialized with bincode -> no support for deserialize from any
         serde_json::from_str(&self.passkey).unwrap()

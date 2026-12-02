@@ -59,6 +59,7 @@ impl From<AddressClaim<'_>> for rauthy_api_types::oidc::AddressClaim {
 }
 
 impl AddressClaim<'_> {
+    #[must_use]
     pub fn try_build<'a>(user: &'a User, values: &'a UserValues) -> Option<AddressClaim<'a>> {
         let mut slf = AddressClaim {
             formatted: format!("{}\n", user.email_recipient_name()),
@@ -369,6 +370,7 @@ pub enum JwtTokenType {
 }
 
 impl JwtTokenType {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Bearer => "Bearer",
@@ -415,6 +417,7 @@ impl Display for JwtAmrValue {
 }
 
 impl JwtAmrValue {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Pwd => "pwd",

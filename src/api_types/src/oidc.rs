@@ -42,6 +42,7 @@ pub enum GrantType {
 
 impl GrantType {
     #[inline]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::AuthorizationCode => "authorization_code",
@@ -125,6 +126,7 @@ pub enum TokenType {
 
 impl TokenType {
     #[inline]
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::AccessToken => "urn:ietf:params:oauth:token-type:access_token",
@@ -730,6 +732,7 @@ impl<'a> Audience<'a> {
     /// Builds the most specific representation for the given audiences: a `Single` for
     /// exactly one value, otherwise a `Multiple`. The input is expected to be
     /// de-duplicated already by the caller.
+    #[must_use]
     pub fn from_values(mut values: Vec<Cow<'a, str>>) -> Self {
         if values.len() == 1 {
             Self::Single(values.swap_remove(0))
@@ -739,6 +742,7 @@ impl<'a> Audience<'a> {
     }
 
     /// `true` if there is no audience value at all, or all values are empty.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         match self {
             Self::Single(s) => s.is_empty(),
@@ -747,6 +751,7 @@ impl<'a> Audience<'a> {
     }
 
     /// `true` if `needle` is one of the contained audiences.
+    #[must_use]
     pub fn contains(&self, needle: &str) -> bool {
         match self {
             Self::Single(s) => s == needle,

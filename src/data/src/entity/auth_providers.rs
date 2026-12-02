@@ -55,6 +55,7 @@ pub enum AuthProviderType {
 }
 
 impl AuthProviderType {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Custom => "custom",
@@ -153,6 +154,7 @@ impl AuthProviderLinkCookie {
         Ok(ApiCookie::build(PROVIDER_LINK_COOKIE, value, 300))
     }
 
+    #[must_use]
     pub fn deletion_cookie<'a>() -> Cookie<'a> {
         ApiCookie::build(PROVIDER_LINK_COOKIE, "", 0)
     }
@@ -267,6 +269,7 @@ impl CompiledMappings {
 
     /// True when the provider manages any role name at all. The login path skips the whole
     /// reconcile when a provider has no admin claim, no MFA claim and no rules.
+    #[must_use]
     pub fn has_rules(&self) -> bool {
         self.admin.is_some()
             || self.mfa.is_some()
@@ -581,6 +584,7 @@ WHERE id = $23";
 
 impl AuthProvider {
     #[inline(always)]
+    #[must_use]
     pub fn cache_idx(id: &str) -> String {
         format!("{IDX_AUTH_PROVIDER}_{id}")
     }
@@ -597,17 +601,17 @@ impl AuthProvider {
     /// The provider's claim mapping rules, deserialized from the JSON column. Empty when
     /// the provider has no rules. A corrupt row is an `Err`, never a panic.
     pub fn claim_mappings(&self) -> Result<Vec<ClaimMapping>, ErrorResponse> {
-        self.claim_mappings
-            .as_deref()
-            .map(|json| {
+        self.claim_mappings.as_deref().map_or_else(
+            || Ok(Vec::new()),
+            |json| {
                 serde_json::from_str::<Vec<ClaimMapping>>(json).map_err(|err| {
                     ErrorResponse::new(
                         ErrorResponseType::Internal,
                         format!("Cannot deserialize claim_mappings of {}: {err}", self.id),
                     )
                 })
-            })
-            .unwrap_or_else(|| Ok(Vec::new()))
+            },
+        )
     }
 
     /// The provider's compiled claim rules: the paths and every `~` regex of a provider are
@@ -1343,8 +1347,7 @@ impl AuthProviderTemplate {
         for provider in providers {
             let updated = Logo::find_cached(&provider.id, &LogoType::AuthProvider)
                 .await
-                .map(|l| l.updated)
-                .unwrap_or(0);
+                .map_or(0, |l| l.updated);
 
             slf.push(Self {
                 id: provider.id,
@@ -1777,8 +1780,7 @@ impl AuthProviderIdClaims<'_> {
                 language: self
                     .locale
                     .as_ref()
-                    .map(|l| Language::from(l.as_ref()))
-                    .unwrap_or_default(),
+                    .map_or_default(|l| Language::from(l.as_ref())),
                 auth_provider_id: Some(provider.id.clone()),
                 federation_uid: Some(claims_user_id.clone()),
                 ..Default::default()

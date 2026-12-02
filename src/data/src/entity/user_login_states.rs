@@ -50,7 +50,7 @@ impl UserLoginState {
         let now = Utc::now().timestamp_millis();
 
         if is_hiqlite() {
-            let mut txn = Vec::with_capacity(session_id.as_ref().map(|_| 2).unwrap_or(1));
+            let mut txn = Vec::with_capacity(session_id.as_ref().map_or(1, |_| 2));
             txn.push((
                 r"
 INSERT INTO user_login_states(timestamp, user_id, client_id)

@@ -11,6 +11,7 @@ pub struct NotifierSlack {
 }
 
 impl NotifierSlack {
+    #[must_use]
     pub fn new(webhook_url: String) -> Self {
         Self { webhook_url }
     }
@@ -73,6 +74,7 @@ pub struct SlackMessageField {
 }
 
 impl SlackMessageField {
+    #[must_use]
     pub fn new(title: String, value: String) -> Self {
         Self { title, value }
     }

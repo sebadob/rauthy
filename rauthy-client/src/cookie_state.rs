@@ -81,6 +81,7 @@ impl OidcCookieState {
     }
 
     #[inline]
+    #[must_use]
     pub fn to_encrypted_cookie_value(&self, key: &[u8]) -> String {
         let ser =
             bincode_next::serde::encode_to_vec(self, bincode_next::config::standard()).unwrap();

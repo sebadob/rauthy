@@ -232,123 +232,123 @@ impl JwksCerts {
         if JWKS_TX.set(tx).is_err() {
             error!("Error initializing JWKS_TX");
         }
-        task::spawn(async move { Self::update_task(rx).await });
+        task::spawn(update_task(rx));
     }
+}
 
-    async fn update_task(mut rx: UnboundedReceiver<JwksMsg>) {
-        let mut jwks_uri: Option<String> = None;
+async fn update_task(mut rx: UnboundedReceiver<JwksMsg>) {
+    let mut jwks_uri: Option<String> = None;
 
-        loop {
-            let sleep_secs = if JWKS.get().is_some() { 1800 } else { 1 };
-            let msg = tokio::select! {
-                () = tokio::time::sleep(Duration::from_secs(sleep_secs)) => {
-                    debug!("Updating JWKS after timeout");
-                    None
-                },
-                msg = rx.recv() => {
-                    let Some(msg) = msg else {
-                        debug!("Received None in JwksCerts::update_task() - exiting");
-                        break;
-                    };
-                    Some(msg)
+    loop {
+        let sleep_secs = if JWKS.get().is_some() { 1800 } else { 1 };
+        let msg = tokio::select! {
+            () = tokio::time::sleep(Duration::from_secs(sleep_secs)) => {
+                debug!("Updating JWKS after timeout");
+                None
+            },
+            msg = rx.recv() => {
+                let Some(msg) = msg else {
+                    debug!("Received None in JwksCerts::update_task() - exiting");
+                    break;
+                };
+                Some(msg)
+            }
+        };
+
+        let uri = match &jwks_uri {
+            None => {
+                let Ok(cfg) = OidcProvider::config() else {
+                    debug!("OIDC Provider information missing - waiting for JWKS URI");
+                    continue;
+                };
+                info!("Rauthy JWKS URI: {}", cfg.provider.jwks_uri);
+                jwks_uri = Some(cfg.provider.jwks_uri.clone());
+                jwks_uri.as_ref().unwrap()
+            }
+            Some(uri) => uri,
+        };
+
+        info!("Updating JWKS from Rauthy");
+
+        let client = HTTP_CLIENT.get().expect("HTTP_CLIENT to be initialized");
+        match client.get(uri).send().await {
+            Ok(res) => {
+                if !res.status().is_success() {
+                    error!("Error fetching JWKS from {}", uri);
+                    continue;
                 }
-            };
 
-            let uri = match &jwks_uri {
-                None => {
-                    let Ok(cfg) = OidcProvider::config() else {
-                        debug!("OIDC Provider information missing - waiting for JWKS URI");
+                let certs = match res.json::<JwksCerts>().await {
+                    Ok(jwks) => jwks,
+                    Err(err) => {
+                        error!("Error deserializing JWKS from {}: {:?}", uri, err);
                         continue;
-                    };
-                    info!("Rauthy JWKS URI: {}", cfg.provider.jwks_uri);
-                    jwks_uri = Some(cfg.provider.jwks_uri.clone());
-                    jwks_uri.as_ref().unwrap()
-                }
-                Some(uri) => uri,
-            };
-
-            info!("Updating JWKS from Rauthy");
-
-            let client = HTTP_CLIENT.get().expect("HTTP_CLIENT to be initialized");
-            match client.get(uri).send().await {
-                Ok(res) => {
-                    if !res.status().is_success() {
-                        error!("Error fetching JWKS from {}", uri);
-                        continue;
                     }
+                };
 
-                    let certs = match res.json::<JwksCerts>().await {
-                        Ok(jwks) => jwks,
-                        Err(err) => {
-                            error!("Error deserializing JWKS from {}: {:?}", uri, err);
-                            continue;
-                        }
-                    };
+                let mut keys = BTreeMap::new();
 
-                    let mut keys = BTreeMap::new();
-
-                    for mut key in certs.keys {
-                        if key.alg == JwkKeyPairAlg::EdDSA || key.alg == JwkKeyPairAlg::Ed25519 {
-                            // we want to pre-decode the byte string here
-                            if let Some(x) = &key.x {
-                                match base64_url_no_pad_decode(x) {
-                                    Ok(bytes) => key.x_bytes = Some(bytes),
-                                    Err(err) => {
-                                        error!(
-                                            "Error pre-decoding given EdDSA 'x' pub key bytes: {}",
-                                            err
-                                        );
-                                        continue;
-                                    }
-                                }
-                            }
-                        } else {
-                            if let Some(e) = &key.e {
-                                match base64_url_no_pad_decode(e) {
-                                    Ok(bytes) => key.e_bytes = Some(bytes),
-                                    Err(err) => {
-                                        error!(
-                                            "Error pre-decoding given RSA 'e' pub key bytes: {}",
-                                            err
-                                        );
-                                        continue;
-                                    }
-                                }
-                            }
-                            if let Some(n) = &key.n {
-                                match base64_url_no_pad_decode(n) {
-                                    Ok(bytes) => key.n_bytes = Some(bytes),
-                                    Err(err) => {
-                                        error!(
-                                            "Error pre-decoding given RSA 'e' pub key bytes: {}",
-                                            err
-                                        );
-                                        continue;
-                                    }
+                for mut key in certs.keys {
+                    if key.alg == JwkKeyPairAlg::EdDSA || key.alg == JwkKeyPairAlg::Ed25519 {
+                        // we want to pre-decode the byte string here
+                        if let Some(x) = &key.x {
+                            match base64_url_no_pad_decode(x) {
+                                Ok(bytes) => key.x_bytes = Some(bytes),
+                                Err(err) => {
+                                    error!(
+                                        "Error pre-decoding given EdDSA 'x' pub key bytes: {}",
+                                        err
+                                    );
+                                    continue;
                                 }
                             }
                         }
-                        keys.insert(key.kid.clone(), key);
-                    }
-
-                    if !keys.is_empty() {
-                        if let Some(jwks) = JWKS.get() {
-                            jwks.store(Arc::new(keys));
-                        } else {
-                            JWKS.set(ArcSwap::from_pointee(keys)).unwrap();
+                    } else {
+                        if let Some(e) = &key.e {
+                            match base64_url_no_pad_decode(e) {
+                                Ok(bytes) => key.e_bytes = Some(bytes),
+                                Err(err) => {
+                                    error!(
+                                        "Error pre-decoding given RSA 'e' pub key bytes: {}",
+                                        err
+                                    );
+                                    continue;
+                                }
+                            }
+                        }
+                        if let Some(n) = &key.n {
+                            match base64_url_no_pad_decode(n) {
+                                Ok(bytes) => key.n_bytes = Some(bytes),
+                                Err(err) => {
+                                    error!(
+                                        "Error pre-decoding given RSA 'e' pub key bytes: {}",
+                                        err
+                                    );
+                                    continue;
+                                }
+                            }
                         }
                     }
-                    if let Some(JwksMsg::Update(ack)) = msg {
-                        // just a notification that the global store was updated
-                        let _ = ack.send(());
-                    }
-                    JWKS_LAST_SYNC.store(Utc::now().timestamp(), Ordering::Relaxed);
+                    keys.insert(key.kid.clone(), key);
+                }
 
-                    info!("Rauthy JWKS update successful");
+                if !keys.is_empty() {
+                    if let Some(jwks) = JWKS.get() {
+                        jwks.store(Arc::new(keys));
+                    } else {
+                        JWKS.set(ArcSwap::from_pointee(keys)).unwrap();
+                    }
                 }
-                Err(err) => {
-                    error!("Error fetching JWKS from Rauthy {}: {:?}", uri, err);
+                if let Some(JwksMsg::Update(ack)) = msg {
+                    // just a notification that the global store was updated
+                    let _ = ack.send(());
                 }
+                JWKS_LAST_SYNC.store(Utc::now().timestamp(), Ordering::Relaxed);
+
+                info!("Rauthy JWKS update successful");
+            }
+            Err(err) => {
+                error!("Error fetching JWKS from Rauthy {}: {:?}", uri, err);
             }
         }
     }

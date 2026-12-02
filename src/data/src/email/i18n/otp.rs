@@ -20,6 +20,7 @@ impl From<&'static VarsTemplate> for I18nEmailOtp<'_> {
 }
 
 impl I18nEmailOtp<'_> {
+    #[must_use]
     pub fn build(lang: &Language) -> Self {
         let tpls = &RauthyConfig::get().vars.templates.email_otp;
         match lang {

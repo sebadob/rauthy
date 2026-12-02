@@ -272,6 +272,7 @@ impl FromStr for UserAttrConfigTyp {
 }
 
 impl UserAttrConfigTyp {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             UserAttrConfigTyp::Email => "email",
@@ -463,6 +464,7 @@ pub enum OtpKind {
 }
 
 impl OtpKind {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             OtpKind::Email => "email",

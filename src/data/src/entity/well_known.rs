@@ -99,6 +99,7 @@ impl WellKnown {
 }
 
 impl WellKnown {
+    #[must_use]
     pub fn new(scopes_supported: Vec<String>) -> Self {
         let issuer = &RauthyConfig::get().issuer;
 
