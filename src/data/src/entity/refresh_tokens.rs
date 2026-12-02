@@ -73,6 +73,7 @@ impl Debug for RefreshToken {
 impl RefreshToken {
     /// `false` if the token was issued for another client, or for a deleted one with the same id.
     /// Legacy tokens without `client_id` match any client.
+    #[must_use]
     pub fn is_for_client(&self, client: &Client) -> bool {
         match &self.client_id {
             None => true,

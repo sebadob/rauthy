@@ -541,6 +541,7 @@ WHERE pu.gid = $1 AND pu.wheel = $2
     }
 
     #[inline]
+    #[must_use]
     pub fn secret(&self) -> String {
         let dec = EncValue::try_from_bytes(self.secret.clone())
             .unwrap()

@@ -169,6 +169,7 @@ impl Debug for Client {
 // CRUD
 impl Client {
     #[inline]
+    #[must_use]
     pub fn cache_idx(id: &str) -> String {
         format!("client_{id}")
     }
@@ -1005,6 +1006,7 @@ WHERE id = $4";
 }
 
 impl Client {
+    #[must_use]
     pub fn allow_refresh_token(&self) -> bool {
         self.is_flow_enabled(GrantType::RefreshToken)
     }
@@ -1035,6 +1037,7 @@ impl Client {
     }
 
     #[inline]
+    #[must_use]
     pub fn get_allowed_origins(&self) -> Option<Vec<String>> {
         if let Some(origins) = &self.allowed_origins {
             let mut res = Vec::with_capacity(1);
@@ -1172,6 +1175,7 @@ impl Client {
     /// The consent source for a login to this client with the optional RFC 8707 `resource`.
     /// `None` only without `consent.enable`. Precedence: `[[consent.sources]]` entry for the
     /// `resource`, the client's own `consent`, `Local`.
+    #[must_use]
     pub fn consent_source(&self, resource: Option<&str>) -> Option<ConsentSource> {
         self.consent_source_with(resource, &RauthyConfig::get().vars.consent)
     }
@@ -1203,6 +1207,7 @@ impl Client {
     }
 
     #[inline]
+    #[must_use]
     pub fn get_challenges(&self) -> Option<Vec<String>> {
         self.challenge.as_ref()?;
 
@@ -1215,6 +1220,7 @@ impl Client {
         Some(res)
     }
 
+    #[must_use]
     pub fn get_contacts(&self) -> Option<Vec<String>> {
         if let Some(contacts) = &self.contacts {
             let mut res = Vec::with_capacity(1);
@@ -1250,6 +1256,7 @@ impl Client {
     }
 
     #[inline]
+    #[must_use]
     pub fn get_default_scopes(&self) -> Vec<String> {
         let mut res = Vec::new();
         self.default_scopes
@@ -1266,6 +1273,7 @@ impl Client {
     /// The enabled flows for this client. Values are validated as [GrantType] on the way in, so
     /// anything unparsable here is corrupted data and gets skipped rather than failing the read.
     #[inline]
+    #[must_use]
     pub fn get_flows(&self) -> Vec<GrantType> {
         self.flows_enabled
             .split(',')
@@ -1285,6 +1293,7 @@ impl Client {
     }
 
     #[inline]
+    #[must_use]
     pub fn get_post_logout_uris(&self) -> Option<Vec<String>> {
         if let Some(uris) = &self.post_logout_redirect_uris {
             let mut res = Vec::with_capacity(1);
@@ -1300,6 +1309,7 @@ impl Client {
     }
 
     #[inline]
+    #[must_use]
     pub fn get_redirect_uris(&self) -> Vec<String> {
         if self.redirect_uris.is_empty() {
             Vec::default()
@@ -1312,6 +1322,7 @@ impl Client {
     }
 
     #[inline]
+    #[must_use]
     pub fn get_scopes(&self) -> Vec<String> {
         let mut res = Vec::new();
         self.scopes
@@ -1321,16 +1332,19 @@ impl Client {
     }
 
     #[inline]
+    #[must_use]
     pub fn get_scope_as_str(&self) -> String {
         self.scopes.replace(',', " ")
     }
 
     #[inline]
+    #[must_use]
     pub fn is_dynamic(&self) -> bool {
         self.id.starts_with("dyn$")
     }
 
     #[inline]
+    #[must_use]
     pub fn is_ephemeral(&self) -> bool {
         // A non-dynamic client_id can never be a valid URL because of payload validation
         Url::from_str(&self.id).is_ok()
@@ -1362,6 +1376,7 @@ impl Client {
     /// Sanitizes the requested scopes on the authorization endpoint and matches them to the
     /// allowed scopes for this client.
     #[inline]
+    #[must_use]
     pub fn sanitize_login_scopes(&self, scopes: Option<&[String]>) -> Vec<String> {
         let matrix_enabled = RauthyConfig::get().vars.matrix.msc3861_enable;
         self.sanitize_login_scopes_with(scopes, matrix_enabled)
@@ -1735,6 +1750,7 @@ impl Client {
     /// `true` if the given flow is listed in `flows_enabled`. Matches on whole CSV entries, so a
     /// flow name can never be satisfied by being a substring of a different one.
     #[inline]
+    #[must_use]
     pub fn is_flow_enabled(&self, flow: GrantType) -> bool {
         self.flows_enabled
             .split(',')
@@ -1954,6 +1970,7 @@ pub fn validate_dyn_client_redirect_uri(url: &str) -> Result<(), ErrorResponse> 
 /// A `#` is not a boundary: redirect URIs and post-logout redirect URIs with a fragment are
 /// rejected by their shape check before they are matched.
 #[inline]
+#[must_use]
 pub fn is_wildcard_prefix_match(registered: &str, requested: &str) -> bool {
     let Some(prefix) = registered.strip_suffix('*') else {
         return false;
@@ -2040,6 +2057,7 @@ impl Client {
 }
 
 impl Client {
+    #[must_use]
     pub fn into_response(self, scim: Option<ClientScim>) -> ClientResponse {
         let redirect_uris = self.get_redirect_uris();
         let post_logout_redirect_uris = self.get_post_logout_uris();

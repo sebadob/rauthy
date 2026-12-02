@@ -10,6 +10,7 @@ pub struct I18nEmailConfirmChangeHtml<'a> {
 }
 
 impl I18nEmailConfirmChangeHtml<'_> {
+    #[must_use]
     pub fn build(lang: &Language) -> Self {
         match lang {
             Language::Cs => Self::build_cs(),

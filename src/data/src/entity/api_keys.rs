@@ -297,6 +297,7 @@ WHERE name = $4 AND enc_key_id = $5";
 
 impl ApiKeyEntity {
     #[inline]
+    #[must_use]
     pub fn cache_idx(name: &str) -> String {
         format!("api_key_{name}")
     }

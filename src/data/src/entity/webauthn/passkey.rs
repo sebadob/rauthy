@@ -472,6 +472,7 @@ WHERE user_id = $3 AND name = $4";
 
 impl PasskeyEntity {
     #[inline]
+    #[must_use]
     pub fn get_pk(&self) -> Passkey {
         // Passkeys cannot be serialized with bincode -> no support for deserialize from any
         serde_json::from_str(&self.passkey).unwrap()

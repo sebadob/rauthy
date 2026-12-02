@@ -360,6 +360,7 @@ pub struct IdxMagicLinkPasswordUser {
 }
 
 impl IdxMagicLinkPasswordUser {
+    #[must_use]
     pub fn from_magic_link(ml: &MagicLink) -> Self {
         Self {
             user_id: ml.user_id.clone(),

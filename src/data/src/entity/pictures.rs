@@ -82,6 +82,7 @@ impl From<&str> for PictureStorage {
 }
 
 impl PictureStorage {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::DB => "db",

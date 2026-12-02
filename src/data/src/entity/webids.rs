@@ -30,6 +30,7 @@ pub struct WebId {
 
 impl WebId {
     #[inline]
+    #[must_use]
     pub fn resolve_webid_uri(user_id: &str) -> String {
         format!(
             "{}/auth/{user_id}/profile#me",
@@ -38,6 +39,7 @@ impl WebId {
     }
 
     #[inline]
+    #[must_use]
     pub fn resolve_webid_card_uri(user_id: &str, pub_url: &str) -> String {
         format!("{pub_url}/auth/{user_id}/profile")
     }

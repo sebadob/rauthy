@@ -13,6 +13,7 @@ pub struct I18nEmailChangeInfoOld<'a> {
 }
 
 impl I18nEmailChangeInfoOld<'_> {
+    #[must_use]
     pub fn build(lang: &Language) -> Self {
         match lang {
             Language::Cs => Self::build_cs(),

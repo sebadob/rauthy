@@ -305,6 +305,7 @@ impl LoginConsentContent {
     /// The JSON with `<`, `>`, `&` and every non-ASCII char escaped as `\\uXXXX`, which only
     /// occur inside JSON strings. Inside an HTML `<template>`, remote content can then neither
     /// close the element nor be changed by the HTML parser, such as a no-break space.
+    #[must_use]
     pub fn to_json_escaped(&self) -> String {
         let json = serde_json::to_string(self).expect("LoginConsentContent to always serialize");
         let mut res = String::with_capacity(json.len());
