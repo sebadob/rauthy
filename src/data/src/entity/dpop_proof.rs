@@ -36,7 +36,7 @@ impl DPoPNonce {
             value: get_rand(32),
         };
 
-        let client = DB::hql();
+        let client = DB::cache();
         client
             .put(
                 Cache::DPoPNonce,
@@ -62,8 +62,8 @@ impl DPoPNonce {
 
     /// Checks the validity of the given DPoP nonce value
     pub async fn is_valid(value: String) -> bool {
-        let lookup: Result<Option<Self>, hiqlite::Error> =
-            DB::hql().get(Cache::DPoPNonce, value.as_str()).await;
+        let lookup: Result<Option<Self>, ErrorResponse> =
+            DB::cache().get(Cache::DPoPNonce, value.as_str()).await;
         Self::accepts(&value, lookup, Utc::now())
     }
 
@@ -77,7 +77,7 @@ impl DPoPNonce {
     /// same cache holds a copy of the current nonce under the fixed key `latest`.
     fn accepts(
         value: &str,
-        lookup: Result<Option<Self>, hiqlite::Error>,
+        lookup: Result<Option<Self>, ErrorResponse>,
         now: DateTime<Utc>,
     ) -> bool {
         match lookup {
@@ -93,7 +93,7 @@ impl DPoPNonce {
     /// Always returns the value of the latest valid DPoP nonce which is valid for at least
     /// 15 more seconds or longer.
     pub async fn get_latest() -> Result<String, ErrorResponse> {
-        let slf: Option<Self> = DB::hql().get(Cache::DPoPNonce, "latest").await?;
+        let slf: Option<Self> = DB::cache().get(Cache::DPoPNonce, "latest").await?;
         match slf {
             None => Self::new_value().await,
             Some(slf) => {
@@ -505,7 +505,7 @@ mod tests {
     fn test_dpop_nonce_accepts() {
         use crate::entity::dpop_proof::DPoPNonce;
         use chrono::Duration;
-        use std::borrow::Cow;
+        use rauthy_error::{ErrorResponse, ErrorResponseType};
 
         let now = Utc::now();
         let issued = |value: &str, exp| {
@@ -532,7 +532,7 @@ mod tests {
         assert!(!DPoPNonce::expires_soon(now + Duration::seconds(16), now));
 
         // the cache could not be read
-        let err = hiqlite::Error::Cache(Cow::Borrowed("test"));
+        let err = ErrorResponse::new(ErrorResponseType::Database, "test");
         assert!(!DPoPNonce::accepts("n1", Err(err), now));
     }
 }

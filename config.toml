@@ -578,6 +578,33 @@ api_key_secret = 'twUA2M7RZ8H3FyJHbti2AcMADPDCxDqUKbvi8FDnm3nYidwQx57Wfv6iaVTQyn
 bootstrap_dir = 'bootstrap'
 
 [cluster]
+# With `database.hiqlite = false` and a cache backend other than
+# `hiqlite`, Hiqlite is not started at all, and only `data_dir`,
+# `ha_cluster`, `primary_node` and the backend's
+# `[cluster.<backend>]` sub-section are used. All other values in
+# this section belong to Hiqlite and are ignored in that case.
+# Each cache backend is described, with its sub-section, on its own
+# page under "High Availability" in the documentation.
+
+# `true` if multiple Rauthy nodes share the same Postgres + cache.
+# Rejects local file storage for user pictures and `MIGRATE_DB_FROM`.
+# Only used without Hiqlite, which decides it from `nodes`.
+#
+# default: true
+# overwritten by: RAUTHY_HA_CLUSTER
+#ha_cluster = true
+
+# Exactly one node must have `primary_node = true`.
+# It runs the one-time work on startup: initializing an empty database
+# (admin password, JWKs, bootstrap data), seeding the FIDO MDS dataset,
+# and version migrations after an upgrade. Start the primary node first.
+# A single node (`ha_cluster = false`) must be the primary node.
+# Only used without Hiqlite, which decides it from `node_id`.
+#
+# default: false
+# overwritten by: RAUTHY_PRIMARY_NODE
+#primary_node = false
+
 # Can be set to 'k8s' to try to split off the node id from the hostname
 # when Hiqlite is running as a StatefulSet inside Kubernetes.
 #
@@ -1100,6 +1127,16 @@ scan_window = '5s'
 # default: true
 # overwritten by: HIQLITE
 hiqlite = true
+
+# The cache backend. Hiqlite is the default and is configured in
+# `[cluster]` above. Other cache backends must be included in the
+# build (each with its own feature), are configured in their own
+# `[cluster.<backend>]` section, and are described on their own
+# page under "High Availability" in the documentation.
+#
+# default: 'hiqlite'
+# overwritten by: CACHE_BACKEND
+#cache_backend = 'hiqlite'
 
 # Defines the duration after which the `/health` endpoint
 # includes HA quorum checks. The initial delay solves problems

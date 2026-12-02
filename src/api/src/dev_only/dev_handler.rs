@@ -165,7 +165,10 @@ pub async fn post_dev_only_endpoints(
         "authorize" => {
             let payload = serde_json::from_slice::<LoginRequest>(bytes)?;
             let principal = web::ReqData::<Principal>::extract(&req).await?;
-            oidc::post_authorize_handle(req, payload, principal, browser_id).await
+            Box::pin(oidc::post_authorize_handle(
+                req, payload, principal, browser_id,
+            ))
+            .await
         }
         "backchannel_logout" => {
             // This endpoint is only used in integration tests.

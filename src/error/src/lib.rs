@@ -107,3 +107,6 @@ impl Display for ErrorResponse {
         )
     }
 }
+
+/// Allows `ErrorResponse` as the error type of external traits, e.g. atrium's `Store`.
+impl std::error::Error for ErrorResponse {}
