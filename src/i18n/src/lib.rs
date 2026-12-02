@@ -15,6 +15,7 @@ pub mod languages;
 )]
 pub(crate) mod maps;
 
+#[must_use]
 pub fn build_all_admin() -> Vec<(Language, I18nAdmin<'static>)> {
     let mut admin = Vec::with_capacity(16);
     // Polish has no Admin UI translation and falls back to English.
@@ -24,6 +25,7 @@ pub fn build_all_admin() -> Vec<(Language, I18nAdmin<'static>)> {
     admin
 }
 
+#[must_use]
 pub fn build_all_common() -> Vec<(Language, I18nCommon<'static>)> {
     let mut common = Vec::with_capacity(16);
     for lang in Language::as_iter() {
@@ -115,8 +117,8 @@ mod tests {
 
     #[test]
     fn test_i18n_ui_build_all() {
-        build_all_admin();
-        build_all_common();
+        assert!(!build_all_admin().is_empty());
+        assert!(!build_all_common().is_empty());
 
         #[cfg(not(feature = "__i18n-prep"))]
         I18nCommon::get_hash(Language::De.as_str()).unwrap();

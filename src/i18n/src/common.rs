@@ -474,13 +474,15 @@ pub struct Scopes<'a> {
 }
 
 impl I18nCommon<'_> {
+    #[must_use]
     pub fn content_hash(&self) -> String {
         content_hash(serde_json::to_string(self).unwrap())
     }
 
     #[cfg(not(feature = "__i18n-prep"))]
+    #[must_use]
     pub fn get_hash(key: &str) -> Option<&'static str> {
-        crate::maps::HASHES_COMMON.get(key).map(|v| *v)
+        crate::maps::HASHES_COMMON.get(key).cloned()
     }
 }
 
