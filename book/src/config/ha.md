@@ -170,6 +170,12 @@ A node that lost its data volume can be started again with an empty data directo
 cluster as long as the other nodes are reachable.
 
 > [!CAUTION]
-> Never start node 1 with an empty data directory while the other nodes are down. It does not find
-> an existing cluster, initializes a new one, and bootstraps a second, independent instance with
-> its own keys and admin account. Start the other nodes first.
+> Never start node 1 with an empty data directory while the other nodes are down. If it cannot reach
+> any other node for 10 seconds, it initializes a new cluster and bootstraps a second, independent
+> instance with its own keys and admin account. Start the other nodes first. As soon as one of them
+> answers that it holds the cluster, node 1 joins it instead.
+>
+> Set `init_require_peers = true` in the `[cluster]` section (or `HQL_INIT_REQUIRE_PEERS=true`) to
+> rule this out completely: node 1 then never forms a cluster without the other nodes answering. All
+> nodes must then be started together (e.g. `podManagementPolicy: Parallel`), and a recovery that
+> starts node 1 alone needs it unset for that start.
