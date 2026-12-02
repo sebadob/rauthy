@@ -2384,10 +2384,9 @@ impl Vars {
             "DYN_CLIENT_REG_TOKEN",
         ) {
             if v == FROM_SECRETS {
-                self.dynamic_clients.reg_token =
-                    mem::take(&mut secrets.database.migrate_pg_password);
+                self.dynamic_clients.reg_token = mem::take(&mut secrets.dynamic_clients.reg_token);
             } else {
-                self.database.migrate_pg_password = Some(v);
+                self.dynamic_clients.reg_token = Some(v);
             }
         }
         if let Some(v) = t_duration(
