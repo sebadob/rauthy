@@ -6,6 +6,8 @@
 
 - Fixed config parsing for `dynamic_clients.reg_token` (`DYN_CLIENT_REG_TOKEN`).
   [#2041](https://github.com/sebadob/rauthy/pull/2041)
+- Fixed `Event::scim_task_failed` emitting `BackchannelLogoutFailed` instead of `ScimTaskFailed`.
+  [#2044](https://github.com/sebadob/rauthy/pull/2044)
 
 ## v0.38.0
 
