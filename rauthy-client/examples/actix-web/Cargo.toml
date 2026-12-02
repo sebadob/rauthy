@@ -11,7 +11,7 @@ anyhow = "1.0.75"
 tracing = "0.1.40"
 tracing-subscriber = { version = "0.3.23", features = ["tracing"] }
 
-rauthy-client = { path = "../..", features = ["actix-web"] }
+rauthy-client = { path = "../..", features = ["actix-web", "rsa"] }
 
 [lints.rust]
 warnings = { level = "deny", priority = -2 }

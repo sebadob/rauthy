@@ -14,8 +14,7 @@
 use rauthy_api_types::api_keys::{AccessGroup, AccessRights};
 use rauthy_api_types::clients::ScimClientRequestResponse;
 use rauthy_api_types::cust_validation::*;
-use rauthy_api_types::oidc::GrantType;
-use rauthy_api_types::oidc::JwkKeyPairAlg;
+use rauthy_api_types::oidc::{GrantType, JwkKeyPairAlg};
 use rauthy_api_types::users::{UserAttrValueRequest, UserValuesRequest};
 use rauthy_common::language::Language;
 use rauthy_common::regex::*;
@@ -238,8 +237,8 @@ pub enum ClientSecret {
     // Plain text secret
     Plain(String),
     // Must be encrypted using [cryptr](https://github.com/sebadob/cryptr) with an `ENC_KEY` that
-    // the Rauthy instance must have available. This is a bit tricky right now. A rough explanation
-    // can be found in an old discussion:
+    // the Rauthy instance must have available. This is a bit tricky right now. A rough
+    // explanation can be found in an old discussion:
     // https://github.com/sebadob/rauthy/discussions/853#discussioncomment-12869750
     // The encrypted data is expected as **base64** (not as HEX as mentioned in the comment). This
     // is the default output format when you encrypt with `cryptr` from the command line.

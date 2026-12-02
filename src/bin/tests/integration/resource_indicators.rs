@@ -1,8 +1,8 @@
 use crate::common::{
-    USER_PASSWORD, code_state_from_headers, cookie_csrf_headers_from_res_direct, create_client,
-    create_login_user, decode_claims, delete_client, delete_user, get_auth_headers,
-    get_backend_url, get_client, get_solved_pow, put_client, send_login, session_headers_with,
-    update_request,
+    DEVICE_POLL_INTERVAL, DeviceUser, USER_PASSWORD, code_state_from_headers,
+    cookie_csrf_headers_from_res_direct, create_client, create_login_user, decode_claims,
+    delete_client, delete_user, device_auth, device_http, get_auth_headers, get_backend_url,
+    get_client, get_solved_pow, put_client, send_login, update_request,
 };
 use crate::{expect_status, expect_status_json};
 use pretty_assertions::assert_eq;
@@ -11,28 +11,13 @@ use rauthy_api_types::oidc::{GrantType, LoginRefreshRequest, LoginRequest, Token
 use rauthy_common::sha256;
 use rauthy_common::utils::{base64_url_encode, base64_url_no_pad_decode, new_store_id};
 use rauthy_service::token_set::TokenSet;
-use reqwest::Response;
 use reqwest::header::HeaderMap;
 use std::error::Error;
-use std::time::Duration;
 
 const RES_A: &str = "https://rs-a.example.com/api";
 const RES_B: &str = "https://rs-b.example.com/api";
 const DEFAULT_AUD: &str = "https://always.example.com/";
 const RES_REFRESH: &str = "https://rs.example.com/mcp";
-
-/// The HTTP client for the device code tests. Those wait out the poll interval between requests,
-/// and a pooled connection can be closed by the backend exactly during that wait, which answers
-/// the next request with a connection reset. Without idle pooling every request connects fresh.
-fn device_http() -> Result<reqwest::Client, Box<dyn Error>> {
-    Ok(reqwest::Client::builder()
-        .pool_max_idle_per_host(0)
-        .build()?)
-}
-
-/// The device code poll interval of the test config, which a device must respect before
-/// redeeming its code.
-const DEVICE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 const PKCE_VERIFIER: &str = "oDXug9zfYqfz8ejcqMpALRPXfW8QhbKV2AVuScAt8xrLKDAmaRYQ4yRi2uqcH9ys";
 
@@ -58,7 +43,7 @@ fn decode_aud(access_token: &str) -> serde_json::Value {
 }
 
 /// The device code grant has no consent step: its refresh tokens are exempt from the consent
-/// check, and stay exempt through the rotation, which drops the `did`.
+/// check, and stay exempt through the rotation, which keeps the device's `did`.
 fn assert_consent_exempt(refresh_token: &str, did: bool) {
     let claims = decode_claims(refresh_token);
     assert_eq!(
@@ -129,44 +114,6 @@ async fn create_device_client(
     put_client(http, admin, &id, &req).await?;
 
     Ok(DeviceFlow { client_id: id })
-}
-
-/// A user that accepts the device codes of a test, and the authenticated session whose
-/// `user_id` the accepted devices end up belonging to.
-struct DeviceUser {
-    email: String,
-    headers: HeaderMap,
-}
-
-impl DeviceUser {
-    async fn new(name: &str) -> Result<Self, Box<dyn Error>> {
-        let http = reqwest::Client::new();
-        let admin = get_auth_headers().await?;
-        let email = format!("{}-{}@localhost", name, new_store_id().to_lowercase());
-        create_login_user(&http, &admin, &email, name, USER_PASSWORD).await?;
-        let headers = session_headers_with(&email, USER_PASSWORD).await;
-        Ok(Self { email, headers })
-    }
-
-    /// Deletes the user again, which cascades to its devices and their refresh tokens.
-    async fn delete(&self) -> Result<(), Box<dyn Error>> {
-        delete_user(&get_auth_headers().await?, &self.email).await
-    }
-}
-
-/// `POST /oidc/device`, waiting out the per-IP rate limit of the endpoint.
-async fn device_auth(
-    http: &reqwest::Client,
-    form: &[(&str, &str)],
-) -> Result<Response, Box<dyn Error>> {
-    let url = format!("{}/oidc/device", get_backend_url());
-    loop {
-        let res = http.post(&url).form(form).send().await?;
-        if res.status() != 429 {
-            return Ok(res);
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
 }
 
 /// Starts a device flow that `user` accepts and returns its `device_code`. The caller still has
@@ -579,8 +526,9 @@ async fn test_resource_indicators_device_code() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A device refresh rotates into a regular refresh token that stays consent-exempt and consumes
-/// its source, so a replay of the source fails. Once its device is deleted, its refresh fails.
+/// A device refresh keeps its device binding: the rotated refresh token is a device refresh
+/// token, it stays consent-exempt, and the rotation consumes its source, so a replay of the
+/// source fails. Once its device is deleted, its refresh fails.
 #[tokio::test]
 async fn test_device_refresh_rotation() -> Result<(), Box<dyn Error>> {
     let auth_headers = get_auth_headers().await?;
@@ -618,8 +566,8 @@ async fn test_device_refresh_rotation() -> Result<(), Box<dyn Error>> {
     let rotated_rt = expect_status_json!(res, 200, TokenSet)
         .refresh_token
         .unwrap();
-    // a regular refresh token now, still exempt
-    assert_consent_exempt(&rotated_rt, false);
+    // a device refresh token now, still exempt
+    assert_consent_exempt(&rotated_rt, true);
 
     // the source is consumed: a replay fails on the missing row
     let res = refresh(&device_rt).await;
@@ -629,7 +577,7 @@ async fn test_device_refresh_rotation() -> Result<(), Box<dyn Error>> {
     // the replacement keeps rotating
     let res = refresh(&rotated_rt).await;
     let ts = expect_status_json!(res, 200, TokenSet);
-    assert_consent_exempt(&ts.refresh_token.unwrap(), false);
+    assert_consent_exempt(&ts.refresh_token.unwrap(), true);
 
     // --- the device and its refresh tokens are deleted between issue and refresh
     let device_rt = device_token_set().await?.refresh_token.unwrap();

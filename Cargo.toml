@@ -4,7 +4,7 @@ members = ["src/*"]
 exclude = ["rauthy-client"]
 
 [workspace.package]
-version = "0.38.0-20261119"
+version = "0.38.0"
 edition = "2024"
 authors = ["Sebastian Dobe <sebastiandobe@mailbox.org>"]
 license = "Apache-2.0"
@@ -24,9 +24,9 @@ lto = false
 strip = false
 
 [patch.crates-io]
-hiqlite = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite" }
-hiqlite-derive = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-derive" }
-hiqlite-wal = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-wal" }
+# hiqlite = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite" }
+# hiqlite-derive = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-derive" }
+# hiqlite-wal = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-wal" }
 
 [workspace.dependencies]
 accept-language = "3"
@@ -82,7 +82,7 @@ ldap3_proto = "0.9"
 gethostname = "1"
 hex = { version = "0.4", features = ["serde"] }
 hickory-resolver = "0.26.1"
-hiqlite = { version = "0.17.0-20261117", features = [
+hiqlite = { version = "0.17.0", features = [
   "cache",
   "cast_ints",
   "counters",
@@ -223,23 +223,15 @@ cast_possible_truncation = "allow"
 cast_possible_wrap = "allow"
 cast_precision_loss = "allow"
 cast_sign_loss = "allow"
-default_trait_access = "allow"
 doc_markdown = "allow"
-enum_glob_use = "allow"
 if_not_else = "allow"
-implicit_hasher = "allow"
-inconsistent_struct_constructor = "allow"
 inline_always = "allow"
-large_futures = "allow"
 map_unwrap_or = "allow"
-match_same_arms = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
 option_option = "allow"
 pub_underscore_fields = "allow"
-return_self_not_must_use = "allow"
 struct_excessive_bools = "allow"
 struct_field_names = "allow"
 unsafe_derive_deserialize = "allow"
-unused_async_trait_impl = "allow"
 wildcard_imports = "allow"

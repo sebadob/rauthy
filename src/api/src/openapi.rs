@@ -2,21 +2,34 @@ use crate::{
     api_keys, atproto, auth_providers, backup, blacklist, clients, email, events, fed_cm, generic,
     groups, kv, oidc, pam, roles, scopes, sessions, themes, tos, users,
 };
+use rauthy_api_types::api_keys::*;
+use rauthy_api_types::auth_providers::*;
+use rauthy_api_types::backup::*;
+use rauthy_api_types::blacklist::*;
+use rauthy_api_types::clients::*;
+use rauthy_api_types::email_jobs::*;
+use rauthy_api_types::events::*;
+use rauthy_api_types::fed_cm::*;
+use rauthy_api_types::forward_auth::*;
+use rauthy_api_types::generic::*;
+use rauthy_api_types::groups::*;
+use rauthy_api_types::kv::*;
+use rauthy_api_types::oidc::*;
+use rauthy_api_types::pam::*;
+use rauthy_api_types::roles::*;
+use rauthy_api_types::scopes::*;
+use rauthy_api_types::sessions::*;
+use rauthy_api_types::themes::*;
+use rauthy_api_types::tos::*;
+use rauthy_api_types::users::*;
 use rauthy_api_types::*;
-use rauthy_api_types::{
-    api_keys::*, auth_providers::*, backup::*, blacklist::*, clients::*, email_jobs::*, events::*,
-    fed_cm::*, forward_auth::*, generic::*, groups::*, kv::*, oidc::*, pam::*, roles::*, scopes::*,
-    sessions::*, themes::*, tos::*, users::*,
-};
 use rauthy_common::constants::{PROXY_MODE, RAUTHY_VERSION};
 use rauthy_common::language::Language;
-use rauthy_data::ListenScheme;
-use rauthy_data::entity;
 use rauthy_data::entity::auth_providers::AuthProviderTemplate;
-use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_data::rauthy_config::{
-    UserValueConfigValue, VarsUserPreferredUsername, VarsUserValuesConfig,
+    RauthyConfig, UserValueConfigValue, VarsUserPreferredUsername, VarsUserValuesConfig,
 };
+use rauthy_data::{ListenScheme, entity};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::token_set;
 use utoipa::openapi::{ExternalDocs, Server};

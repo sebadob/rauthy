@@ -11,15 +11,15 @@ use tokio::time;
 use tracing::{debug, error, info};
 
 /// Cleans up old / expired magic links and deletes users, that have never used their
-/// 'set first ever password' magic link to keep the database clean in case of an open user registration.
-/// Runs every 6 hours.
+/// 'set first ever password' magic link to keep the database clean in case of an open user
+/// registration. Runs every 6 hours.
 pub async fn magic_link_cleanup() {
     let mut interval = tokio::time::interval(Duration::from_hours(6));
 
     loop {
         interval.tick().await;
 
-        if !DB::hql().is_leader_cache().await {
+        if !DB::hql().is_leader_cache() {
             debug!(
                 "Running HA mode without being the leader - skipping magic_link_cleanup scheduler"
             );
@@ -111,9 +111,9 @@ RETURNING id, email";
         }
         Err(err) => {
             // This should never happen, but we have this catch for better debugging.
-            // There was a reported issue that this query can fail, but I was not able to reproduce it.
-            // If we ever get here, we want to log some more information to try to debug it in a live
-            // env.
+            // There was a reported issue that this query can fail, but I was not able to reproduce
+            // it. If we ever get here, we want to log some more information to try to debug it in a
+            // live env.
             error!("{err}");
 
             let sql = r"

@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-9d116cea.js";
+            window.path_to_searchindex_js = "../searchindex-d9a252b3.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a3da8eef.js"></script>
@@ -238,7 +238,10 @@ simpler though. You only would do a
 with the exception, that you of course don’t need any redirect or state, because your backend would
 do this request directly.</p>
 <p>In both situations, you at least need a valid <code>id_token</code> which has been returned in the past via the
-<code>/token</code> endpoint after a successful login or token refresh.</p>
+<code>/token</code> endpoint after a successful login or token refresh. The <code>id_token</code> does not need to be
+unexpired. Many clients store it at login and only use it at logout, which can be days later, so
+Rauthy accepts an expired <code>id_token_hint</code> as long as it has been issued by Rauthy itself. The
+signature, <code>iss</code>, <code>typ</code>, <code>iat</code> and <code>nbf</code> are always checked.</p>
 <p>The <em>RP Initiated Logout</em> will always trigger a Backchannel Logout on configured clients that are
 associated to the <code>sid</code> from the <code>id_token</code>.</p>
 <h2 id="backchannel-logout---client-side"><a class="header" href="#backchannel-logout---client-side">Backchannel Logout - Client Side</a></h2>

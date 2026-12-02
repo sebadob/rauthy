@@ -1023,6 +1023,7 @@ enable = true
 # used for a client's own consent source from the Admin UI.
 #name = 'Example API'
 
+[[consent.sources]]
 # The local dev server serves a custom consent document in `en`
 # and `de` from `GET /auth/v1/dev/consent`, in debug builds with
 # `dev_mode` only, `404` otherwise. Any debug build accepts this
@@ -1031,7 +1032,6 @@ enable = true
 # a client that has this `resource` in its `allowed_resources` and
 # requests it with `resource=https://dev-api.localhost`. The same
 # URL works as the consent source of a client in the Admin UI.
-[[consent.sources]]
 resource = 'https://dev-api.localhost'
 source = 'http://localhost:8080/auth/v1/dev/consent'
 name = 'Rauthy Dev API'

@@ -151,7 +151,7 @@ pub async fn delete_sessions(principal: ReqPrincipal) -> Result<HttpResponse, Er
 
 /// Invalidates all existing sessions for the given `user_id`.
 ///
-///**Important:** Since JWT Tokens are stateless, it cannot invalidate already existing tokens.
+/// **Important:** Since JWT Tokens are stateless, it cannot invalidate already existing tokens.
 ///
 /// **Permissions**
 /// - rauthy_admin
@@ -191,7 +191,7 @@ pub async fn delete_sessions_for_user(
 
 /// Delete a single session by ID
 ///
-///**Important:** Since JWT Tokens are stateless, it cannot invalidate already existing tokens.
+/// **Important:** Since JWT Tokens are stateless, it cannot invalidate already existing tokens.
 ///
 /// **Permissions**
 /// - rauthy_admin

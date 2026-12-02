@@ -7,8 +7,7 @@ use crate::entity::groups::Group;
 use crate::entity::magic_links::{MagicLink, MagicLinkUsage};
 use crate::entity::one_time_password::OneTimePassword;
 use crate::entity::pam::users::PamUser;
-use crate::entity::password::PasswordPolicy;
-use crate::entity::password::RecentPasswordsEntity;
+use crate::entity::password::{PasswordPolicy, RecentPasswordsEntity};
 use crate::entity::pictures::UserPicture;
 use crate::entity::pwd_exp_mails::PasswordExpMail;
 use crate::entity::refresh_tokens::{PgDeletedJtis, RefreshToken};
@@ -1600,18 +1599,32 @@ LIMIT $2"
         Ok(res)
     }
 
+    /// Sets the `email_verified` flag. The stored email is returned and the cached user is
+    /// dropped under id and email, because the flag is minted into ID tokens from that cache.
     pub async fn set_email_verified(
         user_id: String,
         email_verified: bool,
     ) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE users SET email_verified = $1 WHERE id = $2";
-        if is_hiqlite() {
+        let sql = "UPDATE users SET email_verified = $1 WHERE id = $2 RETURNING email";
+        let email: Option<String> = if is_hiqlite() {
             DB::hql()
-                .execute(sql, params!(email_verified, user_id))
-                .await?;
+                .execute_returning(sql, params!(email_verified, &user_id))
+                .await?
+                .into_iter()
+                .next()
+                .transpose()?
+                .map(|mut row| row.get("email"))
         } else {
-            DB::pg_execute(sql, &[&email_verified, &user_id]).await?;
+            DB::pg_query_rows(sql, &[&email_verified, &user_id], 1)
+                .await?
+                .first()
+                .map(|row| row.get("email"))
+        };
+
+        if let Some(email) = email {
+            Self::invalidate_cache(&user_id, &email).await?;
         }
+
         Ok(())
     }
 
@@ -1982,7 +1995,8 @@ LIMIT $2"
             None
         };
         let req = UpdateUserRequest {
-            // never update the email directly here, only via email confirmation action from the user
+            // never update the email directly here, only via email confirmation action from the
+            // user
             email: user.email.clone(),
             given_name: upd_user.given_name,
             family_name: upd_user.family_name,

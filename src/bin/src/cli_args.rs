@@ -120,7 +120,8 @@ pub struct ArgsGenKey {
 
 #[derive(Debug, Clone, Parser)]
 pub struct ArgsPasswordHash {
-    /// The amount of memory in bytes used during the key derivation process. MUST NOT be below 32768.
+    /// The amount of memory in bytes used during the key derivation process. MUST NOT be below
+    /// 32768.
     #[clap(short, long, default_value = "131072")]
     pub m_cost: Option<u32>,
 

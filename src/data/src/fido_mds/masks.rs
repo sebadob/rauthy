@@ -107,6 +107,7 @@ macro_rules! mds_bitmask {
 
             /// Sets the bit of `flag`.
             #[inline]
+            #[must_use]
             pub fn insert(self, flag: $flag) -> Self {
                 Self(self.0 | flag as u32)
             }

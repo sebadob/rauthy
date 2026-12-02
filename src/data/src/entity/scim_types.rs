@@ -162,7 +162,7 @@ impl Default for ScimUser {
             id: None,
             external_id: None,
             user_name: String::default(),
-            name: Default::default(),
+            name: Option::default(),
             display_name: None,
             preferred_language: None,
             locale: None,

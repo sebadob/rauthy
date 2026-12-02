@@ -281,7 +281,7 @@ WHERE EXISTS (
             }
         } else {
             let mut cl = DB::pg().await?;
-            pg_discard_txn(&mut cl, id).await?;
+            pg_discard_txn(&mut cl, SQL_RT_DISCARD_PG_DELETE, id).await?;
         }
         Ok(())
     }
@@ -424,9 +424,12 @@ WHERE EXISTS (
     }
 }
 
-/// The Postgres part of [`RefreshToken::discard`] on `cl`: [`PG_DISCARD_STEPS`] in one transaction.
+/// The Postgres part of a refresh token discard on `cl`: [`PG_DISCARD_STEPS`] in one transaction.
+/// `delete_sql` deletes `id` and returns its `access_token_jti`, so that both refresh token
+/// tables run the same transaction, in the same table order as [`PG_DISCARD_STEPS`].
 pub(crate) async fn pg_discard_txn(
     cl: &mut deadpool_postgres::Object,
+    delete_sql: &str,
     id: &str,
 ) -> Result<(), ErrorResponse> {
     let txn = cl
@@ -436,22 +439,22 @@ pub(crate) async fn pg_discard_txn(
         .await?;
     let mut discard = PgDiscard::default();
     for step in PG_DISCARD_STEPS {
-        discard.step(&txn, step, id).await?;
+        discard.step(&txn, step, delete_sql, id).await?;
     }
     txn.commit().await?;
     Ok(())
 }
 
-/// A statement of the Postgres transaction of [`RefreshToken::discard`]
+/// A statement of the Postgres transaction of [`pg_discard_txn`]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PgDiscardStep {
-    /// Deletes the row, see [`SQL_RT_DISCARD_PG_DELETE`]
+    /// Deletes the row with the `delete_sql` of [`pg_discard_txn`]
     Delete,
     /// Revokes the access token the deleted row named
     RevokeAccessToken,
 }
 
-/// The statements of the Postgres transaction of [`RefreshToken::discard`], in order. The refresh token
+/// The statements of the Postgres transaction of [`pg_discard_txn`], in order. The refresh token
 /// table goes before `issued_tokens`, in the order `UserConsent::revoke` takes them, so that a
 /// discard and a revoke of the same refresh token at the same time are serialized instead of
 /// deadlocking. The access token is revoked in the same transaction as the delete.
@@ -473,7 +476,7 @@ pub(crate) enum PgDiscardStep {
 pub(crate) const PG_DISCARD_STEPS: [PgDiscardStep; 2] =
     [PgDiscardStep::Delete, PgDiscardStep::RevokeAccessToken];
 
-/// The state of the Postgres transaction of [`RefreshToken::discard`]
+/// The state of the Postgres transaction of [`pg_discard_txn`]
 #[derive(Debug, Default)]
 pub(crate) struct PgDiscard {
     /// `access_token_jti` of the deleted row
@@ -485,12 +488,13 @@ impl PgDiscard {
         &mut self,
         txn: &deadpool_postgres::Transaction<'_>,
         step: PgDiscardStep,
+        delete_sql: &str,
         id: &str,
     ) -> Result<(), ErrorResponse> {
         match step {
             PgDiscardStep::Delete => {
                 self.jti = txn
-                    .query_opt(SQL_RT_DISCARD_PG_DELETE, &[&id])
+                    .query_opt(delete_sql, &[&id])
                     .await?
                     .and_then(|row| row.get::<_, Option<String>>(0));
             }
@@ -890,7 +894,10 @@ FOR EACH ROW EXECUTE FUNCTION fail_revoke();
             rows.iter().map(|r| r.get(0)).collect()
         };
         for (i, step) in PG_DISCARD_STEPS.into_iter().enumerate() {
-            discard.step(&txn, step, "rt_2").await.unwrap();
+            discard
+                .step(&txn, step, SQL_RT_DISCARD_PG_DELETE, "rt_2")
+                .await
+                .unwrap();
             let row = ids(&txn, SELECT_RT_IDS).await.iter().any(|i| i == "rt_2");
             let revoked = ids(&txn, SELECT_REVOKED).await.iter().any(|i| i == "j_2");
             match step {
@@ -904,13 +911,17 @@ FOR EACH ROW EXECUTE FUNCTION fail_revoke();
         }
         txn.commit().await.unwrap();
 
-        pg_discard_txn(&mut cl, "rt_1").await.unwrap();
+        pg_discard_txn(&mut cl, SQL_RT_DISCARD_PG_DELETE, "rt_1")
+            .await
+            .unwrap();
         assert_eq!(pg_ids(&cl, SELECT_RT_IDS).await, vec!["rt_no_jti"]);
         assert_eq!(pg_ids(&cl, SELECT_REVOKED).await, vec!["j_1", "j_2"]);
 
         // gone already, or without an access token
         for id in ["rt_1", "rt_no_jti", "rt_unknown"] {
-            pg_discard_txn(&mut cl, id).await.unwrap();
+            pg_discard_txn(&mut cl, SQL_RT_DISCARD_PG_DELETE, id)
+                .await
+                .unwrap();
         }
         assert!(pg_ids(&cl, SELECT_RT_IDS).await.is_empty());
         assert_eq!(pg_ids(&cl, SELECT_REVOKED).await, vec!["j_1", "j_2"]);
@@ -929,7 +940,7 @@ FOR EACH ROW EXECUTE FUNCTION fail_revoke();
         cl.batch_execute(DISCARD_FAIL_ROWS).await.unwrap();
         cl.batch_execute(DISCARD_FAIL_PG).await.unwrap();
 
-        let res = pg_discard_txn(&mut cl, "rt_fail").await;
+        let res = pg_discard_txn(&mut cl, SQL_RT_DISCARD_PG_DELETE, "rt_fail").await;
         assert!(res.is_err(), "the revoke must fail");
 
         assert_eq!(

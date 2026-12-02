@@ -1,24 +1,189 @@
 # Changelog
 
-## UNRELEASED
+## v0.38.0
 
 ### Breaking
 
+**YOU WILL NOT BE ABLE TO DOWNGRADE FROM THIS VERSION!**
+
+This is a big release, and the underlying storage layer has changed significantly. It is NOT
+backwards compatible! **Create a backup before you uprgade!**. The only way to ever downgrade from
+this version is by applying a backup!
+
+**If you are upgrading from an older version, it MUST be 0.37!**
+
 #### Upgrade: full restart of all nodes
 
-This release binds refresh tokens to their client and adds user consent (`[consent]`). It needs a
-full restart of all nodes, independent of `consent.enable`.
+For many reasons, this release needs a full cold restart of the whole cluster. If you run a HA
+deployment, nodes will even refuse to come up if nodes with an old version are reachable.
 
-- If you run a HA cluster, you **MUST** stop all nodes with the old version before you start the
-  new one. Do **NOT** do a **ROLLING RELEASE**. Mixed versions in one cluster are not supported.
 - A rollback to an older version after the upgrade is not supported. **CREATE A BACKUP BEFORE YOU
   UPGRADE!**
-- There is no backfill of consent grants for existing users. As long as `consent.enable` is
-  `false` (the default), nothing changes for existing logins and refresh tokens. See the
-  `[consent]` section in the config reference before you enable it.
-- The consent exemption of the password and device code grants does not cover refresh tokens
-  issued before this version, nor device refresh tokens that were already rotated. With
-  `consent.enable`, those need a new login.
+- If you run a HA cluster, you **MUST** stop all nodes with the old version before you start the
+  new one. Do **NOT** do a **ROLLING RELEASE**.
+- When the whole cluster is shut down, start nodes back up 1 by 1 with the new version.
+
+#### Hiqlite v0.17
+
+The DB and Cache layer was updated by a major version shift. It will not be able to downgrade from
+this version. You only way back is via a backup, if you ever need to. The Hiqlite release itself
+is huge, and I will not list every single detail here. If you are interested in the full changelog,
+check out the [Hiqlite Releases](https://github.com/sebadob/hiqlite/releases). I will list the parts
+that affect you the context of Rauthy here.
+
+##### TL;DR
+
+It is a lot faster: Combined, up to 6x in some cases in terms of throughput and 5.3x
+for latency and row mapping, and it got fully robust even when you reach i/o saturation.
+
+##### New Defaults
+
+Defaults for WAL size and `logs_until_snapshot` have been changed. Default WAL size is now 8 MiB and
+a snapshot will only created after 100k logs. If you run a tiny instance, and you want to save every
+bit of disk space, you can reduce WAL size back to 2MiB and `logs_until_snapshot = 10000` to get the
+old behavior. It's now also a lot snappier. If a leader is lost, it usually takes ~0.5 seconds now
+to elect a new one. The fsync callbacks for the Raft layer are now async, and the network requests
+between nodes are pipelined instead of sequential.
+
+##### Slow Queries
+
+If you run a bigger instance and have insufficient read connections for instance, it will emit
+warnings in logs. You have some new config options here:
+
+```toml
+[cluster]
+# The queue wait at which the node logs that its read pool is saturated.
+#
+# A local read waits in the queue of the read pool for one connection to be free, and only the
+# thread that owns the connection can see that wait.  The warning carries the wait, how many reads
+# are queued behind it, and how long this connection's previous query ran - that last number is
+# what separates one query holding a connection from a pool with more reads than connections.  A
+# pool that stays saturated warns once every 10 seconds, not once per query.
+#
+# default: 100ms
+# overwritten by: HQL_SATURATED_POOL_THRESHOLD
+saturated_pool_threshold = '100ms'
+
+# The time a local read may run on its connection before the node logs it as a slow query, naming
+# the statement and never its parameters.
+#
+# Independent of `saturated_pool_threshold` and normally higher than it: one is how long a read
+# waited for a connection, the other how long a read that got one took.
+#
+# A stream is measured from its first row to its drop, the pauses of its consumer included, because
+# its read actor is held for exactly that long. A stream you consume slowly is logged like a query
+# that ran that long, and it blocks its connection just as long.
+#
+# default: 1s
+# overwritten by: HQL_SLOW_QUERY_THRESHOLD
+slow_query_threshold = '1s'
+
+# Log the statement text of a read that ran longer than `slow_query_threshold`.
+#
+# A statement built by the `sql!()` macros carries no value in it - parameters never reach the log.
+# A query typed into the dashboard is different: its values are inline in its text, so a slow
+# dashboard query writes them into the log. Set this to false to keep statement text out of the log
+# entirely. The saturation warning is unaffected, because it never names a statement.
+#
+# default: true
+# overwritten by: HQL_LOG_SLOW_QUERIES
+log_slow_queries = true
+```
+
+##### Backups
+
+The old version required its own bucket on S3 storage. The new one can share a bucket and you can
+push backups from mulitple deployments, when you set a custom file prefix per instance:
+
+```toml
+[cluster]
+# The prefix of every backup file name. A backup is always written as
+# `{backup_file_prefix}_{node_id}_{unix_ts}.sqlite`, on the local disk
+# and in the bucket.
+#
+# Set one prefix per application when several Hiqlite clusters share a
+# single bucket: the cleanup jobs only ever delete files that match this
+# exact shape, so clusters with different prefixes can never delete each
+# other's backups, and objects that are not Hiqlite backups are never
+# touched at all.
+#
+# default: "backup_node"
+# overwritten by: HQL_BACKUP_FILE_PREFIX
+backup_file_prefix = "backup_node"
+
+[hiqlite]
+# On a backup restore, every node other than 1 deletes its state before
+# it joins the restored cluster. With this set, it moves the state into
+# `{data_dir}/pre_restore` instead, and only removes it once it is a
+# member of the restored cluster. If node 1 fails to apply the backup,
+# the previous state of the other nodes is then still there.
+#
+# CAUTION: the old state stays on disk next to the state the node
+# receives from the restored cluster. This needs as much additional disk
+# space as the database, its snapshots and logs take, on every node,
+# until the node joined.
+#
+# default: false
+# overwritten by: HQL_BACKUP_RESTORE_KEEP_PREVIOUS
+backup_restore_keep_previous = false
+```
+
+##### Metrics
+
+Full database metrics will come in a future version, but there is now a `/metrics` endpoint
+(Hiqlite API directly, not Rauthy) which at least gives you information about the backup status.
+
+```toml
+[cluster]
+# Secret for `GET /metrics` (Prometheus) and `GET /backup` (JSON), as
+# `Authorization: Bearer <secret>`. At least 16 characters long and
+# different from `secret_api`: it only reads metrics, so it can live in a
+# scrape config. Both endpoints answer 404 while it is not set.
+# May be set to "$SECRETS" to load from the `secrets_file` above.
+#
+# default: not set
+# overwritten by: HQL_SECRET_METRICS
+secret_metrics = "SuperSecureMetricsSecret1337"
+```
+
+##### Shutdown Delay
+
+You can now configure the shutdown delay. This must be done very carefully though. When not handled
+properly, and when it does not match your readiness checks and load balancers, it may be possible
+that a too low value can route requests to a shutting down instance.
+
+```toml
+[cluster]
+# The pause at the start of a graceful shutdown, before the node leaves
+# the cluster or hands its leadership over. `<API>/ready` answers 503
+# during it, so load balancers and `readinessProbe`s stop routing to
+# this node first. Skipped on a single instance.
+# Keep it at least one readiness check interval + 1s: a shorter delay
+# lets a load balancer route requests to a node that is already shutting
+# down, and those requests fail on the client side. A cluster refuses
+# to start with less than 3s.
+# The whole shutdown is bounded by this delay plus 10.5s for the
+# teardown itself, so keep the sum below your orchestrator's grace
+# period (`terminationGracePeriodSeconds`, 30s by default).
+#
+# default: "9500ms"
+# overwritten by: HQL_SHUTDOWN_DELAY
+shutdown_delay = "9500ms"
+```
+
+##### Documentation
+
+Hiqlite also got a new [Docs Section](https://github.com/sebadob/hiqlite/tree/main/docs). It could
+now be deployed as a classic master - slave like Postgres, or in a GEO replicated setup. These have
+caveats though, and switchovers will not happen automatically.
+
+#### `MIGRATE_DB_FROM` Is Validated At Startup
+
+Rauthy now refuses to start if `MIGRATE_DB_FROM` is set and:
+
+- `HQL_NODES` contains more than one node. Before, the migration was skipped with an error log and
+  the node started anyway, without the migrated data.
+- it does not start with `sqlite:` or `postgres`.
 
 #### SMTP Settings Are Validated At Startup
 
@@ -33,15 +198,12 @@ The first two aborted the process before, but only later, when the mailer connec
 start. A `root_ca` without any certificate in it was silently ignored, so the connection used no
 custom root at all. Such a config needs to be fixed before the upgrade.
 
-#### `MIGRATE_DB_FROM` Is Validated At Startup
-
-Rauthy now refuses to start if `MIGRATE_DB_FROM` is set and:
-
-- `HQL_NODES` contains more than one node. Before, the migration was skipped with an error log and
-  the node started anyway, without the migrated data.
-- it does not start with `sqlite:` or `postgres`.
-
 ### Security
+
+**A timely update is strongly recommended!**
+
+Not all security issues are listed here. There were also 2 high ones which are left out on purpose.
+An advisory for each one of them will be published in the upcoming weeks.
 
 #### RSA signing moved to `aws-lc-rs`
 
@@ -63,6 +225,17 @@ not expired), and it checks for a `force_mfa` requirement by the client the user
 device for. This is only a snaptshot in time though, since it's impossible to re-validate if the
 device is allowed to refresh tokens.
 
+#### Refreshed device tokens stay bound to their device
+
+A refresh of a `device_code` refresh token issued the new tokens as if they came from a normal
+login: the access token lost its `did` claim, and the rotated refresh token was stored as a normal
+refresh token with the normal lifetime. From the first refresh on, the chain no longer belonged to
+the device, so revoking the device did not end it. A device refresh now keeps the device binding,
+and it moves the device's expiry forward, so the cleanup does not remove a device that is still in
+use. Like a regular refresh, it keeps its source token until the replacement exists, so a
+revocation that lands during the refresh ends the chain as well. Chains that were refreshed before
+the update stay unbound until they expire, or until the user's refresh tokens are revoked.
+
 #### Token Exchange is limited to the exchanging client's scopes and lifetime
 
 An exchanged token inherited all scopes of the `subject_token`, even ones the exchanging client is
@@ -77,6 +250,8 @@ A token issued via the Token Exchange now inherits the session of its `subject_t
 refreshed tokens do since [#1775](https://github.com/sebadob/rauthy/issues/1775). With
 `access.token_revoke_on_logout = true`, a logout of that session revokes it as well, and so does an
 admin deleting the session. Before, only a logout of the whole user did.
+
+[#1902](https://github.com/sebadob/rauthy/pull/1902)
 
 #### Forward Auth cookie can no longer be used as a Rauthy session
 
@@ -108,6 +283,8 @@ address applied it without any domain check. Both the request that creates the c
 the confirmation of that link are validated now. Admins are not affected: creating a user, or
 editing the address of an existing one, is an admin decision and can still set any address.
 
+[#1939](https://github.com/sebadob/rauthy/pull/1939)
+
 #### Registration Can Be Blocked For Reserved Mailbox Names
 
 `user_registration.reserved_names` blocks the local part of an E-Mail address, the way
@@ -120,39 +297,189 @@ behind Rauthy can list every mailbox it does not want to be claimed by whoever r
 part for the same two paths, which is what makes such a list non-bypassable on a mail server that
 canonicalizes `ceo+news` into the mailbox `ceo`.
 
+```toml
+[user_registration]
+# The default redirect target for a browser after a user has
+# successfully reset their password via a magic link, or completed  the
+# initial setup of a new account. It can be a relative path, like
+# '/auth/v1/account', or a full URL to your own application.
+#
+# Only used when the magic link itself did not carry a 'redirect_uri',
+# which can be set during a user registration, or with a password reset
+# request from a client. Such a 'redirect_uri' always has priority.
+#
+# If this is not set, no 'Location' header will be returned, and the
+# frontend redirects to the account dashboard, which keeps the current
+# behavior.
+#
+# overwritten by: USER_REG_POST_RESET_REDIRECT_URI
+#post_reset_redirect_uri = 'https://example.com'
+
+# Reject any E-Mail address which contains a `+` in its local part,
+# for the open registration and for a self-service E-Mail change.
+#
+# default: false
+# overwritten by: USER_REG_REJECT_PLUS_SUBADDRESSING
+reject_plus_subaddressing = false
+
+# The local parts of an E-Mail address that are blocked for the open
+# registration and for a self-service E-Mail change. The match is exact
+# and case-insensitive.
+#
+# default: [ 'abuse', 'admin', 'administrator', 'daemon', 'ftp',
+#   'hostmaster', 'mailnull', 'mailer-daemon', 'noc', 'no-reply',
+#   'noreply', 'null', 'operator', 'postmaster', 'proxy', 'root',
+#   'security', 'support', 'uucp', 'usenet', 'webmaster', 'www'
+# ]
+# overwritten by: USER_REG_RESERVED_NAMES - single String, \n separated values
+reserved_names = []
+```
+
+[#1939](https://github.com/sebadob/rauthy/pull/1939)
+
 ### Changes
 
-#### OpenSSL Removed (`webauthn-rs` 0.6 & Pure Rust Crypto)
+#### OpenSSL Removed
 
 The vendored `openssl` / `openssl-sys` dependency has been removed completely from Rauthy.
 `webauthn-rs` has been upgraded to `0.6` (using the pure-Rust RustCrypto backend), `atrium-oauth`
 now uses Rauthy's `rustls`-backed `[http_client]` instead of `native-tls`, and the release binary
-is ~5.3 MB smaller.
+is ~5.3 MB smaller. Existing Passkeys stay compatible without migration.
 
-Existing Passkeys stay compatible without migration. Note that RustCrypto's ASN.1/DER parser is
-stricter than OpenSSL: if you use FIDO device attestation (`webauthn.force_passkey_*` or
-`webauthn.optimistic_attestation`), non-canonical X.509 attestation root certificates in the FIDO
-MDS dataset are now skipped with a warning, and authenticators presenting malformed DER
-attestation certificates will fail attestation (falling back to plain registration when
-`optimistic_attestation = true`).
+**CAUTION:** RustCrypto's ASN.1/DER parser is stricter than OpenSSL: if you use FIDO device
+attestation (`webauthn.force_passkey_*` or `webauthn.optimistic_attestation`), non-canonical X.509
+attestation root certificates in the FIDO MDS dataset are now skipped with a warning, and
+authenticators presenting malformed DER attestation certificates will fail attestation (falling
+back to plain registration when `optimistic_attestation = true`).
+
+[#1988](https://github.com/sebadob/rauthy/pull/1988)
 
 #### User Consent
 
-- `consent.content_cache_ttl` is a Duration like `'10m'` or `'1h'` (default), an Integer is still
-  read as seconds.
-- Remote consent sources may resolve to non-public addresses: only an admin configures them. A
-  redirect from a source on a public address into the internal network is refused. The
-  `consent.danger_allow_private_addresses` switch is gone. Ephemeral client documents keep their
-  address checks and `ephemeral_clients.danger_allow_private_addresses`.
-- A consent revoke deletes all sessions of the user, with a backchannel logout, whoever revokes it:
-  the user itself on the account page, an admin, a group admin or an API key. The user has to sign
-  in again.
-- `DELETE /users/{id}/consents/all` revokes all consents of a user at once, each like a single
-  revoke with its refresh tokens and event, and deletes all sessions of the user. The same users,
-  admins, group admins and API keys as for a single revoke are allowed.
-- For local development, a debug build serves a custom consent document in `en` and `de` from
-  `GET /auth/v1/dev/consent`, which the dev `config.toml` uses as a `[[consent.sources]]` entry.
-  Debug builds accept a plain `http://localhost` consent source for it.
+You can now require user consents during login. The default is disabled. If you run a public
+instance, you may need to be required to request them for legal reasons. You get a few more config
+variables:
+
+```toml
+[consent]
+# Set to `true` to ask users for their consent to a client on the
+# login page. The consent content comes from `[[consent.sources]]`
+# below, the client's consent source in the Admin UI, or the
+# built-in one, which shows the requested scopes. Without it,
+# configured `[[consent.sources]]` log a warning at startup.
+#
+# While it is enabled:
+# - the login page asks for consent, the Admin UI included: a login
+#   without a valid session, which includes one forced by
+#   `prompt=login` or an exceeded `max_age`, always shows the
+#   consent block, while a valid session skips it only when the
+#   user's consent grant for the client and `resource` covers the
+#   requested scopes for the current consent content and there is
+#   no `prompt=consent`. With `prompt=none`, an uncovered request is
+#   answered with `consent_required`. The client's `default_scopes`
+#   are always accepted, other requested scopes can be declined.
+#   The grant is stored with the time, IP and user agent of the
+#   login.
+# - the authorization code exchange, FedCM and a refresh require the
+#   user's consent grant for the client (password, device code and
+#   token exchange tokens issued by this version are exempt). FedCM
+#   has no consent screen: it needs a grant from an earlier login
+#   on the login page.
+# - a client deletion also deletes all legacy refresh tokens (issued
+#   before refresh tokens were bound to a client) of all users, and a
+#   user's consent revoke also deletes that user's legacy refresh
+#   tokens.
+# - every non-exempt refresh token without a consent grant is
+#   deleted, and its access token revoked, on its next refresh.
+#   Turning the flag off again does not restore them.
+#
+# default: false
+# overwritten by: CONSENT_ENABLE
+enable = false
+
+# Lifetime of cached consent content fetched from a remote consent
+# source (see `[[consent.sources]]` below and the per-client
+# consent source in the Admin UI). Accepts Durations like '60s',
+# '10m', '1h', or an Integer as seconds. Only the TOML value takes
+# a bare Integer, the env var needs a unit, e.g. `3600s`.
+# Must be at least 1s.
+# A failed fetch is cached as well, for `min(content_cache_ttl, 60s)`,
+# so an unavailable source is not requested on every lookup.
+#
+# default: 1h
+# overwritten by: CONSENT_CONTENT_CACHE_TTL
+content_cache_ttl = '1h'
+
+# Remote consent sources are configured by an admin, so the source
+# itself may resolve to a loopback, private or otherwise non-public
+# address, unlike ephemeral client documents, and may redirect to
+# another one. A redirect from a source on a public address into
+# the internal network is refused. Consent source fetches follow
+# redirects only to https, never use system proxies and time out
+# after 3 seconds.
+
+[[consent.sources]]
+# The consent source per RFC 8707 resource indicator, with
+# precedence over the client's own consent source.
+#
+# NOTE: This is an array value, and you can specify it multiple
+# times for different resources. Each `resource` may only exist
+# once.
+#
+# The resource indicator, an absolute URI without a fragment.
+# It is matched verbatim against the requested `resource` and
+# must only contain the characters allowed there:
+# [a-zA-Z0-9,.:/_\-&?=~!$'()*+%@]
+#resource = 'https://api.example.com'
+# Either `local` for the built-in consent content (the requested
+# scopes), or an `https://` URL of at most 1024 bytes of the
+# `resource` characters above, without userinfo, fragment or a
+# `lang` query key in any case or form (`LANG`, `lang[]`,
+# `lang.x`, `l%61ng`, ...). Rauthy fetches
+# `GET <url>?lang=<BCP47 language>` and expects:
+# {
+#   "name": "Example API",
+#   "scopes": {
+#     "data.read": {
+#       "title": "Read your data",
+#       "description": "...",
+#       "warning": false
+#     }
+#   },
+#   "intro": "...",
+#   "terms_url": "https://example.com/terms"
+# }
+# The `lang=en` response is required and the default: the
+# response for the user's language is used, the `lang=en` one
+# if that is unavailable.
+# All fields are shown as plain text: HTML in a scope
+# `description` is not rendered, only its text is shown.
+# The version of the consent content is the hash of the content
+# as shown: the name, intro, terms_url and the requested scopes
+# with their title, description and warning (the warnings of
+# the `lang=en` response are shown in every language). The hash
+# covers the field values as received, HTML markup included, so
+# an edit that only changes the markup asks for consent again.
+# Any edit to a shown field asks for consent again, an edit to a
+# scope that was not requested does not. A user who switches the
+# language may be asked again.
+# If the `lang=en` response is unavailable or invalid, the
+# built-in content is used instead.
+# These fallbacks change the version as well and may ask again:
+# the built-in content while `lang=en` is unavailable or
+# invalid, and the `lang=en` content while the translation is
+# unavailable.
+source = 'local'
+# The name of the resource shown on the consent screen. It wins
+# over the `name` of a remote consent document, which is only
+# used for a client's own consent source from the Admin UI.
+name = 'Example API'
+```
+
+[#1843](https://github.com/sebadob/rauthy/pull/1843)
+[#1844](https://github.com/sebadob/rauthy/pull/1844)
+[#1845](https://github.com/sebadob/rauthy/pull/1845)
+[#1959](https://github.com/sebadob/rauthy/pull/1959)
 
 #### Credential Stuffing Detection Can Be Disabled
 
@@ -219,6 +546,12 @@ book chapter _Token Exchange_ for the details.
 ```
 
 [#1896](https://github.com/sebadob/rauthy/issues/1896)
+
+#### RFC 8707 resource indicators for the device authorization grant
+
+RFC 8707 resource indicators can now be used with the device authorization grant flow.
+
+[#1831](https://github.com/sebadob/rauthy/pull/1831)
 
 #### Rolling App Log Files
 
@@ -420,12 +753,16 @@ The Token Exchange now keeps the `act` of the `subject_token` as well, like it a
 both tokens carry an `act`, the exchange is rejected, because the two chains cannot be merged. A
 chain is limited to 32 actors.
 
+[#1902](https://github.com/sebadob/rauthy/pull/1902)
+
 #### Token Exchange can bind the `actor_token` to the exchanging client
 
 With the new per-client option _Actor token from this client only_ (`actor_same_client` via the
 API), an `actor_token` in a Token Exchange must have been issued to the exchanging client itself,
 and any other is rejected with `invalid_request`. It is off by default, which keeps the current
 behavior of accepting any valid access token.
+
+[#1902](https://github.com/sebadob/rauthy/pull/1902)
 
 #### `act` in the Token Introspection
 
@@ -434,14 +771,32 @@ with delegation, including a nested chain, as registered by
 [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693#section-7.5). Nothing changes for tokens without
 an `act`.
 
+[#1902](https://github.com/sebadob/rauthy/pull/1902)
+
+#### Let the user choose MFA method
+
+When a user has OTP + Passkeys registered, you can not opt-in that the user can choose which one to
+use. The default is to always require the way safer passkey if both are registerd, and handles OTP
+only as a fallback.
+
+[#1888](https://github.com/sebadob/rauthy/pull/1888)
+
 #### Always Show _Password Forgotten_
 
 The 'Password forgotten?' link on the login page only shows up after a failed login. With the new
-`access.password_reset_link_always` (`PASSWORD_RESET_LINK_ALWAYS`) set to `true`, it is visible
-from the start, even before the password input is shown. The default is `false`, which keeps the
-current behavior.
-Older versions refuse to start with an unknown config key, so in a mixed-version cluster set it
-via `PASSWORD_RESET_LINK_ALWAYS` until every node is upgraded.
+`access.password_reset_link_always`, it is visible from the start, even before the password input
+is shown. The default is `false`, which keeps the current behavior.
+
+```toml
+[access]
+# By default, the 'Password forgotten?' link on the login page will
+# only show up after a failed login. If set to `true`, it will be
+# visible from the start, even before the password input is shown.
+#
+# default: false
+# overwritten by: PASSWORD_RESET_LINK_ALWAYS
+password_reset_link_always = false
+```
 
 #### Password Reset Redirect Timeout
 
@@ -466,7 +821,7 @@ behavior.
 password_reset_redirect_timeout = 5
 ```
 
-[#1722](https://github.com/sebadob/rauthy/issues/1722)
+[#1880](https://github.com/sebadob/rauthy/issues/1880)
 
 #### Post Reset Redirect
 
@@ -626,7 +981,21 @@ disable_ip_brute_force_protection = false
 max_connections = 1000
 ```
 
-[#1851](https://github.com/sebadob/rauthy/issues/1851)
+> CAUTION: See this as experimental for now. Since each client is different, they might use more
+> or less functions, or others. The current impl does not mean every client will work for logins,
+> it means this is a starting point. We only want to implement the minimum of functionality we
+> actually need. If you have an LDAP client that does not work, we need to know the functionality
+> it's missing, so it can be added.
+
+[#1852](https://github.com/sebadob/rauthy/issues/1852)
+
+#### Compatibility for iOS Resident Keys
+
+iOS resident keys were not working properly. This was not an issue on Rauthys side, but actually
+on Apples, which ignored cred extensions and did not provide the necessary information. More work
+is being done now that tries to also cover such cases, and resident keys should work on iOS now.
+
+[#1825](https://github.com/sebadob/rauthy/pull/1825)
 
 #### Search Users by Name and Username in the Admin UI
 
@@ -634,10 +1003,14 @@ The Users page in the Admin UI can search `given_name` / `family_name` and `pref
 addition to the existing E-Mail and ID. Server-side searches are case-insensitive, and the `q`
 validation accepts names from any script.
 
+[#1933](https://github.com/sebadob/rauthy/pull/1933)
+
 #### Users of a Group / Role in the Admin UI
 
 The _Groups_ and _Roles_ views of the Admin UI have a new _Users_ tab that lists every user that
 is assigned to the selected group / role.
+
+[#1933](https://github.com/sebadob/rauthy/pull/1933)
 
 #### Added I18n: Czech
 
@@ -653,6 +1026,8 @@ stored instead of generating a new random secret. This makes continuous declarat
 clients against a running instance possible, which the bootstrap `Plain` secret cannot do, since the
 bootstrap only runs on an empty database. When `secret` is not given, the behavior is unchanged and
 a new random secret is generated, so existing callers (like the Admin UI) are not affected.
+
+[#1826](https://github.com/sebadob/rauthy/pull/1826)
 
 #### Open Native Apps after MFA Login
 
@@ -689,10 +1064,13 @@ The max password length was validated twice with different values: the password 
 Both are now `1024`, so a user base can be imported from an application that allowed longer
 passwords. The default password policy is untouched.
 
-[](<>)
+[#1943](https://github.com/sebadob/rauthy/pull/1943)
 
 ### Bugfix
 
+- The `state` param validation during upstream provider logins was more strict than it should have
+  been. This prevented the use of upstream providers with clients like e.g. Proxmox.
+  [#1838](https://github.com/sebadob/rauthy/pull/1838)
 - An RP Initiated Logout rejected an expired `id_token_hint` with `Token has expired`, so the user
   ended up on a JSON error and was not logged out. Clients like Outline store the `id_token` at
   login and send it as the hint when the user logs out, which is usually long after the token
@@ -702,18 +1080,31 @@ passwords. The default password policy is untouched.
   session to check, now redirects with `error=login_required`, as OIDC Core requires, instead of
   showing the login page.
 - A busy fetcher of ephemeral client documents now answers `503` with the `x-retry-not-before`
-  and the standard `Retry-After` headers instead of `429`, which is the status of a lockout after failed logins.
+  and the standard `Retry-After` headers instead of `429`, which is the status of a lockout after
+  failed logins.
 - Changing the password from the account page cleared the given and family name and all user
   values, like phone, address and timezone, because the request only contained the password and
   the self-update replaces the whole profile with the request. The password form now sends the
   current profile values along with the new password.
-  [#1866](https://github.com/sebadob/rauthy/issues/1866)
+  [#1867](https://github.com/sebadob/rauthy/issues/1867)
+- `session_validate_ip = false` was not honored for forward auth. It was impossible to disable the
+  additional IP validation.
+  [#1869](https://github.com/sebadob/rauthy/pull/1869)
 - Registering an email OTP from the account page showed the activation code input without ever
   creating the OTP, and therefore without sending the email, whenever the MFA modification token
   was obtained through the re-authentication modal. The pending registration is now resumed after
   a successful re-authentication, and it is dropped when that re-authentication is aborted, so an
   interrupted flow cannot trigger an action on a later, unrelated fetch.
   [#1846](https://github.com/sebadob/rauthy/issues/1846)
+- With `preferred_username.email_fallback` on, `/userinfo` was supposed to return the email as
+  `preferred_username` when none is set. It never did.
+  [#1877](https://github.com/sebadob/rauthy/pull/1877)
+- `at_hash` was computed with the access token alg instead of id token. This could lead to
+  validation issues, theoretically.
+  [#1875](https://github.com/sebadob/rauthy/pull/1875)
+- The clock-skew allowance was meant to accept tokens that expired a few seconds ago. Instead it
+  rejected tokens that were still valid for a few more seconds.
+  [#1871](https://github.com/sebadob/rauthy/pull/1871)
 - Typing the activation code of an email OTP could send the activation twice, because the
   auto-submit that runs once the code has the expected length also re-ran on other changes. It now
   only runs when the code itself changes to a complete value, so each action sends a single request
@@ -2683,12 +3074,12 @@ This means when you had set custom attributes before, they were returned like th
 
 ```json
 {
-    "custom": {
-        "str": "some string",
-        "arr": "[1, 2, 3]",
-        "num": "1337",
-        "obj": "{\"key\": \"value\", \"key2\": 123}"
-    }
+  "custom": {
+    "str": "some string",
+    "arr": "[1, 2, 3]",
+    "num": "1337",
+    "obj": "{\"key\": \"value\", \"key2\": 123}"
+  }
 }
 ```
 
@@ -2696,15 +3087,15 @@ Now instead, since the UI can parse and type the input properly, you will get:
 
 ```json
 {
-    "custom": {
-        "arr": [1, 2, 3],
-        "num": 1337,
-        "obj": {
-            "key": "value",
-            "key2": 123
-        },
-        "str": "some string"
-    }
+  "custom": {
+    "arr": [1, 2, 3],
+    "num": 1337,
+    "obj": {
+      "key": "value",
+      "key2": 123
+    },
+    "str": "some string"
+  }
 }
 ```
 
@@ -3965,54 +4356,54 @@ ports before ready, like so:
 apiVersion: v1
 kind: Service
 metadata:
-    name: rauthy-headless
+  name: rauthy-headless
 spec:
-    type: ClusterIP
-    clusterIP: None
-    # Make sure to only publish them on the headless service
-    # and NOT the one you are using via your reverse proxy!
-    publishNotReadyAddresses: true
-    sessionAffinity: None
-    selector:
-        app: rauthy
-    ports:
-        - name: hiqlite-raft
-          protocol: TCP
-          port: 8100
-          targetPort: 8100
-        - name: hiqlite-api
-          protocol: TCP
-          port: 8200
-          targetPort: 8200
+  type: ClusterIP
+  clusterIP: None
+  # Make sure to only publish them on the headless service
+  # and NOT the one you are using via your reverse proxy!
+  publishNotReadyAddresses: true
+  sessionAffinity: None
+  selector:
+    app: rauthy
+  ports:
+    - name: hiqlite-raft
+      protocol: TCP
+      port: 8100
+      targetPort: 8100
+    - name: hiqlite-api
+      protocol: TCP
+      port: 8200
+      targetPort: 8200
 ```
 
 Then you can make use of the new readiness check in the `StatefulSet`:
 
 ```yaml
 readinessProbe:
-    httpGet:
-        scheme: HTTP
-        # Hiqlite API port
-        port: 8200
-        path: /ready
-    initialDelaySeconds: 5
-    # Do NOT increase this period, because otherwise K8s may not catch
-    # a shutting down pod fast enough and may keep routing requests to
-    # it while is will be unable to handle them properly because of
-    # the shutdown.
-    periodSeconds: 3
-    # We may get a single failure during leader switches
-    failureThreshold: 2
+  httpGet:
+    scheme: HTTP
+    # Hiqlite API port
+    port: 8200
+    path: /ready
+  initialDelaySeconds: 5
+  # Do NOT increase this period, because otherwise K8s may not catch
+  # a shutting down pod fast enough and may keep routing requests to
+  # it while is will be unable to handle them properly because of
+  # the shutdown.
+  periodSeconds: 3
+  # We may get a single failure during leader switches
+  failureThreshold: 2
 livenessProbe:
-    httpGet:
-        scheme: HTTP
-        # Rauthy API port
-        port: 8080
-        path: /auth/v1/health
-    initialDelaySeconds: 60
-    periodSeconds: 30
-    # We may get a single failure during leader switches
-    failureThreshold: 2
+  httpGet:
+    scheme: HTTP
+    # Rauthy API port
+    port: 8080
+    path: /auth/v1/health
+  initialDelaySeconds: 60
+  periodSeconds: 30
+  # We may get a single failure during leader switches
+  failureThreshold: 2
 ```
 
 Apart from that, the `hiqlite-wal` had a bug where the `last_purged_log_id` was overwritten with
@@ -8644,7 +9035,7 @@ The new scope `address` adds:
 
 - `address` in JSON format
 
-    The new scope `phone` adds:
+  The new scope `phone` adds:
 
 - `phone`
 
@@ -9327,11 +9718,11 @@ flow will be started:
 
 - A user changes the E-Mail in the Account view.
 - The E-Mail will not be updated immediately, but:
-    - A verification mail will be sent to the new address with an expiring magic link.
-    - After the user clicked the link in the mail, the new address will be verified.
+  - A verification mail will be sent to the new address with an expiring magic link.
+  - After the user clicked the link in the mail, the new address will be verified.
 - Once a user verifies the new E-Mail:
-    - The address will finally be updated in the users profile.
-    - Information E-Mails about the change will be sent to the old and the new address
+  - The address will finally be updated in the users profile.
+  - Information E-Mails about the change will be sent to the old and the new address
 
 #### `EMAIL_SUB_PREFIX` config variable
 
@@ -9438,9 +9829,9 @@ Webauthn / FIDO 2 updates and features coming in the near future.
 - Removed duplicate `sub` claims from JWT ID Tokens
   [a35db33](https://github.com/sebadob/rauthy/commit/a35db330ff7c6ee680a7d834f08a3db077e08073)
 - Small UI improvements:
-    - Show loading indicator when doing a password change
-    - The Loading animation was changes from JS to a CSS animation
-      [abd0a06](https://github.com/sebadob/rauthy/commit/abd0a06280de4fedef9028f142b6e844bf132d80)
+  - Show loading indicator when doing a password change
+  - The Loading animation was changes from JS to a CSS animation
+    [abd0a06](https://github.com/sebadob/rauthy/commit/abd0a06280de4fedef9028f142b6e844bf132d80)
 - Upgrades to actix-web 4.4 + rustls 0.21 (and all other minor upgrades)
   [070a453](https://github.com/sebadob/rauthy/commit/070a453aaa584ff8d024284de91477626fe5ea6c)
 
@@ -9476,10 +9867,10 @@ hub free tier is.
   [77886a9](https://github.com/sebadob/rauthy/commit/77886a958655b721e96c092df739627d0d5d9172)
   [1061fc2](https://github.com/sebadob/rauthy/commit/1061fc212bb684b153ae99f1439ea312091e32cd)
 - Update the users language in different places:
-    - Language switch in the Account page
-    - Fetch users chosen language from User Registration
-    - Selector from Registration in Admin UI
-      [5ade849](https://github.com/sebadob/rauthy/commit/5ade849dd5a0b139c73a61b8fefde03eff3036bf)
+  - Language switch in the Account page
+  - Fetch users chosen language from User Registration
+  - Selector from Registration in Admin UI
+    [5ade849](https://github.com/sebadob/rauthy/commit/5ade849dd5a0b139c73a61b8fefde03eff3036bf)
 
 ## v0.14.2
 

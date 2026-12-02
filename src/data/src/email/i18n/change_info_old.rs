@@ -23,7 +23,7 @@ impl I18nEmailChangeInfoOld<'_> {
             Language::It => Self::build_it(),
             Language::Ja => Self::build_ja(),
             Language::Ko => Self::build_ko(),
-            Language::Nb => Self::build_en(),
+            Language::Nb => Self::build_nb(),
             Language::Nl => Self::build_nl(),
             Language::Pl => Self::build_pl(),
             Language::Pt => Self::build_pt(),
@@ -164,6 +164,18 @@ impl I18nEmailChangeInfoOld<'_> {
             validity: "이 링크는 보안상의 이유로 짧은 시간 동안에만 유효합니다.",
             expires: "링크 만료일:",
             button_text: "주소 변경 차단",
+        }
+    }
+
+    fn build_nb() -> Self {
+        Self {
+            subject: "Forespørsel om endring av e-postadresse",
+            header: "Forespørsel om endring av e-postadresse for",
+            change_info: "Det er bedt om en endring av e-postadressen din. Ny adresse:",
+            click_link: "Hvis du ikke har bedt om denne endringen, vennligst klikk på lenken nedenfor",
+            validity: "Denne lenken er bare gyldig i en kort periode av sikkerhetsmessige årsaker.",
+            expires: "Lenken utløper:",
+            button_text: "Blokker adresseendring",
         }
     }
 

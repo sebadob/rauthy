@@ -36,8 +36,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cmp::min;
 use std::collections::HashSet;
-use std::fmt::Write;
-use std::fmt::{Debug, Formatter};
+use std::fmt::{Debug, Formatter, Write};
 use std::net::IpAddr;
 use std::str::FromStr;
 use tracing::{debug, error, trace, warn};
@@ -64,16 +63,14 @@ SET name = $1, enabled = $2, confidential = $3, secret = $4, secret_kid = $5, re
     actor_same_client = $27
 WHERE id = $28";
 
-/**
-# OIDC Client
-
-A few values here are saved as CSV Strings instead of having foreign keys and links to other
-tables.
-All deleting and modifying operations are a bit more expensive this way, but we gain a lot of
-performance, when we do reads on clients, which we do most of the time.
-
-`*_lifetime` values are meant to be in seconds.
- */
+/// # OIDC Client
+///
+/// A few values here are saved as CSV Strings instead of having foreign keys and links to other
+/// tables.
+/// All deleting and modifying operations are a bit more expensive this way, but we gain a lot of
+/// performance, when we do reads on clients, which we do most of the time.
+///
+/// `*_lifetime` values are meant to be in seconds.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, FromPgRow)]
 pub struct Client {
     pub id: String,
@@ -499,7 +496,8 @@ VALUES ($1, $2, $3, $4)";
         Ok(clients)
     }
 
-    /// Finds all clients that match an entry in `ids` and have a configured `backchannel_logout_uri`.
+    /// Finds all clients that match an entry in `ids` and have a configured
+    /// `backchannel_logout_uri`.
     pub async fn find_all_bcl(ids: &[&str]) -> Result<Vec<Self>, ErrorResponse> {
         // Unfortunately, we cannot build the `IN` value upfront and use prepared statements,
         // which is why we will filter on the client side for now.
@@ -1418,7 +1416,8 @@ impl Client {
     }
 
     /// Validates the User's access to this client depending on the `force_mfa` setting.
-    /// Do this check after a possible password hash to not leak information to unauthenticated users!
+    /// Do this check after a possible password hash to not leak information to unauthenticated
+    /// users!
     ///
     /// The "rauthy" client is the exception for this check to makes logging into the account
     /// possible without MFA. The force MFA for the Rauthy admin UI is done in
@@ -2469,7 +2468,8 @@ impl Client {
             client_uri: self.client_uri,
             contacts,
             client_secret,
-            // TODO check if we can make sure that a client will renew the secret properly -> let it expire then
+            // TODO check if we can make sure that a client will renew the secret properly -> let it
+            // expire then
             client_secret_expires_at: 0,
             redirect_uris,
             post_logout_redirect_uri,
@@ -3172,8 +3172,8 @@ VALUES ('j_c1', 'u1', 2), ('j_legacy', 'u1', 2), ('j_c2', 'u1', 2),
     //     let client_id = "http://127.0.0.1:10080/client";
     //     let client = Client::ephemeral_from_url(client_id).await.unwrap();
     //
-    //     // only id assertion here, the rest has been validated above in test_from_ephemeral_client()
-    //     assert_eq!(client.id.as_str(), "http://127.0.0.1:10080/client");
+    //     // only id assertion here, the rest has been validated above in
+    // test_from_ephemeral_client()     assert_eq!(client.id.as_str(), "http://127.0.0.1:10080/client");
     // }
     //
     // fn serve_ephemeral_client() -> JoinHandle<()> {

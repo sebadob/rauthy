@@ -30,10 +30,9 @@ use serde_json::{Value, json};
 use std::error::Error;
 use std::io;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::fs;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tokio::time;
+use tokio::{fs, time};
 
 /// The picture the tests upload.
 const LOGO: &str = "../../assets/logo/rauthy_dark_small.png";

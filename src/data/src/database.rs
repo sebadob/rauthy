@@ -5,14 +5,14 @@ use crate::migration::{anti_lockout, bootstrap, db_migrate};
 use crate::rauthy_config::RauthyConfig;
 use crate::shutdown;
 use futures_util::StreamExt;
-use hiqlite::macros::{CacheVariants, embed::*};
+use hiqlite::macros::CacheVariants;
+use hiqlite::macros::embed::*;
 use rauthy_common::constants::CACHE_INVALIDATION_DELAY;
 use rauthy_common::{is_hiqlite, is_postgres};
 use rauthy_error::ErrorResponse;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use semver::Version;
-use std::borrow::Cow;
 use std::env;
 use std::ops::DerefMut;
 use std::sync::{Arc, OnceLock};
@@ -125,7 +125,7 @@ impl DB {
     /// per request.
     pub async fn cache_delete_delayed<K, E>(entries: E) -> Result<(), ErrorResponse>
     where
-        K: Into<Cow<'static, str>>,
+        K: Into<String>,
         E: IntoIterator<Item = (Cache, Option<K>)>,
     {
         sleep(CACHE_INVALIDATION_DELAY).await;

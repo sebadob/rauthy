@@ -229,8 +229,9 @@ pub async fn handle_put_user_password_reset<'a>(
 
     // a `redirect_uri` from the magic link always has priority over the config fallback
     let ml_redirect_uri = match MagicLinkUsage::try_from(&ml.usage)? {
-        MagicLinkUsage::NewUser(redirect_uri) => redirect_uri,
-        MagicLinkUsage::PasswordReset(redirect_uri) => redirect_uri,
+        MagicLinkUsage::NewUser(redirect_uri) | MagicLinkUsage::PasswordReset(redirect_uri) => {
+            redirect_uri
+        }
         MagicLinkUsage::EmailChange(_) => None,
     };
     let redirect_uri = ml_redirect_uri.or_else(|| {

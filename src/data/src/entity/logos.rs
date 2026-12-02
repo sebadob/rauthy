@@ -303,7 +303,8 @@ impl Logo {
             image_medium.write_to(&mut buf, ImageFormat::WebP)?;
             let slf_medium = Self {
                 id: id.clone(),
-                res: logo_res, // will not always be `Medium`, if the given size is smaller than that
+                res: logo_res, /* will not always be `Medium`, if the given size is smaller than
+                                * that */
                 content_type: CONTENT_TYPE_WEBP.to_string(),
                 data: buf.into_inner(),
                 updated: Utc::now().timestamp_millis(),

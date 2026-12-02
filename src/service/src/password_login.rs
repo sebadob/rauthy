@@ -33,11 +33,12 @@ pub async fn password_login(
 
     match user.validate_password(password.clone()).await {
         Ok(()) => {
-            // Very important to do these checks only AFTER a possibly existing password for the user was
-            // validated to never leak data. The errors of these 2 checks are forwarded to the UI for better
-            // UX, to inform the user about an issue with their account while their password was ok.
-            // This means we do the work for hashing the password even for a disabled user, but it leaks
-            // no data at all to someone who does not know the correct password.
+            // Very important to do these checks only AFTER a possibly existing password for the
+            // user was validated to never leak data. The errors of these 2 checks are forwarded to
+            // the UI for better UX, to inform the user about an issue with their account while
+            // their password was ok. This means we do the work for hashing the password even for a
+            // disabled user, but it leaks no data at all to someone who does not know the correct
+            // password.
             user.check_enabled()?;
             user.check_expired()?;
 

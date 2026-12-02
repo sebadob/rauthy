@@ -183,9 +183,9 @@ If you plan on using S3 for backups, paste the proper values into `cluster.s3_*`
 
 > [!NOTE]
 > It seems that in some environments, the above `openssl` command does not output proper values,
-> which 
+> which
 > will make Rauthy panic on startup, when it checks the given values. If you run into that
-> situation, 
+> situation,
 > you can generate them without `openssl` as well, with e.g:
 >
 > <pre><code>
@@ -219,7 +219,7 @@ spec:
         port: 8443
         targetPort: 8443
 ---
-# The headless service is used for the Raft Cluster setup, so Nodes 
+# The headless service is used for the Raft Cluster setup, so Nodes
 # can connect to each other without any load balancer in between.
 apiVersion: v1
 kind: Service
@@ -229,7 +229,7 @@ metadata:
 spec:
   type: ClusterIP
   clusterIP: None
-  # Make sure to only publish them on the headless service 
+  # Make sure to only publish them on the headless service
   # and NOT the one you are using via your reverse proxy!
   publishNotReadyAddresses: true
   sessionAffinity: None
@@ -294,12 +294,12 @@ spec:
         fsGroup: 10001
       containers:
         - name: rauthy
-          image: ghcr.io/sebadob/rauthy:0.37.2
+          image: ghcr.io/sebadob/rauthy:0.38.0
           securityContext:
             capabilities:
               drop:
                 - ALL
-            # User ID 10001 is actually built into the container 
+            # User ID 10001 is actually built into the container
             # at the creation for better security
             runAsUser: 10001
             runAsGroup: 10001
@@ -309,7 +309,7 @@ spec:
             # Hiqlite internal ports
             - containerPort: 8100
             - containerPort: 8200
-            # You may need to adjust this, if you decide to start 
+            # You may need to adjust this, if you decide to start
             # in https only mode or use another port
             - containerPort: 8080
             - containerPort: 8443
@@ -372,7 +372,7 @@ spec:
             #memory:
             # A CPU limit may make sense in case of DDoS attacks or something
             # like this, if you do not have external rate limiting or other
-            # mechanisms. Otherwise, `MAX_HASH_THREADS` is the main mechanism 
+            # mechanisms. Otherwise, `MAX_HASH_THREADS` is the main mechanism
             # to limit resources.
             #cpu: 1000m
       volumes:

@@ -12,7 +12,7 @@ pub async fn refresh_tokens_cleanup() {
     loop {
         interval.tick().await;
 
-        if !DB::hql().is_leader_cache().await {
+        if !DB::hql().is_leader_cache() {
             debug!(
                 "Running HA mode without being the leader - skipping refresh_tokens_cleanup scheduler"
             );

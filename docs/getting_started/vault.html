@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-9d116cea.js";
+            window.path_to_searchindex_js = "../searchindex-d9a252b3.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a3da8eef.js"></script>
@@ -241,16 +241,16 @@ services:
     image: hashicorp/vault:1.20.0
     container_name: dev-vault
     cap_add:
-      - IPC_LOCK  # Lock memory to prevent sensitive data from swapping to disk
+      - IPC_LOCK # Lock memory to prevent sensitive data from swapping to disk
     environment:
       - VAULT_DEV_ROOT_TOKEN_ID=unsafe
       - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
-      - VAULT_ADDR=http://${DOCKER_MACHINE_IP}  # Set the Vault address
+      - VAULT_ADDR=http://${DOCKER_MACHINE_IP} # Set the Vault address
     ports:
-      - "8202:8200"  # Expose Vault port 8200 on host port 8202
-    command: server -dev  # Start Vault in development mode
+      - "8202:8200" # Expose Vault port 8200 on host port 8202
+    command: server -dev # Start Vault in development mode
     healthcheck:
-      test: [ "CMD", "vault", "status" ]
+      test: ["CMD", "vault", "status"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -338,7 +338,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.37.2
+    image: ghcr.io/sebadob/rauthy:0.38.0
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -393,16 +393,16 @@ services:
     image: hashicorp/vault:1.20.0
     container_name: dev-vault
     cap_add:
-      - IPC_LOCK  # Lock memory to prevent sensitive data from swapping to disk
+      - IPC_LOCK # Lock memory to prevent sensitive data from swapping to disk
     environment:
       - VAULT_DEV_ROOT_TOKEN_ID=unsafe
       - VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200
       - VAULT_ADDR=http://${DOCKER_MACHINE_IP}
     ports:
-      - "8202:8200"  # Expose Vault port 8200 on host port 8202
-    command: server -dev  # Start Vault in development mode
+      - "8202:8200" # Expose Vault port 8200 on host port 8202
+    command: server -dev # Start Vault in development mode
     healthcheck:
-      test: [ "CMD", "vault", "status" ]
+      test: ["CMD", "vault", "status"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -508,7 +508,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.37.2
+    image: ghcr.io/sebadob/rauthy:0.38.0
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443

@@ -1,6 +1,5 @@
 use crate::common::{get_auth_headers, get_backend_url};
-use crate::expect_status;
-use crate::expect_status_json;
+use crate::{expect_status, expect_status_json};
 use pretty_assertions::{assert_eq, assert_ne};
 use rauthy_api_types::clients::{
     ClientResponse, DynamicClientRequest, DynamicClientResponse, UpdateClientRequest,
@@ -110,7 +109,8 @@ async fn test_dynamic_client() -> Result<(), Box<dyn Error>> {
         backchannel_logout_uri: None,
     };
 
-    // a fragment, a reserved query key or a comma is rejected - before it would consume the rate limit
+    // a fragment, a reserved query key or a comma is rejected - before it would consume the rate
+    // limit
     for bad_uri in BAD_REDIRECT_URIS {
         payload.redirect_uris = vec![bad_uri.to_string()];
         let res = client.post(&url).json(&payload).send().await?;

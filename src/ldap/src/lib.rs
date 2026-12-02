@@ -42,7 +42,8 @@ const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 // bound sessions are not rechecked, so this caps how long a rotated client secret stays usable
 const MAX_CONN_LIFETIME: Duration = Duration::from_hours(1);
-// each targeted user costs several sequential DB queries, so a search must stay far below a full load
+// each targeted user costs several sequential DB queries, so a search must stay far below a full
+// load
 const MAX_TARGETS: usize = 50;
 
 enum Session {
@@ -295,7 +296,8 @@ async fn check_bind(
                 ));
             }
             let Some(email) = directory::resolve_email(&uid).await? else {
-                // like `password_login` for an unknown email, stuffing lists are mostly unknown names
+                // like `password_login` for an unknown email, stuffing lists are mostly unknown
+                // names
                 if ip_checks {
                     CredStuffDetect::trigger(ip, &uid, Some(&password)).await;
                 }
