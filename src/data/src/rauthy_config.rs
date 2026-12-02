@@ -3524,13 +3524,14 @@ impl Vars {
                     t_str_vec(&mut table, "id_jag.audiences", "resources", "").unwrap_or_default();
                 let scopes =
                     t_str_vec(&mut table, "id_jag.audiences", "scopes", "").unwrap_or_default();
-                let alg = t_str(&mut table, "id_jag.audiences", "alg", "")
-                    .map(|alg| {
+                let alg = t_str(&mut table, "id_jag.audiences", "alg", "").map_or(
+                    JwkKeyPairAlg::RS256,
+                    |alg| {
                         JwkKeyPairAlg::from_str(&alg).unwrap_or_else(|_| {
                             panic!("Invalid `[[id_jag.audiences]]`: unknown `alg` '{alg}'")
                         })
-                    })
-                    .unwrap_or(JwkKeyPairAlg::RS256);
+                    },
+                );
                 check_table_empty(&table, "id_jag.audiences");
 
                 if audience.is_empty() {

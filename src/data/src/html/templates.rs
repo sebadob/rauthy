@@ -141,8 +141,8 @@ impl HtmlTemplate {
             | Self::EmailOld(i)
             | Self::EmailNew(i)
             | Self::RestrictedEmailDomain(i) => i.clone(),
-            Self::ClientFaviconUpdated(i) => i.map(|i| i.to_string()).unwrap_or_default(),
-            Self::ClientLogoUpdated(i) => i.map(|i| i.to_string()).unwrap_or_default(),
+            Self::ClientFaviconUpdated(i) => i.map_or_default(|i| i.to_string()),
+            Self::ClientLogoUpdated(i) => i.map_or_default(|i| i.to_string()),
             Self::ConsentContent(i) => i.to_json_escaped(),
             Self::ErrorDetails(i) | Self::ErrorText(i) => i.to_string(),
             Self::DeviceUserCodeLength(i) | Self::OtpLength(i) => i.to_string(),

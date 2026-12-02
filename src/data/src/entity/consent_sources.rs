@@ -298,7 +298,7 @@ impl LoginConsentContent {
         Self {
             content,
             default_scopes: client.default_scope_names().map(String::from).collect(),
-            granted_scopes: grant.map(UserConsent::scopes_vec).unwrap_or_default(),
+            granted_scopes: grant.map_or_default(UserConsent::scopes_vec),
         }
     }
 
@@ -338,14 +338,12 @@ struct RemoteDocs {
 impl RemoteDocs {
     /// `en` is `None` if `display` is the `en` document.
     fn new(display: RemoteConsent, en: Option<RemoteConsent>) -> Self {
-        let en_warnings = en
-            .map(|en| {
-                en.scopes
-                    .into_iter()
-                    .filter_map(|(name, scope)| scope.warning.then_some(name))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let en_warnings = en.map_or_default(|en| {
+            en.scopes
+                .into_iter()
+                .filter_map(|(name, scope)| scope.warning.then_some(name))
+                .collect()
+        });
         Self {
             display,
             en_warnings,

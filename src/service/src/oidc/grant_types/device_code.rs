@@ -53,15 +53,11 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
 
     if !constant_time_eq::constant_time_eq(
         // TODO compare to live-secret because of graceful secret migration
-        code.client_secret
-            .as_ref()
-            .map(String::as_bytes)
-            .unwrap_or_default(),
+        code.client_secret.as_ref().map_or_default(String::as_bytes),
         payload
             .client_secret
             .as_ref()
-            .map(String::as_bytes)
-            .unwrap_or_default(),
+            .map_or_default(String::as_bytes),
     ) {
         return HttpResponse::BadRequest().json(OAuth2ErrorResponse {
             error: OAuth2ErrorTypeResponse::UnauthorizedClient,

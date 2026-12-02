@@ -679,9 +679,7 @@ pub async fn get_whoami(req: HttpRequest) -> String {
     if RauthyConfig::get().vars.access.whoami_headers {
         let mut s = String::with_capacity(32);
 
-        let ip = real_ip_from_req(&req)
-            .map(|ip| ip.to_string())
-            .unwrap_or_default();
+        let ip = real_ip_from_req(&req).map_or_default(|ip| ip.to_string());
         let _ = writeln!(s, "{ip}\n");
 
         for (k, v) in req.headers() {
@@ -703,8 +701,6 @@ pub async fn get_whoami(req: HttpRequest) -> String {
 
         s
     } else {
-        real_ip_from_req(&req)
-            .map(|ip| ip.to_string())
-            .unwrap_or_default()
+        real_ip_from_req(&req).map_or_default(|ip| ip.to_string())
     }
 }

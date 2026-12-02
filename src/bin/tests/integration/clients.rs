@@ -71,8 +71,10 @@ fn template_value<'a>(html: &'a str, id: &str) -> &'a str {
     let start = format!(r#"<template id="{id}">"#);
     html.split_once(&start)
         .and_then(|(_, rest)| rest.split_once("</template>"))
-        .map(|(value, _)| value)
-        .unwrap_or_else(|| panic!("template {id} missing from authorize HTML"))
+        .map_or_else(
+            || panic!("template {id} missing from authorize HTML"),
+            |(value, _)| value,
+        )
 }
 
 /// GETs the client, overrides `flows_enabled` + `claims`, PUTs it back and returns the

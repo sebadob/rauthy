@@ -386,7 +386,7 @@ fn name(it: &mut Chars<'_>, path: &str) -> Result<String, ErrorResponse> {
 }
 
 fn quoted_name(it: &mut Chars<'_>, path: &str) -> Result<String, ErrorResponse> {
-    let quote = it.next().map(|(_, c)| c).unwrap_or('"');
+    let quote = it.next().map_or('"', |(_, c)| c);
     let mut name = String::with_capacity(16);
 
     while let Some((_, c)) = it.next() {

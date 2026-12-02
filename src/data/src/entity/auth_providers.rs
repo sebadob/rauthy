@@ -601,17 +601,17 @@ impl AuthProvider {
     /// The provider's claim mapping rules, deserialized from the JSON column. Empty when
     /// the provider has no rules. A corrupt row is an `Err`, never a panic.
     pub fn claim_mappings(&self) -> Result<Vec<ClaimMapping>, ErrorResponse> {
-        self.claim_mappings
-            .as_deref()
-            .map(|json| {
+        self.claim_mappings.as_deref().map_or_else(
+            || Ok(Vec::new()),
+            |json| {
                 serde_json::from_str::<Vec<ClaimMapping>>(json).map_err(|err| {
                     ErrorResponse::new(
                         ErrorResponseType::Internal,
                         format!("Cannot deserialize claim_mappings of {}: {err}", self.id),
                     )
                 })
-            })
-            .unwrap_or_else(|| Ok(Vec::new()))
+            },
+        )
     }
 
     /// The provider's compiled claim rules: the paths and every `~` regex of a provider are
@@ -1347,8 +1347,7 @@ impl AuthProviderTemplate {
         for provider in providers {
             let updated = Logo::find_cached(&provider.id, &LogoType::AuthProvider)
                 .await
-                .map(|l| l.updated)
-                .unwrap_or(0);
+                .map_or(0, |l| l.updated);
 
             slf.push(Self {
                 id: provider.id,
@@ -1781,8 +1780,7 @@ impl AuthProviderIdClaims<'_> {
                 language: self
                     .locale
                     .as_ref()
-                    .map(|l| Language::from(l.as_ref()))
-                    .unwrap_or_default(),
+                    .map_or_default(|l| Language::from(l.as_ref())),
                 auth_provider_id: Some(provider.id.clone()),
                 federation_uid: Some(claims_user_id.clone()),
                 ..Default::default()
