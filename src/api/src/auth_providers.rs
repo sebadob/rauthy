@@ -21,7 +21,8 @@ use rauthy_data::entity::users::User;
 use rauthy_data::html::HtmlCached;
 use rauthy_data::language::Language;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
-use rauthy_service::oidc::auth_providers::login_start::{ProviderLoginStart, login_start};
+use rauthy_service::oidc::auth_providers;
+use rauthy_service::oidc::auth_providers::login_start::ProviderLoginStart;
 use spow::pow::Pow;
 use tracing::{debug, error};
 use validator::Validate;
@@ -160,7 +161,7 @@ pub async fn post_provider_login(
 
     let lang = Language::try_from(&req).unwrap_or_default();
     let (cookie, xsrf_token, location) =
-        login_start(payload, ProviderLoginStart::Login(lang)).await?;
+        auth_providers::login_start::login_start(payload, ProviderLoginStart::Login(lang)).await?;
 
     Ok(HttpResponse::Accepted()
         .insert_header((LOCATION, location))
@@ -215,26 +216,25 @@ pub async fn post_provider_callback_handle(
     principal.validate_session_auth_or_init()?;
     payload.validate()?;
 
-    let (auth_step, cookie, new_user_created) =
-        match rauthy_service::oidc::auth_providers::login_finish::login_finish(
-            &req,
-            &payload,
-            // unwrap: we already checked for session auth or init above
-            principal.into_inner().session.unwrap(),
-        )
-        .await
-        {
-            Ok(r) => r,
-            Err(err) => {
-                // the message of `ConsentRequired` is the consent content to ask for
-                if err.error == ErrorResponseType::ConsentRequired {
-                    debug!("Auth Provider Callback asks for consent");
-                } else {
-                    error!("Error during Auth Provider Callback: {}", err.message);
-                }
-                return Err(err);
+    let (auth_step, cookie, new_user_created) = match auth_providers::login_finish::login_finish(
+        &req,
+        &payload,
+        // unwrap: we already checked for session auth or init above
+        principal.into_inner().session.unwrap(),
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(err) => {
+            // the message of `ConsentRequired` is the consent content to ask for
+            if err.error == ErrorResponseType::ConsentRequired {
+                debug!("Auth Provider Callback asks for consent");
+            } else {
+                error!("Error during Auth Provider Callback: {}", err.message);
             }
-        };
+            return Err(err);
+        }
+    };
 
     let mut resp = map_auth_step(auth_step, &req, new_user_created).await?;
     resp.add_cookie(&cookie).map_err(|err| {
@@ -577,7 +577,7 @@ pub async fn post_provider_link(
 
     // directly redirect to the provider login page
     let (login_cookie, xsrf_token, location) =
-        login_start(payload, ProviderLoginStart::Link).await?;
+        auth_providers::login_start::login_start(payload, ProviderLoginStart::Link).await?;
 
     Ok(HttpResponse::Accepted()
         .insert_header((LOCATION, location))
