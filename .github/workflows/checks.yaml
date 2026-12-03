@@ -164,7 +164,7 @@ jobs:
       - name: Code Style Client
         working-directory: ./rauthy-client
         env:
-          # avoid conflicts in CI - the client does not check in a lockfile
+          # avoid conflicts - the client does not check in a lockfile
           CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
         run: |
           cargo clippy --all-targets
@@ -189,7 +189,7 @@ jobs:
       - name: Clippy Examples
         working-directory: ./rauthy-client
         env:
-          # avoid conflicts in CI - the client does not check in a lockfile
+          # avoid conflicts - the client does not check in a lockfile
           CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
         run: |
           cargo clippy --manifest-path examples/actix-web/Cargo.toml --all-targets
@@ -206,6 +206,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Test Client
+        env:
+          # avoid conflicts - the client does not check in a lockfile
+          CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
         working-directory: ./rauthy-client
         run: |
           cargo test --tests
