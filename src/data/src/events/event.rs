@@ -992,7 +992,7 @@ impl Event {
                 .events
                 .level_scim_task_failed
                 .clone(),
-            EventType::BackchannelLogoutFailed,
+            EventType::ScimTaskFailed,
             None,
             Some(i64::from(retries)),
             Some(format!("{client_id} / {action:?}")),
