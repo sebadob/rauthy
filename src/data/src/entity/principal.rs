@@ -62,6 +62,7 @@ impl Principal {
     }
 
     #[inline(always)]
+    #[must_use]
     pub fn is_admin(&self) -> bool {
         self.roles.iter().any(|r| r.as_str() == RAUTHY_ADMIN_ROLE)
     }
@@ -69,6 +70,7 @@ impl Principal {
     /// `true` if this principal holds at least one delegated group-admin role
     /// (`rauthy_admin:<prefix>`), regardless of whether it is also a full admin.
     #[inline]
+    #[must_use]
     pub fn is_group_admin(&self) -> bool {
         self.roles
             .iter()
@@ -79,6 +81,7 @@ impl Principal {
     /// admin, but neither a full `rauthy_admin` nor authenticated via an ApiKey. Used
     /// to apply the group-admin field-level restrictions only when they should apply.
     #[inline]
+    #[must_use]
     pub fn is_session_group_admin(&self) -> bool {
         self.api_key.is_none() && !self.is_admin() && self.is_group_admin()
     }
@@ -434,14 +437,12 @@ impl Principal {
         }
 
         // the new user must be placed into at least one group, so it stays in scope
-        let groups: Vec<&str> = new_groups
-            .map(|g| {
-                g.iter()
-                    .filter(|s| !s.is_empty())
-                    .map(String::as_str)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let groups: Vec<&str> = new_groups.map_or_default(|g| {
+            g.iter()
+                .filter(|s| !s.is_empty())
+                .map(String::as_str)
+                .collect()
+        });
         if groups.is_empty() {
             return Err(ErrorResponse::new(
                 ErrorResponseType::Forbidden,
@@ -473,10 +474,7 @@ impl Principal {
 
     #[inline(always)]
     pub fn has_mfa_active(&self) -> bool {
-        self.session
-            .as_ref()
-            .map(Session::is_mfa_completed)
-            .unwrap_or(false)
+        self.session.as_ref().is_some_and(Session::is_mfa_completed)
     }
 
     /// Returns the `user_id` linked to this session. Will `Err` if this principal does not

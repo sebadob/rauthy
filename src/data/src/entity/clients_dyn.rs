@@ -77,6 +77,7 @@ impl ClientDyn {
 
 impl ClientDyn {
     #[inline]
+    #[must_use]
     pub fn get_cache_entry(id: &str) -> String {
         format!("client_dyn_{id}")
     }
@@ -108,6 +109,7 @@ impl ClientDyn {
         Ok(())
     }
 
+    #[must_use]
     pub fn registration_client_uri(id: &str) -> String {
         format!("{}clients_dyn/{}", RauthyConfig::get().issuer, id)
     }

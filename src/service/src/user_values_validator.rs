@@ -17,6 +17,7 @@ pub struct UserValuesValidator<'a> {
 
 impl<'a> UserValuesValidator<'a> {
     /// `preferred_username` has its own endpoint, so pass the stored one.
+    #[must_use]
     pub fn from_update_req(
         req: &'a UpdateUserRequest,
         preferred_username: Option<&'a str>,

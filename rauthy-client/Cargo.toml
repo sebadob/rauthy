@@ -17,14 +17,8 @@ features = ["backchannel-logout", "device-code", "scim", "userinfo"]
 [features]
 default = []
 
-actix-web = [
-    "dep:actix-web",
-]
-axum = [
-    "dep:axum",
-    "dep:axum-extra",
-    "dep:time",
-]
+actix-web = ["dep:actix-web"]
+axum = ["dep:axum", "dep:axum-extra", "dep:time"]
 backchannel-logout = []
 device-code = []
 qrcode = ["device-code", "dep:qrcode"]
@@ -38,14 +32,21 @@ arc-swap = "1.9"
 base64 = "0.23"
 bincode-next = { version = "3.1.1", features = ["derive", "serde"] }
 chacha20poly1305 = { version = "0.11", features = ["rand_core", "zeroize"] }
-chrono = { version = "0.4.31", default-features = false, features = ["clock", "serde", "std"] }
+chrono = { version = "0.4.31", default-features = false, features = [
+  "clock",
+  "serde",
+  "std",
+] }
 constant_time_eq = { version = "0.6.1", optional = true }
 ed25519-compact = "2.2"
 http = "1"
 percent-encoding = "2"
 rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = [
-    "brotli", "form", "json", "rustls"
+  "brotli",
+  "form",
+  "json",
+  "rustls",
 ] }
 rsa = { version = "0.10", optional = true, features = ["pkcs1v15"] }
 serde = { version = "1.0.180", features = ["derive"] }
@@ -61,7 +62,10 @@ actix-web = { version = "4.4", optional = true, features = [] }
 
 # axum
 axum = { version = "0.8", optional = true, features = [] }
-axum-extra = { version = "0.12.2", optional = true, features = ["cookie", "typed-header"] }
+axum-extra = { version = "0.12.2", optional = true, features = [
+  "cookie",
+  "typed-header",
+] }
 # necessary to fix a vulnerability
 time = { version = "0.3.47", optional = true }
 
@@ -91,7 +95,5 @@ doc_markdown = "allow"
 if_not_else = "allow"
 inline_always = "allow"
 missing_panics_doc = "allow"
-must_use_candidate = "allow"
 needless_pass_by_value = "allow"
-unsafe_derive_deserialize = "allow"
 unused_async_trait_impl = "allow"

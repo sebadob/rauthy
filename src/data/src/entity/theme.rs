@@ -455,6 +455,7 @@ impl ThemeCss {
         Ok(())
     }
 
+    #[must_use]
     pub fn as_bytes(&self) -> Vec<u8> {
         serialize(self).unwrap()
     }

@@ -30,6 +30,7 @@ impl From<&'static VarsTemplate> for I18nEmailRegisteredAlready<'_> {
 }
 
 impl I18nEmailRegisteredAlready<'_> {
+    #[must_use]
     pub fn build(lang: &Language) -> Self {
         let tpls = &RauthyConfig::get().vars.templates.email_registered_already;
         match lang {

@@ -1707,27 +1707,18 @@ LIMIT $2"
                     upd_req.language = Some(lang);
                 }
                 "roles" => {
-                    upd_req.roles = put
-                        .value
-                        .as_array()
-                        .map(|arr| {
-                            arr.iter()
-                                .map(|v| v.as_str().unwrap_or_default().to_string())
-                                .collect()
-                        })
-                        .unwrap_or_default();
+                    upd_req.roles = put.value.as_array().map_or_default(|arr| {
+                        arr.iter()
+                            .map(|v| v.as_str().unwrap_or_default().to_string())
+                            .collect()
+                    });
                 }
                 "groups" => {
-                    upd_req.groups = Some(
-                        put.value
-                            .as_array()
-                            .map(|arr| {
-                                arr.iter()
-                                    .map(|v| v.as_str().unwrap_or_default().to_string())
-                                    .collect()
-                            })
-                            .unwrap_or_default(),
-                    );
+                    upd_req.groups = Some(put.value.as_array().map_or_default(|arr| {
+                        arr.iter()
+                            .map(|v| v.as_str().unwrap_or_default().to_string())
+                            .collect()
+                    }));
                 }
                 "enabled" => upd_req.enabled = put.value.as_bool().unwrap_or(true),
                 "email_verified" => upd_req.email_verified = put.value.as_bool().unwrap_or(true),
@@ -2081,6 +2072,7 @@ LIMIT $2"
 
 impl User {
     #[inline]
+    #[must_use]
     pub fn account_type(&self) -> AccountType {
         if self.federation_uid.is_some() {
             if self.password.is_some() {
@@ -2344,6 +2336,7 @@ impl User {
         self.roles = csv_rename(&self.roles, old, new);
     }
 
+    #[must_use]
     pub fn email_recipient_name(&self) -> String {
         if let Some(n) = &self.family_name {
             format!("{} {n}", self.given_name)
@@ -2354,6 +2347,7 @@ impl User {
 
     /// The `name` claim for the `id_token` and `/userinfo`. With
     /// `user_values.name_order_reverse`, the family name comes first.
+    #[must_use]
     pub fn full_name(&self) -> String {
         let mut parts = [
             self.given_name.as_str(),
@@ -2398,11 +2392,13 @@ impl User {
     }
 
     #[inline]
+    #[must_use]
     pub fn groups_iter(&self) -> Split<'_, char> {
         self.groups.as_deref().unwrap_or_default().split(',')
     }
 
     #[inline]
+    #[must_use]
     pub fn get_roles(&self) -> Vec<String> {
         let mut res = Vec::new();
         if !self.roles.is_empty() {
@@ -2414,6 +2410,7 @@ impl User {
     }
 
     #[inline]
+    #[must_use]
     pub fn roles_iter(&self) -> Split<'_, char> {
         self.roles.as_str().split(',')
     }
@@ -2443,6 +2440,7 @@ impl User {
     }
 
     #[inline(always)]
+    #[must_use]
     pub fn has_webauthn_enabled(&self) -> bool {
         self.webauthn_user_id.is_some()
     }
@@ -2495,9 +2493,7 @@ impl User {
             user_expires: self.user_expires,
             account_type,
             webauthn_user_id: self.webauthn_user_id,
-            user_values: user_values
-                .map(UserValuesResponse::from)
-                .unwrap_or_default(),
+            user_values: user_values.map_or_default(UserValuesResponse::from),
             auth_provider_id: self.auth_provider_id,
             federation_uid: self.federation_uid,
             picture_id: self.picture_id,
@@ -2526,6 +2522,7 @@ impl User {
     }
 
     #[inline]
+    #[must_use]
     pub fn is_admin(&self) -> bool {
         self.roles_iter().any(|r| r == RAUTHY_ADMIN_ROLE)
     }
@@ -2573,6 +2570,7 @@ impl User {
         Ok(needs_update)
     }
 
+    #[must_use]
     pub fn picture_uri(&self) -> Option<String> {
         self.picture_id.as_ref().map(|pic_id| {
             format!(

@@ -2384,10 +2384,9 @@ impl Vars {
             "DYN_CLIENT_REG_TOKEN",
         ) {
             if v == FROM_SECRETS {
-                self.dynamic_clients.reg_token =
-                    mem::take(&mut secrets.database.migrate_pg_password);
+                self.dynamic_clients.reg_token = mem::take(&mut secrets.dynamic_clients.reg_token);
             } else {
-                self.database.migrate_pg_password = Some(v);
+                self.dynamic_clients.reg_token = Some(v);
             }
         }
         if let Some(v) = t_duration(
@@ -3524,13 +3523,14 @@ impl Vars {
                     t_str_vec(&mut table, "id_jag.audiences", "resources", "").unwrap_or_default();
                 let scopes =
                     t_str_vec(&mut table, "id_jag.audiences", "scopes", "").unwrap_or_default();
-                let alg = t_str(&mut table, "id_jag.audiences", "alg", "")
-                    .map(|alg| {
+                let alg = t_str(&mut table, "id_jag.audiences", "alg", "").map_or(
+                    JwkKeyPairAlg::RS256,
+                    |alg| {
                         JwkKeyPairAlg::from_str(&alg).unwrap_or_else(|_| {
                             panic!("Invalid `[[id_jag.audiences]]`: unknown `alg` '{alg}'")
                         })
-                    })
-                    .unwrap_or(JwkKeyPairAlg::RS256);
+                    },
+                );
                 check_table_empty(&table, "id_jag.audiences");
 
                 if audience.is_empty() {
@@ -5082,12 +5082,14 @@ pub struct VarsConsent {
 
 impl VarsConsent {
     /// The registry entry for `resource`, if any.
+    #[must_use]
     pub fn source_for(&self, resource: &str) -> Option<&VarsConsentSource> {
         self.sources.get(resource)
     }
 
     /// `true` if `client` is ephemeral and must request a `resource` but `resource` is `None`:
     /// `consent.enable` is set and `[[consent.sources]]` is not empty.
+    #[must_use]
     pub fn missing_required_resource(&self, client: &Client, resource: Option<&str>) -> bool {
         self.enable && !self.sources.is_empty() && client.is_ephemeral() && resource.is_none()
     }
@@ -5837,6 +5839,7 @@ pub struct VarsWebauthn {
 }
 
 impl VarsWebauthn {
+    #[must_use]
     pub fn is_passkey_reg_type_allowed(&self, resident_key: bool) -> bool {
         let typ = if resident_key {
             PasskeyRegType::ResidentKey
@@ -5863,6 +5866,7 @@ pub enum PasskeyRegType {
 }
 
 impl PasskeyRegType {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Default => "default",
@@ -6158,6 +6162,7 @@ fn trimmed_scopes(scopes: Vec<String>) -> Vec<Cow<'static, str>> {
 }
 
 #[inline]
+#[must_use]
 pub fn err_t(key: &str, parent: &str, typ: &str) -> String {
     let sep = if parent.is_empty() { "" } else { "." };
     format!("Expected type `{typ}` for {parent}{sep}{key}")

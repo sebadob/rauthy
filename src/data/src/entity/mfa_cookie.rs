@@ -18,6 +18,7 @@ pub struct MfaCookie {
 }
 
 impl MfaCookie {
+    #[must_use]
     pub fn new_mfa(email: String, mfa_methods: MfaMethods) -> Self {
         let vars = &RauthyConfig::get().vars;
         let renew_exp = mfa_methods

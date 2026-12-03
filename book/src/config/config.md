@@ -564,6 +564,20 @@ node_id = 1
 # overwritten by: HQL_NODES
 nodes = ["1 localhost:8100 localhost:8200"]
 
+# A node 1 without any Raft state asks the other nodes before it forms
+# a new cluster. If none of them is reachable for 10 seconds, it forms
+# the cluster alone, because that is how a fresh cluster started one
+# node after the other looks. A node 1 that lost its data during a full
+# outage looks the same, and forming a new cluster then splits it off
+# from the data the other nodes still hold. Set this to never form a
+# cluster without peers: all nodes must then be started together
+# (e.g. `podManagementPolicy: Parallel`), and recovering from node 1
+# alone needs it unset for that start.
+#
+# default: false
+# overwritten by: HQL_INIT_REQUIRE_PEERS
+#init_require_peers = false
+
 # You can set the listen addresses for both the API and Raft servers.
 # These need to somewhat match the definition for the `nodes` above,
 # with the difference, that a `node` address can be resolved via DNS,

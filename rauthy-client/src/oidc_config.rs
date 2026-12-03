@@ -44,6 +44,7 @@ pub enum ClaimMapping {
 }
 
 impl ClaimMapping {
+    #[must_use]
     pub fn matches(&self, roles: &[String], groups: &[String]) -> bool {
         match self {
             ClaimMapping::Any => true,
@@ -61,6 +62,7 @@ pub struct JwtClaim {
 }
 
 impl JwtClaim {
+    #[must_use]
     pub fn matches(&self, roles: &[String], groups: &[String]) -> bool {
         match &self.typ {
             JwtClaimTyp::Roles => roles.contains(&self.value),

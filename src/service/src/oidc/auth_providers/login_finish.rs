@@ -34,6 +34,7 @@ pub async fn login_finish<'a>(
 
     let slf = AuthProviderCallback::find_remove(callback_id).await?;
     let provider = AuthProvider::find(&slf.provider_id).await?;
+    provider.validate_enabled()?;
 
     // validate state
     if let Err(err) = validate_callback_state(&provider.issuer, &slf.callback_id, payload) {

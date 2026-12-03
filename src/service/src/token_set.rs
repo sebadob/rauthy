@@ -60,6 +60,7 @@ impl FromStr for AtHashAlg {
 pub struct AtHash(pub String);
 
 impl AtHash {
+    #[must_use]
     pub fn build(access_token: &[u8], alg: AtHashAlg) -> Self {
         let hash = match alg {
             AtHashAlg::Sha256 => digest::digest(&digest::SHA256, access_token),
@@ -101,16 +102,19 @@ pub struct AuthTime(i64);
 
 impl AuthTime {
     #[inline]
+    #[must_use]
     pub fn now() -> Self {
         Self(Utc::now().timestamp())
     }
 
     #[inline]
+    #[must_use]
     pub fn given(ts: i64) -> Self {
         Self(ts)
     }
 
     #[inline]
+    #[must_use]
     pub fn get(&self) -> i64 {
         self.0
     }

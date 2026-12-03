@@ -119,6 +119,7 @@ pub async fn exists_consent_grant(
 
 /// A missing consent grant (`ConsentRequired`) as the `invalid_grant` of the token endpoint. Any
 /// other error is returned as is.
+#[must_use]
 pub fn consent_as_invalid_grant(err: ErrorResponse) -> ErrorResponse {
     if err.error == ErrorResponseType::ConsentRequired {
         ErrorResponse::new(ErrorResponseType::InvalidGrant, err.message)

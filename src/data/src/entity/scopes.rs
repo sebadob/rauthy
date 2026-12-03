@@ -287,7 +287,7 @@ VALUES ($1, $2, $3, $4, $5)";
         };
 
         if is_hiqlite() {
-            let len = clients.as_ref().map(Vec::len).unwrap_or_default() + 1;
+            let len = clients.as_ref().map_or_default(Vec::len) + 1;
             let mut txn: Vec<(&str, Params)> = Vec::with_capacity(len);
 
             if let Some(clients) = &clients {
@@ -418,6 +418,7 @@ WHERE id = $5",
 }
 
 impl Scope {
+    #[must_use]
     pub fn clean_up_attrs(
         req_attrs: Option<Vec<String>>,
         existing_attrs: &HashSet<String>,
@@ -437,6 +438,7 @@ impl Scope {
     /// Note: `groups` is not a default scope, but it will be handled like one for performance
     /// and efficiency reasons.
     #[inline]
+    #[must_use]
     pub fn extract_custom(scopes: &str) -> HashSet<&str> {
         let mut res = HashSet::new();
         for s in scopes.split(' ') {
@@ -451,6 +453,7 @@ impl Scope {
     /// Note: `groups` is not a default scope, but it will be handled like one for performance
     /// and efficiency reasons.
     #[inline]
+    #[must_use]
     pub fn is_custom(scope: &str) -> bool {
         scope != "address"
             && scope != "email"
@@ -465,6 +468,7 @@ impl Scope {
     /// (e.g. `...:device` matches `...:device:ID`), as required by Matrix (MSC3861).
     /// Reference: https://github.com/matrix-org/matrix-spec-proposals/pull/3861
     #[inline]
+    #[must_use]
     pub fn matches(allowed: &str, requested: &str, matrix_enabled: bool) -> bool {
         if allowed == requested {
             return true;

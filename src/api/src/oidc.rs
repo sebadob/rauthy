@@ -118,12 +118,7 @@ pub async fn get_authorize(
     let theme_ts = ThemeCssFull::find_theme_ts(client_id_theme.to_string()).await?;
 
     // check prompt and max_age to possibly force a new session
-    let force_new_session = if params
-        .prompt
-        .as_ref()
-        .map(|p| p.contains("login"))
-        .unwrap_or(false)
-    {
+    let force_new_session = if params.prompt.as_ref().is_some_and(|p| p.contains("login")) {
         true
     } else if let Some(max_age) = params.max_age {
         if let Some(session) = &principal.session {
@@ -1424,7 +1419,7 @@ pub async fn get_forward_auth(req: HttpRequest) -> Result<HttpResponse, ErrorRes
             auth_header(&headers.roles, &info.roles.join(","))?,
             auth_header(
                 &headers.groups,
-                &info.groups.map(|g| g.join(",")).unwrap_or_default(),
+                &info.groups.map_or_default(|g| g.join(",")),
             )?,
             auth_header(&headers.email, &info.email.unwrap_or_default())?,
             auth_header(
