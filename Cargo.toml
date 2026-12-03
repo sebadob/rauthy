@@ -196,6 +196,12 @@ webauthn-rs-proto = "0.6"
 webpki-roots = "1"
 zeroize = "1.8"
 
+# Pinning the yanked 0.2.19 because the latest release looks very suspicious, and all older
+# versions got yanked at the same time, while we never noticed an issue so far.
+# I have not reviewed the latest 0.2.19 yet. We can upgrade afterwards, or when enough time went
+# by, and we can be sure others did (this is heavily used).
+pin-project-lite = "=0.2.18"
+
 [workspace.lints.rust]
 warnings = { level = "deny", priority = -2 }
 unknown_lints = { level = "allow", priority = -1 } # allow nightly lints
