@@ -227,24 +227,23 @@ impl UserPicture {
         }
 
         // make sure to parse, reduce in size, and convert image
-        let bytes = if is_img {
-            // if we have a "real" image: parse, reduce size, convert to webp
-            let mut img = image::load_from_memory(&buf)?;
-            web::block(move || async move {
+        let bytes = web::block(move || {
+            if is_img {
+                // if we have a "real" image: parse, reduce size, convert to webp
+                let mut img = image::load_from_memory(&buf)?;
                 if img.width() > PICTURE_SIZE_PX || img.height() > PICTURE_SIZE_PX {
                     img =
                         img.resize_to_fill(PICTURE_SIZE_PX, PICTURE_SIZE_PX, FilterType::Lanczos3);
                 }
                 // most of these pictures end up somewhere between 25 and 35kB
-                let mut buf = Cursor::new(Vec::with_capacity(32 * 1024));
-                img.write_to(&mut buf, ImageFormat::WebP)?;
-                Ok::<_, ErrorResponse>(buf.into_inner())
-            })
-            .await?
-            .await?
-        } else {
-            Logo::sanitize_svg(&mut buf)?
-        };
+                let mut out = Cursor::new(Vec::with_capacity(32 * 1024));
+                img.write_to(&mut out, ImageFormat::WebP)?;
+                Ok::<_, ErrorResponse>(out.into_inner())
+            } else {
+                Logo::sanitize_svg(&mut buf)
+            }
+        })
+        .await??;
 
         // save img to db + storage
         let new_id = match *PICTURE_STORAGE_TYPE {
