@@ -105,16 +105,21 @@ impl From<ThemeCssFull> for ThemeRequestResponse {
 impl ThemeCssFull {
     /// Returns either the custom theme for a client, if it exists, and the default on any error.
     pub async fn find_with_default(client_id: String) -> Result<Self, ErrorResponse> {
-        // TODO cache these - they are fetched for each HTML Cached Get
+        if let Some(slf) = DB::hql().get(Cache::ThemeTs, &client_id).await? {
+            return Ok(slf);
+        }
+
         let sql = "SELECT * FROM themes WHERE client_id = $1";
         let slf: Self = if is_hiqlite() {
             DB::hql()
-                .query_map_optional(sql, params!(client_id))
+                .query_map_optional(sql, params!(&client_id))
                 .await?
         } else {
             DB::pg_query_opt(sql, &[&client_id]).await?
         }
         .unwrap_or_default();
+
+        DB::hql().put(Cache::ThemeTs, client_id, &slf, None).await?;
 
         Ok(slf)
     }
