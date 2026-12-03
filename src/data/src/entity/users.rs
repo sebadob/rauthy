@@ -205,6 +205,13 @@ impl From<AccountType> for UserAccountTypeResponse {
     }
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[must_use]
+pub(crate) enum SaveOutcome {
+    Saved,
+    EmailAlreadyInUse,
+}
+
 #[derive(Clone, Serialize, Deserialize, FromPgRow)]
 pub struct User {
     pub id: String,
@@ -1207,8 +1214,28 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
     /// Writes every column of this copy but `id`, `created_at` and `picture_id`, which only
     /// [`Self::set_picture_id`] updates, then drops the cached user, also under `old_email`.
     pub async fn save(&self, old_email: Option<String>) -> Result<(), ErrorResponse> {
+        match self.save_checked(old_email).await? {
+            SaveOutcome::Saved => Ok(()),
+            SaveOutcome::EmailAlreadyInUse => Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "E-Mail is already in use",
+            )),
+        }
+    }
+
+    pub(crate) async fn save_checked(
+        &self,
+        old_email: Option<String>,
+    ) -> Result<SaveOutcome, ErrorResponse> {
         if old_email.is_some() {
-            User::is_email_free(self.email.clone()).await?;
+            match Self::find_by_email(self.email.clone()).await {
+                Ok(existing) if existing.id != self.id => {
+                    return Ok(SaveOutcome::EmailAlreadyInUse);
+                }
+                Ok(_) => {}
+                Err(err) if err.error == ErrorResponseType::NotFound => {}
+                Err(err) => return Err(err),
+            }
         }
 
         let lang = self.language.as_str();
@@ -1273,7 +1300,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
 
         // `self` may be a copy read before a concurrent change of a column this save does not
         // write, like `picture_id`: drop the cached user instead of caching this copy
-        self.invalidate_cache_also(old_email.as_deref()).await
+        self.invalidate_cache_also(old_email.as_deref()).await?;
+
+        Ok(SaveOutcome::Saved)
     }
 
     /// Sets the `picture_id` of this user alone, in the database and in this copy, then drops
@@ -2525,16 +2554,6 @@ impl User {
     #[must_use]
     pub fn is_admin(&self) -> bool {
         self.roles_iter().any(|r| r == RAUTHY_ADMIN_ROLE)
-    }
-
-    async fn is_email_free(email: String) -> Result<(), ErrorResponse> {
-        match User::find_by_email(email).await {
-            Ok(_) => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "E-Mail is already in use",
-            )),
-            Err(_) => Ok(()),
-        }
     }
 
     /// Returns `true` if the passwords match and `false` if they don't.

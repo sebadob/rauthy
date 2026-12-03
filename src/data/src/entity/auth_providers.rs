@@ -3,7 +3,7 @@ use crate::database::{Cache, DB};
 use crate::entity::groups::Group;
 use crate::entity::logos::{Logo, LogoType};
 use crate::entity::roles::Role;
-use crate::entity::users::User;
+use crate::entity::users::{SaveOutcome, User};
 use crate::entity::users_values::UserValues;
 use crate::entity::{atproto, auth_provider_cust_impls};
 use crate::language::Language;
@@ -41,7 +41,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
-use tracing::{debug, error};
+use tracing::{debug, error, warn};
 use utoipa::ToSchema;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, postgres_types::FromSql)]
@@ -1197,6 +1197,7 @@ impl AuthProviderCallback {
             return Err(ErrorResponse::new(ErrorResponseType::Internal, msg));
         }
 
+        let mut id_token_err = None;
         if let Some(id_token) = ts.id_token {
             let claims_bytes = AuthProviderIdClaims::self_as_bytes_from_token(&id_token)?;
 
@@ -1208,10 +1209,12 @@ impl AuthProviderCallback {
                     Ok(res) => return Ok(res),
                     Err(err) => {
                         debug!("Error validating the user extracted from the id_claims: {err}");
+                        id_token_err = Some(err);
                     }
                 },
                 Err(err) => {
                     debug!("Failed to extract claims from id_token: {err}. Trying access token.");
+                    id_token_err = Some(err);
                 }
             }
         }
@@ -1239,6 +1242,8 @@ impl AuthProviderCallback {
             }
 
             claims.validate_update_user(provider, link_cookie).await
+        } else if let Some(err) = id_token_err {
+            Err(err)
         } else {
             let err = "Neither `access_token` nor `id_token` existed";
             error!("{err}");
@@ -1772,7 +1777,20 @@ impl AuthProviderIdClaims<'_> {
             user.last_failed_login = None;
             user.failed_login_attempts = None;
 
-            user.save(old_email).await?;
+            match user.save_checked(old_email).await? {
+                SaveOutcome::Saved => {}
+                SaveOutcome::EmailAlreadyInUse => {
+                    warn!(
+                        user_id = user.id,
+                        provider_id = provider.id,
+                        "Cannot sync email from auth provider because another account already uses it"
+                    );
+                    return Err(ErrorResponse::new(
+                        ErrorResponseType::BadRequest,
+                        "Cannot sync email from auth provider because another account already uses it",
+                    ));
+                }
+            }
             user
         } else {
             // Create a new federated user
