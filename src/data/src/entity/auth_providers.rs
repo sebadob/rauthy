@@ -996,6 +996,18 @@ impl AuthProvider {
             Ok(None)
         }
     }
+
+    #[inline]
+    pub fn validate_enabled(&self) -> Result<(), ErrorResponse> {
+        if self.enabled {
+            Ok(())
+        } else {
+            Err(ErrorResponse::new(
+                ErrorResponseType::Forbidden,
+                "providder is disabled",
+            ))
+        }
+    }
 }
 
 impl TryFrom<AuthProvider> for ProviderResponse {
