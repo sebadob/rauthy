@@ -177,53 +177,64 @@ impl UserPicture {
         user_id: String,
         mut payload: actix_multipart::Multipart,
     ) -> Result<HttpResponse, ErrorResponse> {
-        // make sure to always create a new picture with a new id for more efficient caching
-        let mut user = User::find(user_id).await?;
-        if let Some(picture_id) = user.picture_id.take() {
-            Self::remove(picture_id, user.id.clone()).await?;
+        if *PICTURE_STORAGE_TYPE == PictureStorage::Disabled {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "user picture upload is disabled",
+            ));
         }
 
-        // read image data into memory (actix web limits max body size)
-        let mut content_type = "";
-        let mut is_img = false;
-        let mut buf: Vec<u8> = Vec::with_capacity(32 * 1024);
-        if let Some(part) = payload.next().await {
-            let mut field = part?;
+        let mut user = User::find(user_id).await?;
 
-            match field.content_type() {
-                Some(mime) => {
-                    debug!(content_type = ?mime);
-                    let s = mime.as_ref();
-                    match s {
-                        "image/svg+xml" => {
-                            content_type = "image/svg+xml";
-                        }
-                        "image/jpeg" | "image/png" | "image/webp" => {
-                            is_img = true;
-                            // all non-webp images will be converted to webp in the following lines
-                            content_type = "image/webp";
-                        }
-                        _ => {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
-                                "invalid content_type, expected one of: image/svg+xml, \
-                                image/jpeg, image/png, image/webp",
-                            ));
-                        }
+        // read image data into memory (actix web limits max body size)
+        let mut field = match payload.next().await {
+            Some(part) => part?,
+            None => {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "picture payload is missing",
+                ));
+            }
+        };
+        let mut is_img = false;
+        let content_type = match field.content_type() {
+            Some(mime) => {
+                debug!(content_type = ?mime);
+                let s = mime.as_ref();
+                match s {
+                    "image/svg+xml" => "image/svg+xml",
+                    "image/jpeg" | "image/png" | "image/webp" => {
+                        is_img = true;
+                        // all non-webp images will be converted to webp in the following lines
+                        "image/webp"
+                    }
+                    _ => {
+                        return Err(ErrorResponse::new(
+                            ErrorResponseType::BadRequest,
+                            "invalid content_type, expected one of: image/svg+xml, \
+                            image/jpeg, image/png, image/webp",
+                        ));
                     }
                 }
-                None => {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        "content_type is missing",
-                    ));
-                }
             }
+            None => {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "content_type is missing",
+                ));
+            }
+        };
 
-            while let Some(chunk) = field.next().await {
-                let bytes = chunk?;
-                buf.extend(bytes);
-            }
+        let mut buf: Vec<u8> = Vec::with_capacity(32 * 1024);
+        while let Some(chunk) = field.next().await {
+            let bytes = chunk?;
+            buf.extend(bytes);
+        }
+        if buf.is_empty() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "picture payload is empty",
+            ));
         }
 
         // make sure to parse, reduce in size, and convert image
@@ -277,7 +288,14 @@ impl UserPicture {
             }
         };
 
+        let old_picture_id = user.picture_id.clone();
+
         user.set_picture_id(Some(&new_id)).await?;
+        if let Some(old_id) = old_picture_id
+            && let Err(err) = Self::delete_with_data(old_id).await
+        {
+            error!(?err, "Error cleaning up previous user picture");
+        }
 
         Ok(HttpResponse::Ok().body(new_id))
     }
@@ -388,7 +406,17 @@ impl UserPicture {
                     .await?;
                 Ok(resp.streaming(res.bytes_stream()))
             }
-            PictureStorage::Disabled => unreachable!(),
+            PictureStorage::Disabled => {
+                error!(
+                    picture_id = slf.id,
+                    storage = slf.storage,
+                    "Unknown or disabled storage for user picture"
+                );
+                Err(ErrorResponse::new(
+                    ErrorResponseType::Internal,
+                    "invalid storage type",
+                ))
+            }
         }
     }
 
