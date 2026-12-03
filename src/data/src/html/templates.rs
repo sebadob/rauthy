@@ -1,12 +1,12 @@
 use crate::entity::consent_sources::LoginConsentContent;
 use crate::entity::password::PasswordPolicy;
-use crate::language::Language;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::http::StatusCode;
 use actix_web::{HttpResponse, HttpResponseBuilder};
 use askama::Template;
 use rauthy_api_types::generic::PasswordPolicyResponse;
 use rauthy_common::constants::HEADER_HTML;
+use rauthy_common::language::Language;
 use rauthy_error::ErrorResponse;
 use serde::Serialize;
 use std::borrow::Cow;

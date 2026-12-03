@@ -1,7 +1,6 @@
 use rauthy_api_types::clients::{
     ClientResponse, ClientSecretResponse, NewClientRequest, UpdateClientRequest,
 };
-use rauthy_api_types::generic::Language;
 use rauthy_api_types::oidc::{
     GrantType, JwkKeyPairAlg, LoginConsent, LoginRequest, SessionInfoResponse, TokenRequest,
 };
@@ -9,6 +8,7 @@ use rauthy_api_types::users::{
     NewUserRequest, RequestResetRequest, UpdateUserRequest, UserResponse, UserResponseSimple,
 };
 use rauthy_common::constants::CSRF_HEADER;
+use rauthy_common::language::Language;
 use rauthy_common::sha256;
 use rauthy_common::utils::{base64_url_encode, base64_url_no_pad_decode, new_store_id};
 use rauthy_data::entity::consent_sources::LoginConsentContent;

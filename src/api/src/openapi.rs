@@ -24,6 +24,7 @@ use rauthy_api_types::tos::*;
 use rauthy_api_types::users::*;
 use rauthy_api_types::*;
 use rauthy_common::constants::{PROXY_MODE, RAUTHY_VERSION};
+use rauthy_common::language::Language;
 use rauthy_data::entity::auth_providers::AuthProviderTemplate;
 use rauthy_data::rauthy_config::{
     RauthyConfig, UserValueConfigValue, VarsUserPreferredUsername, VarsUserValuesConfig,

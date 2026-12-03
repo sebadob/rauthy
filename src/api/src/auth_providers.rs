@@ -10,6 +10,7 @@ use rauthy_api_types::auth_providers::{
 use rauthy_api_types::generic::LogoParams;
 use rauthy_api_types::users::{LoginResponse, UserResponse};
 use rauthy_common::constants::{HEADER_JSON, PROVIDER_ATPROTO};
+use rauthy_common::language::Language;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::auth_providers::{
     AuthProvider, AuthProviderLinkCookie, AuthProviderTemplate,
@@ -19,7 +20,6 @@ use rauthy_data::entity::pow::PowEntity;
 use rauthy_data::entity::theme::ThemeCssFull;
 use rauthy_data::entity::users::User;
 use rauthy_data::html::HtmlCached;
-use rauthy_data::language::Language;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::oidc::auth_providers;
 use rauthy_service::oidc::auth_providers::login_start::ProviderLoginStart;

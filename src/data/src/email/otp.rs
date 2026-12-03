@@ -84,8 +84,8 @@ pub async fn send_email_otp(code: &str, user: &User) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::language::Language;
     use crate::rauthy_config::Vars;
+    use rauthy_common::language::Language;
 
     #[test]
     fn italian_otp_renders_in_html_and_plain_text() -> Result<(), askama::Error> {

@@ -6,7 +6,6 @@ use crate::entity::roles::Role;
 use crate::entity::users::{SaveOutcome, User};
 use crate::entity::users_values::UserValues;
 use crate::entity::{atproto, auth_provider_cust_impls};
-use crate::language::Language;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::cookie::Cookie;
 use atrium_api::xrpc::http::header::{ACCEPT, AUTHORIZATION};
@@ -28,6 +27,7 @@ use rauthy_common::constants::{
     RAUTHY_ADMIN_GROUP_PREFIX, RAUTHY_ADMIN_ROLE,
 };
 use rauthy_common::json_path::{ClaimNodes, JsonPath, Matcher};
+use rauthy_common::language::Language;
 use rauthy_common::regex::{RE_GROUPS, RE_ROLES_SCOPES};
 use rauthy_common::utils::{
     base64_decode, base64_encode, base64_url_no_pad_decode, deserialize, new_store_id, serialize,

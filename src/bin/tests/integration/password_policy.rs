@@ -3,9 +3,10 @@ use crate::common::{
 };
 use crate::expect_status_json;
 use pretty_assertions::assert_eq;
-use rauthy_api_types::generic::{Language, PasswordPolicyRequest, PasswordPolicyResponse};
+use rauthy_api_types::generic::{PasswordPolicyRequest, PasswordPolicyResponse};
 use rauthy_api_types::users::{UpdateUserRequest, UserResponse};
 use rauthy_common::constants::PASSWORD_MAX_LEN_I32;
+use rauthy_common::language::Language;
 use rauthy_common::utils::new_store_id;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use reqwest::header::HeaderMap;
