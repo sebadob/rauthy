@@ -54,6 +54,11 @@ pub static HEADER_RETRY_NOT_BEFORE: &str = "x-retry-not-before";
 pub static APPLICATION_JSON: &str = "application/json";
 pub static APPLICATION_JSON_SCIM: &str = "application/scim+json";
 pub static TEXT_TURTLE: &str = "text/turtle";
+/// Every response body that was picked from the request's `Accept-Encoding`, also the
+/// pre-compressed assets, themes, and HTML pages. `Vary` names request headers, and a
+/// `Content-Encoding` of the response is not one of them (RFC 9110 § 12.5.5), so a cache which keys
+/// on the wrong field serves the first stored variant to every client.
+pub static VARY_ENCODING: &str = "Accept-Encoding";
 
 pub static TOKEN_API_KEY: &str = "API-Key";
 pub static TOKEN_BEARER: &str = "Bearer";
@@ -118,6 +123,9 @@ pub static IDX_GROUPS: &str = "groups_";
 pub static IDX_JWK_KID: &str = "jwk_kid_";
 pub static IDX_JWK_LATEST: &str = "jwk_latest_";
 pub static IDX_JWKS: &str = "jkws_";
+/// The prefix of every cached `GET /oidc/certs` body. The request flags and the encoding are
+/// appended by `rauthy_data::entity::jwk`, and the `ETag` of the body is what a client validates.
+pub static IDX_JWKS_CERTS: &str = "jwks_certs_";
 pub static IDX_LOGIN_TIME: &str = "login_time_";
 pub static IDX_MFA_MOD: &str = "mfa_mod_";
 pub static IDX_PASSWORD_RULES: &str = "password_rules_";

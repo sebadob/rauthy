@@ -156,7 +156,8 @@ export let I18nAdminFr: I18nAdmin = {
             p1: `La durée de vie du jeton s'applique aux jetons d'accès et d'identification
                 et est exprimée en secondes.`,
             p2: `Si le client prend en charge les algorithmes EdDSA/ed25519, il est toujours préférable de les utiliser.
-                Les algorithmes RSA existent uniquement à des fins de compatibilité.`,
+                Les algorithmes RSA existent uniquement à des fins de compatibilité. ML-DSA
+                nécessite un client capable de valider ces signatures.`,
             p3: `L'algorithme des jetons d'actualisation ne peut pas être modifié, car ceux-ci sont utilisés
                 exclusivement par Rauthy.`,
         },

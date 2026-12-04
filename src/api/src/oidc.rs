@@ -3,7 +3,7 @@ use actix_web::body::BoxBody;
 use actix_web::cookie::time::OffsetDateTime;
 use actix_web::http::header::{
     ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
-    CONTENT_TYPE, HeaderName, HeaderValue, VARY,
+    CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, EntityTag, HeaderName, HeaderValue, VARY,
 };
 use actix_web::http::{StatusCode, header};
 use actix_web::web::{Form, Json, Query};
@@ -17,9 +17,10 @@ use rauthy_api_types::oidc::{
 };
 use rauthy_api_types::sessions::SessionState;
 use rauthy_api_types::users::{LoginResponse, Userinfo};
-use rauthy_common::compression::{compress_br_dyn, compress_gzip_dyn};
+use rauthy_common::compression::{ContentEncoding, compress_br_dyn, compress_gzip_dyn};
 use rauthy_common::constants::{
     APPLICATION_JSON, COOKIE_MFA, HEADER_HTML, HEADER_RETRY_NOT_BEFORE, PROVIDER_ATPROTO,
+    VARY_ENCODING,
 };
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_data::api_cookie::ApiCookie;
@@ -33,7 +34,7 @@ use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::devices::DeviceAuthCode;
 use rauthy_data::entity::fed_cm::FedCMLoginStatus;
 use rauthy_data::entity::ip_rate_limit::DeviceIpRateLimit;
-use rauthy_data::entity::jwk::{JWKS, JWKSPublicKey, JwkKeyPair, JwkKeyPairType};
+use rauthy_data::entity::jwk::{CertsShape, JWKS, JWKSCached, JWKSPublicKey, JwkKeyPair};
 use rauthy_data::entity::logos::{Logo, LogoRes, LogoType};
 use rauthy_data::entity::mfa_cookie::MfaCookie;
 use rauthy_data::entity::pow::PowEntity;
@@ -59,6 +60,9 @@ use std::ops::Add;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 use validator::Validate;
+
+const CERTS_CACHE_CONTROL: HeaderValue =
+    HeaderValue::from_static("public, max-age=0, must-revalidate");
 
 /// OIDC Authorization HTML
 ///
@@ -352,8 +356,8 @@ fn build_authorize_resp(
     let mut builder = HttpResponse::Ok();
     builder
         .insert_header(HEADER_HTML)
-        .insert_header(("content-encoding", encoding))
-        .insert_header((VARY, "content-encoding"));
+        .insert_header((CONTENT_ENCODING, encoding))
+        .insert_header((VARY, VARY_ENCODING));
 
     if browser_id.needs_set_new() == BrowserIdSetNew::Yes {
         builder.cookie(BrowserId::new_cookie());
@@ -601,23 +605,89 @@ pub async fn get_callback_html(
     get,
     path = "/oidc/certs",
     tag = "oidc",
-    responses((status = 200, description = "Ok", body = JWKSCerts)),
+    params(CertsParams),
+    responses(
+        (status = 200, description = "Ok", body = JWKSCerts),
+        (status = 304, description = "Not Modified on a matching `If-None-Match`"),
+    ),
 )]
 #[get("/oidc/certs")]
-pub async fn get_certs(params: Query<CertsParams>) -> Result<HttpResponse, ErrorResponse> {
-    let mut jwks = JWKS::find_pk().await?;
+pub async fn get_certs(
+    req: HttpRequest,
+    accept_encoding: Option<web::Header<header::AcceptEncoding>>,
+    params: Query<CertsParams>,
+) -> Result<HttpResponse, ErrorResponse> {
+    // `skip_akp` defaults to the inverse of the PQC switch: a deployment that does not generate
+    // post-quantum keys also does not serve them by default, and one that does publishes its `AKP`
+    // keys unless a client asks for the reduced set.
+    let shape = CertsShape {
+        skip_okp: params.skip_okp.unwrap_or(false),
+        skip_akp: params
+            .skip_akp
+            .unwrap_or(!RauthyConfig::get().vars.access.pqc_signatures_enabled),
+        rfc_9864: params.rfc_9864.unwrap_or(false),
+    };
 
-    if params.skip_okp.unwrap_or(false) {
-        jwks.keys.retain(|k| k.kty != JwkKeyPairType::OKP);
+    // RFC 9110 § 12.5.3: every coding with a non-zero weight is acceptable and the highest one
+    // wins, which is exactly what actix's own negotiation on this typed header implements. Every
+    // shape is cached pre-compressed under its own key and built with the static compression level,
+    // once per shape and key rotation. It is rebuilt that rarely, so the best compression the
+    // client accepts wins over the one that is cheapest to build.
+    let encoding = match accept_encoding
+        .map(web::Header::into_inner)
+        .and_then(|ae| ae.negotiate([header::Encoding::brotli(), header::Encoding::gzip()].iter()))
+    {
+        Some(header::Encoding::Known(header::ContentEncoding::Brotli)) => ContentEncoding::Br,
+        Some(header::Encoding::Known(header::ContentEncoding::Gzip)) => ContentEncoding::Gzip,
+        _ => ContentEncoding::Identity,
+    };
+    let JWKSCached {
+        etag,
+        encoding,
+        data,
+    } = JWKS::find_certs_cached(encoding, shape).await?;
+    let etag = EntityTag::new_strong(etag);
+
+    // RFC 7232 § 3.1: a client sends the `ETag` of its last response back in `If-None-Match`.
+    let quoted_etag = etag.to_string();
+    let not_modified = req
+        .headers()
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|if_none_match| {
+            if_none_match == "*"
+                || if_none_match
+                    .split(',')
+                    .any(|v| v.trim() == etag.tag() || v.trim() == quoted_etag)
+        });
+
+    // With ML-DSA keys this response is multiple kilobytes, and it only ever changes on a key
+    // rotation, so a client which already has this exact response gets nothing back.
+    if not_modified {
+        // A `304` carries no payload, so the fields describing one,
+        // `Content-Encoding` among them, stay out of it.
+        return Ok(HttpResponse::NotModified()
+            .insert_header((
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            ))
+            .insert_header((header::ETAG, etag))
+            .insert_header((CACHE_CONTROL, CERTS_CACHE_CONTROL))
+            .insert_header((VARY, VARY_ENCODING))
+            .finish());
     }
 
-    let certs = jwks.into_certs(params.rfc_9864.unwrap_or(false));
     Ok(HttpResponse::Ok()
         .insert_header((
             header::ACCESS_CONTROL_ALLOW_ORIGIN,
             HeaderValue::from_static("*"),
         ))
-        .json(certs))
+        .insert_header((CONTENT_TYPE, APPLICATION_JSON))
+        .insert_header((CONTENT_ENCODING, encoding.header()))
+        .insert_header((VARY, VARY_ENCODING))
+        .insert_header((header::ETAG, etag))
+        .insert_header((CACHE_CONTROL, CERTS_CACHE_CONTROL))
+        .body(data))
 }
 
 /// Single JWK by kid
@@ -634,9 +704,13 @@ pub async fn get_cert_by_kid(
     kid: web::Path<String>,
     params: Query<CertsParams>,
 ) -> Result<HttpResponse, ErrorResponse> {
-    let kp = JwkKeyPair::find(kid.into_inner()).await?;
+    let kid = kid.into_inner();
+    let kp = JwkKeyPair::find(kid.clone()).await?;
     let pub_key = JWKSPublicKey::from_key_pair(&kp)?;
 
+    // `CertsParams` shapes the collection response only. A key that is addressed by `kid` is
+    // always served, and a client that asked to strip its kty from the collection still has to be
+    // able to resolve that same key by `kid`.
     Ok(HttpResponse::Ok()
         .insert_header((
             header::ACCESS_CONTROL_ALLOW_ORIGIN,

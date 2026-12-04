@@ -149,7 +149,8 @@ export let I18nAdminEs: I18nAdmin = {
         tokenLifetime: {
             p1: `La duración del token se aplica a los Access tokens y los ID tokens y se indica en segundos.`,
             p2: `Si el Client admite algoritmos EdDSA / Ed25519, deberían ser siempre la opción
-                preferida. Los algoritmos RSA solo existen por compatibilidad.`,
+                preferida. Los algoritmos RSA solo existen por compatibilidad. ML-DSA requiere
+                un Client que puede validar estas firmas.`,
             p3: `El algoritmo de los refresh tokens no se puede cambiar, ya que solo los usa Rauthy.`,
         },
     },

@@ -1104,6 +1104,7 @@ async fn test_dpop() -> Result<(), Box<dyn Error>> {
             n: None,
             e: None,
             x: Some(base64_url_encode(kp.pk.as_slice())),
+            pub_key: None,
         },
         kid: None,
     };

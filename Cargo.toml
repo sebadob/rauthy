@@ -108,6 +108,7 @@ lettre = { version = "0.11", default-features = false, features = [
 maxminddb = "0.32"
 mime = "0.3.17"
 mime_guess = "2"
+ml-dsa = { version = "0.1.2", features = ["zeroize"] }
 num_cpus = "1"
 oxrdf = "0.3.5"
 oxttl = "0.2.5"
@@ -149,6 +150,7 @@ serde = { version = "1", features = ["derive"] }
 serde_cbor_2 = "0.13"
 serde_json = "1"
 serde_urlencoded = "0.7.1"
+shake = "0.1"
 spow = { version = "0.7", features = ["server"] }
 strum = { version = "0.28", features = ["derive"] }
 svg-hush = "0.9.4"

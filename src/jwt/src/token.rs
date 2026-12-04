@@ -344,6 +344,45 @@ mod tests {
     }
 
     #[test]
+    fn test_mldsa_bearer_token_roundtrip() -> Result<(), ErrorResponse> {
+        // RFC 9964 signs with `"alg":"ML-DSA-65"` and a raw FIPS 204 signature. Each parameter
+        // set is its own key, so no other set may validate the token.
+        let kp = JwkKeyPair {
+            kid: "mldsa-65".to_string(),
+            typ: JwkKeyPairAlg::MlDsa65,
+            bytes: vec![9u8; 32],
+        };
+        let claims = serde_json::json!({
+            "iss": "http://localhost:8080/auth/v1",
+            "exp": Utc::now().timestamp() + 60,
+            "iat": Utc::now().timestamp(),
+            "nbf": Utc::now().timestamp(),
+            "typ": "Bearer",
+        });
+        let token = JwtToken::build(&kp, &claims, JwtHeaderType::AtJwt)?;
+
+        let mut buf = Vec::new();
+        base64_url_no_pad_decode_buf(token.split('.').next().unwrap(), &mut buf)?;
+        let header = serde_json::from_slice::<serde_json::Value>(&buf)?;
+        assert_eq!(header["alg"], "ML-DSA-65");
+        assert_eq!(header["typ"], "at+jwt");
+
+        buf.clear();
+        kp.verify_token(&token, &mut buf)?;
+
+        let kp44 = JwkKeyPair {
+            kid: "mldsa-44".to_string(),
+            typ: JwkKeyPairAlg::MlDsa44,
+            // same seed, still a completely different key pair
+            bytes: vec![9u8; 32],
+        };
+        assert!(!kp44.typ.is_compatible_with(&kp.typ));
+        assert!(kp44.verify_token(&token, &mut Vec::new()).is_err());
+
+        Ok(())
+    }
+
+    #[test]
     fn test_validation_claims() -> Result<(), ErrorResponse> {
         let now = Utc::now().timestamp();
         let iss = "http://localhost:8080/auth/v1";

@@ -29,14 +29,14 @@ pub struct WellKnown {
     pub grant_types_supported: [&'static str; 6],
     pub response_types_supported: [&'static str; 1],
     pub subject_types_supported: [&'static str; 1],
-    pub id_token_signing_alg_values_supported: [&'static str; 5],
+    pub id_token_signing_alg_values_supported: Vec<&'static str>,
     pub token_endpoint_auth_methods_supported: [&'static str; 3],
-    pub token_endpoint_auth_signing_alg_values_supported: [&'static str; 5],
+    pub token_endpoint_auth_signing_alg_values_supported: Vec<&'static str>,
     pub claims_supported: [&'static str; 12],
     pub claim_types_supported: [&'static str; 3],
     pub scopes_supported: Vec<String>,
     pub code_challenge_methods_supported: [&'static str; 2],
-    pub dpop_signing_alg_values_supported: [&'static str; 5],
+    pub dpop_signing_alg_values_supported: Vec<&'static str>,
     pub service_documentation: &'static str,
     pub ui_locales_supported: Vec<&'static str>,
     pub claims_parameter_supported: bool,
@@ -51,7 +51,7 @@ pub struct WellKnown {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity_chaining_requested_token_types_supported: Option<[&'static str; 1]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub id_jag_signing_alg_values_supported: Option<[&'static str; 5]>,
+    pub id_jag_signing_alg_values_supported: Option<Vec<&'static str>>,
 }
 
 // Versioned, because the cached document is shared across the cluster and its contents change
@@ -148,7 +148,7 @@ impl WellKnown {
             ],
             response_types_supported: ["code"],
             subject_types_supported: ["public"],
-            id_token_signing_alg_values_supported: ["RS256", "RS384", "RS512", "EdDSA", "Ed25519"],
+            id_token_signing_alg_values_supported: Self::signing_algs(),
             // `none`: public clients, including ephemeral (CIMD) clients, authenticate at the
             // token endpoint with PKCE only.
             token_endpoint_auth_methods_supported: [
@@ -156,9 +156,7 @@ impl WellKnown {
                 "client_secret_basic",
                 "none",
             ],
-            token_endpoint_auth_signing_alg_values_supported: [
-                "RS256", "RS384", "RS512", "EdDSA", "Ed25519",
-            ],
+            token_endpoint_auth_signing_alg_values_supported: Self::signing_algs(),
             claims_supported: [
                 "iss",
                 "azp",
@@ -176,7 +174,7 @@ impl WellKnown {
             claim_types_supported: ["normal", "aggregated", "distributed"],
             scopes_supported,
             code_challenge_methods_supported: ["plain", "S256"],
-            dpop_signing_alg_values_supported: ["RS256", "RS384", "RS512", "EdDSA", "Ed25519"],
+            dpop_signing_alg_values_supported: Self::signing_algs(),
             service_documentation: "https://sebadob.github.io/rauthy/",
             ui_locales_supported,
             claims_parameter_supported: true,
@@ -187,8 +185,18 @@ impl WellKnown {
                 .enable,
             identity_chaining_requested_token_types_supported: id_jag
                 .then_some([TokenType::IdJag.as_str()]),
-            id_jag_signing_alg_values_supported: id_jag
-                .then_some(["RS256", "RS384", "RS512", "EdDSA", "Ed25519"]),
+            id_jag_signing_alg_values_supported: id_jag.then_some(Self::signing_algs()),
         }
+    }
+
+    /// The signing algorithms this AS signs tokens with, in the order it publishes them. `ML-DSA`
+    /// is only listed while `access.pqc_signatures_enabled` generates its keys, because RFC 9964
+    /// puts the resulting `AKP` keys into the very same `jwks_uri` these lists describe.
+    fn signing_algs() -> Vec<&'static str> {
+        let mut algs = vec!["RS256", "RS384", "RS512", "EdDSA", "Ed25519"];
+        if RauthyConfig::get().vars.access.pqc_signatures_enabled {
+            algs.extend_from_slice(&["ML-DSA-44", "ML-DSA-65"]);
+        }
+        algs
     }
 }

@@ -1,6 +1,7 @@
 use crate::common::{get_auth_headers, get_backend_url, get_issuer};
 use crate::{expect_status, expect_status_json};
 use pretty_assertions::assert_eq;
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, VARY};
 use serde::Deserialize;
 use serde_json::Value;
 use std::error::Error;
@@ -80,6 +81,19 @@ async fn test_get_well_known() -> Result<(), Box<dyn Error>> {
             .iter()
             .any(|alg| alg == "RS256")
     );
+    // `config-test.toml` enables `access.pqc_signatures_enabled`, which advertises the RFC 9964
+    // sets in every list of algorithms Rauthy signs with
+    for algs in [
+        &content.id_token_signing_alg_values_supported,
+        &content.token_endpoint_auth_signing_alg_values_supported,
+        &content.dpop_signing_alg_values_supported,
+        &content.id_jag_signing_alg_values_supported,
+    ] {
+        assert!(
+            algs.iter().any(|alg| alg == "ML-DSA-65"),
+            "the discovery doc advertises ML-DSA-65"
+        );
+    }
     // don't test the rest for now as it might change soon again
 
     Ok(())
@@ -194,6 +208,39 @@ async fn test_search_sessions_by_ip() -> Result<(), Box<dyn Error>> {
         !sessions.is_empty(),
         "the admin session must be found by IP"
     );
+
+    Ok(())
+}
+
+/// `Vary` names the request header a response was selected from (RFC 9110 § 12.5.5), and
+/// `/timezones` answers with the pre-compressed body the request can decode, cached `public` for
+/// 30 days. A cache which keys on the `Content-Encoding` of the response has a single key for
+/// every variant and serves the first stored body to clients that cannot decode it.
+#[tokio::test]
+async fn test_timezones_vary_accept_encoding() -> Result<(), Box<dyn Error>> {
+    let url = format!("{}/timezones", get_backend_url());
+    let http = reqwest::Client::builder()
+        .brotli(false)
+        .build()
+        .expect("a client without automatic decompression");
+    let res = http.get(&url).header(ACCEPT_ENCODING, "br").send().await?;
+
+    // `expect_status!` consumes the `Response`, so the headers are read first.
+    let headers = res.headers();
+    assert_eq!(
+        headers
+            .get(CONTENT_ENCODING)
+            .expect("a `Content-Encoding`")
+            .to_str()?,
+        "br",
+        "the endpoint serves its brotli body to a request that accepts it"
+    );
+    assert_eq!(
+        headers.get(VARY).expect("a `Vary`").to_str()?,
+        "Accept-Encoding",
+        "the cache has to key on the request header that selected this body"
+    );
+    expect_status!(res, 200, "GET /timezones");
 
     Ok(())
 }

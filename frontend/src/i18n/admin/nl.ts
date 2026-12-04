@@ -152,7 +152,8 @@ export let I18nAdminNl: I18nAdmin = {
         tokenLifetime: {
             p1: `De token-levensduur is van toepassing op Access- en ID-tokens en wordt opgegeven in seconden.`,
             p2: `Als de client EdDSA / Ed25519-algoritmen ondersteunt, moet dit altijd de voorkeurskeuze
-                zijn. RSA-algoritmen bestaan alleen voor compatibiliteit.`,
+                zijn. RSA-algoritmen bestaan alleen voor compatibiliteit. ML-DSA vereist
+                een client die deze handtekeningen kan valideren.`,
             p3: `Het algoritme voor vernieuwingstokens kan niet worden gewijzigd, omdat deze alleen door Rauthy
                 worden gebruikt.`,
         },

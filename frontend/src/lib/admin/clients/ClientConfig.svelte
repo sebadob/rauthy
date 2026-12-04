@@ -137,7 +137,17 @@
         tokenExchange: initialClient.flows_enabled.includes(AuthFlowTokenExchange),
     });
 
-    const optionsAlgs: JwkKeyPairAlg[] = ['RS256', 'RS384', 'RS512', 'EdDSA', 'Ed25519'];
+    // ML-DSA-87 is not listed: Rauthy only generates 44 and 65, 87 is accepted for validation
+    // of remote keys only. Both values need `access.pqc_signatures_enabled`.
+    const optionsAlgs: JwkKeyPairAlg[] = [
+        'RS256',
+        'RS384',
+        'RS512',
+        'EdDSA',
+        'Ed25519',
+        'ML-DSA-44',
+        'ML-DSA-65',
+    ];
     let accessTokenAlg: JwkKeyPairAlg = $state(initialClient.access_token_alg);
     let idTokenAlg: JwkKeyPairAlg = $state(initialClient.id_token_alg);
     let tokenLifetime: string = $state(initialClient.access_token_lifetime.toString());
