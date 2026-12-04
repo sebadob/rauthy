@@ -1,8 +1,9 @@
 use crate::common::{
-    TestClient, TestClientSetup, USER_PASSWORD, code_state_from_headers,
-    cookie_csrf_headers_from_res_direct, create_client, create_login_user, create_test_client,
-    delete_client, delete_test_client, delete_user, get_auth_headers, get_backend_url, get_client,
-    get_solved_pow, password_token_set_for, put_client, send_login, update_request,
+    REFRESH_TOKEN_GONE, REFRESH_TOKEN_NOT_FOUND, TestClient, TestClientSetup, USER_PASSWORD,
+    assert_refresh_invalid_grant, code_state_from_headers, cookie_csrf_headers_from_res_direct,
+    create_client, create_login_user, create_test_client, delete_client, delete_test_client,
+    delete_user, get_auth_headers, get_backend_url, get_client, get_solved_pow,
+    password_token_set_for, put_client, send_login, update_request,
 };
 use crate::{expect_status, expect_status_json};
 use pretty_assertions::assert_eq;
@@ -257,7 +258,7 @@ async fn test_client_delete_drops_its_refresh_tokens() -> Result<(), Box<dyn Err
     let res = expect_status!(res, 400);
     let body = res.text().await?;
     assert!(
-        body.contains("Refresh Token not found"),
+        body.contains(REFRESH_TOKEN_NOT_FOUND),
         "the deleted client must have taken its refresh tokens with it: {body}"
     );
     assert_eq!(
@@ -296,25 +297,25 @@ async fn test_sessionless_refresh_is_single_use() -> Result<(), Box<dyn Error>> 
     let res = refresh(client, &original).await;
     let res = expect_status!(res, 200);
     let rotated: TokenSet = res.json().await?;
-    assert_eq!(
-        refresh(client, &original).await.status(),
-        400,
-        "the consumed refresh token must be gone"
-    );
+    assert_refresh_invalid_grant(
+        refresh(client, &original).await,
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
 
     let (first, second) = tokio::join!(refresh(client, &rotated), refresh(client, &rotated));
-    let mut statuses = [first.status().as_u16(), second.status().as_u16()];
-    statuses.sort_unstable();
-    assert_eq!(
-        statuses,
-        [200, 400],
-        "a rotation must be usable exactly once"
-    );
-    assert_eq!(
-        refresh(client, &rotated).await.status(),
-        400,
-        "the rotated refresh token must be gone after its use"
-    );
+    let (winner, loser) = if first.status().is_success() {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    expect_status!(winner, 200, "a rotation must be usable exactly once");
+    assert_refresh_invalid_grant(loser, Some(REFRESH_TOKEN_GONE)).await;
+    assert_refresh_invalid_grant(
+        refresh(client, &rotated).await,
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
 
     b.teardown().await?;
     Ok(())

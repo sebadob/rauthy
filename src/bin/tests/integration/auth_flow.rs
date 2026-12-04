@@ -1076,7 +1076,11 @@ async fn test_password_flow() -> Result<(), Box<dyn Error>> {
 
 #[tokio::test]
 async fn test_refresh_invalid_token_is_invalid_grant() -> Result<(), Box<dyn Error>> {
-    assert_refresh_invalid_grant(&reqwest::Client::new(), "not-a-jwt".to_string()).await;
+    assert_refresh_invalid_grant(
+        refresh(&reqwest::Client::new(), "not-a-jwt".to_string()).await,
+        None,
+    )
+    .await;
     Ok(())
 }
 
@@ -1092,7 +1096,7 @@ async fn test_refresh_tampered_signature_is_invalid_grant() -> Result<(), Box<dy
     signature.insert(0, if first == 'A' { 'B' } else { 'A' });
     let tampered = format!("{head}.{signature}");
 
-    assert_refresh_invalid_grant(&reqwest::Client::new(), tampered).await;
+    assert_refresh_invalid_grant(refresh(&reqwest::Client::new(), tampered).await, None).await;
     Ok(())
 }
 

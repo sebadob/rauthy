@@ -40,6 +40,13 @@ pub const USER_PASSWORD: &str = "Login-TEST.1234!#$";
 /// redeem its code.
 pub const DEVICE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
+/// The message of a refresh rejection whose row was deleted.
+pub const REFRESH_TOKEN_NOT_FOUND: &str = "Refresh Token not found";
+
+/// Both row-missing messages: the lookup miss and the rotation-fencing loss. A stale row answers
+/// "has expired" instead.
+pub const REFRESH_TOKEN_GONE: &[&str] = &[REFRESH_TOKEN_NOT_FOUND, "Invalid Refresh Token"];
+
 /// Asserts the status code of a response and returns it. Only use this when the body is *not*
 /// needed — to get the JSON body, use [`expect_status_json!`]. The `panic!` reports this macro's
 /// call site, not this definition. The optional last argument adds context to the panic, which is
@@ -385,12 +392,20 @@ pub async fn refresh(client: &reqwest::Client, refresh_token: String) -> Respons
         .unwrap()
 }
 
-/// Asserts that a refresh grant is rejected with RFC 6749 `invalid_grant`.
-pub async fn assert_refresh_invalid_grant(client: &reqwest::Client, refresh_token: String) {
-    let res = refresh(client, refresh_token).await;
+/// Asserts that a refresh grant is rejected with RFC 6749 `invalid_grant`. When
+/// `expected_messages` is given, the response message must contain at least one of them, to pin
+/// which rejection path answered.
+pub async fn assert_refresh_invalid_grant(res: Response, expected_messages: Option<&[&str]>) {
     let res = expect_status!(res, 400);
     let err = res.json::<ErrorResponse>().await.unwrap();
     assert_eq!(err.error, ErrorResponseType::InvalidGrant);
+    if let Some(expected) = expected_messages {
+        assert!(
+            expected.iter().any(|msg| err.message.contains(msg)),
+            "expected one of {expected:?} in: {}",
+            err.message
+        );
+    }
 }
 
 pub async fn get_token_set_init_client() -> TokenSet {
