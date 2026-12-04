@@ -1,12 +1,5 @@
 export type JwkKeyPairAlg =
-    | 'RS256'
-    | 'RS384'
-    | 'RS512'
-    | 'EdDSA'
-    | 'Ed25519'
-    | 'ML-DSA-44'
-    | 'ML-DSA-65'
-    | 'ML-DSA-87';
+    'RS256' | 'RS384' | 'RS512' | 'EdDSA' | 'Ed25519' | 'ML-DSA-44' | 'ML-DSA-65' | 'ML-DSA-87';
 export type JwkKeyPairType = 'RSA' | 'OKP' | 'AKP';
 
 export interface JWKSPublicKeyCerts {

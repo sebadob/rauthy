@@ -6,7 +6,7 @@
 
 #### PQC JWT Token Signatures - FIPS 204 / RFC 9964
 
-I neither think it is necessary yet, nor do I recommend using PQC token signature yet. Tokens become
+I neither think it is necessary, nor do I recommend using PQC token signature yet. Tokens become
 massive with it, and only few clients even support them. However, since I created the FIPS 204 issue
 more than a year ago, a lot has changed, and we at least now have the first stable RFC for ML-DSA
 signatures. I would not use them at all yet, but it's good to have them available.
