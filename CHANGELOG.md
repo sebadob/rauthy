@@ -4,55 +4,75 @@
 
 ### Changes
 
-- Added **ML-DSA (FIPS 204)** as a token signing algorithm, serialized exactly like RFC 9964.
-  - `ML-DSA-44` and `ML-DSA-65` can be picked as a client's `access_token_alg` and `id_token_alg`,
-    and as the `alg` of an `[[id_jag.audiences]]` entry. `ML-DSA-87` keys are accepted for
-    validation only, Rauthy never signs with them. An algorithm without a generated key set is
-    rejected where it is set: on a client update, in an ephemeral client document, and in
-    `[[id_jag.audiences]]`, which panics at startup like any other invalid config.
-  - ML-DSA keys are published on `GET /oidc/certs` as the new RFC 9964 `kty` **`AKP`**, with their
-    public key in the `pub` member.
-  - The admin UI offers both algorithms in a client's token configuration, and its token lifetime
-    hint names them in every language.
-  - Generation is behind the new `access.pqc_signatures_enabled` (`PQC_SIGNATURES_ENABLED`) config and is **off by
-    default**, so nothing changes for an existing deployment. It becomes the default with a future
-    major release. A running deployment enables it by flipping the config and rotating its keys, which the
-    `JWKs` page of the Admin UI does immediately. While it is enabled, `ML-DSA-44` and `ML-DSA-65` are also
-    advertised in the `.well-known` `id_token_signing_alg_values_supported`,
-    `token_endpoint_auth_signing_alg_values_supported` and `dpop_signing_alg_values_supported`.
-  - The one compatibility note of this feature, because Rauthy normally guarantees a downgrade to any earlier
-    release: with `access.pqc_signatures_enabled` on, the `ML-DSA` rows in the `jwks` table cannot be read by
-    releases up to `v0.38.0`, and such a node answers `GET /oidc/certs` with a `500`. In `[[cluster]]` mode the
-    switch is flipped only when every node runs a newer release than `v0.38.0`, never during a rolling upgrade.
-    Once the keys exist, disabling the switch does not undo that: the key cleanup keeps the newest key of every
-    algorithm, so at least one `ML-DSA` row stays in the table, and a downgrade to `v0.38.0` or older needs
-    those rows deleted in the DB. A deployment that never enables the switch can always downgrade.
-  - An `ML-DSA` algorithm is rejected for a client, an ephemeral client, a dynamic registration,
-    and any `[[id_jag.audiences]]` entry while `access.pqc_signatures_enabled` is off, so nothing
-    can be configured with an algorithm Rauthy does not sign with. Clients configured while it was
-    on keep signing with the key set in the `jwks` table, Rauthy stops rotating that set, and every
-    node names them in its startup log.
-  - Clients with strict JWKS parsers that cannot handle the `AKP` key type can skip it per request
-    with `GET /oidc/certs?skip_akp=true`, the same way `skip_okp=true` works for `OKP`. `skip_akp`
-    defaults to the inverse of `access.pqc_signatures_enabled`. These switches shape the collection
-    response only; a single key is always served by `kid`.
-  - The default `access.token_len_limit` was raised from 4096 to **8192**, because an ML-DSA-65
-    Bearer token is ~4900 characters on its own, and an ML-DSA-87 token from another issuer is
-    ~6600.
-  - `GET /oidc/certs` now answers with an `ETag` and a matching `If-None-Match` with an empty
-    `304`, and it serves **pre-compressed cached bodies** for `Accept-Encoding: br` and `gzip`,
-    the best one the client accepts. Every request shape, each combination of `skip_okp`,
-    `skip_akp` and `rfc_9864`, has an entry of its own, and all of them are invalidated with the key
-    set, in the rotation and in the cleanup scheduler. This is what keeps the endpoint affordable
-    with ML-DSA keys, which are many times bigger than an `Ed25519` key.
-  - The `rauthy-client` library validates `AKP` keys when it is built with its new `ml-dsa`
-    feature. A JWKS response and the `.well-known` document are not all-or-nothing anymore: a key
-    type, an algorithm, or a value the client cannot handle is skipped, and the rest keeps working.
-  - Compressed responses name their cache key correctly: `Vary` is `Accept-Encoding` on the assets,
-    the theme CSS, `timezones.json`, the HTML pages, and `/oidc/certs`, because that is the request
-    header each of them chose its body from. It was the `Content-Encoding` of the response, a header
-    no client sends on a `GET`, so a shared cache had a single key per URL and answered later
-    requests with the first body it stored.
+#### PQC JWT Token Signatures - FIPS 204 / RFC 9964
+
+I neither think it is necessary yet, nor do I recommend using PQC token signature yet. Tokens become
+massive with it, and only few clients even support them. However, since I created the FIPS 204 issue
+more than a year ago, a lot has changed, and we at least now have the first stable RFC for ML-DSA
+signatures. I would not use them at all yet, but it's good to have them available.
+
+Since this is a patch release, they are opt-in. Once you do this, even though Rauthy usually
+guarantees downgrade compatibility between patch levels, it will not make it possible to downgrade
+to an earlier version.
+
+You can now sign tokens with _ML-DSA-44_ or _ML-DSA-65_. The _ML-DSA-87_ version was left out on
+purpose. The signatures for the PQC variants are massive, and they heavily blow up the JWKS response
+as well as JWT tokens. The _87_ variant is not necessary at all, and a single signature from it
+would be bigger than all other current JWKS certs together. _ML-DSA-44_ is the one to use if you
+want to migrate. It provides a security comparable to EdDSA or RS384.
+
+You get a new config var for opt-in:
+
+```toml
+[access]
+# Generates ML-DSA (FIPS 204) signing keys during bootstrap and key
+# rotation, and publishes them on the `/oidc/certs` endpoint as `AKP`
+# keys with the `ML-DSA-44` and `ML-DSA-65` algorithms.
+#
+# The default is `false`, because strict JWKS parsers of existing
+# clients may reject the new `kty`, and the tokens are considerably
+# bigger. This will become `true` with a future major release.
+#
+# With `false` no `ML-DSA` key is ever written, which is what makes an
+# upgrade from an older release change nothing. A running deployment
+# enables it by setting this to `true` and rotating its keys, which the
+# `JWKs` page of the Admin UI does immediately.
+#
+# Rauthy usually guarantees a downgrade to any earlier release, and
+# this is the one case that breaks it: releases up to `v0.38.0` cannot
+# read an `ML-DSA` row in the `jwks` table and answer `/oidc/certs`
+# with a `500`. With `[[cluster]]` that means: enable it only when
+# every node runs a newer release than `v0.38.0`, never during a
+# rolling upgrade. And once the keys exist, a downgrade is not
+# possible by disabling this again: the key cleanup always keeps the
+# newest key of every algorithm, so at least one `ML-DSA` row stays in
+# the table, and an older release needs those rows deleted in the DB.
+#
+# Clients that were set to `ML-DSA` while it was on keep signing with
+# the key set in the `jwks` table after it is disabled again. Rauthy
+# stops rotating that set and names every such client in its startup
+# log.
+#
+# Clients that cannot handle `AKP` keys can skip them per request with
+# `GET /oidc/certs?skip_akp=true`.
+#
+# default: false
+# overwritten by: PQC_SIGNATURES_ENABLED
+pqc_signatures_enabled = false
+```
+
+If you enable it, you also must trigger a JWKS Rotation via the Admin UI to actually generate the
+certificates. **Once you did this, you will not be able to downgrade to any prior version, incl
+v0.38.0!**
+
+If you have issues with some clients that break because of the unknown alg on the JWKS endpoint
+(they shouldn't, the RFC says "ignore unknown algs", but quite a few do), you can set a new query
+param for the lookup: `skip_akp=true`.
+
+The `rauthy-client-0.15` is **not** compatible with them either. If you use it, you must upgrade to
+v0.16 beforehand.
+
+[#2053](https://github.com/sebadob/rauthy/pull/2053)
 
 ### Bugfix
 
