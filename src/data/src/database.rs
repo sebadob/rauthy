@@ -28,6 +28,11 @@ pub type PgClient = deadpool_postgres::Object;
 static HIQLITE_CLIENT: OnceLock<hiqlite::Client> = OnceLock::new();
 static PG_POOL: OnceLock<deadpool_postgres::Pool> = OnceLock::new();
 
+/// How often the initial Postgres connection is tried at startup before giving up
+const PG_CONNECT_ATTEMPTS: u32 = 10;
+const PG_CONNECT_BACKOFF_START: Duration = Duration::from_secs(1);
+const PG_CONNECT_BACKOFF_MAX: Duration = Duration::from_secs(10);
+
 mod migrations_postgres {
     refinery::embed_migrations!("../../migrations/postgres");
 }
@@ -67,6 +72,32 @@ pub enum Cache {
     CredStuffDetect,
     OneTimePassword,
     ConsentContent,
+}
+
+/// Returns `true` if a migration error is caused by Postgres (or an extension like pgactive)
+/// still starting up, so that retrying a bit later will most likely succeed.
+fn is_transient_migration_err(err: &refinery::Error) -> bool {
+    use std::error::Error;
+    use tokio_postgres::error::SqlState;
+
+    let refinery::error::Kind::Connection(_, source) = err.kind() else {
+        return false;
+    };
+    let Some(pg_err) = source.downcast_ref::<tokio_postgres::Error>() else {
+        return false;
+    };
+    if pg_err.is_closed() {
+        return true;
+    }
+    match pg_err.code() {
+        // pgactive: "no peer nodes or peer node count unknown, cannot acquire global lock"
+        Some(code) if *code == SqlState::OBJECT_NOT_IN_PREREQUISITE_STATE => true,
+        // "the database system is starting up"
+        Some(code) if *code == SqlState::CANNOT_CONNECT_NOW => true,
+        Some(_) => false,
+        // no SQLSTATE at all means an IO / connection level error
+        None => matches!(pg_err.source(), Some(e) if e.is::<std::io::Error>()),
+    }
 }
 
 pub struct DB;
@@ -239,13 +270,43 @@ impl DB {
             .runtime(deadpool::Runtime::Tokio1)
             .build()?;
 
-        // check that we have a stable connection
-        let client = pool.get().await?;
-        client.simple_query("SELECT 1").await?;
+        // check that we have a stable connection, retrying for a while: at startup, Postgres
+        // may not be reachable yet, e.g. when both are started at the same time
+        let mut attempt = 1;
+        let mut backoff = PG_CONNECT_BACKOFF_START;
+        loop {
+            match Self::pg_check_conn(&pool).await {
+                Ok(()) => break,
+                Err(err) if attempt < PG_CONNECT_ATTEMPTS => {
+                    warn!(
+                        "Cannot connect to Postgres at {host}:{port} (attempt \
+                        {attempt}/{PG_CONNECT_ATTEMPTS}), retrying in {}s: {}",
+                        backoff.as_secs(),
+                        err.message
+                    );
+                    sleep(backoff).await;
+                    backoff = (backoff * 2).min(PG_CONNECT_BACKOFF_MAX);
+                    attempt += 1;
+                }
+                Err(err) => {
+                    error!(
+                        "Cannot connect to Postgres at {host}:{port} after {PG_CONNECT_ATTEMPTS} \
+                        attempts, giving up"
+                    );
+                    return Err(err);
+                }
+            }
+        }
 
         info!("Database Connection Pool created successfully");
 
         Ok(pool)
+    }
+
+    async fn pg_check_conn(pool: &deadpool_postgres::Pool) -> Result<(), ErrorResponse> {
+        let client = pool.get().await?;
+        client.simple_query("SELECT 1").await?;
+        Ok(())
     }
 
     async fn init_connect_postgres() -> Result<(), ErrorResponse> {
@@ -266,6 +327,42 @@ impl DB {
         Ok(())
     }
 
+    /// Runs the Postgres migrations, retrying on errors that go away once the database has
+    /// finished starting up, e.g. pgactive refusing DDL until it knows its peer nodes.
+    /// Any other error is fatal immediately.
+    async fn migrate_postgres() -> Result<(), ErrorResponse> {
+        let mut attempt = 1;
+        let mut backoff = PG_CONNECT_BACKOFF_START;
+        loop {
+            // fetch a fresh client each time, a transient error may have broken the last one
+            let mut client = DB::pg().await?;
+            let res = migrations_postgres::migrations::runner()
+                .run_async(client.deref_mut().deref_mut())
+                .await;
+            drop(client);
+
+            match res {
+                Ok(report) => {
+                    debug!(?report, "Database Migration Report");
+                    return Ok(());
+                }
+                Err(err) if attempt < PG_CONNECT_ATTEMPTS && is_transient_migration_err(&err) => {
+                    warn!(
+                        "Postgres is not ready for migrations yet (attempt \
+                        {attempt}/{PG_CONNECT_ATTEMPTS}), retrying in {}s: {err}",
+                        backoff.as_secs(),
+                    );
+                    sleep(backoff).await;
+                    backoff = (backoff * 2).min(PG_CONNECT_BACKOFF_MAX);
+                    attempt += 1;
+                }
+                Err(err) => {
+                    panic!("Error applying Postgres database migrations: {err:?}");
+                }
+            }
+        }
+    }
+
     /// Applies migrations and returns the pre-migration DB version.
     pub async fn migrate() -> Result<Option<Version>, ErrorResponse> {
         // before we do any db migrations, we need to check the current DB version
@@ -276,12 +373,7 @@ impl DB {
             Self::hql().migrate::<MigrationsHiqlite>().await?;
         } else {
             debug!("Migrating data from ../../migrations/postgres");
-            let mut client = DB::pg().await?;
-            let report = migrations_postgres::migrations::runner()
-                .run_async(client.deref_mut().deref_mut())
-                .await
-                .expect("Error applying Postgres database migrations");
-            debug!(?report, "Database Migration Report");
+            Self::migrate_postgres().await?;
         }
 
         // seed the embedded FIDO MDS dataset when its tables are still empty (fresh instance or
