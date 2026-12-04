@@ -130,7 +130,7 @@ async fn test_logout_before_refresh_rejects_rotation(
     );
     expect_status!(
         refresh(&http, &original, client).await,
-        404,
+        400,
         "logout_before_refresh_rejects_rotation: refresh after logout"
     );
     Ok(())
@@ -202,7 +202,7 @@ async fn test_session_logout_revokes_rotated_tokens(
     );
     expect_status!(
         refresh(&http, &rotated, client).await,
-        404,
+        400,
         "session_logout_revokes_rotated_tokens: the rotated chain is revoked"
     );
     expect_status!(
@@ -248,13 +248,13 @@ async fn test_concurrent_logout_revokes_returned_refresh(
         );
         expect_status!(
             refresh(&http, &rotated, client).await,
-            404,
+            400,
             "concurrent_logout_revokes_returned_refresh: refresh won the race, its token is revoked"
         );
     } else {
         expect_status!(
             rotated,
-            404,
+            400,
             "concurrent_logout_revokes_returned_refresh: logout won the race"
         );
     }
@@ -298,10 +298,10 @@ async fn test_concurrent_refresh_has_one_winner() -> Result<(), Box<dyn Error>> 
         (second, first)
     };
     let winner = expect_status!(winner, 200, "concurrent_refresh_has_one_winner: winner");
-    expect_status!(loser, 404, "concurrent_refresh_has_one_winner: loser");
+    expect_status!(loser, 400, "concurrent_refresh_has_one_winner: loser");
     expect_status!(
         refresh(&http, &original, &client).await,
-        404,
+        400,
         "concurrent_refresh_has_one_winner: the original token is spent"
     );
     let rotated: TokenSet = winner.json().await?;

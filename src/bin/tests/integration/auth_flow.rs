@@ -1,8 +1,9 @@
 use crate::common::{
-    CLIENT_ID, CLIENT_SECRET, PASSWORD, USERNAME, authorization_response_params,
-    authorization_response_params_decoded, code_state_from_headers, cookie_csrf_headers_from_res,
-    decode_claims, get_auth_headers, get_backend_url, get_issuer, get_solved_pow,
-    init_client_bcl_uri, refresh, send_login, session_headers,
+    CLIENT_ID, CLIENT_SECRET, PASSWORD, USERNAME, assert_refresh_invalid_grant,
+    authorization_response_params, authorization_response_params_decoded, code_state_from_headers,
+    cookie_csrf_headers_from_res, decode_claims, get_auth_headers, get_backend_url, get_issuer,
+    get_solved_pow, get_token_set_init_client, init_client_bcl_uri, refresh, send_login,
+    session_headers,
 };
 use crate::{expect_status, expect_status_json};
 use actix_web::{App, HttpResponse, HttpServer, http, web};
@@ -1070,6 +1071,28 @@ async fn test_password_flow() -> Result<(), Box<dyn Error>> {
     // the `auth_time` for the refresh token must always stay the original one
     assert_eq!(auth_time_orig, auth_time_refresh_new);
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_refresh_invalid_token_is_invalid_grant() -> Result<(), Box<dyn Error>> {
+    assert_refresh_invalid_grant(&reqwest::Client::new(), "not-a-jwt".to_string()).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_refresh_tampered_signature_is_invalid_grant() -> Result<(), Box<dyn Error>> {
+    let ts = get_token_set_init_client().await;
+    let token = ts
+        .refresh_token
+        .expect("refresh token from the password grant");
+    let (head, signature) = token.rsplit_once('.').expect("a JWT signature");
+    let mut signature = signature.to_string();
+    let first = signature.remove(0);
+    signature.insert(0, if first == 'A' { 'B' } else { 'A' });
+    let tampered = format!("{head}.{signature}");
+
+    assert_refresh_invalid_grant(&reqwest::Client::new(), tampered).await;
     Ok(())
 }
 

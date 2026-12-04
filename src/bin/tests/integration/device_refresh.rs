@@ -197,7 +197,7 @@ async fn test_device_refresh_keeps_device_binding() -> Result<(), Box<dyn Error>
 
         // the rotation consumed its source
         let res = refresh(&http, &client, tokens.refresh_token.as_deref().unwrap()).await?;
-        let body = expect_status!(res, 404, "the replay of a consumed refresh token")
+        let body = expect_status!(res, 400, "the replay of a consumed refresh token")
             .text()
             .await?;
         assert!(body.contains("Device Refresh Token not found"), "{body}");
@@ -235,7 +235,7 @@ async fn test_device_refresh_keeps_device_binding() -> Result<(), Box<dyn Error>
     revoke_device(&http, &admin, &user_id, &device_id).await?;
 
     let res = refresh(&http, &client, tokens.refresh_token.as_deref().unwrap()).await?;
-    let body = expect_status!(res, 404, "the chain of a revoked device")
+    let body = expect_status!(res, 400, "the chain of a revoked device")
         .text()
         .await?;
     assert!(

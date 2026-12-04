@@ -385,6 +385,14 @@ pub async fn refresh(client: &reqwest::Client, refresh_token: String) -> Respons
         .unwrap()
 }
 
+/// Asserts that a refresh grant is rejected with RFC 6749 `invalid_grant`.
+pub async fn assert_refresh_invalid_grant(client: &reqwest::Client, refresh_token: String) {
+    let res = refresh(client, refresh_token).await;
+    let res = expect_status!(res, 400);
+    let err = res.json::<ErrorResponse>().await.unwrap();
+    assert_eq!(err.error, ErrorResponseType::InvalidGrant);
+}
+
 pub async fn get_token_set_init_client() -> TokenSet {
     // get a token to validate
     let url_token = format!("{}/oidc/token", get_backend_url());

@@ -1,10 +1,10 @@
 use crate::common::{
     CLIENT_ID, CLIENT_SECRET, PASSWORD, STALE_HASH, TestUser, USER_PASSWORD, USERNAME, accept_all,
-    authorization_response_params, code_state_from_headers, consent_required, consent_template,
-    cookie_csrf_headers_from_res, create_client, decode_claims, delete_client, get_auth_headers,
-    get_backend_url, get_solved_pow, get_token_set, get_token_set_init_client,
-    login_session_init_client, password_grant, password_token_set, prepare_login, put_client,
-    refresh, session_headers_with, session_status, update_request,
+    assert_refresh_invalid_grant, authorization_response_params, code_state_from_headers,
+    consent_required, consent_template, cookie_csrf_headers_from_res, create_client, decode_claims,
+    delete_client, get_auth_headers, get_backend_url, get_solved_pow, get_token_set,
+    get_token_set_init_client, login_session_init_client, password_grant, password_token_set,
+    prepare_login, put_client, refresh, session_headers_with, session_status, update_request,
 };
 use crate::{expect_status, expect_status_json};
 use futures::{StreamExt, stream};
@@ -865,7 +865,7 @@ async fn test_save_disabled_user_drops_sessions_and_refresh_tokens() -> Result<(
     save(true).await;
     let res = client.get(&url_session).headers(session).send().await?;
     expect_status!(res, 401);
-    assert_refresh_not_found(&client, ts.refresh_token.unwrap()).await;
+    assert_refresh_invalid_grant(&client, ts.refresh_token.unwrap()).await;
 
     // the other user keeps both
     let res = client
@@ -1243,7 +1243,7 @@ async fn test_user_consents() -> Result<(), Box<dyn Error>> {
     // the rotated predecessor may still be there with a lowered `exp`
     assert!(deleted.refresh_tokens_deleted >= 1);
 
-    assert_refresh_not_found(&client, ts.refresh_token.unwrap()).await;
+    assert_refresh_invalid_grant(&client, ts.refresh_token.unwrap()).await;
     // the access token issued with the deleted refresh token is revoked as well
     assert_eq!(userinfo.status(&ts.access_token).await, 401);
     // the other user keeps theirs
@@ -1260,7 +1260,7 @@ async fn test_user_consents() -> Result<(), Box<dyn Error>> {
     let deleted = expect_status_json!(res, 200, UserConsentDeleteResponse);
     assert!(!deleted.consent_deleted);
     assert!(deleted.refresh_tokens_deleted >= 1);
-    assert_refresh_not_found(&client, ts.refresh_token.unwrap()).await;
+    assert_refresh_invalid_grant(&client, ts.refresh_token.unwrap()).await;
     let res = client
         .delete(&url_delete)
         .headers(admin.clone())
@@ -1295,7 +1295,7 @@ async fn test_user_consents() -> Result<(), Box<dyn Error>> {
     let deleted = expect_status_json!(res, 200, UserConsentDeleteResponse);
     assert!(!deleted.consent_deleted);
     assert!(deleted.refresh_tokens_deleted >= 1);
-    assert_refresh_not_found(&client, ts.refresh_token.unwrap()).await;
+    assert_refresh_invalid_grant(&client, ts.refresh_token.unwrap()).await;
     assert_eq!(
         consent_events(&client, &admin, "ConsentRevoked", events_from, &email).await,
         [format!(
@@ -1665,7 +1665,7 @@ async fn test_user_consent_login() -> Result<(), Box<dyn Error>> {
     let res = expect_status!(res, 400);
     let body = res.text().await?;
     assert!(body.contains("no consent grant for this client"), "{body}");
-    assert_refresh_not_found(&client, ts.refresh_token.unwrap()).await;
+    assert_refresh_invalid_grant(&client, ts.refresh_token.unwrap()).await;
 
     // --- cleanup
     user.delete().await
@@ -2076,7 +2076,7 @@ async fn test_user_consents_revoke_all() -> Result<(), Box<dyn Error>> {
     for headers in [&session, &client_session, &resource_session] {
         assert_eq!(session_status(headers).await, StatusCode::UNAUTHORIZED);
     }
-    assert_refresh_not_found(&client, ts.refresh_token.unwrap()).await;
+    assert_refresh_invalid_grant(&client, ts.refresh_token.unwrap()).await;
     // the admin keeps its session and refresh token
     assert_eq!(session_status(&admin).await, StatusCode::OK);
     let res = refresh(&client, other.refresh_token.unwrap()).await;
@@ -2364,7 +2364,7 @@ async fn test_user_consents_api_key() -> Result<(), Box<dyn Error>> {
     let (status, deleted) = delete_with_session().await;
     assert_eq!(status, StatusCode::OK);
     assert!(deleted.unwrap().refresh_tokens_deleted >= 1);
-    assert_refresh_not_found(&client, ts.refresh_token.unwrap()).await;
+    assert_refresh_invalid_grant(&client, ts.refresh_token.unwrap()).await;
     assert_eq!(
         consent_events(
             &client,
@@ -2600,14 +2600,6 @@ async fn upload_picture(
         .await?;
     let res = expect_status!(res, 200);
     Ok(res.text().await?)
-}
-
-/// The refresh of a revoked refresh token fails on the missing row.
-async fn assert_refresh_not_found(client: &Client, refresh_token: String) {
-    let res = refresh(client, refresh_token).await;
-    let res = expect_status!(res, 404);
-    let body = res.text().await.unwrap();
-    assert!(body.contains("Refresh Token not found"), "{body}");
 }
 
 /// The password grant has no consent step, its refresh tokens are exempt from the consent check.

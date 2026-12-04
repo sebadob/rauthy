@@ -244,7 +244,6 @@ async fn test_client_delete_drops_its_refresh_tokens() -> Result<(), Box<dyn Err
 
     b.recreate_public_client().await?;
 
-    // 404 means the row is gone, a stale row for the deleted client would be a 401
     let res = reqwest::Client::new()
         .post(format!("{}/oidc/token", get_backend_url()))
         .form(&TokenRequest {
@@ -255,7 +254,12 @@ async fn test_client_delete_drops_its_refresh_tokens() -> Result<(), Box<dyn Err
         })
         .send()
         .await?;
-    expect_status!(res, 404);
+    let res = expect_status!(res, 400);
+    let body = res.text().await?;
+    assert!(
+        body.contains("Refresh Token not found"),
+        "the deleted client must have taken its refresh tokens with it: {body}"
+    );
     assert_eq!(
         refresh(other, &other_tokens).await.status(),
         200,
@@ -294,7 +298,7 @@ async fn test_sessionless_refresh_is_single_use() -> Result<(), Box<dyn Error>> 
     let rotated: TokenSet = res.json().await?;
     assert_eq!(
         refresh(client, &original).await.status(),
-        404,
+        400,
         "the consumed refresh token must be gone"
     );
 
@@ -303,12 +307,12 @@ async fn test_sessionless_refresh_is_single_use() -> Result<(), Box<dyn Error>> 
     statuses.sort_unstable();
     assert_eq!(
         statuses,
-        [200, 404],
+        [200, 400],
         "a rotation must be usable exactly once"
     );
     assert_eq!(
         refresh(client, &rotated).await.status(),
-        404,
+        400,
         "the rotated refresh token must be gone after its use"
     );
 
