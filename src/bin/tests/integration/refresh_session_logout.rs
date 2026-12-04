@@ -1,5 +1,6 @@
 use crate::common::{
-    LoginTarget, TestClient, TestClientSetup, USER_PASSWORD, create_login_user, create_test_client,
+    LoginTarget, REFRESH_TOKEN_GONE, REFRESH_TOKEN_NOT_FOUND, TestClient, TestClientSetup,
+    USER_PASSWORD, assert_refresh_invalid_grant, create_login_user, create_test_client,
     decode_claims, delete_test_client, delete_user, get_auth_headers, get_backend_url,
     login_session,
 };
@@ -128,11 +129,11 @@ async fn test_logout_before_refresh_rejects_rotation(
         200,
         "logout_before_refresh_rejects_rotation: logout"
     );
-    expect_status!(
+    assert_refresh_invalid_grant(
         refresh(&http, &original, client).await,
-        404,
-        "logout_before_refresh_rejects_rotation: refresh after logout"
-    );
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
     Ok(())
 }
 
@@ -200,11 +201,11 @@ async fn test_session_logout_revokes_rotated_tokens(
         401,
         "session_logout_revokes_rotated_tokens: introspect after logout"
     );
-    expect_status!(
+    assert_refresh_invalid_grant(
         refresh(&http, &rotated, client).await,
-        404,
-        "session_logout_revokes_rotated_tokens: the rotated chain is revoked"
-    );
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
     expect_status!(
         refresh(&http, &independent, client).await,
         200,
@@ -246,17 +247,13 @@ async fn test_concurrent_logout_revokes_returned_refresh(
             401,
             "concurrent_logout_revokes_returned_refresh: introspect"
         );
-        expect_status!(
+        assert_refresh_invalid_grant(
             refresh(&http, &rotated, client).await,
-            404,
-            "concurrent_logout_revokes_returned_refresh: refresh won the race, its token is revoked"
-        );
+            Some(&[REFRESH_TOKEN_NOT_FOUND]),
+        )
+        .await;
     } else {
-        expect_status!(
-            rotated,
-            404,
-            "concurrent_logout_revokes_returned_refresh: logout won the race"
-        );
+        assert_refresh_invalid_grant(rotated, Some(REFRESH_TOKEN_GONE)).await;
     }
     Ok(())
 }
@@ -298,12 +295,12 @@ async fn test_concurrent_refresh_has_one_winner() -> Result<(), Box<dyn Error>> 
         (second, first)
     };
     let winner = expect_status!(winner, 200, "concurrent_refresh_has_one_winner: winner");
-    expect_status!(loser, 404, "concurrent_refresh_has_one_winner: loser");
-    expect_status!(
+    assert_refresh_invalid_grant(loser, Some(REFRESH_TOKEN_GONE)).await;
+    assert_refresh_invalid_grant(
         refresh(&http, &original, &client).await,
-        404,
-        "concurrent_refresh_has_one_winner: the original token is spent"
-    );
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
     let rotated: TokenSet = winner.json().await?;
     let inspected = http
         .post(format!("{}/oidc/introspect", get_backend_url()))

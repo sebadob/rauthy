@@ -1,4 +1,4 @@
-use crate::oidc::consent_grant::{consent_as_invalid_grant, effective_scope};
+use crate::oidc::consent_grant::effective_scope;
 use crate::token_set::{
     AuthCodeFlow, AuthTime, ConsentCheck, DeviceCodeFlow, DpopFingerprint, SessionId, TokenScopes,
     TokenSet,
@@ -21,6 +21,7 @@ use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{JwtRefreshClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
 use std::ops::Add;
+use std::time::Duration;
 use tracing::{debug, error};
 
 /// Validates request parameters for the authorization and refresh endpoints
@@ -74,29 +75,26 @@ pub async fn validate_and_refresh_token(
     resource: Option<&str>,
     req: &HttpRequest,
 ) -> Result<(TokenSet, Option<String>), ErrorResponse> {
-    enum Source {
-        Token(RefreshToken),
-        Device(RefreshTokenDevice),
-    }
-
-    let clock_skew_secs = RauthyConfig::get().vars.lifetimes.refresh_token_grace_time;
+    let clock_skew = RauthyConfig::get().vars.lifetimes.refresh_token_grace_time;
     let mut buf = Vec::with_capacity(256);
     JwtToken::validate_claims_into(
         refresh_token,
         Some(JwtTokenType::Refresh),
-        clock_skew_secs,
+        clock_skew,
         &mut buf,
         false,
     )
-    .await?;
-    let claims: JwtRefreshClaims = serde_json::from_slice(&buf)?;
+    .await
+    .map_err(refresh_error_as_invalid_grant)?;
+    let claims: JwtRefreshClaims =
+        serde_json::from_slice(&buf).map_err(|err| refresh_error_as_invalid_grant(err.into()))?;
 
     // An underflow is impossible because the token is already validated at this point.
     // However, doing this additional check is a bit safer.
     // TODO use `std::hint::unlikely` as soon as it's part of stable rust
     if refresh_token.len() < REFRESH_TOKEN_VALIDATION_LEN {
         return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+            ErrorResponseType::InvalidGrant,
             "Invalid refresh token",
         ));
     }
@@ -132,7 +130,7 @@ pub async fn validate_and_refresh_token(
             error!(?err, "deleting the refresh token of a failed refresh");
         }
         return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
+            ErrorResponseType::InvalidGrant,
             "Mismatch in client.id",
         ));
     }
@@ -172,6 +170,25 @@ pub async fn validate_and_refresh_token(
         (None, None)
     };
 
+    let ts = rotate_refresh_token(client, claims, validation_str, clock_skew, dpop_fingerprint)
+        .await
+        .map_err(refresh_error_as_invalid_grant)?;
+
+    Ok((ts, dpop_nonce))
+}
+
+async fn rotate_refresh_token(
+    client: Client,
+    claims: JwtRefreshClaims<'_>,
+    validation_str: &str,
+    clock_skew: Duration,
+    dpop_fingerprint: Option<DpopFingerprint>,
+) -> Result<TokenSet, ErrorResponse> {
+    enum Source {
+        Token(RefreshToken),
+        Device(RefreshTokenDevice),
+    }
+
     let user = User::find(claims.uid.to_string()).await?;
     user.check_enabled()?;
     user.check_expired()?;
@@ -186,7 +203,7 @@ pub async fn validate_and_refresh_token(
 
     // Both kinds of refresh tokens are kept until their replacement exists, to fence the rotation.
     // A failed row check is permanent for the token -> it is deleted.
-    let now_plus_skew = Utc::now().add(clock_skew_secs).timestamp();
+    let now_plus_skew = Utc::now().add(clock_skew).timestamp();
     let (rt_scope, session_id, source) = if let Some(device_id) = claims.common.did {
         let mut rt = RefreshTokenDevice::find_opt(validation_str)
             .await?
@@ -400,7 +417,7 @@ pub async fn validate_and_refresh_token(
             if let Err(err) = deleted {
                 error!(?err, "deleting the refresh token of a failed refresh");
             }
-            return Err(consent_as_invalid_grant(err));
+            return Err(err);
         }
         Ok(ts) => ts,
     };
@@ -441,5 +458,41 @@ pub async fn validate_and_refresh_token(
             .await?;
     }
 
-    Ok((ts, dpop_nonce))
+    Ok(ts)
+}
+
+/// RFC 6749 §5.2: a grant rejection is `invalid_grant`, a 5xx stays an infrastructure error.
+fn refresh_error_as_invalid_grant(mut err: ErrorResponse) -> ErrorResponse {
+    use actix_web::ResponseError;
+
+    if err.status_code().is_client_error() {
+        debug!(?err, "rejecting the refresh grant");
+        err.error = ErrorResponseType::InvalidGrant;
+    }
+    err
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_refresh_error_as_invalid_grant() {
+        for typ in [
+            ErrorResponseType::BadRequest,
+            ErrorResponseType::Forbidden,
+            ErrorResponseType::Unauthorized,
+        ] {
+            let err = refresh_error_as_invalid_grant(ErrorResponse::new(typ, "some message"));
+            assert_eq!(err.error, ErrorResponseType::InvalidGrant);
+            assert_eq!(err.message, "some message");
+        }
+
+        for typ in [ErrorResponseType::Database, ErrorResponseType::Internal] {
+            assert_eq!(
+                refresh_error_as_invalid_grant(ErrorResponse::new(typ.clone(), "x")).error,
+                typ
+            );
+        }
+    }
 }
