@@ -15,6 +15,7 @@ mod device_refresh;
 mod generic;
 mod group_admin;
 mod groups;
+mod jwks_mldsa;
 mod logout_redirect;
 mod mfa_admin_assurance;
 mod mfa_select;

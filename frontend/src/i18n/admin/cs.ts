@@ -147,7 +147,8 @@ export let I18nAdminCs: I18nAdmin = {
         tokenLifetime: {
             p1: `Doba platnosti se týká přístupových a ID tokenů a zadává se v sekundách.`,
             p2: `Pokud klient podporuje algoritmy EdDSA / Ed25519, vždy jim dejte přednost.
-                Algoritmy RSA jsou tu jen kvůli kompatibilitě.`,
+                Algoritmy RSA jsou tu jen kvůli kompatibilitě. ML-DSA vyžaduje klienta,
+                který dokáže tyto signatury ověřit.`,
             p3: `Algoritmus obnovovacích tokenů změnit nelze, protože je používá jen Rauthy.`,
         },
     },

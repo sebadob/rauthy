@@ -6,7 +6,8 @@ authors.workspace = true
 license.workspace = true
 
 [lib]
-# needed to make tests work with the `sqlite` feature which seems to enable some broken doctest in the webauthn-rs crate
+# needed to make tests work with the `sqlite` feature which seems to enable some
+# broken doctest in the webauthn-rs crate
 doctest = false
 
 [dependencies]
@@ -37,6 +38,8 @@ constant_time_eq = { workspace = true }
 cron = { workspace = true }
 cryptr = { workspace = true }
 dashmap = { workspace = true }
+deadpool = { workspace = true }
+deadpool-postgres = { workspace = true }
 ed25519-compact = { workspace = true }
 flate2 = { workspace = true }
 flume = { workspace = true }
@@ -52,14 +55,17 @@ itertools = { workspace = true }
 lettre = { workspace = true }
 maxminddb = { workspace = true }
 mime = { workspace = true }
+ml-dsa = { workspace = true }
 num_cpus = { workspace = true }
 oxrdf = { workspace = true }
 oxttl = { workspace = true }
+postgres-types = { workspace = true }
 rand_core = { workspace = true }
 rcgen = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
 aws-lc-rs = { workspace = true }
+refinery = { workspace = true }
 rustls = { workspace = true }
 s3-simple = { workspace = true }
 semver = { workspace = true }
@@ -71,24 +77,18 @@ svg-hush = { workspace = true }
 strum = { workspace = true }
 tar = { workspace = true }
 time = { workspace = true }
+tokio-postgres = { workspace = true }
+tokio-postgres-rustls = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
 utoipa = { workspace = true }
+uuid = { workspace = true }
 validator = { workspace = true }
 webauthn-rs = { workspace = true }
 webauthn-rs-proto = { workspace = true }
-zeroize = { workspace = true }
-
-# Postgres -> integrate by alphabet when finished and sqlx as been finally removed
-deadpool = { workspace = true }
-deadpool-postgres = { workspace = true }
-postgres-types = { workspace = true }
-refinery = { workspace = true }
-tokio-postgres = { workspace = true }
-tokio-postgres-rustls = { workspace = true }
 webpki-roots = { workspace = true }
-uuid = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 percent-encoding = { workspace = true }

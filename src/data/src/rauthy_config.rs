@@ -49,6 +49,18 @@ const POW_DIFFICULTY_MAX: u8 = 99;
 /// much disk space the default log file cleanup will occupy.
 const DEFAULT_LOG_FILE_KEEP_FOR: Duration = Duration::from_hours(30 * 24);
 
+/// Generates post-quantum signing keys when `true`; today that is ML-DSA (FIPS 204). The default is
+/// `false` so a release that only adds the algorithm changes nothing for existing deployments, and
+/// flipping it to `true` is the work of a major release. Every deployment can override it with
+/// `access.pqc_signatures_enabled`.
+const PQC_SIGNATURES_DEFAULT_ENABLED: bool = false;
+
+/// The default `access.token_len_limit`. An ML-DSA-65 Bearer token is ~4900 characters: 80 header,
+/// ~400 claims and a 4412 character signature. Anything below this and `rauthy-jwt` rejects the
+/// token on its size check. The default goes up to 8192, which also covers a token signed with
+/// ML-DSA-87 by another issuer.
+const TOKEN_LEN_LIMIT_DEFAULT: u32 = 8192;
+
 #[derive(Debug)]
 pub struct RauthyConfig {
     pub argon2_params: argon2::Params,
@@ -352,7 +364,8 @@ impl Default for Vars {
                 cookie_mode: CookieMode::Host,
                 cookie_set_path: true,
                 client_credentials_map_sub: false,
-                token_len_limit: 4096,
+                token_len_limit: TOKEN_LEN_LIMIT_DEFAULT,
+                pqc_signatures_enabled: PQC_SIGNATURES_DEFAULT_ENABLED,
                 token_revoke_on_logout: false,
                 token_revoke_device_tokens: false,
                 whoami_headers: false,
@@ -1837,6 +1850,14 @@ impl Vars {
         }
         if let Some(v) = t_u32(&mut table, "access", "token_len_limit", "TOKEN_LEN_LIMIT") {
             self.access.token_len_limit = v;
+        }
+        if let Some(v) = t_bool(
+            &mut table,
+            "access",
+            "pqc_signatures_enabled",
+            "PQC_SIGNATURES_ENABLED",
+        ) {
+            self.access.pqc_signatures_enabled = v;
         }
         if let Some(v) = t_bool(
             &mut table,
@@ -3531,6 +3552,24 @@ impl Vars {
                         })
                     },
                 );
+                // Rauthy signs the ID-JAG itself, so the same algorithm gate applies as for a
+                // client's signing algorithms: an algorithm with no key set would only fail at the
+                // first token exchange. `parse_access` has run before this and the gate reads the
+                // config `OnceLock`, which the config itself is still building.
+                if matches!(alg, JwkKeyPairAlg::MlDsa87) {
+                    panic!(
+                        "Invalid `[[id_jag.audiences]]`: {alg} is validated only - Rauthy never \
+                        signs with it"
+                    );
+                }
+                if matches!(alg, JwkKeyPairAlg::MlDsa44 | JwkKeyPairAlg::MlDsa65)
+                    && !self.access.pqc_signatures_enabled
+                {
+                    panic!(
+                        "Invalid `[[id_jag.audiences]]`: {alg} signing is disabled - enable \
+                        `access.pqc_signatures_enabled` first"
+                    );
+                }
                 check_table_empty(&table, "id_jag.audiences");
 
                 if audience.is_empty() {
@@ -5024,6 +5063,7 @@ pub struct VarsAccess {
     pub cookie_set_path: bool,
     pub client_credentials_map_sub: bool,
     pub token_len_limit: u32,
+    pub pqc_signatures_enabled: bool,
     pub token_revoke_on_logout: bool,
     pub token_revoke_device_tokens: bool,
     pub whoami_headers: bool,
@@ -7073,5 +7113,55 @@ default_scopes = ['profile']
 
         let reg = parse_user_reg("[user_registration]\nreject_plus_subaddressing = false");
         assert!(reg.validate_email_name("ceo+news@mail.example").is_ok());
+    }
+
+    fn parse_id_jag(toml_src: &str) -> Vars {
+        let mut table: toml::Table = toml::from_str(toml_src).unwrap();
+        let mut vars = Vars::default();
+        vars.parse_id_jag(&mut table);
+        vars
+    }
+
+    #[test]
+    fn id_jag_alg_defaults_to_rs256() {
+        let vars = parse_id_jag(
+            r"
+[[id_jag.audiences]]
+audience = 'https://rs.example.com'
+clients = ['rauthy']
+",
+        );
+        assert_eq!(
+            vars.id_jag.audiences["https://rs.example.com"].alg,
+            JwkKeyPairAlg::RS256
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "ML-DSA-87 is validated only")]
+    fn id_jag_alg_rejects_the_validation_only_ml_dsa_87() {
+        parse_id_jag(
+            r"
+[[id_jag.audiences]]
+audience = 'https://rs.example.com'
+clients = ['rauthy']
+alg = 'ML-DSA-87'
+",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "ML-DSA-65 signing is disabled")]
+    fn id_jag_alg_ml_dsa_needs_pqc_signatures_enabled() {
+        // `Vars::default()` has `access.pqc_signatures_enabled = false`, which is exactly the
+        // state that generates no `ML-DSA` keys to sign an ID-JAG with.
+        parse_id_jag(
+            r"
+[[id_jag.audiences]]
+audience = 'https://rs.example.com'
+clients = ['rauthy']
+alg = 'ML-DSA-65'
+",
+        );
     }
 }

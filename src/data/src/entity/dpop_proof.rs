@@ -403,6 +403,7 @@ mod tests {
                 n: None,
                 e: None,
                 x: Some(base64_url_encode(kp.pk.as_slice())),
+                pub_key: None,
             },
             kid: None,
         };
@@ -458,6 +459,7 @@ mod tests {
                 e: Some(base64_url_no_pad_encode(&e)),
                 // e: Some(base64_url_encode(&e)),
                 x: None,
+                pub_key: None,
             },
             kid: None,
         };

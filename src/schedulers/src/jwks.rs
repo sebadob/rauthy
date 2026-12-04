@@ -1,7 +1,7 @@
 use crate::sleep_schedule_next;
 use chrono::Utc;
 use hiqlite::macros::params;
-use rauthy_common::constants::IDX_JWK_KID;
+use rauthy_common::constants::{IDX_JWK_KID, IDX_JWKS};
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::{Cache, DB};
 use rauthy_data::entity::jwk::{JWKS, Jwk};
@@ -116,9 +116,20 @@ pub async fn jwks_cleanup() {
             deleted_kids.push(cache_idx);
         }
 
-        let cache_entries = deleted_kids
+        let mut cache_entries: Vec<(Cache, Option<String>)> = deleted_kids
             .into_iter()
-            .map(|cache_idx| (Cache::App, Some(cache_idx)));
+            .map(|cache_idx| (Cache::App, Some(cache_idx)))
+            .collect();
+        if count > 0 {
+            // The cached public key set and every cached `/oidc/certs` body are built from every
+            // row of the `jwks` table, so they change with these deletes.
+            cache_entries.push((Cache::App, Some(IDX_JWKS.to_string())));
+            cache_entries.extend(
+                JWKS::certs_cache_keys()
+                    .into_iter()
+                    .map(|key| (Cache::App, Some(key))),
+            );
+        }
         if let Err(err) = DB::cache_delete_delayed(cache_entries).await {
             error!(?err, "deleting JWKs from cache");
         }

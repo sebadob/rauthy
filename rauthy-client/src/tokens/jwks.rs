@@ -34,6 +34,12 @@ impl JwksMsg {
     }
 }
 
+/// The `alg` of a JWK and of a JWS header.
+///
+/// `#[serde(other)]` on [`Self::Unknown`] is what keeps a JWKS response that contains a key this
+/// client cannot handle from failing the deserialization of the whole response. Without it, one
+/// single unknown algorithm would leave the JWKS store empty and no token at all could be
+/// validated, not even an `EdDSA` one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub enum JwkKeyPairAlg {
     RS256,
@@ -44,6 +50,19 @@ pub enum JwkKeyPairAlg {
     EdDSA,
     // New notation for EdDSA (RFC 9864)
     Ed25519,
+    // RFC 9964 / FIPS 204.
+    #[cfg(feature = "ml-dsa")]
+    #[serde(rename = "ML-DSA-44")]
+    MlDsa44,
+    #[cfg(feature = "ml-dsa")]
+    #[serde(rename = "ML-DSA-65")]
+    MlDsa65,
+    #[cfg(feature = "ml-dsa")]
+    #[serde(rename = "ML-DSA-87")]
+    MlDsa87,
+    /// Any algorithm this build cannot verify.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -51,6 +70,10 @@ pub enum JwkKeyPairAlg {
 pub(crate) enum JwkKeyPairType {
     RSA,
     OKP,
+    // RFC 9964 "Algorithm Key Pair" - ML-DSA and future post-quantum algorithms
+    AKP,
+    #[serde(other)]
+    Other,
 }
 
 // TODO if it would still be `Send`, instead of storing the raw bytes for key parts and so on,
@@ -68,6 +91,10 @@ pub(crate) struct JwkPublicKey {
     pub e_bytes: Option<Vec<u8>>, // pre-decoded base64 string to speed up checking
     pub x: Option<String>,        // OCT
     pub x_bytes: Option<Vec<u8>>, // pre-decoded base64 string to speed up checking
+    // AKP (RFC 9964)
+    #[serde(rename = "pub")]
+    pub pub_key: Option<String>,
+    pub pub_key_bytes: Option<Vec<u8>>, // pre-decoded base64 string to speed up checking
 }
 
 impl JwkPublicKey {
@@ -137,8 +164,57 @@ impl JwkPublicKey {
         }
     }
 
+    #[cfg(feature = "ml-dsa")]
+    #[inline(always)]
+    fn pub_key(&self) -> Result<&[u8], RauthyError> {
+        match &self.pub_key_bytes {
+            None => Err(RauthyError::JWK("Missing 'pub' in JWK".into())),
+            Some(bytes) => Ok(bytes),
+        }
+    }
+
+    /// Verifies an RFC 9964 signature with the parameter set the key's `alg` claims.
+    #[cfg(feature = "ml-dsa")]
+    fn validate_mldsa_signature(&self, message: &str, sig: &[u8]) -> Result<(), RauthyError> {
+        let pub_key = self.pub_key()?;
+        match self.alg {
+            JwkKeyPairAlg::MlDsa44 => Self::mldsa_verify::<ml_dsa::MlDsa44>(pub_key, message, sig),
+            JwkKeyPairAlg::MlDsa65 => Self::mldsa_verify::<ml_dsa::MlDsa65>(pub_key, message, sig),
+            JwkKeyPairAlg::MlDsa87 => Self::mldsa_verify::<ml_dsa::MlDsa87>(pub_key, message, sig),
+            _ => Err(RauthyError::JWK("Not an ML-DSA algorithm".into())),
+        }
+    }
+
+    #[cfg(feature = "ml-dsa")]
+    fn mldsa_verify<P>(pub_key: &[u8], message: &str, sig: &[u8]) -> Result<(), RauthyError>
+    where
+        P: ml_dsa::MlDsaParams,
+    {
+        // RFC 9964 § 7.3: `pub` must be exactly the length of the claimed parameter set, a
+        // mismatch is a tampering signal and never a successful verification.
+        let Ok(enc) = ml_dsa::EncodedVerifyingKey::<P>::try_from(pub_key) else {
+            return Err(RauthyError::JWK("Invalid 'pub' length for ML-DSA".into()));
+        };
+        let Ok(sig) = ml_dsa::Signature::<P>::try_from(sig) else {
+            return Err(RauthyError::InvalidJwt("Invalid ML-DSA signature"));
+        };
+        let key = ml_dsa::VerifyingKey::<P>::decode(&enc);
+        ml_dsa::Verifier::verify(&key, message.as_bytes(), &sig)
+            .map_err(|_| RauthyError::InvalidJwt("Invalid ML-DSA signature"))
+    }
+
     #[inline(always)]
     fn validate_token_alg(&self, alg: JwkKeyPairAlg) -> Result<(), RauthyError> {
+        if alg == JwkKeyPairAlg::Unknown {
+            return Err(RauthyError::JWK(
+                format!(
+                    "Unsupported JWT token algorithm for JWK with kid {}",
+                    self.kid
+                )
+                .into(),
+            ));
+        }
+
         if self.alg == alg {
             Ok(())
         } else {
@@ -213,6 +289,19 @@ impl JwkPublicKey {
                 if pubkey.verify(message, &signature).is_ok() {
                     return Ok(());
                 }
+            }
+
+            // Without the feature, these variants do not exist, and their wire names land in
+            // `Unknown` above.
+            #[cfg(feature = "ml-dsa")]
+            JwkKeyPairAlg::MlDsa44 | JwkKeyPairAlg::MlDsa65 | JwkKeyPairAlg::MlDsa87 => {
+                if self.validate_mldsa_signature(message, buf).is_ok() {
+                    return Ok(());
+                }
+            }
+
+            JwkKeyPairAlg::Unknown => {
+                error!("Cannot validate a token with an unsupported algorithm");
             }
         }
 
@@ -289,44 +378,80 @@ async fn update_task(mut rx: UnboundedReceiver<JwksMsg>) {
                 let mut keys = BTreeMap::new();
 
                 for mut key in certs.keys {
-                    if key.alg == JwkKeyPairAlg::EdDSA || key.alg == JwkKeyPairAlg::Ed25519 {
-                        // we want to pre-decode the byte string here
-                        if let Some(x) = &key.x {
-                            match base64_url_no_pad_decode(x) {
-                                Ok(bytes) => key.x_bytes = Some(bytes),
-                                Err(err) => {
-                                    error!(
-                                        "Error pre-decoding given EdDSA 'x' pub key bytes: {}",
-                                        err
-                                    );
-                                    continue;
+                    // The key type decides which members carry the public key. A key that cannot
+                    // be pre-decoded is skipped, the rest of the set stays usable.
+                    match key.kty {
+                        JwkKeyPairType::OKP => {
+                            if let Some(x) = &key.x {
+                                match base64_url_no_pad_decode(x) {
+                                    Ok(bytes) => key.x_bytes = Some(bytes),
+                                    Err(err) => {
+                                        error!(
+                                            "Error pre-decoding given EdDSA 'x' pub key bytes: {}",
+                                            err
+                                        );
+                                        continue;
+                                    }
                                 }
                             }
                         }
-                    } else {
-                        if let Some(e) = &key.e {
-                            match base64_url_no_pad_decode(e) {
-                                Ok(bytes) => key.e_bytes = Some(bytes),
-                                Err(err) => {
-                                    error!(
-                                        "Error pre-decoding given RSA 'e' pub key bytes: {}",
-                                        err
-                                    );
-                                    continue;
+                        JwkKeyPairType::RSA => {
+                            if let Some(e) = &key.e {
+                                match base64_url_no_pad_decode(e) {
+                                    Ok(bytes) => key.e_bytes = Some(bytes),
+                                    Err(err) => {
+                                        error!(
+                                            "Error pre-decoding given RSA 'e' pub key bytes: {}",
+                                            err
+                                        );
+                                        continue;
+                                    }
+                                }
+                            }
+                            if let Some(n) = &key.n {
+                                match base64_url_no_pad_decode(n) {
+                                    Ok(bytes) => key.n_bytes = Some(bytes),
+                                    Err(err) => {
+                                        error!(
+                                            "Error pre-decoding given RSA 'n' pub key bytes: {}",
+                                            err
+                                        );
+                                        continue;
+                                    }
                                 }
                             }
                         }
-                        if let Some(n) = &key.n {
-                            match base64_url_no_pad_decode(n) {
-                                Ok(bytes) => key.n_bytes = Some(bytes),
-                                Err(err) => {
-                                    error!(
-                                        "Error pre-decoding given RSA 'e' pub key bytes: {}",
-                                        err
-                                    );
-                                    continue;
+                        // Without the `ml-dsa` feature there is no way to verify an `AKP` key, so
+                        // it is skipped and the rest of the set keeps working.
+                        #[cfg(not(feature = "ml-dsa"))]
+                        JwkKeyPairType::AKP => {
+                            warn!(
+                                "Skipping JWKS key with kid '{}' - this build has no `ML-DSA` support",
+                                key.kid
+                            );
+                            continue;
+                        }
+                        #[cfg(feature = "ml-dsa")]
+                        JwkKeyPairType::AKP => {
+                            if let Some(pub_key) = &key.pub_key {
+                                match base64_url_no_pad_decode(pub_key) {
+                                    Ok(bytes) => key.pub_key_bytes = Some(bytes),
+                                    Err(err) => {
+                                        error!(
+                                            "Error pre-decoding given AKP 'pub' key bytes: {}",
+                                            err
+                                        );
+                                        continue;
+                                    }
                                 }
                             }
+                        }
+                        JwkKeyPairType::Other => {
+                            warn!(
+                                "Skipping JWKS key with kid '{}' - unsupported key type",
+                                key.kid
+                            );
+                            continue;
                         }
                     }
                     keys.insert(key.kid.clone(), key);

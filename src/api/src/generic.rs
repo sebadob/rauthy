@@ -1,7 +1,8 @@
 use crate::ReqPrincipal;
 use actix_web::cookie::time::OffsetDateTime;
-use actix_web::http::header;
-use actix_web::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HeaderValue, VARY};
+use actix_web::http::header::{
+    self, AUTHORIZATION, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, HeaderValue, VARY,
+};
 use actix_web::web::{Json, Query};
 use actix_web::{HttpRequest, HttpResponse, Responder, get, post, put, web};
 use chrono::Utc;
@@ -14,7 +15,7 @@ use rauthy_api_types::generic::{
 };
 use rauthy_common::constants::{
     APP_START, APPLICATION_JSON, CSRF_HEADER, HEADER_ALLOW_ALL_ORIGINS, IDX_LOGIN_TIME,
-    PWD_CSRF_HEADER, RAUTHY_VERSION,
+    PWD_CSRF_HEADER, RAUTHY_VERSION, VARY_ENCODING,
 };
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_data::database::{Cache, DB};
@@ -446,9 +447,12 @@ pub async fn get_timezones(accept_encoding: web::Header<header::AcceptEncoding>)
 
         HttpResponse::Ok()
             // caches for 30 days - Timezones are almost never updated
-            .insert_header(("cache-control", "max-age=2592000; public"))
-            .insert_header(("content-encoding", "br"))
-            .insert_header((VARY, "content-encoding"))
+            .insert_header((
+                CACHE_CONTROL,
+                HeaderValue::from_static("max-age=2592000; public"),
+            ))
+            .insert_header((CONTENT_ENCODING, HeaderValue::from_static("br")))
+            .insert_header((VARY, VARY_ENCODING))
             .content_type(APPLICATION_JSON)
             .body(TIMEZONES_BR.get().unwrap().as_slice())
     } else {

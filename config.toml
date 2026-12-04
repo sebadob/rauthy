@@ -222,18 +222,59 @@ cookie_set_path = true
 client_credentials_map_sub = true
 
 # Sets the limit in characters for the maximum JWT token length that
-# will be accepted when validating it. The default of 4096 is high
-# enough that you should never worry about this value. A typical
-# `id_token` with quite a few additional custom attributes and scopes,
-# signed with RS512, will usually be below 2000 characters.
+# will be accepted when validating it. A typical `id_token` with quite
+# a few additional custom attributes and scopes, signed with RS512,
+# will usually be below 2000 characters, so the default is high
+# enough that you should never worry about this value.
 #
 # Only if you create very big tokens and you get errors on the
 # `/userinfo` for instance, you might want to increase this value.
 # Otherwise, don't worry about it.
 #
-# default: 4096
+# The default covers ML-DSA signing: a Bearer token signed with
+# ML-DSA-65 is ~4900 characters, because its signature alone is 4412,
+# and an ML-DSA-87 token from another issuer is ~6600. A reverse proxy
+# must keep up too: nginx `large_client_header_buffers` defaults to 8k,
+# and the `Authorization` header of such a token is close to that.
+#
+# default: 8192
 # overwritten by: TOKEN_LEN_LIMIT
-token_len_limit = 4096
+token_len_limit = 8192
+
+# Generates ML-DSA (FIPS 204) signing keys during bootstrap and key
+# rotation, and publishes them on the `/oidc/certs` endpoint as `AKP`
+# keys with the `ML-DSA-44` and `ML-DSA-65` algorithms.
+#
+# The default is `false`, because strict JWKS parsers of existing
+# clients may reject the new `kty`, and the tokens are considerably
+# bigger. This will become `true` with a future major release.
+#
+# With `false` no `ML-DSA` key is ever written, which is what makes an
+# upgrade from an older release change nothing. A running deployment
+# enables it by setting this to `true` and rotating its keys, which the
+# `JWKs` page of the Admin UI does immediately.
+#
+# Rauthy usually guarantees a downgrade to any earlier release, and
+# this is the one case that breaks it: releases up to `v0.38.0` cannot
+# read an `ML-DSA` row in the `jwks` table and answer `/oidc/certs`
+# with a `500`. With `[[cluster]]` that means: enable it only when
+# every node runs a newer release than `v0.38.0`, never during a
+# rolling upgrade. And once the keys exist, a downgrade is not
+# possible by disabling this again: the key cleanup always keeps the
+# newest key of every algorithm, so at least one `ML-DSA` row stays in
+# the table, and an older release needs those rows deleted in the DB.
+#
+# Clients that were set to `ML-DSA` while it was on keep signing with
+# the key set in the `jwks` table after it is disabled again. Rauthy
+# stops rotating that set and names every such client in its startup
+# log.
+#
+# Clients that cannot handle `AKP` keys can skip them per request with
+# `GET /oidc/certs?skip_akp=true`.
+#
+# default: false
+# overwritten by: PQC_SIGNATURES_ENABLED
+pqc_signatures_enabled = false
 
 # Revoke JWT access + refresh tokens if a user does a dedicated logout
 # from the account dashboard via the logout button, or when a

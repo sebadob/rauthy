@@ -236,6 +236,12 @@ implements a cheap `Clone` by wrapping its state in `Arc<Inner>` internally.
 - **Named fields over tuples**, except single-field newtypes and very local code.
 - **`Option` for absence, never sentinels** such as `-1` or `""`. **Data-carrying enums**
   instead of "field X is only meaningful when Y is set".
+- **Enums are always exhaustive. Never use `#[non_exhaustive]`.** An exhaustive `match` is what
+  tells every caller about a new variant, and a new variant is a breaking change you name in the
+  changelog. `#[non_exhaustive]` moves that break into the user's next compile and forces a
+  `_ =>` arm on code that has no unknown case. Untrusted input gets a real catch-all variant
+  instead of the attribute: `#[serde(other)]` on a unit variant of a string enum deserializes
+  anything unknown into it, and it needs no `#[non_exhaustive]`.
 - **Use the strongest std type:** `PathBuf` / `&Path` for paths, `Duration` for spans,
   `NonZeroU32` internally only (keep plain integers at API boundaries).
 - **Two or three primitives stay primitives** in application code (`Option<i64>` ids,

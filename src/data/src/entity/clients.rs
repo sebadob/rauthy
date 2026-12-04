@@ -83,9 +83,9 @@ pub struct Client {
     pub post_logout_redirect_uris: Option<String>,
     pub allowed_origins: Option<String>,
     pub flows_enabled: String,
-    // Currently supported Algorithms: RS 256, 384, 512 and EdDSA
+    // Currently supported Algorithms: RS 256, 384, 512, EdDSA and ML-DSA-44 / 65
     pub access_token_alg: String,
-    // Currently supported Algorithms: RS 256, 384, 512 and EdDSA
+    // Currently supported Algorithms: RS 256, 384, 512, EdDSA and ML-DSA-44 / 65
     pub id_token_alg: String,
     pub auth_code_lifetime: i32,
     pub access_token_lifetime: i32,
@@ -1158,6 +1158,34 @@ impl Client {
         }
     }
 
+    /// ML-DSA keys are only generated when `access.pqc_signatures_enabled` is set. A client
+    /// configured with a disabled algorithm would fail its key lookup with a `Not found`, so the
+    /// combination is rejected where it is entered.
+    pub fn validate_token_alg(
+        alg: &rauthy_api_types::oidc::JwkKeyPairAlg,
+    ) -> Result<(), ErrorResponse> {
+        use rauthy_api_types::oidc::JwkKeyPairAlg;
+
+        // Rauthy never generates an `ML-DSA-87` key set - it is accepted for the validation of
+        // remote keys only - and no key set for it exists to sign with.
+        if matches!(alg, JwkKeyPairAlg::MlDsa87) {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                format!("{alg} is validated only - Rauthy never signs with it"),
+            ));
+        }
+
+        if matches!(alg, JwkKeyPairAlg::MlDsa44 | JwkKeyPairAlg::MlDsa65)
+            && !RauthyConfig::get().vars.access.pqc_signatures_enabled
+        {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                format!("{alg} signing is disabled - enable `access.pqc_signatures_enabled` first"),
+            ));
+        }
+        Ok(())
+    }
+
     /// Validates a client `consent` value from the API. `None` means unset.
     pub fn validate_consent(consent: Option<String>) -> Result<Option<String>, ErrorResponse> {
         let Some(consent) = consent else {
@@ -2127,6 +2155,13 @@ impl Client {
         value: EphemeralClientRequest,
         vars: &VarsEphemeralClients,
     ) -> Result<Self, ErrorResponse> {
+        // Both algorithms come from the fetched client document and decide which key signs this
+        // client's tokens, so they run through the same gate as a stored client's.
+        let access_token_alg = value.access_token_signed_response_alg.unwrap_or_default();
+        let id_token_alg = value.id_token_signed_response_alg.unwrap_or_default();
+        Self::validate_token_alg(&access_token_alg)?;
+        Self::validate_token_alg(&id_token_alg)?;
+
         for uri in &value.redirect_uris {
             validate_redirect_uri(uri, false, true).map_err(|err| {
                 ErrorResponse::new(
@@ -2169,14 +2204,8 @@ impl Client {
             post_logout_redirect_uris: value.post_logout_redirect_uris.map(|uris| uris.join(",")),
             allowed_origins: None,
             flows_enabled: vars.allowed_flows.join(","),
-            access_token_alg: value
-                .access_token_signed_response_alg
-                .unwrap_or_default()
-                .to_string(),
-            id_token_alg: value
-                .id_token_signed_response_alg
-                .unwrap_or_default()
-                .to_string(),
+            access_token_alg: access_token_alg.to_string(),
+            id_token_alg: id_token_alg.to_string(),
             auth_code_lifetime: 60,
             access_token_lifetime: value.default_max_age.unwrap_or(1800),
             scopes,
@@ -2349,6 +2378,15 @@ impl Client {
         origin_header: Option<String>,
     ) -> Result<Self, ErrorResponse> {
         let id = format!("dyn${}", get_rand(16));
+
+        // The same gate as the admin API: an algorithm Rauthy does not generate would only fail at
+        // the client's first token request, which is why registration rejects it.
+        if let Some(alg) = req.token_endpoint_auth_signing_alg.as_ref() {
+            Self::validate_token_alg(alg)?;
+        }
+        if let Some(alg) = req.id_token_signed_response_alg.as_ref() {
+            Self::validate_token_alg(alg)?;
+        }
 
         let confidential = req.token_endpoint_auth_method.as_deref() != Some("none");
         let (secret, secret_kid, _secret_plain) = if confidential {
@@ -2546,6 +2584,16 @@ pub(crate) mod tests {
     use crate::rauthy_config::VarsConsentSource;
     use actix_web::http::header;
     use actix_web::test::TestRequest;
+
+    #[test]
+    fn test_validate_token_alg_rejects_mldsa87() {
+        // Rauthy never generates an `ML-DSA-87` key set, so no client may be configured to sign
+        // with it. This check runs before the `access.pqc_signatures_enabled` lookup.
+        assert!(
+            Client::validate_token_alg(&rauthy_api_types::oidc::JwkKeyPairAlg::MlDsa87).is_err()
+        );
+        assert!(Client::validate_token_alg(&rauthy_api_types::oidc::JwkKeyPairAlg::EdDSA).is_ok());
+    }
 
     #[test]
     fn test_validate_no_backchannel_logout_uri() {
@@ -3265,6 +3313,34 @@ VALUES ('j_c1', 'u1', 2), ('j_legacy', 'u1', 2), ('j_c2', 'u1', 2),
 
     fn strs(v: &[&str]) -> Vec<String> {
         v.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn test_ephemeral_client_token_alg_gate() {
+        // A fetched client document picks the key that signs its tokens, and Rauthy never
+        // generates an `ML-DSA-87` key set to sign with.
+        let vars = ephemeral_vars(&["openid"], &["openid"]);
+
+        let value = EphemeralClientRequest {
+            access_token_signed_response_alg: Some(rauthy_api_types::oidc::JwkKeyPairAlg::MlDsa87),
+            ..ephemeral_request("https://cimd.example/client")
+        };
+        let err = Client::try_from_ephemeral(value, &vars)
+            .expect_err("an `ML-DSA-87` ephemeral client must be rejected");
+        assert!(err.message.contains("ML-DSA-87"), "{err:?}");
+
+        let value = EphemeralClientRequest {
+            id_token_signed_response_alg: Some(rauthy_api_types::oidc::JwkKeyPairAlg::MlDsa87),
+            ..ephemeral_request("https://cimd.example/client")
+        };
+        assert!(Client::try_from_ephemeral(value, &vars).is_err());
+
+        let value = EphemeralClientRequest {
+            access_token_signed_response_alg: Some(rauthy_api_types::oidc::JwkKeyPairAlg::RS256),
+            id_token_signed_response_alg: Some(rauthy_api_types::oidc::JwkKeyPairAlg::RS256),
+            ..ephemeral_request("https://cimd.example/client")
+        };
+        assert!(Client::try_from_ephemeral(value, &vars).is_ok());
     }
 
     #[test]

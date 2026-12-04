@@ -2,8 +2,85 @@
 
 ## UNRELEASED
 
+### Changes
+
+#### PQC JWT Token Signatures - FIPS 204 / RFC 9964
+
+I neither think it is necessary, nor do I recommend using PQC token signature yet. Tokens become
+massive with it, and only few clients even support them. However, since I created the FIPS 204 issue
+more than a year ago, a lot has changed, and we at least now have the first stable RFC for ML-DSA
+signatures. I would not use them at all yet, but it's good to have them available.
+
+Since this is a patch release, they are opt-in. Once you do this, even though Rauthy usually
+guarantees downgrade compatibility between patch levels, it will not make it possible to downgrade
+to an earlier version.
+
+You can now sign tokens with _ML-DSA-44_ or _ML-DSA-65_. The _ML-DSA-87_ version was left out on
+purpose. The signatures for the PQC variants are massive, and they heavily blow up the JWKS response
+as well as JWT tokens. The _87_ variant is not necessary at all, and a single signature from it
+would be bigger than all other current JWKS certs together. _ML-DSA-44_ is the one to use if you
+want to migrate. It provides a security comparable to EdDSA or RS384.
+
+You get a new config var for opt-in:
+
+```toml
+[access]
+# Generates ML-DSA (FIPS 204) signing keys during bootstrap and key
+# rotation, and publishes them on the `/oidc/certs` endpoint as `AKP`
+# keys with the `ML-DSA-44` and `ML-DSA-65` algorithms.
+#
+# The default is `false`, because strict JWKS parsers of existing
+# clients may reject the new `kty`, and the tokens are considerably
+# bigger. This will become `true` with a future major release.
+#
+# With `false` no `ML-DSA` key is ever written, which is what makes an
+# upgrade from an older release change nothing. A running deployment
+# enables it by setting this to `true` and rotating its keys, which the
+# `JWKs` page of the Admin UI does immediately.
+#
+# Rauthy usually guarantees a downgrade to any earlier release, and
+# this is the one case that breaks it: releases up to `v0.38.0` cannot
+# read an `ML-DSA` row in the `jwks` table and answer `/oidc/certs`
+# with a `500`. With `[[cluster]]` that means: enable it only when
+# every node runs a newer release than `v0.38.0`, never during a
+# rolling upgrade. And once the keys exist, a downgrade is not
+# possible by disabling this again: the key cleanup always keeps the
+# newest key of every algorithm, so at least one `ML-DSA` row stays in
+# the table, and an older release needs those rows deleted in the DB.
+#
+# Clients that were set to `ML-DSA` while it was on keep signing with
+# the key set in the `jwks` table after it is disabled again. Rauthy
+# stops rotating that set and names every such client in its startup
+# log.
+#
+# Clients that cannot handle `AKP` keys can skip them per request with
+# `GET /oidc/certs?skip_akp=true`.
+#
+# default: false
+# overwritten by: PQC_SIGNATURES_ENABLED
+pqc_signatures_enabled = false
+```
+
+If you enable it, you also must trigger a JWKS Rotation via the Admin UI to actually generate the
+certificates. **Once you did this, you will not be able to downgrade to any prior version, incl
+v0.38.0!**
+
+If you have issues with some clients that break because of the unknown alg on the JWKS endpoint
+(they shouldn't, the RFC says "ignore unknown algs", but quite a few do), you can set a new query
+param for the lookup: `skip_akp=true`.
+
+The `rauthy-client-0.15` is **not** compatible with them either. If you use it, you must upgrade to
+v0.16 beforehand.
+
+[#2053](https://github.com/sebadob/rauthy/pull/2053)
+
 ### Bugfix
 
+- It was possible to trigger a `panic` depending on the configured http worker count when using
+  upstream auth providers.
+  [#2039](https://github.com/sebadob/rauthy/pull/2039)
+- The `access.session_validate_ip = false` setting was not fully respected during forward auth.
+  [#2039](https://github.com/sebadob/rauthy/pull/2039)
 - Fixed config parsing for `dynamic_clients.reg_token` (`DYN_CLIENT_REG_TOKEN`).
   [#2041](https://github.com/sebadob/rauthy/pull/2041)
 - Fixed `Event::scim_task_failed` emitting `BackchannelLogoutFailed` instead of `ScimTaskFailed`.

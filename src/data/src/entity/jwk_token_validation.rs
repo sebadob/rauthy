@@ -1,4 +1,4 @@
-use crate::entity::jwk::{JWKSPublicKey, JwkKeyPairAlg, rsa_verify_params};
+use crate::entity::jwk::{JWKSPublicKey, JwkKeyPairAlg, mldsa_verify, rsa_verify_params};
 use aws_lc_rs::rsa::PublicKeyComponents;
 use rauthy_common::utils::base64_url_no_pad_decode_buf;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -36,6 +36,13 @@ impl JWKSPublicKey {
                 let pubkey = ed25519_compact::PublicKey::from_slice(x.as_slice())?;
                 let signature = ed25519_compact::Signature::from_slice(buf)?;
                 if pubkey.verify(message, &signature).is_ok() {
+                    return Ok(());
+                }
+            }
+
+            alg @ (JwkKeyPairAlg::MlDsa44 | JwkKeyPairAlg::MlDsa65 | JwkKeyPairAlg::MlDsa87) => {
+                let pub_key = self.pub_key()?;
+                if mldsa_verify(&pub_key, *alg, message, buf) {
                     return Ok(());
                 }
             }

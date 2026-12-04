@@ -235,9 +235,18 @@ pub struct BackchannelLogoutRequest {
     pub logout_token: String,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// The response shape switches of `GET /oidc/certs`.
+///
+/// All three shape the collection response only. `GET /oidc/certs/{kid}` always serves the key it
+/// is asked for, also to a client that asked to strip that key type from the collection.
+#[derive(Debug, Deserialize, IntoParams, ToSchema)]
 pub struct CertsParams {
+    /// Strict JWKS parsers that fail on the `OKP` key type drop all of its keys with this.
     pub skip_okp: Option<bool>,
+    /// Strict JWKS parsers that fail on the RFC 9964 `AKP` key type drop all of its keys with
+    /// this. Defaults to the inverse of `access.pqc_signatures_enabled`.
+    pub skip_akp: Option<bool>,
+    /// Serializes `Ed25519` in the RFC 9864 notation.
     pub rfc_9864: Option<bool>,
 }
 
@@ -612,6 +621,13 @@ pub enum JwkKeyPairAlg {
     EdDSA,
     // New notation for EdDSA (RFC 9864)
     Ed25519,
+    // RFC 9964 / FIPS 204 ML-DSA.
+    #[serde(rename = "ML-DSA-44")]
+    MlDsa44,
+    #[serde(rename = "ML-DSA-65")]
+    MlDsa65,
+    #[serde(rename = "ML-DSA-87")]
+    MlDsa87,
 }
 
 impl Display for JwkKeyPairAlg {
@@ -622,6 +638,9 @@ impl Display for JwkKeyPairAlg {
             JwkKeyPairAlg::RS512 => "RS512",
             JwkKeyPairAlg::EdDSA => "EdDSA",
             JwkKeyPairAlg::Ed25519 => "Ed25519",
+            JwkKeyPairAlg::MlDsa44 => "ML-DSA-44",
+            JwkKeyPairAlg::MlDsa65 => "ML-DSA-65",
+            JwkKeyPairAlg::MlDsa87 => "ML-DSA-87",
         };
         write!(f, "{s}")
     }
@@ -632,6 +651,8 @@ pub enum JwkKeyPairType {
     RSA,
     #[default]
     OKP,
+    // RFC 9964 "Algorithm Key Pair" - ML-DSA and future post-quantum algorithms
+    AKP,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -650,6 +671,9 @@ pub struct JWKSPublicKeyCerts {
     pub e: Option<String>, // RSA
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<String>, // OKP
+    /// RFC 9964 § 3 - the raw FIPS 204 public key for an `AKP` key. `pub` is a Rust keyword.
+    #[serde(rename = "pub", skip_serializing_if = "Option::is_none")]
+    pub pub_key: Option<String>,
 }
 
 #[derive(Default, Serialize, ToSchema)]

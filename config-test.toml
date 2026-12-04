@@ -7,6 +7,8 @@ token_revoke_on_logout = true
 disable_refresh_token_nbf = true
 password_reset_cookie_binding = true
 whoami_headers = true
+# the `jwks_mldsa` suite needs ML-DSA keys in the bootstrap
+pqc_signatures_enabled = true
 
 [auth_headers]
 enable = true

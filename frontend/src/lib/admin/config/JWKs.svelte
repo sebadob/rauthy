@@ -91,7 +91,7 @@
                     {/if}
                     {#if jwk.n}
                         <LabeledValue label="n" mono>
-                            <div class="n">
+                            <div class="key-material">
                                 {jwk.n}
                             </div>
                         </LabeledValue>
@@ -106,6 +106,13 @@
                             {jwk.x}
                         </LabeledValue>
                     {/if}
+                    {#if jwk.pub}
+                        <LabeledValue label="pub" mono>
+                            <div class="key-material">
+                                {jwk.pub}
+                            </div>
+                        </LabeledValue>
+                    {/if}
                 {/snippet}
             </Expandable>
         {/each}
@@ -113,7 +120,7 @@
 </div>
 
 <style>
-    .n {
+    .key-material {
         max-width: 35rem;
         word-break: break-all;
     }

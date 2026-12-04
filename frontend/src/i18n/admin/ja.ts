@@ -136,7 +136,7 @@ export let I18nAdminJa: I18nAdmin = {
         },
         tokenLifetime: {
             p1: 'Token の有効期間は Access Token と ID Token に適用され、秒で指定します。',
-            p2: 'Client が EdDSA / Ed25519 のアルゴリズムに対応していれば、常にそれを優先してください。RSA のアルゴリズムは互換性のためだけにあります。',
+            p2: 'Client が EdDSA / Ed25519 のアルゴリズムに対応していれば、常にそれを優先してください。RSA のアルゴリズムは互換性のためだけにあります。ML-DSAは、これらの署名を検証できる Client を必要とします。',
             p3: 'Refresh Token は Rauthy だけが使うため、そのアルゴリズムは変更できません。',
         },
     },

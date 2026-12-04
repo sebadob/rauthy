@@ -1,7 +1,7 @@
 use crate::Assets;
-use actix_web::http::header;
-use actix_web::http::header::VARY;
+use actix_web::http::header::{self, CACHE_CONTROL, CONTENT_ENCODING, HeaderValue, LOCATION, VARY};
 use actix_web::{HttpRequest, HttpResponse, get, web};
+use rauthy_common::constants::VARY_ENCODING;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_data::entity::ip_blacklist::IpBlacklist;
 use rauthy_data::entity::theme::ThemeCssFull;
@@ -34,9 +34,12 @@ pub async fn get_static_assets(
 
     if let Some(content) = Assets::get(p.as_ref()) {
         HttpResponse::Ok()
-            .insert_header(("cache-control", "max-age=15552000; public"))
-            .insert_header(("content-encoding", encoding))
-            .insert_header((VARY, "content-encoding"))
+            .insert_header((
+                CACHE_CONTROL,
+                HeaderValue::from_static("max-age=15552000; public"),
+            ))
+            .insert_header((CONTENT_ENCODING, encoding))
+            .insert_header((VARY, VARY_ENCODING))
             .content_type(mime.first_or_octet_stream().as_ref())
             .body(content.data.into_owned())
     } else {
@@ -66,7 +69,7 @@ pub async fn get_static_assets(
 pub async fn get_index(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
     if RauthyConfig::get().vars.access.redirect_root_to_account {
         Ok(HttpResponse::Found()
-            .insert_header(("location", "/auth/v1/account"))
+            .insert_header((LOCATION, HeaderValue::from_static("/auth/v1/account")))
             .finish())
     } else {
         HtmlCached::Index
