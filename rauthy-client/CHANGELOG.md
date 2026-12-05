@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.16.0-20261204
+
+A JWKS response is not all-or-nothing anymore. Any key with a `kty` or an `alg` this build cannot
+handle is skipped and the rest of the set is kept. Before this, a single unknown key made the whole
+response fail to deserialize, which left the JWKS store empty, and no token was validated at all.
+The same applies to the `.well-known` document. An algorithm in
+`id_token_signing_alg_values_supported` or `token_endpoint_auth_signing_alg_values_supported`, and a
+PKCE method in `code_challenge_methods_supported`, that this build does not know becomes a catch-all
+variant and is dropped from the config, so `OidcProvider::init` succeeds with any IdP's document.
+
+`JwkKeyPairAlg` has the FIPS 204 / RFC 9964 variants `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87`, and
+a catch-all `Unknown` for everything else. Both additions are breaking for exhaustive matches, and
+every enum of this crate stays exhaustive, which means a future variant is a breaking change again.
+
+The new, opt-in `ml-dsa` feature validates `ML-DSA` signatures. Rauthy publishes them as the RFC
+9964 `AKP` key type with the public key in `pub`. Without the feature, these keys are skipped.
+
 ## v0.15.1
 
 `v0.15.0` made `ScimListQuery.filter_by()` return a `Result<_>`, because it can fail on a bad

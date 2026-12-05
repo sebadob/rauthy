@@ -24,18 +24,22 @@ use rauthy_jwt::token::{JwtHeaderType, JwtToken};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ops::{Add, Sub};
+use std::ops::Add;
 use std::str::FromStr;
 use std::time::Duration;
 use utoipa::ToSchema;
 
 pub struct AccessTokenJti(String);
 
+/// The hash of the `alg` that signed the ID token, which builds the OIDC Core 3.1.3.6 `at_hash`.
+/// The RSA sets use their own SHA-2 hash, and everything else uses the hash its signature is
+/// computed over: SHA-512 for EdDSA, and the 64 byte SHAKE256 of FIPS 204 for ML-DSA.
 #[derive(Clone, Copy)]
 pub enum AtHashAlg {
     Sha256,
     Sha384,
     Sha512,
+    Shake256,
 }
 
 impl FromStr for AtHashAlg {
@@ -46,10 +50,11 @@ impl FromStr for AtHashAlg {
             "RS256" => Self::Sha256,
             "RS384" => Self::Sha384,
             "RS512" | "EdDSA" | "Ed25519" => Self::Sha512,
+            "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" => Self::Shake256,
             _ => {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::Internal,
-                    "Cannot build AtHashAlg from value".to_string(),
+                    format!("Cannot build AtHashAlg from '{value}'"),
                 ));
             }
         };
@@ -62,13 +67,31 @@ pub struct AtHash(pub String);
 impl AtHash {
     #[must_use]
     pub fn build(access_token: &[u8], alg: AtHashAlg) -> Self {
-        let hash = match alg {
-            AtHashAlg::Sha256 => digest::digest(&digest::SHA256, access_token),
-            AtHashAlg::Sha384 => digest::digest(&digest::SHA384, access_token),
-            AtHashAlg::Sha512 => digest::digest(&digest::SHA512, access_token),
+        let mut buf = [0u8; 64];
+        let len = match alg {
+            AtHashAlg::Sha256 => {
+                buf[..32].copy_from_slice(digest::digest(&digest::SHA256, access_token).as_ref());
+                32
+            }
+            AtHashAlg::Sha384 => {
+                buf[..48].copy_from_slice(digest::digest(&digest::SHA384, access_token).as_ref());
+                48
+            }
+            AtHashAlg::Sha512 => {
+                buf.copy_from_slice(digest::digest(&digest::SHA512, access_token).as_ref());
+                64
+            }
+            // RFC 9964 signs with SHAKE256, and `aws_lc_rs::digest` has no SHAKE at all, so this
+            // one comes from RustCrypto. Its 64 byte output is the one FIPS 204 hashes with.
+            AtHashAlg::Shake256 => {
+                let mut ctx = shake::Shake256::default();
+                shake::digest::Update::update(&mut ctx, access_token);
+                let mut reader = shake::digest::ExtendableOutput::finalize_xof(ctx);
+                shake::digest::XofReader::read(&mut reader, &mut buf);
+                64
+            }
         };
-        let bytes = hash.as_ref();
-        let (left_bits, _) = bytes.split_at(bytes.len() / 2);
+        let (left_bits, _) = buf.split_at(len / 2);
         Self(base64_url_no_pad_encode(left_bits))
     }
 
@@ -185,9 +208,11 @@ impl TokenSet {
         } else {
             None
         };
-        // The flag describes the user that owns the token, so it does not depend on the `email`
-        // scope. It is absent only on tokens without a user, like `client_credentials`.
-        let email_verified = user.as_ref().map(|u| u.email_verified);
+        let email_verified = if scope.contains("email") {
+            user.as_ref().map(|u| u.email_verified)
+        } else {
+            None
+        };
         let roles = user.map(|u| u.roles_iter().collect());
         let groups = if scope.contains("groups") {
             user.map(|u| u.groups_iter().collect())
@@ -392,7 +417,7 @@ impl TokenSet {
             at_hash: at_hash.0.as_str(),
             sid: sid.as_ref().map(|sid| sid.0.as_str()),
             email: None,
-            email_verified: Some(user.email_verified),
+            email_verified: None,
             preferred_username: None,
             name: None,
             given_name: None,
@@ -414,6 +439,7 @@ impl TokenSet {
 
         if scope.contains("email") {
             claims.email = Some(user.email.as_str());
+            claims.email_verified = Some(user.email_verified);
         }
         if scope.contains("profile") {
             claims.given_name = Some(user.given_name.as_str());
@@ -528,17 +554,21 @@ impl TokenSet {
         };
 
         let config = RauthyConfig::get();
+        let lifetimes = &config.vars.lifetimes;
         let now = Utc::now();
         let nbf = if config.vars.access.disable_refresh_token_nbf {
             now
         } else {
-            // allow 60 second early usage
-            now.add(access_token_lifetime).sub(Duration::from_mins(1))
+            lifetimes.refresh_token_nbf(now, access_token_lifetime)
         };
+        // The configured lifetime runs from the access token's `exp`, so the refresh token
+        // stays valid for its lifetime beyond the access token's expiry, whatever the
+        // skews move its `nbf` to.
+        let access_exp = now.add(access_token_lifetime);
         let exp = if did.is_some() {
-            nbf.add(config.vars.device_grant.refresh_token_lifetime)
+            access_exp.add(config.vars.device_grant.refresh_token_lifetime)
         } else {
-            nbf.add(config.vars.lifetimes.refresh_token_lifetime)
+            access_exp.add(lifetimes.refresh_token_lifetime)
         }
         .timestamp();
 
@@ -957,16 +987,30 @@ mod tests {
 
         let sha512 = AtHash::build(ref_token, AtHashAlg::Sha512);
         assert_eq!(&sha512.0, "p2LHG4H-8pYDc0hyVOo3iIHvZJUqe9tbj3jESOuXbkY");
+
+        // the first 32 of the 64 bytes of `hashlib.shake_256(ref_token)`
+        let shake256 = AtHash::build(ref_token, AtHashAlg::Shake256);
+        assert_eq!(&shake256.0, "sB_U72jyb0WgtX8TsVoqJnm6CD295W9gfSDRxkilB3I");
     }
 
     #[test]
     fn test_at_hash_uses_id_token_alg() {
-        let client = Client {
-            access_token_alg: "RS256".to_string(),
-            id_token_alg: "EdDSA".to_string(),
-            ..Default::default()
-        };
-        let at_hash = AtHash::for_client(b"token", &client).unwrap();
-        assert_eq!(at_hash.0, AtHash::build(b"token", AtHashAlg::Sha512).0);
+        let cases = [
+            ("EdDSA", AtHashAlg::Sha512),
+            ("ML-DSA-65", AtHashAlg::Shake256),
+        ];
+        for (id_token_alg, expected) in cases {
+            let client = Client {
+                access_token_alg: "RS256".to_string(),
+                id_token_alg: id_token_alg.to_string(),
+                ..Default::default()
+            };
+            let at_hash = AtHash::for_client(b"token", &client).unwrap();
+            assert_eq!(
+                at_hash.0,
+                AtHash::build(b"token", expected).0,
+                "{id_token_alg}"
+            );
+        }
     }
 }

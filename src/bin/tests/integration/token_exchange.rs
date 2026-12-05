@@ -811,6 +811,7 @@ fn dpop_proof(kp: &ed25519_compact::KeyPair, nonce: Option<String>) -> (String, 
             n: None,
             e: None,
             x: Some(base64_url_encode(kp.pk.as_slice())),
+            pub_key: None,
         },
         kid: None,
     };

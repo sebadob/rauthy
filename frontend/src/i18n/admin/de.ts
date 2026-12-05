@@ -161,9 +161,13 @@ export let I18nAdminDe: I18nAdmin = {
         tokenLifetime: {
             p1: `Die Token Lifetime wird auf Access und ID Tokens angewandt und wird in Sekunden angegeben.`,
             p2: `Sollte der Client EdDSA / Ed25519 Algorithmen unterstützen, sollte dies die bevorzugte Wahl
-                sein. RSA Algorithmen existieren lediglich aus Kompatibilitätsgründen.`,
+                sein. RSA Algorithmen existieren lediglich aus Kompatibilitätsgründen.
+                ML-DSA benötigt einen Client, der diese Signaturen validieren kann.`,
             p3: `Der Algorithmus für Refresh Tokens kann nicht geändert werden, da diese nur von Rauthy
                 genutzt werden sollten.`,
+            refreshStormWarning: `Eine Token Lifetime unter 150 Sekunden macht Refresh Tokens bereits
+                zum Zeitpunkt ihrer Ausstellung oder davor gültig. Clients, die in einem festen
+                zeitlichen Abstand aktualisieren, aktualisieren dadurch fortlaufend.`,
         },
     },
     common: {

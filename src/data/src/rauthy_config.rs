@@ -10,6 +10,7 @@ use crate::fido_mds::masks::{AttachmentHintMask, KeyProtectionMask, MdsCertLevel
 use crate::migration::bootstrap::generated_secrets;
 use crate::secrets::RauthySecrets;
 use crate::vault_config::VaultConfig;
+use chrono::{DateTime, Utc};
 use cryptr::EncKeys;
 use hiqlite::NodeConfig;
 use rauthy_common::constants::{CookieMode, DEFAULT_CONFIG_PATH};
@@ -23,6 +24,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, btree_map};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
+use std::ops::{Add, Sub};
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::OnceLock;
@@ -48,6 +50,32 @@ const POW_DIFFICULTY_MAX: u8 = 99;
 /// How long rolling log files are kept when `logging.log_file` is set. Changing this changes how
 /// much disk space the default log file cleanup will occupy.
 const DEFAULT_LOG_FILE_KEEP_FOR: Duration = Duration::from_hours(30 * 24);
+
+/// Generates post-quantum signing keys when `true`; today that is ML-DSA (FIPS 204). The default is
+/// `false` so a release that only adds the algorithm changes nothing for existing deployments, and
+/// flipping it to `true` is the work of a major release. Every deployment can override it with
+/// `access.pqc_signatures_enabled`.
+const PQC_SIGNATURES_DEFAULT_ENABLED: bool = false;
+
+/// The default `access.token_len_limit`. An ML-DSA-65 Bearer token is ~4900 characters: 80 header,
+/// ~400 claims and a 4412 character signature. Anything below this and `rauthy-jwt` rejects the
+/// token on its size check. The default goes up to 8192, which also covers a token signed with
+/// ML-DSA-87 by another issuer.
+const TOKEN_LEN_LIMIT_DEFAULT: u32 = 8192;
+
+/// The default `lifetimes.refresh_nbf_skew_duration`: how far before the linked access token's
+/// `exp` a refresh token becomes valid. Many clients refresh a fixed time before expiry and the
+/// common JS ones use 120 s, so 150 s accepts them with a margin. Raising it accepts clients that
+/// refresh even earlier, lowering it protects late refreshers better.
+const REFRESH_NBF_SKEW_DURATION_DEFAULT: Duration = Duration::from_secs(150);
+
+/// The default `lifetimes.refresh_nbf_skew_percent`: how much of the access token's lifetime must
+/// have passed, measured from its `iat`, before the refresh token becomes valid. Clients that
+/// refresh at a fraction of the window, like the Angular OAuth client at 75 %, need this rule. The
+/// refresh token's `nbf` is the earlier of both rules, so this is the one that wins for every
+/// lifetime above 500 s. It must stay > 0: `nbf == iat` would make the refresh token valid at
+/// issuance and drop the early usage detection completely.
+const REFRESH_NBF_SKEW_PERCENT_DEFAULT: u8 = 70;
 
 #[derive(Debug)]
 pub struct RauthyConfig {
@@ -352,7 +380,8 @@ impl Default for Vars {
                 cookie_mode: CookieMode::Host,
                 cookie_set_path: true,
                 client_credentials_map_sub: false,
-                token_len_limit: 4096,
+                token_len_limit: TOKEN_LEN_LIMIT_DEFAULT,
+                pqc_signatures_enabled: PQC_SIGNATURES_DEFAULT_ENABLED,
                 token_revoke_on_logout: false,
                 token_revoke_device_tokens: false,
                 whoami_headers: false,
@@ -639,6 +668,8 @@ impl Default for Vars {
                 audiences: BTreeMap::default(),
             },
             lifetimes: VarsLifetimes {
+                refresh_nbf_skew_duration: REFRESH_NBF_SKEW_DURATION_DEFAULT,
+                refresh_nbf_skew_percent: REFRESH_NBF_SKEW_PERCENT_DEFAULT,
                 refresh_token_grace_time: Duration::from_secs(5),
                 refresh_token_lifetime: Duration::from_hours(48),
                 session_lifetime: Duration::from_hours(10),
@@ -1837,6 +1868,14 @@ impl Vars {
         }
         if let Some(v) = t_u32(&mut table, "access", "token_len_limit", "TOKEN_LEN_LIMIT") {
             self.access.token_len_limit = v;
+        }
+        if let Some(v) = t_bool(
+            &mut table,
+            "access",
+            "pqc_signatures_enabled",
+            "PQC_SIGNATURES_ENABLED",
+        ) {
+            self.access.pqc_signatures_enabled = v;
         }
         if let Some(v) = t_bool(
             &mut table,
@@ -3531,6 +3570,24 @@ impl Vars {
                         })
                     },
                 );
+                // Rauthy signs the ID-JAG itself, so the same algorithm gate applies as for a
+                // client's signing algorithms: an algorithm with no key set would only fail at the
+                // first token exchange. `parse_access` has run before this and the gate reads the
+                // config `OnceLock`, which the config itself is still building.
+                if matches!(alg, JwkKeyPairAlg::MlDsa87) {
+                    panic!(
+                        "Invalid `[[id_jag.audiences]]`: {alg} is validated only - Rauthy never \
+                        signs with it"
+                    );
+                }
+                if matches!(alg, JwkKeyPairAlg::MlDsa44 | JwkKeyPairAlg::MlDsa65)
+                    && !self.access.pqc_signatures_enabled
+                {
+                    panic!(
+                        "Invalid `[[id_jag.audiences]]`: {alg} signing is disabled - enable \
+                        `access.pqc_signatures_enabled` first"
+                    );
+                }
                 check_table_empty(&table, "id_jag.audiences");
 
                 if audience.is_empty() {
@@ -3559,6 +3616,22 @@ impl Vars {
     fn parse_lifetimes(&mut self, table: &mut toml::Table) {
         let mut table = t_table(table, "lifetimes");
 
+        if let Some(v) = t_duration(
+            &mut table,
+            "lifetimes",
+            "refresh_nbf_skew_duration",
+            "REFRESH_NBF_SKEW_DURATION",
+        ) {
+            self.lifetimes.refresh_nbf_skew_duration = v;
+        }
+        if let Some(v) = t_u8(
+            &mut table,
+            "lifetimes",
+            "refresh_nbf_skew_percent",
+            "REFRESH_NBF_SKEW_PERCENT",
+        ) {
+            self.lifetimes.refresh_nbf_skew_percent = v;
+        }
         if let Some(v) = t_duration(
             &mut table,
             "lifetimes",
@@ -4721,6 +4794,13 @@ impl Vars {
             );
         }
 
+        if !(1..=100).contains(&self.lifetimes.refresh_nbf_skew_percent) {
+            panic!(
+                "`lifetimes.refresh_nbf_skew_percent` must be within 1..=100, it is: {}",
+                self.lifetimes.refresh_nbf_skew_percent
+            );
+        }
+
         if let Err(err) = validate_max_document_bytes(self.ephemeral_clients.max_document_bytes) {
             panic!("{err}");
         }
@@ -5024,6 +5104,7 @@ pub struct VarsAccess {
     pub cookie_set_path: bool,
     pub client_credentials_map_sub: bool,
     pub token_len_limit: u32,
+    pub pqc_signatures_enabled: bool,
     pub token_revoke_on_logout: bool,
     pub token_revoke_device_tokens: bool,
     pub whoami_headers: bool,
@@ -5489,6 +5570,8 @@ pub struct VarsIdJagAudience {
 
 #[derive(Debug)]
 pub struct VarsLifetimes {
+    pub refresh_nbf_skew_duration: Duration,
+    pub refresh_nbf_skew_percent: u8,
     pub refresh_token_grace_time: Duration,
     pub refresh_token_lifetime: Duration,
     pub session_lifetime: Duration,
@@ -5497,6 +5580,28 @@ pub struct VarsLifetimes {
     pub magic_link_pwd_reset: Duration,
     pub magic_link_pwd_first: Duration,
     pub jwk_autorotate_cron: Cow<'static, str>,
+}
+
+impl VarsLifetimes {
+    /// The `nbf` of a refresh token issued at `iat` with an access token of `access_lifetime`: the
+    /// earlier of the access token's `exp` minus `refresh_nbf_skew_duration`, and
+    /// `iat + refresh_nbf_skew_percent` of `access_lifetime`. Each rule covers a different kind of
+    /// client: the duration the ones that refresh a fixed time before expiry, the percentage the
+    /// ones that refresh at a fraction of the window. The percentage wins from an `access_lifetime`
+    /// of 500 s on; below it the duration moves `nbf` to, or before, `iat`, which makes the refresh
+    /// token valid at its own issuance.
+    #[must_use]
+    pub fn refresh_token_nbf(
+        &self,
+        iat: DateTime<Utc>,
+        access_lifetime: Duration,
+    ) -> DateTime<Utc> {
+        let from_access_exp = iat.add(access_lifetime).sub(self.refresh_nbf_skew_duration);
+        let from_iat = iat.add(Duration::from_secs(
+            access_lifetime.as_secs() * u64::from(self.refresh_nbf_skew_percent) / 100,
+        ));
+        from_access_exp.min(from_iat)
+    }
 }
 
 #[derive(Debug)]
@@ -6919,6 +7024,100 @@ default_scopes = ['profile']
     }
 
     #[test]
+    fn lifetimes_parse_the_refresh_nbf_skews() -> Result<(), toml::de::Error> {
+        let mut vars = Vars::default();
+        let mut table: toml::Table = toml::from_str(
+            r"
+            [lifetimes]
+            refresh_nbf_skew_duration = '150s'
+            refresh_nbf_skew_percent = 70
+            ",
+        )?;
+        vars.parse_lifetimes(&mut table);
+
+        assert_eq!(
+            vars.lifetimes.refresh_nbf_skew_duration,
+            Duration::from_secs(150)
+        );
+        assert_eq!(vars.lifetimes.refresh_nbf_skew_percent, 70);
+        // both keys were consumed, and a name the parser does not know would still be here
+        assert!(
+            table.is_empty(),
+            "root table after `parse_lifetimes`: {table:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "`lifetimes.refresh_nbf_skew_percent` must be within 1..=100, it is: 0"
+    )]
+    fn validate_rejects_refresh_nbf_skew_percent_below_one() {
+        let mut vars = vars_minimally_valid();
+        vars.lifetimes.refresh_nbf_skew_percent = 0;
+        vars.validate();
+    }
+
+    #[test]
+    fn refresh_token_nbf_is_the_earlier_skew() {
+        let mut lifetimes = Vars::default().lifetimes;
+        lifetimes.refresh_nbf_skew_duration = Duration::from_secs(150);
+        lifetimes.refresh_nbf_skew_percent = 70;
+        let iat = DateTime::from_timestamp(1_700_000_000, 0).expect("a valid timestamp");
+
+        // `access_token_lifetime` -> the `nbf` distance from `iat`: the percentage wins above
+        // 500 s, the duration below it, and below a lifetime of 150 s the `nbf` ends up before
+        // the issuance, which makes the refresh token valid at once
+        for (lifetime, offset) in [
+            (86_400_u64, 60_480_i64),
+            (3_600, 2_520),
+            (900, 630),
+            (500, 350),
+            (300, 150),
+            (180, 30),
+            (60, -90),
+            (10, -140),
+        ] {
+            let nbf = lifetimes.refresh_token_nbf(iat, Duration::from_secs(lifetime));
+            assert_eq!(
+                nbf.timestamp() - iat.timestamp(),
+                offset,
+                "lifetime {lifetime}"
+            );
+        }
+    }
+
+    #[test]
+    fn refresh_token_nbf_grows_with_the_lifetime() {
+        let mut lifetimes = Vars::default().lifetimes;
+        lifetimes.refresh_nbf_skew_duration = Duration::from_secs(150);
+        lifetimes.refresh_nbf_skew_percent = 70;
+        let iat = DateTime::from_timestamp(1_700_000_000, 0).expect("a valid timestamp");
+
+        let mut prev = -1_000_000_i64;
+        for lifetime in 10_u64..=86_400 {
+            let nbf = lifetimes.refresh_token_nbf(iat, Duration::from_secs(lifetime));
+            let offset = nbf.timestamp() - iat.timestamp();
+            assert!(
+                offset <= i64::try_from(lifetime).expect("lifetime in range"),
+                "the refresh token must become valid before its access token expires: {lifetime}"
+            );
+            assert!(offset >= prev, "nbf must not move backwards: {lifetime}");
+            prev = offset;
+        }
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "`lifetimes.refresh_nbf_skew_percent` must be within 1..=100, it is: 101"
+    )]
+    fn validate_rejects_refresh_nbf_skew_percent_above_one_hundred() {
+        let mut vars = vars_minimally_valid();
+        vars.lifetimes.refresh_nbf_skew_percent = 101;
+        vars.validate();
+    }
+
+    #[test]
     fn user_registration_reserved_names_and_subaddressing() {
         let mut vars = Vars::default();
         assert!(!vars.user_registration.reject_plus_subaddressing);
@@ -7073,5 +7272,55 @@ default_scopes = ['profile']
 
         let reg = parse_user_reg("[user_registration]\nreject_plus_subaddressing = false");
         assert!(reg.validate_email_name("ceo+news@mail.example").is_ok());
+    }
+
+    fn parse_id_jag(toml_src: &str) -> Vars {
+        let mut table: toml::Table = toml::from_str(toml_src).unwrap();
+        let mut vars = Vars::default();
+        vars.parse_id_jag(&mut table);
+        vars
+    }
+
+    #[test]
+    fn id_jag_alg_defaults_to_rs256() {
+        let vars = parse_id_jag(
+            r"
+[[id_jag.audiences]]
+audience = 'https://rs.example.com'
+clients = ['rauthy']
+",
+        );
+        assert_eq!(
+            vars.id_jag.audiences["https://rs.example.com"].alg,
+            JwkKeyPairAlg::RS256
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "ML-DSA-87 is validated only")]
+    fn id_jag_alg_rejects_the_validation_only_ml_dsa_87() {
+        parse_id_jag(
+            r"
+[[id_jag.audiences]]
+audience = 'https://rs.example.com'
+clients = ['rauthy']
+alg = 'ML-DSA-87'
+",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "ML-DSA-65 signing is disabled")]
+    fn id_jag_alg_ml_dsa_needs_pqc_signatures_enabled() {
+        // `Vars::default()` has `access.pqc_signatures_enabled = false`, which is exactly the
+        // state that generates no `ML-DSA` keys to sign an ID-JAG with.
+        parse_id_jag(
+            r"
+[[id_jag.audiences]]
+audience = 'https://rs.example.com'
+clients = ['rauthy']
+alg = 'ML-DSA-65'
+",
+        );
     }
 }

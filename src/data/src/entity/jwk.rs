@@ -14,8 +14,9 @@ use ed25519_compact::Noise;
 use hiqlite::macros::params;
 use postgres_types::Type;
 use rauthy_api_types::oidc::{JWKSCerts, JWKSPublicKeyCerts};
+use rauthy_common::compression::ContentEncoding;
 use rauthy_common::constants::{
-    APPLICATION_JSON, CACHE_TTL_APP, IDX_JWK_KID, IDX_JWK_LATEST, IDX_JWKS,
+    APPLICATION_JSON, CACHE_TTL_APP, IDX_JWK_KID, IDX_JWK_LATEST, IDX_JWKS, IDX_JWKS_CERTS,
 };
 use rauthy_common::utils::{
     base64_url_encode, base64_url_no_pad_decode, base64_url_no_pad_decode_buf, get_rand,
@@ -31,6 +32,23 @@ use std::fmt::{Debug, Display, Formatter};
 use std::str::FromStr;
 use time::OffsetDateTime;
 use tracing::{error, info, warn};
+
+/// The `Accept-Encoding` values `/oidc/certs` keeps a cached body for.
+const ENCODINGS: u8 = 3;
+
+/// The `/oidc/certs` request shapes: each of `skip_okp`, `skip_akp` and `rfc_9864` on or off.
+const CERTS_SHAPES: u8 = 1 << 3;
+
+/// Every algorithm a key set exists for, and every one its cache entry is invalidated for.
+const ALGS: [JwkKeyPairAlg; 7] = [
+    JwkKeyPairAlg::RS256,
+    JwkKeyPairAlg::RS384,
+    JwkKeyPairAlg::RS512,
+    JwkKeyPairAlg::EdDSA,
+    JwkKeyPairAlg::Ed25519,
+    JwkKeyPairAlg::MlDsa44,
+    JwkKeyPairAlg::MlDsa65,
+];
 
 /// The Json Web Keys are saved encrypted inside the database. The encryption is the same as for a
 /// Client secret -> *ChaCha20Poly1305*
@@ -150,6 +168,112 @@ impl JWKS {
 
         Ok(jwks)
     }
+
+    /// The `/oidc/certs` response of one request shape, cached as its pre-compressed body.
+    ///
+    /// Every combination of the request flags is an entry of its own, and every key carries the
+    /// release: the Hiqlite cache is replicated across the whole cluster and the serialized shape
+    /// of [`JWKSPublicKey`] changes with releases, which is the same case the `.well-known`
+    /// document covers with its versioned index.
+    pub async fn find_certs_cached(
+        encoding: ContentEncoding,
+        shape: CertsShape,
+    ) -> Result<JWKSCached, ErrorResponse> {
+        let idx = Self::certs_cache_key(encoding, shape);
+        let client = DB::hql();
+
+        if let Some(slf) = client.get(Cache::App, &idx).await? {
+            return Ok(slf);
+        }
+
+        let (etag, body) = Self::find_certs_body(shape).await?;
+        let slf = JWKSCached {
+            etag,
+            encoding,
+            data: encoding.compress(body.as_bytes()).await?,
+        };
+
+        client.put(Cache::App, &idx, &slf, CACHE_TTL_APP).await?;
+
+        Ok(slf)
+    }
+
+    /// Every `/oidc/certs` cache key this build writes, for the key rotation and the cleanup
+    /// scheduler. Each of them is built from the whole `jwks` table and is invalid with it.
+    #[must_use]
+    pub fn certs_cache_keys() -> Vec<String> {
+        let mut keys = Vec::with_capacity((ENCODINGS * CERTS_SHAPES) as usize);
+        for encoding in [
+            ContentEncoding::Identity,
+            ContentEncoding::Br,
+            ContentEncoding::Gzip,
+        ] {
+            for flags in 0..CERTS_SHAPES {
+                let shape = CertsShape {
+                    skip_okp: flags & 0b001 != 0,
+                    skip_akp: flags & 0b010 != 0,
+                    rfc_9864: flags & 0b100 != 0,
+                };
+                keys.push(Self::certs_cache_key(encoding, shape));
+            }
+        }
+        keys
+    }
+
+    fn certs_cache_key(encoding: ContentEncoding, shape: CertsShape) -> String {
+        format!(
+            "{}-{}{}{}-{}",
+            IDX_JWKS_CERTS,
+            u8::from(shape.skip_okp),
+            u8::from(shape.skip_akp),
+            u8::from(shape.rfc_9864),
+            encoding.cache_code(),
+        )
+    }
+
+    /// The `/oidc/certs` body for a single request shape as `(etag, body)`.
+    ///
+    /// The `ETag` is the SHA-256 of the body: a rotation always creates new random `kid`s, and
+    /// every shape has its own serialization, so anything that would change what a client
+    /// receives changes the tag.
+    async fn find_certs_body(shape: CertsShape) -> Result<(String, String), ErrorResponse> {
+        let mut slf = Self::find_pk().await?;
+
+        if shape.skip_okp {
+            slf.keys.retain(|k| k.kty != JwkKeyPairType::OKP);
+        }
+        if shape.skip_akp {
+            slf.keys.retain(|k| k.kty != JwkKeyPairType::AKP);
+        }
+
+        let body = serde_json::to_string(&slf.into_certs(shape.rfc_9864)).map_err(|err| {
+            ErrorResponse::new(
+                ErrorResponseType::Internal,
+                format!("Cannot serialize JWKS: {err}"),
+            )
+        })?;
+        let etag = base64_url_encode(hmac_sha256::Hash::hash(body.as_bytes()).as_slice());
+
+        Ok((etag, body))
+    }
+}
+
+/// A shape of the `/oidc/certs` collection response: which key types it contains, and how
+/// `Ed25519` is serialized.
+#[derive(Clone, Copy, Debug)]
+pub struct CertsShape {
+    pub skip_okp: bool,
+    pub skip_akp: bool,
+    pub rfc_9864: bool,
+}
+
+/// A `/oidc/certs` response that is stored in the cache pre-compressed, with everything the
+/// handler needs to serve it as it is.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct JWKSCached {
+    pub etag: String,
+    pub encoding: ContentEncoding,
+    pub data: Vec<u8>,
 }
 
 impl JWKS {
@@ -216,23 +340,45 @@ impl JWKS {
         };
         entity.save().await?;
 
-        // clear all latest_jwk from cache, plus the all_certs / JWKS cache
+        // ML-DSA-44 / ML-DSA-65, behind the same `access.pqc_signatures_enabled` switch as the
+        // bootstrap.
+        if RauthyConfig::get().vars.access.pqc_signatures_enabled {
+            for alg in [JwkKeyPairAlg::MlDsa44, JwkKeyPairAlg::MlDsa65] {
+                let jwk_plain = web::block(move || generate_mldsa_seed(alg)).await??;
+                let jwk = EncValue::encrypt(&jwk_plain)?.into_bytes().to_vec();
+                let entity = Jwk {
+                    kid: get_rand(24),
+                    created_at: OffsetDateTime::now_utc().unix_timestamp(),
+                    signature: alg,
+                    enc_key_id: enc_key_active.clone(),
+                    jwk,
+                };
+                entity.save().await?;
+            }
+        }
+
+        // clear all latest_jwk from cache, plus the all_certs / JWKS cache and the pre-compressed
+        // `/oidc/certs` bodies
         //
         // The explicit `Cow<'static, str>` is what pins the keys to `'static`, which the
         // `jwks_auto_rotate` scheduler task needs for its spawned future.
-        let mut cache_entries: Vec<(Cache, Option<Cow<'static, str>>)> = Vec::with_capacity(6);
+        //
+        // Every algorithm and every `/oidc/certs` shape is invalidated, also the ones that were not
+        // generated above: the switch can be flipped in both directions, and a stale `find_latest`
+        // entry must never outlive it.
+        let certs_keys = Self::certs_cache_keys();
+        let mut cache_entries: Vec<(Cache, Option<Cow<'static, str>>)> =
+            Vec::with_capacity(1 + certs_keys.len() + ALGS.len());
         cache_entries.push((Cache::App, Some(Cow::Borrowed(IDX_JWKS))));
-        for alg in [
-            JwkKeyPairAlg::RS256,
-            JwkKeyPairAlg::RS384,
-            JwkKeyPairAlg::RS512,
-            JwkKeyPairAlg::EdDSA,
-            JwkKeyPairAlg::Ed25519,
-        ] {
-            let alg = alg.as_str();
+        cache_entries.extend(
+            certs_keys
+                .into_iter()
+                .map(|key| (Cache::App, Some(Cow::Owned(key)))),
+        );
+        for alg in ALGS {
             cache_entries.push((
                 Cache::App,
-                Some(Cow::Owned(format!("{IDX_JWK_LATEST}{alg}"))),
+                Some(Cow::Owned(format!("{IDX_JWK_LATEST}{}", alg.as_str()))),
             ));
         }
         DB::cache_delete_delayed(cache_entries).await?;
@@ -267,9 +413,10 @@ pub struct JWKSPublicKey {
     pub alg: Option<JwkKeyPairAlg>,
     pub crv: Option<String>, // Ed25519
     pub kid: Option<String>,
-    pub n: Option<String>, // RSA
-    pub e: Option<String>, // RSA
-    pub x: Option<String>, // OKP
+    pub n: Option<String>,       // RSA
+    pub e: Option<String>,       // RSA
+    pub x: Option<String>,       // OKP
+    pub pub_key: Option<String>, // AKP
 }
 
 impl JWKSPublicKey {
@@ -325,6 +472,19 @@ impl JWKSPublicKey {
         }
     }
 
+    /// The decoded RFC 9964 `pub` member of an `AKP` key - the raw FIPS 204 `pkEncode`.
+    #[inline]
+    pub fn pub_key(&self) -> Result<Vec<u8>, ErrorResponse> {
+        if let Some(pk) = &self.pub_key {
+            Ok(base64_url_no_pad_decode(pk)?)
+        } else {
+            Err(ErrorResponse::new(
+                ErrorResponseType::Internal,
+                "No 'pub' in JwkKeyPublicKey",
+            ))
+        }
+    }
+
     #[inline]
     pub fn from_key_pair(key_pair: &JwkKeyPair) -> Result<Self, ErrorResponse> {
         let slf = match key_pair.typ {
@@ -339,6 +499,7 @@ impl JWKSPublicKey {
                     n: Some(base64_url_encode(&pubkey.n)),
                     e: Some(base64_url_encode(&pubkey.e)),
                     x: None,
+                    pub_key: None,
                 }
             }
             JwkKeyPairAlg::EdDSA | JwkKeyPairAlg::Ed25519 => {
@@ -352,6 +513,20 @@ impl JWKSPublicKey {
                     n: None,
                     e: None,
                     x: Some(x),
+                    pub_key: None,
+                }
+            }
+            JwkKeyPairAlg::MlDsa44 | JwkKeyPairAlg::MlDsa65 | JwkKeyPairAlg::MlDsa87 => {
+                let pub_key = mldsa_pub_key(&key_pair.bytes, key_pair.typ)?;
+                Self {
+                    kty: JwkKeyPairType::AKP,
+                    alg: Some(key_pair.typ),
+                    crv: None,
+                    kid: Some(key_pair.kid.clone()),
+                    n: None,
+                    e: None,
+                    x: None,
+                    pub_key: Some(base64_url_encode(&pub_key)),
                 }
             }
         };
@@ -466,6 +641,21 @@ impl JWKSPublicKey {
                     self.kty.as_str(),
                 )
             }
+
+            JwkKeyPairType::AKP => {
+                let (Some(alg), Some(pub_key)) = (&self.alg, &self.pub_key) else {
+                    return Err(ErrorResponse::new(
+                        ErrorResponseType::Internal,
+                        "Incorrect format for AKP JWK: alg / pub missing",
+                    ));
+                };
+
+                // RFC 9964 § 6: mandatory keys for AKP are in order: alg, kty, pub
+                format!(
+                    "{{\"alg\":\"{alg}\",\"kty\":\"{}\",\"pub\":\"{pub_key}\"}}",
+                    self.kty.as_str(),
+                )
+            }
         };
 
         let hash = hmac_sha256::Hash::hash(s.as_bytes());
@@ -483,10 +673,13 @@ impl JWKSPublicKey {
             Some(alg) => {
                 match self.kty {
                     JwkKeyPairType::RSA => {
-                        if alg == &JwkKeyPairAlg::EdDSA {
+                        if !matches!(
+                            alg,
+                            JwkKeyPairAlg::RS256 | JwkKeyPairAlg::RS384 | JwkKeyPairAlg::RS512
+                        ) {
                             return Err(ErrorResponse::new(
                                 ErrorResponseType::BadRequest,
-                                "RSA kty cannot have EdDSA alg",
+                                "RSA kty must have an RS256 / RS384 / RS512 alg",
                             ));
                         }
 
@@ -542,6 +735,32 @@ impl JWKSPublicKey {
                             ));
                         }
                     }
+
+                    JwkKeyPairType::AKP => {
+                        let Some(pub_len) = alg.mldsa_pub_len() else {
+                            return Err(ErrorResponse::new(
+                                ErrorResponseType::BadRequest,
+                                "AKP kty must have an ML-DSA alg",
+                            ));
+                        };
+
+                        if self.n.is_some() || self.e.is_some() || self.x.is_some() {
+                            return Err(ErrorResponse::new(
+                                ErrorResponseType::BadRequest,
+                                "AKP key cannot have 'n', 'e' or 'x' public key components",
+                            ));
+                        }
+
+                        // RFC 9964 § 7.3: the length of `pub` is validated against the parameter
+                        // set that `alg` claims.
+                        let pub_key = self.pub_key()?;
+                        if pub_key.len() != pub_len {
+                            return Err(ErrorResponse::new(
+                                ErrorResponseType::BadRequest,
+                                format!("Invalid 'pub' length for {alg}: expected {pub_len} bytes"),
+                            ));
+                        }
+                    }
                 }
 
                 Ok(())
@@ -554,6 +773,7 @@ impl JWKSPublicKey {
         let kty = match self.kty {
             JwkKeyPairType::RSA => rauthy_api_types::oidc::JwkKeyPairType::RSA,
             JwkKeyPairType::OKP => rauthy_api_types::oidc::JwkKeyPairType::OKP,
+            JwkKeyPairType::AKP => rauthy_api_types::oidc::JwkKeyPairType::AKP,
         };
         let alg = match self.alg.unwrap_or_default() {
             JwkKeyPairAlg::RS256 => rauthy_api_types::oidc::JwkKeyPairAlg::RS256,
@@ -566,6 +786,9 @@ impl JWKSPublicKey {
                     rauthy_api_types::oidc::JwkKeyPairAlg::EdDSA
                 }
             }
+            JwkKeyPairAlg::MlDsa44 => rauthy_api_types::oidc::JwkKeyPairAlg::MlDsa44,
+            JwkKeyPairAlg::MlDsa65 => rauthy_api_types::oidc::JwkKeyPairAlg::MlDsa65,
+            JwkKeyPairAlg::MlDsa87 => rauthy_api_types::oidc::JwkKeyPairAlg::MlDsa87,
         };
 
         JWKSPublicKeyCerts {
@@ -577,6 +800,7 @@ impl JWKSPublicKey {
             n: self.n,
             e: self.e,
             x: self.x,
+            pub_key: self.pub_key,
         }
     }
 }
@@ -605,36 +829,11 @@ impl JwkKeyPair {
             .decrypt()?
             .to_vec();
 
-        let kid = jwk_entity.kid.clone();
-        let res = match key_pair_type {
-            JwkKeyPairAlg::RS256 => JwkKeyPair {
-                kid,
-                typ: JwkKeyPairAlg::RS256,
-                bytes: jwk_decrypted,
-            },
-            JwkKeyPairAlg::RS384 => JwkKeyPair {
-                kid,
-                typ: JwkKeyPairAlg::RS384,
-                bytes: jwk_decrypted,
-            },
-            JwkKeyPairAlg::RS512 => JwkKeyPair {
-                kid,
-                typ: JwkKeyPairAlg::RS512,
-                bytes: jwk_decrypted,
-            },
-            JwkKeyPairAlg::EdDSA => JwkKeyPair {
-                kid,
-                typ: JwkKeyPairAlg::EdDSA,
-                bytes: jwk_decrypted,
-            },
-            JwkKeyPairAlg::Ed25519 => JwkKeyPair {
-                kid,
-                typ: JwkKeyPairAlg::Ed25519,
-                bytes: jwk_decrypted,
-            },
-        };
-
-        Ok(res)
+        Ok(Self {
+            kid: jwk_entity.kid.clone(),
+            typ: key_pair_type,
+            bytes: jwk_decrypted,
+        })
     }
 
     // Returns a JWK by a given Key Identifier (kid)
@@ -710,6 +909,10 @@ impl JwkKeyPair {
                 let sig = key.sign(input, Some(Noise::generate()));
                 Ok(sig.to_vec())
             }
+
+            JwkKeyPairAlg::MlDsa44 | JwkKeyPairAlg::MlDsa65 | JwkKeyPairAlg::MlDsa87 => {
+                mldsa_sign(&self.bytes, self.typ, input)
+            }
         }
     }
 
@@ -754,6 +957,13 @@ impl JwkKeyPair {
                     return Ok(message);
                 }
             }
+
+            alg @ (JwkKeyPairAlg::MlDsa44 | JwkKeyPairAlg::MlDsa65 | JwkKeyPairAlg::MlDsa87) => {
+                let pub_key = mldsa_pub_key(&self.bytes, alg)?;
+                if mldsa_verify(&pub_key, alg, message, buf) {
+                    return Ok(message);
+                }
+            }
         }
 
         warn!("JWT Token validation error");
@@ -769,6 +979,8 @@ pub enum JwkKeyPairType {
     RSA,
     #[default]
     OKP,
+    /// RFC 9964 § 3 "Algorithm Key Pair" - ML-DSA and future post-quantum algorithms.
+    AKP,
 }
 
 impl JwkKeyPairType {
@@ -778,6 +990,7 @@ impl JwkKeyPairType {
         match self {
             JwkKeyPairType::RSA => "RSA",
             JwkKeyPairType::OKP => "OKP",
+            JwkKeyPairType::AKP => "AKP",
         }
     }
 }
@@ -792,6 +1005,13 @@ pub enum JwkKeyPairAlg {
     EdDSA,
     // This is the newer, specific notation for EdDSA (RFC 9864).
     Ed25519,
+    // FIPS 204 ML-DSA, registered as JOSE algorithms by RFC 9964 § 8.1.5.
+    #[serde(rename = "ML-DSA-44")]
+    MlDsa44,
+    #[serde(rename = "ML-DSA-65")]
+    MlDsa65,
+    #[serde(rename = "ML-DSA-87")]
+    MlDsa87,
 }
 
 impl From<&mut hiqlite::Row<'_>> for JwkKeyPairAlg {
@@ -809,7 +1029,13 @@ impl From<String> for JwkKeyPairAlg {
             "RS512" => JwkKeyPairAlg::RS512,
             "EdDSA" => JwkKeyPairAlg::EdDSA,
             "Ed25519" => JwkKeyPairAlg::Ed25519,
-            _ => unreachable!(),
+            "ML-DSA-44" => JwkKeyPairAlg::MlDsa44,
+            "ML-DSA-65" => JwkKeyPairAlg::MlDsa65,
+            "ML-DSA-87" => JwkKeyPairAlg::MlDsa87,
+            _ => {
+                debug_assert!(false, "unknown signature in database: {value}");
+                JwkKeyPairAlg::default()
+            }
         }
     }
 }
@@ -838,6 +1064,22 @@ impl JwkKeyPairAlg {
             JwkKeyPairAlg::RS512 => "RS512",
             JwkKeyPairAlg::EdDSA => "EdDSA",
             JwkKeyPairAlg::Ed25519 => "Ed25519",
+            JwkKeyPairAlg::MlDsa44 => "ML-DSA-44",
+            JwkKeyPairAlg::MlDsa65 => "ML-DSA-65",
+            JwkKeyPairAlg::MlDsa87 => "ML-DSA-87",
+        }
+    }
+
+    /// The exact `pkEncode` length of an ML-DSA public key in bytes, `None` for every other
+    /// algorithm. RFC 9964 § 7.3 makes validation of this length mandatory.
+    #[inline]
+    #[must_use]
+    pub const fn mldsa_pub_len(&self) -> Option<usize> {
+        match self {
+            JwkKeyPairAlg::MlDsa44 => Some(1312),
+            JwkKeyPairAlg::MlDsa65 => Some(1952),
+            JwkKeyPairAlg::MlDsa87 => Some(2592),
+            _ => None,
         }
     }
 
@@ -846,6 +1088,7 @@ impl JwkKeyPairAlg {
     /// `EdDSA` (RFC 8812) and `Ed25519` (RFC 9864) name the same underlying OKP key family, so
     /// tokens carrying either spelling must validate against keys of that family. All other
     /// algorithms only match themselves exactly — no confusion between families is possible.
+    /// Each ML-DSA set is a genuinely different key, so the three never cross-match.
     #[inline]
     #[must_use]
     pub fn is_compatible_with(&self, other: &Self) -> bool {
@@ -875,6 +1118,9 @@ impl FromStr for JwkKeyPairAlg {
             "RS512" => Ok(JwkKeyPairAlg::RS512),
             "EdDSA" => Ok(JwkKeyPairAlg::EdDSA),
             "Ed25519" => Ok(JwkKeyPairAlg::Ed25519),
+            "ML-DSA-44" => Ok(JwkKeyPairAlg::MlDsa44),
+            "ML-DSA-65" => Ok(JwkKeyPairAlg::MlDsa65),
+            "ML-DSA-87" => Ok(JwkKeyPairAlg::MlDsa87),
             _ => Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
                 "Invalid JWT Token algorithm",
@@ -892,6 +1138,9 @@ impl From<JwkKeyPairAlg> for rauthy_api_types::oidc::JwkKeyPairAlg {
             JwkKeyPairAlg::RS512 => Self::RS512,
             JwkKeyPairAlg::EdDSA => Self::EdDSA,
             JwkKeyPairAlg::Ed25519 => Self::Ed25519,
+            JwkKeyPairAlg::MlDsa44 => Self::MlDsa44,
+            JwkKeyPairAlg::MlDsa65 => Self::MlDsa65,
+            JwkKeyPairAlg::MlDsa87 => Self::MlDsa87,
         }
     }
 }
@@ -900,6 +1149,27 @@ impl From<JwkKeyPairAlg> for rauthy_api_types::oidc::JwkKeyPairAlg {
 pub(crate) fn generate_rsa_pkcs8(size: KeySize) -> Result<Vec<u8>, ErrorResponse> {
     let key = RsaKeyPair::generate(size)?;
     Ok(key.as_der()?.as_ref().to_vec())
+}
+
+/// Generates a new ML-DSA key and returns only its seed.
+///
+/// # Errors
+///
+/// Returns an error if `alg` is not one of the ML-DSA parameter sets.
+pub(crate) fn generate_mldsa_seed(alg: JwkKeyPairAlg) -> Result<Vec<u8>, ErrorResponse> {
+    use ml_dsa::Generate;
+
+    let seed = match alg {
+        JwkKeyPairAlg::MlDsa44 => ml_dsa::SigningKey::<ml_dsa::MlDsa44>::generate().to_seed(),
+        JwkKeyPairAlg::MlDsa65 => ml_dsa::SigningKey::<ml_dsa::MlDsa65>::generate().to_seed(),
+        _ => {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                format!("ML-DSA cannot sign with {alg}"),
+            ));
+        }
+    };
+    Ok(seed.to_vec())
 }
 
 fn rsa_sign(
@@ -927,6 +1197,100 @@ pub(crate) fn rsa_verify_params(alg: JwkKeyPairAlg) -> &'static RsaParameters {
 fn strip_leading_zeros(bytes: &mut Vec<u8>) {
     let zeros = bytes.iter().take_while(|b| **b == 0).count();
     bytes.drain(..zeros);
+}
+
+/// RFC 9964 § 4: an ML-DSA private key is the 32-byte seed, never the expanded key, and the seed
+/// has the same length for all three parameter sets.
+fn mldsa_seed(bytes: &[u8]) -> Result<ml_dsa::Seed, ErrorResponse> {
+    ml_dsa::Seed::try_from(bytes).map_err(|_| {
+        ErrorResponse::new(
+            ErrorResponseType::BadRequest,
+            "ML-DSA private key must be a 32 byte seed",
+        )
+    })
+}
+
+fn mldsa_sign(seed: &[u8], alg: JwkKeyPairAlg, input: &[u8]) -> Result<Vec<u8>, ErrorResponse> {
+    let seed = mldsa_seed(seed)?;
+    match alg {
+        JwkKeyPairAlg::MlDsa44 => mldsa_sign_set::<ml_dsa::MlDsa44>(&seed, input),
+        JwkKeyPairAlg::MlDsa65 => mldsa_sign_set::<ml_dsa::MlDsa65>(&seed, input),
+        // Rauthy validates `ML-DSA-87` keys of other issuers, it never generates a key set for it,
+        // and no token is ever signed with one.
+        JwkKeyPairAlg::MlDsa87 => Err(ErrorResponse::new(
+            ErrorResponseType::Internal,
+            "ML-DSA-87 is validated only - Rauthy never signs with it".to_string(),
+        )),
+        _ => Err(ErrorResponse::new(
+            ErrorResponseType::BadRequest,
+            "Not an ML-DSA algorithm",
+        )),
+    }
+}
+
+/// RFC 9964 § 3: the `pub` member of an `AKP` key is the raw FIPS 204 `pkEncode` of the public key
+/// that the stored seed expands to.
+fn mldsa_pub_key(seed: &[u8], alg: JwkKeyPairAlg) -> Result<Vec<u8>, ErrorResponse> {
+    let seed = mldsa_seed(seed)?;
+    match alg {
+        JwkKeyPairAlg::MlDsa44 => Ok(mldsa_pub_key_set::<ml_dsa::MlDsa44>(&seed)),
+        JwkKeyPairAlg::MlDsa65 => Ok(mldsa_pub_key_set::<ml_dsa::MlDsa65>(&seed)),
+        JwkKeyPairAlg::MlDsa87 => Ok(mldsa_pub_key_set::<ml_dsa::MlDsa87>(&seed)),
+        _ => Err(ErrorResponse::new(
+            ErrorResponseType::BadRequest,
+            "Not an ML-DSA algorithm",
+        )),
+    }
+}
+
+pub(crate) fn mldsa_verify(pub_key: &[u8], alg: JwkKeyPairAlg, message: &str, sig: &[u8]) -> bool {
+    match alg {
+        JwkKeyPairAlg::MlDsa44 => mldsa_verify_set::<ml_dsa::MlDsa44>(pub_key, message, sig),
+        JwkKeyPairAlg::MlDsa65 => mldsa_verify_set::<ml_dsa::MlDsa65>(pub_key, message, sig),
+        JwkKeyPairAlg::MlDsa87 => mldsa_verify_set::<ml_dsa::MlDsa87>(pub_key, message, sig),
+        _ => false,
+    }
+}
+
+/// Signing expands the seed into the key on every call, the same way the RSA path re-parses its
+/// PKCS#8 on every call. KeyGen is ~0.2 ms, which keeps `JwkKeyPair` a plain serializable struct.
+fn mldsa_sign_set<P>(seed: &ml_dsa::Seed, input: &[u8]) -> Result<Vec<u8>, ErrorResponse>
+where
+    P: ml_dsa::MlDsaParams,
+{
+    let key = ml_dsa::SigningKey::<P>::from_seed(seed);
+    let sig = ml_dsa::Signer::try_sign(&key, input).map_err(|err| {
+        ErrorResponse::new(
+            ErrorResponseType::Internal,
+            format!("ML-DSA signing: {err}"),
+        )
+    })?;
+    Ok(sig.encode().to_vec())
+}
+
+fn mldsa_pub_key_set<P>(seed: &ml_dsa::Seed) -> Vec<u8>
+where
+    P: ml_dsa::MlDsaParams,
+{
+    let key = ml_dsa::SigningKey::<P>::from_seed(seed);
+    let vk = ml_dsa::Keypair::verifying_key(&key);
+    ml_dsa::KeyExport::to_bytes(&vk).to_vec()
+}
+
+fn mldsa_verify_set<P>(pub_key: &[u8], message: &str, sig: &[u8]) -> bool
+where
+    P: ml_dsa::MlDsaParams,
+{
+    // An out-of-length `pub` is untrusted input from a remote JWKS and fails here, which is
+    // RFC 9964 § 7.3 validation as well.
+    let Ok(enc) = ml_dsa::EncodedVerifyingKey::<P>::try_from(pub_key) else {
+        return false;
+    };
+    let Ok(sig) = ml_dsa::Signature::<P>::try_from(sig) else {
+        return false;
+    };
+    let key = ml_dsa::VerifyingKey::<P>::decode(&enc);
+    ml_dsa::Verifier::verify(&key, message.as_bytes(), &sig).is_ok()
 }
 
 #[cfg(test)]
@@ -977,6 +1341,119 @@ mod tests {
             .unwrap();
     }
 
+    fn mldsa_key_pair(typ: JwkKeyPairAlg) -> JwkKeyPair {
+        JwkKeyPair {
+            kid: "mldsa-test".to_string(),
+            typ,
+            bytes: vec![42u8; 32],
+        }
+    }
+
+    #[test]
+    fn test_mldsa_sign_verify_roundtrip() {
+        for typ in [JwkKeyPairAlg::MlDsa44, JwkKeyPairAlg::MlDsa65] {
+            let kp = mldsa_key_pair(typ);
+            let message = "header.claims";
+            let sig = kp.sign(message.as_bytes()).unwrap();
+            let token = format!("{message}.{}", base64_url_encode(&sig));
+            let mut buf = Vec::new();
+            assert_eq!(kp.verify_token(&token, &mut buf).unwrap(), message, "{typ}");
+        }
+
+        // A `ML-DSA-87` token of another issuer is validated with its published `AKP` key, and
+        // Rauthy never signs one.
+        let kp = mldsa_key_pair(JwkKeyPairAlg::MlDsa87);
+        let seed = super::mldsa_seed(&kp.bytes).unwrap();
+        let sig = super::mldsa_sign_set::<ml_dsa::MlDsa87>(&seed, b"header.claims").unwrap();
+        let token = format!("header.claims.{}", base64_url_encode(&sig));
+        let pk = JWKSPublicKey::from_key_pair(&kp).unwrap();
+        pk.validate_token_signature(&token, &mut Vec::new())
+            .unwrap();
+        assert!(kp.sign(b"header.claims").is_err(), "ML-DSA-87 never signs");
+    }
+
+    #[test]
+    fn test_mldsa_seed_length_is_validated() {
+        // A corrupted row is untrusted input, a seed is exactly 32 bytes for every set.
+        for bytes in [Vec::new(), vec![1u8; 31], vec![1u8; 33]] {
+            let kp = JwkKeyPair {
+                kid: "mldsa-test".to_string(),
+                typ: JwkKeyPairAlg::MlDsa65,
+                bytes,
+            };
+            assert!(kp.sign(b"header.claims").is_err(), "{:?}", kp.bytes.len());
+        }
+    }
+
+    #[test]
+    fn test_mldsa_signing_is_deterministic() {
+        // RFC 9964 § 5 signs with an empty context, which FIPS 204 signs deterministically.
+        let kp = mldsa_key_pair(JwkKeyPairAlg::MlDsa65);
+        let first = kp.sign(b"header.claims").unwrap();
+        let second = kp.sign(b"header.claims").unwrap();
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn test_mldsa_publish_validate_and_verify() {
+        for typ in [
+            JwkKeyPairAlg::MlDsa44,
+            JwkKeyPairAlg::MlDsa65,
+            JwkKeyPairAlg::MlDsa87,
+        ] {
+            let kp = mldsa_key_pair(typ);
+            let pk = JWKSPublicKey::from_key_pair(&kp).unwrap();
+            assert_eq!(pk.kty, JwkKeyPairType::AKP, "{typ}");
+            assert_eq!(pk.alg.unwrap(), typ);
+            assert!(pk.n.is_none() && pk.e.is_none() && pk.x.is_none() && pk.crv.is_none());
+
+            // RFC 9964 § 7.3: the published `pub` has exactly the length of the parameter set.
+            pk.validate_self().unwrap();
+            let len = pk.pub_key().unwrap().len();
+            assert_eq!(len, typ.mldsa_pub_len().unwrap(), "{typ}");
+        }
+
+        // The generated sets sign, and their published key validates the token.
+        for typ in [JwkKeyPairAlg::MlDsa44, JwkKeyPairAlg::MlDsa65] {
+            let kp = mldsa_key_pair(typ);
+            let message = "header.claims";
+            let sig = kp.sign(message.as_bytes()).unwrap();
+            let token = format!("{message}.{}", base64_url_encode(&sig));
+
+            let pk = JWKSPublicKey::from_key_pair(&kp).unwrap();
+            pk.validate_token_signature(&token, &mut Vec::new())
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn test_mldsa_cross_parameter_set_rejected() {
+        // Same seed, different sets: the public keys differ, so a 44 key never validates a 65
+        // token and the other way around.
+        let kp44 = mldsa_key_pair(JwkKeyPairAlg::MlDsa44);
+        let kp65 = mldsa_key_pair(JwkKeyPairAlg::MlDsa65);
+
+        let sig = kp65.sign(b"header.claims").unwrap();
+        let token = format!("header.claims.{}", base64_url_encode(&sig));
+        let pk44 = JWKSPublicKey::from_key_pair(&kp44).unwrap();
+        assert!(
+            pk44.validate_token_signature(&token, &mut Vec::new())
+                .is_err()
+        );
+
+        let sig = kp44.sign(b"header.claims").unwrap();
+        let token = format!("header.claims.{}", base64_url_encode(&sig));
+        assert!(kp65.verify_token(&token, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn test_mldsa_generate_is_restricted_to_issued_sets() {
+        assert!(super::generate_mldsa_seed(JwkKeyPairAlg::MlDsa44).is_ok());
+        assert!(super::generate_mldsa_seed(JwkKeyPairAlg::MlDsa65).is_ok());
+        assert!(super::generate_mldsa_seed(JwkKeyPairAlg::MlDsa87).is_err());
+        assert!(super::generate_mldsa_seed(JwkKeyPairAlg::EdDSA).is_err());
+    }
+
     #[test]
     fn test_alg_compatibility() {
         let algs = [
@@ -985,6 +1462,9 @@ mod tests {
             JwkKeyPairAlg::RS512,
             JwkKeyPairAlg::EdDSA,
             JwkKeyPairAlg::Ed25519,
+            JwkKeyPairAlg::MlDsa44,
+            JwkKeyPairAlg::MlDsa65,
+            JwkKeyPairAlg::MlDsa87,
         ];
 
         // EdDSA (RFC 8812) and Ed25519 (RFC 9864) name the same underlying OKP key family, so
@@ -1011,6 +1491,7 @@ mod tests {
             n: Some("0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw".to_string()),
             e: Some("AQAB".to_string()),
             x: None,
+            pub_key: None,
         }.fingerprint().unwrap();
         assert_eq!(tp.as_str(), "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs");
 
@@ -1022,6 +1503,7 @@ mod tests {
             n: Some("0OJuIbD0k90-Xod2cnqcGWu0xP4Z3Eyfi3CXBxdzlEwFHSNat6Vjts2g5Uzbdvmgm2ys-UWUaCcw2zPEbn25dtcv0MVK26J71OV0Q38yB701SniEJqLXf3OehSR7lfd9HNasZF_-2u6oJMwvKLe10qlSGYLzeUCWIV4LDPDv7lxsWFx0WntgLlHpKfVmYuvW_AQ1Q8XSO53K4Xk3n84zzAXvCUyW8Z4tmE4tc3ibriHH63AYpKbB8oDR-zhbIoGHtZnDdRo02JvS11KNINLdmMOE2zre7hPgXVbgnYS9qbpz4nsc4sPCiGclM2c2faSkwyxI60Ng6272e3fIEkBTKtYidoaG00tM1j42kD-b7bNjWJIsY92F15SdRA4stpic2KcAnyphNrLeDMKd_c-h3PC22eR-a8pb5nE1VvDSagn9g8WE3TSMEJxEmAgVcOcldSV9EDpSz4uk2CqRdytwAZOnRDEwehnRQiLNiwgyNEygLAcaVWDR8ym8ARRLWCRL".to_string()),
             e: Some("AQAB".to_string()),
             x: None,
+            pub_key: None,
         }.fingerprint().unwrap();
         assert_eq!(tp.as_str(), "EunK2QL42BZ2Eb4urUxXiFFomdjus4UtGB9qJ8Vnjtw");
 
@@ -1033,6 +1515,7 @@ mod tests {
             n: Some("1UjNug4a3OEo8saHbM14jhEqpgRHvjMaQ0lB_1rRuK4yMNPLxhdes8PcMXfEuCOYrC4jxkeVb31QgM5OFwxRtyBT-T1SmiWCtXX2beFtRrvZcGYQrd_LooKLrcjww-P8atQBBYKgf82e9aqb5I-4BFYTBdDQ5lQKQtZDwiU-lUVYP103SphHQMkkWLKsC7oFcthN2m8IliQnJ3-XeqgYt9dc6AszDEjNTDZMeC-HWwRXI9JGYjIgNIZj_u0n6UgaqhdjR1sEHxRGI_t6xQX_L9zRecdDM6-e_lNxIaeROZJ2FU-t9GmZZWyyDWUHk7tk4dS1cU5CdtwvL75dXMHsmwyTs8QK9YUvCWmLeCp6JNPOpCalwyW8YcqJphINhKgonsMinxWLPlO4jtSXKzrpGDLxOF_8xVMW3gNmnIWuUY0_29p7-DzdVm44GEYhQRNNX7yh850uYpwoi42fFvXa5wXm6Hy5QHh_Aqv3tTZgG2f20xCKOzzGzWB28BdJJa9EPu2WLrxaPbn8Qi536979UvMhlZsnUc4fW3TSy20coMb1NIatZaJCDu-uQuGFz7FHBFWjJV6fjF7gqiNqu8cZTeOedGjMitdCnMtOjCz8SASphF12_opWTvtFjq0IMNo4kR8zgZQ24Kt2o2qDhH7fYJI1cLj0RBGDCUU3AlozG_U".to_string()),
             e: Some("AQAB".to_string()),
             x: None,
+            pub_key: None,
         }.fingerprint().unwrap();
         assert_eq!(tp.as_str(), "rSJa_34h-WFCVMoSG7ORvEvxhF45iCvcm1FRZlxSRio");
 
@@ -1044,10 +1527,31 @@ mod tests {
             n: None,
             e: None,
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
+            pub_key: None,
         }
         .fingerprint()
         .unwrap();
         assert_eq!(tp.as_str(), "lVstH-NNQsIRpUp1nMmxD3cUoDS_dUbi4Or5awQ34EQ");
+
+        // RFC 9964 § 6: the AKP prefixed string is `alg`, `kty`, `pub` in that order.
+        let pub_key = "dW51eXlaVTBCQkFBQUFBQUFBQUFBQUE";
+        let tp = JWKSPublicKey {
+            kty: JwkKeyPairType::AKP,
+            alg: Some(JwkKeyPairAlg::MlDsa44),
+            crv: None,
+            kid: None,
+            n: None,
+            e: None,
+            x: None,
+            pub_key: Some(pub_key.to_string()),
+        }
+        .fingerprint()
+        .unwrap();
+        let prefixed = format!("{{\"alg\":\"ML-DSA-44\",\"kty\":\"AKP\",\"pub\":\"{pub_key}\"}}");
+        assert_eq!(
+            tp,
+            base64_url_encode(hmac_sha256::Hash::hash(prefixed.as_bytes()).as_slice())
+        );
     }
 
     #[test]
@@ -1061,6 +1565,7 @@ mod tests {
             n: Some("r5Xn8yuwc7ekL5NLFnBw76cRUiYbIQqNgPq6XYw6_Mgle3BSJ-UTKTWjGLDoTSlFC7k2xCZNOt8pqix2R_qoGwlNo8kYXlgMpAEo00rSKoG1RO1PMj1M_--swijR8l1bnb-VfIPgT_kM3zv7RLPLEEjYHMuT7N5liFVq1Xh-So8i3X1UeWGHyJPHjF5koB_XO1vleYQCZQeGFaomJgrFJsxdmtFueJaMEMQ1-mPwuPjvSwOtMMAu0nO9DJm3-xwkygPqGmEbbDHLeEO1dEOlDdEYlYle5Pa70FGinCBqaAl7lDaJ1umAvpcLBUHtFOM7VBmt-xUjzOU7VDPareR6Ww".to_string()),
             e: Some("AQAB".to_string()),
             x: None,
+            pub_key: None,
         }.validate_self().unwrap();
 
         JWKSPublicKey {
@@ -1071,6 +1576,7 @@ mod tests {
             n: Some("0OJuIbD0k90-Xod2cnqcGWu0xP4Z3Eyfi3CXBxdzlEwFHSNat6Vjts2g5Uzbdvmgm2ys-UWUaCcw2zPEbn25dtcv0MVK26J71OV0Q38yB701SniEJqLXf3OehSR7lfd9HNasZF_-2u6oJMwvKLe10qlSGYLzeUCWIV4LDPDv7lxsWFx0WntgLlHpKfVmYuvW_AQ1Q8XSO53K4Xk3n84zzAXvCUyW8Z4tmE4tc3ibriHH63AYpKbB8oDR-zhbIoGHtZnDdRo02JvS11KNINLdmMOE2zre7hPgXVbgnYS9qbpz4nsc4sPCiGclM2c2faSkwyxI60Ng6272e3fIEkBTKtYidoaG00tM1j42kD-b7bNjWJIsY92F15SdRA4stpic2KcAnyphNrLeDMKd_c-h3PC22eR-a8pb5nE1VvDSagn9g8WE3TSMEJxEmAgVcOcldSV9EDpSz4uk2CqRdytwAZOnRDEwehnRQiLNiwgyNEygLAcaVWDR8ym8ARRLWCRL".to_string()),
             e: Some("AQAB".to_string()),
             x: None,
+            pub_key: None,
         }.validate_self().unwrap();
 
         JWKSPublicKey {
@@ -1081,6 +1587,7 @@ mod tests {
             n: Some("1UjNug4a3OEo8saHbM14jhEqpgRHvjMaQ0lB_1rRuK4yMNPLxhdes8PcMXfEuCOYrC4jxkeVb31QgM5OFwxRtyBT-T1SmiWCtXX2beFtRrvZcGYQrd_LooKLrcjww-P8atQBBYKgf82e9aqb5I-4BFYTBdDQ5lQKQtZDwiU-lUVYP103SphHQMkkWLKsC7oFcthN2m8IliQnJ3-XeqgYt9dc6AszDEjNTDZMeC-HWwRXI9JGYjIgNIZj_u0n6UgaqhdjR1sEHxRGI_t6xQX_L9zRecdDM6-e_lNxIaeROZJ2FU-t9GmZZWyyDWUHk7tk4dS1cU5CdtwvL75dXMHsmwyTs8QK9YUvCWmLeCp6JNPOpCalwyW8YcqJphINhKgonsMinxWLPlO4jtSXKzrpGDLxOF_8xVMW3gNmnIWuUY0_29p7-DzdVm44GEYhQRNNX7yh850uYpwoi42fFvXa5wXm6Hy5QHh_Aqv3tTZgG2f20xCKOzzGzWB28BdJJa9EPu2WLrxaPbn8Qi536979UvMhlZsnUc4fW3TSy20coMb1NIatZaJCDu-uQuGFz7FHBFWjJV6fjF7gqiNqu8cZTeOedGjMitdCnMtOjCz8SASphF12_opWTvtFjq0IMNo4kR8zgZQ24Kt2o2qDhH7fYJI1cLj0RBGDCUU3AlozG_U".to_string()),
             e: Some("AQAB".to_string()),
             x: None,
+            pub_key: None,
         }.validate_self().unwrap();
 
         JWKSPublicKey {
@@ -1091,6 +1598,7 @@ mod tests {
             n: None,
             e: None,
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
+            pub_key: None,
         }
         .validate_self()
         .unwrap();
@@ -1104,6 +1612,7 @@ mod tests {
             n: Some("r5Xn8yuwc7ekL5NLFnBw76cRUiYbIQqNgPq6XYw6_Mgle3BSJ-UTKTWjGLDoTSlFC7k2xCZNOt8pqix2R_qoGwlNo8kYXlgMpAEo00rSKoG1RO1PMj1M_--swijR8l1bnb-VfIPgT_kM3zv7RLPLEEjYHMuT7N5liFVq1Xh-So8i3X1UeWGHyJPHjF5koB_XO1vleYQCZQeGFaomJgrFJsxdmtFueJaMEMQ1-mPwuPjvSwOtMMAu0nO9DJm3-xwkygPqGmEbbDHLeEO1dEOlDdEYlYle5Pa70FGinCBqaAl7lDaJ1umAvpcLBUHtFOM7VBmt-xUjzOU7VDPareR6Ww".to_string()),
             e: Some("AQAB".to_string()),
             x: None,
+            pub_key: None,
         }.validate_self();
         assert!(key.is_err());
 
@@ -1115,6 +1624,7 @@ mod tests {
             n: Some("r5Xn8yuwc7ekL5NLFnBw76cRUiYbIQqNgPq6XYw6_Mgle3BSJ-UTKTWjGLDoTSlFC7k2xCZNOt8pqix2R_qoGwlNo8kYXlgMpAEo00rSKoG1RO1PMj1M_--swijR8l1bnb-VfIPgT_kM3zv7RLPLEEjYHMuT7N5liFVq1Xh-So8i3X1UeWGHyJPHjF5koB_XO1vleYQCZQeGFaomJgrFJsxdmtFueJaMEMQ1-mPwuPjvSwOtMMAu0nO9DJm3-xwkygPqGmEbbDHLeEO1dEOlDdEYlYle5Pa70FGinCBqaAl7lDaJ1umAvpcLBUHtFOM7VBmt-xUjzOU7VDPareR6Ww".to_string()),
             e: Some("AQAB".to_string()),
             x: None,
+            pub_key: None,
         }.validate_self();
         assert!(key.is_err());
 
@@ -1126,6 +1636,7 @@ mod tests {
             n: Some("r5Xn8yuwc7ekL5NLFnBw76cRUiYbIQqNgPq6XYw6_Mgle3BSJ-UTKTWjGLDoTSlFC7k2xCZNOt8pqix2R_qoGwlNo8kYXlgMpAEo00rSKoG1RO1PMj1M_--swijR8l1bnb-VfIPgT_kM3zv7RLPLEEjYHMuT7N5liFVq1Xh-So8i3X1UeWGHyJPHjF5koB_XO1vleYQCZQeGFaomJgrFJsxdmtFueJaMEMQ1-mPwuPjvSwOtMMAu0nO9DJm3-xwkygPqGmEbbDHLeEO1dEOlDdEYlYle5Pa70FGinCBqaAl7lDaJ1umAvpcLBUHtFOM7VBmt-xUjzOU7VDPareR6Ww".to_string()),
             e: Some("AQAB".to_string()),
             x: None,
+            pub_key: None,
         }.validate_self();
         assert!(key.is_err());
 
@@ -1137,6 +1648,7 @@ mod tests {
             n: None,
             e: Some("AQAB".to_string()),
             x: None,
+            pub_key: None,
         }
         .validate_self();
         assert!(key.is_err());
@@ -1149,6 +1661,7 @@ mod tests {
             n: Some("r5Xn8yuwc7ekL5NLFnBw76cRUiYbIQqNgPq6XYw6_Mgle3BSJ-UTKTWjGLDoTSlFC7k2xCZNOt8pqix2R_qoGwlNo8kYXlgMpAEo00rSKoG1RO1PMj1M_--swijR8l1bnb-VfIPgT_kM3zv7RLPLEEjYHMuT7N5liFVq1Xh-So8i3X1UeWGHyJPHjF5koB_XO1vleYQCZQeGFaomJgrFJsxdmtFueJaMEMQ1-mPwuPjvSwOtMMAu0nO9DJm3-xwkygPqGmEbbDHLeEO1dEOlDdEYlYle5Pa70FGinCBqaAl7lDaJ1umAvpcLBUHtFOM7VBmt-xUjzOU7VDPareR6Ww".to_string()),
             e: None,
             x: None,
+            pub_key: None,
         }
             .validate_self();
         assert!(key.is_err());
@@ -1161,6 +1674,7 @@ mod tests {
             n: None,
             e: None,
             x: None,
+            pub_key: None,
         }
         .validate_self();
         assert!(key.is_err());
@@ -1173,6 +1687,7 @@ mod tests {
             n: None,
             e: None,
             x: None,
+            pub_key: None,
         }
         .validate_self();
         assert!(key.is_err());
@@ -1185,6 +1700,7 @@ mod tests {
             n: Some("n".to_string()),
             e: None,
             x: None,
+            pub_key: None,
         }
         .validate_self();
         assert!(key.is_err());
@@ -1197,6 +1713,7 @@ mod tests {
             n: Some("n".to_string()),
             e: None,
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
+            pub_key: None,
         }
         .validate_self();
         assert!(key.is_err());
@@ -1209,8 +1726,67 @@ mod tests {
             n: None,
             e: Some("e".to_string()),
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
+            pub_key: None,
         }
         .validate_self();
         assert!(key.is_err());
+
+        // AKP keys (RFC 9964)
+        let kp = mldsa_key_pair(JwkKeyPairAlg::MlDsa65);
+        let valid = JWKSPublicKey::from_key_pair(&kp).unwrap();
+        valid.validate_self().unwrap();
+
+        // A `pub` that is not exactly the length of the claimed parameter set is a tampering
+        // signal, RFC 9964 § 7.3 rejects it.
+        let mut short = valid.pub_key().unwrap();
+        short.pop();
+        let key = JWKSPublicKey {
+            pub_key: Some(base64_url_encode(&short)),
+            ..valid.clone()
+        };
+        assert!(key.validate_self().is_err());
+
+        let key = JWKSPublicKey {
+            pub_key: None,
+            ..valid.clone()
+        };
+        assert!(key.validate_self().is_err());
+
+        let key = JWKSPublicKey {
+            n: Some("n".to_string()),
+            ..valid.clone()
+        };
+        assert!(key.validate_self().is_err());
+
+        // An `AKP` kty only carries ML-DSA algs, and an ML-DSA alg only lives on an `AKP` kty.
+        let key = JWKSPublicKey {
+            alg: Some(JwkKeyPairAlg::EdDSA),
+            ..valid
+        };
+        assert!(key.validate_self().is_err());
+
+        let key = JWKSPublicKey {
+            kty: JwkKeyPairType::RSA,
+            alg: Some(JwkKeyPairAlg::MlDsa65),
+            crv: None,
+            kid: None,
+            n: Some("r5Xn8yuwc7ekL5NLFnBw76cRUiYbIQqNgPq6XYw6_Mgle3BSJ-UTKTWjGLDoTSlFC7k2xCZNOt8pqix2R_qoGwlNo8kYXlgMpAEo00rSKoG1RO1PMj1M_--swijR8l1bnb-VfIPgT_kM3zv7RLPLEEjYHMuT7N5liFVq1Xh-So8i3X1UeWGHyJPHjF5koB_XO1vleYQCZQeGFaomJgrFJsxdmtFueJaMEMQ1-mPwuPjvSwOtMMAu0nO9DJm3-xwkygPqGmEbbDHLeEO1dEOlDdEYlYle5Pa70FGinCBqaAl7lDaJ1umAvpcLBUHtFOM7VBmt-xUjzOU7VDPareR6Ww".to_string()),
+            e: Some("AQAB".to_string()),
+            x: None,
+            pub_key: None,
+        };
+        assert!(key.validate_self().is_err());
+
+        let key = JWKSPublicKey {
+            kty: JwkKeyPairType::OKP,
+            alg: Some(JwkKeyPairAlg::MlDsa44),
+            crv: Some("Ed25519".to_string()),
+            kid: None,
+            n: None,
+            e: None,
+            x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
+            pub_key: None,
+        };
+        assert!(key.validate_self().is_err());
     }
 }

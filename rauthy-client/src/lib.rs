@@ -23,6 +23,14 @@
 //!   way
 //! - `userinfo` adds additional types and helpers to easily fetch the `/userinfo` endpoint and
 //!   actively validate against it.
+//! - `rsa` enables the validation of RSA signed tokens. By default, only `EdDSA` can be validated.
+//! - `ml-dsa` enables the validation of FIPS 204 / RFC 9964 `ML-DSA` signed tokens, which Rauthy
+//!   publishes with the `AKP` key type.
+//!
+//! A JWKS response is always fetched as a whole, and any key this build cannot handle is skipped
+//! while the rest of the set stays usable. A token that was signed with a skipped key is always
+//! rejected. Without the `ml-dsa` feature, `ML-DSA` keys are skipped, and Rauthy can be told to
+//! not publish them at all with `GET /oidc/certs?skip_akp=true`.
 
 use crate::handler::OidcCookieInsecure;
 use crate::provider::OidcProvider;

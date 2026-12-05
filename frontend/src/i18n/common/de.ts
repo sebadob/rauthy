@@ -85,6 +85,8 @@ export const I18nDe: I18n = {
         deviceName: 'Name',
         devices: 'Geräte',
         devicesDesc: 'Mit diesem Account verknüpfte Geräte',
+        emailManagedByProvider:
+            'Die E-Mail Adresse wird vom externen Provider verwaltet und kann nicht geändert werden.',
         emailUpdateConfirm: `Die E-Mail Adresse wurde noch nicht aktualisiert. Eine Nachricht\nmit 
             einem Bestätigungslink wurde an die neue Adresse geschickt. Das Update muss über den
             \nenthaltenen Link bestätigt werden. Nach der Bestätigung wird die neue Adresse gesetzt.`,

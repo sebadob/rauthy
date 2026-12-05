@@ -571,7 +571,7 @@ async fn test_device_refresh_rotation() -> Result<(), Box<dyn Error>> {
 
     // the source is consumed: a replay fails on the missing row
     let res = refresh(&device_rt).await;
-    let body = expect_status!(res, 404).text().await?;
+    let body = expect_status!(res, 400).text().await?;
     assert!(body.contains("Device Refresh Token not found"), "{body}");
 
     // the replacement keeps rotating
@@ -595,7 +595,7 @@ async fn test_device_refresh_rotation() -> Result<(), Box<dyn Error>> {
 
     // the deleted device took its refresh tokens with it: the refresh fails on the missing row
     let res = refresh(&device_rt).await;
-    let body = expect_status!(res, 404).text().await?;
+    let body = expect_status!(res, 400).text().await?;
     assert!(body.contains("Device Refresh Token not found"), "{body}");
 
     delete_client(&auth_headers, id).await?;

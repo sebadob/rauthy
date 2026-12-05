@@ -78,6 +78,7 @@ pub async fn get_callback(
                 .unwrap();
         }
     };
+    info!("ID token claims:\n{id_claims:#?}");
 
     // At this point, the redirect was valid and everything was fine.
     // Depending on how you like to proceed, you could create an independent session for the user,

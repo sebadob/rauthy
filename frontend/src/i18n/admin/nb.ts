@@ -151,8 +151,12 @@ export let I18nAdminNb: I18nAdmin = {
         tokenLifetime: {
             p1: 'Tokenets levetid brukes for Access og ID Tokens og angis i sekunder.',
             p2: `Hvis klienten støtter EdDSA / ed25519 algoritmer, bør dette være det foretrukne valget.
-                RSA algoritmer eksisterer kun av kompatibilitetsgrunner.`,
+                RSA algoritmer eksisterer kun av kompatibilitetsgrunner. ML-DSA krever
+                en klient som kan validere disse signaturene.`,
             p3: `Algoritmen for Refresh Tokens kan ikke endres, da disse kun skal brukes av Rauthy.`,
+            refreshStormWarning: `En tokenlevetid under 150 sekunder gjør Refresh Tokens gyldige ved
+                utstedelsen, eller tidligere. Klienter som fornyer med en fast tidsmargin vil fornye
+                kontinuerlig.`,
         },
     },
     common: {

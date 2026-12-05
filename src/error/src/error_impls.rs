@@ -82,6 +82,7 @@ impl ResponseError for ErrorResponse {
             | ErrorResponseType::CSRFTokenError
             | ErrorResponseType::DPoP(_)
             | ErrorResponseType::JwtToken
+            | ErrorResponseType::JwtTokenNotValidYet
             | ErrorResponseType::NoSession
             | ErrorResponseType::PasswordExpired
             | ErrorResponseType::SessionExpired

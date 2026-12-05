@@ -1,6 +1,6 @@
 [package]
 name = "rauthy-client"
-version = "0.15.1"
+version = "0.16.0-20261204"
 edition = "2024"
 authors = ["Sebastian Dobe <sebastiandobe@mailbox.org>"]
 license = "Apache-2.0"
@@ -25,6 +25,8 @@ qrcode = ["device-code", "dep:qrcode"]
 rsa = ["dep:rsa"]
 scim = ["dep:constant_time_eq"]
 userinfo = []
+# FIPS 204 / RFC 9964 ML-DSA token signatures
+ml-dsa = ["dep:ml-dsa"]
 
 [dependencies]
 # common
@@ -40,6 +42,7 @@ chrono = { version = "0.4.31", default-features = false, features = [
 constant_time_eq = { version = "0.6.1", optional = true }
 ed25519-compact = "2.2"
 http = "1"
+ml-dsa = { version = "0.1.2", optional = true }
 percent-encoding = "2"
 rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = [

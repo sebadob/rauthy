@@ -1,9 +1,8 @@
 use crate::common::{
-    accept_all, consent_required, cookie_csrf_headers_from_res_direct, get_auth_headers,
-    get_backend_url, get_solved_pow,
+    PKCE_VERIFIER, accept_all, consent_required, cookie_csrf_headers_from_res_direct,
+    get_auth_headers, get_backend_url, get_solved_pow, mock_idp_base, serve_mock_idp,
 };
 use crate::{expect_status, expect_status_json};
-use actix_web::{App, HttpResponse, HttpServer, web};
 use rauthy_api_types::auth_providers::{
     ClaimMapping, ClaimMappingTyp, ProviderCallbackRequest, ProviderLoginRequest,
 };
@@ -11,14 +10,11 @@ use rauthy_api_types::generic::Language;
 use rauthy_api_types::oidc::LoginConsent;
 use rauthy_api_types::users::{NewUserRequest, UpdateUserRequest};
 use rauthy_common::sha256;
-use rauthy_common::utils::{base64_url_encode, base64_url_no_pad_encode, new_store_id};
+use rauthy_common::utils::{base64_url_encode, new_store_id};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use reqwest::header::{self, HeaderMap, HeaderValue};
 use std::error::Error;
-use std::net::TcpStream;
-use std::sync::{LazyLock, OnceLock};
-use std::thread;
-use std::time::Duration;
+use std::sync::LazyLock;
 
 /// Every name this file's tests create carries this suffix, so two runs on one backend never share
 /// a role, a group, or a federated user.
@@ -36,7 +32,7 @@ const ISSUER: &str = "http://localhost:1/claim-mapping-test";
 const UNREACHABLE: &str = "http://localhost:1";
 
 /// The upstream endpoints and the onboarding flag differ between the config tests, which never
-/// reach an upstream, and the login tests, which must reach the mock IdP below.
+/// reach an upstream, and the login tests, which must reach the mock IdP of [`serve_mock_idp`].
 struct ProviderSpec<'a> {
     issuer: &'a str,
     base: &'a str,
@@ -593,58 +589,17 @@ static CONFLICT_EMAIL: LazyLock<String> =
 /// A role that only the local admin grants. It is never named by any rule, so the reconcile must
 /// never touch it.
 const LOCAL_ROLE: &str = "bs_role_1";
-/// The port the mock IdP bound to, set by [`serve_mock_idp`].
-static MOCK_PORT: OnceLock<u16> = OnceLock::new();
-const PKCE_VERIFIER: &str = "Ajk3hfdVsDu8DpYuZeYbUfNIWSYdq5sKjpDcTWgM7RBsXQEkSmTNXV6wLvHUmJYQ";
-
-/// The mock IdP's base URL, from the port it bound to. Leaked so a [`ProviderSpec`] can hold it
-/// as a `&'static str`.
-fn mock_base() -> &'static str {
-    let port = *MOCK_PORT.get().expect("the mock IdP to be running");
-    Box::leak(format!("http://127.0.0.1:{port}").into_boxed_str())
-}
 
 fn login_spec() -> ProviderSpec<'static> {
     ProviderSpec {
         issuer: ISSUER_LOGIN,
-        base: mock_base(),
+        base: mock_idp_base(),
         auto_onboarding: true,
     }
 }
 
-/// The upstream IdP for the login tests. Only the backend's own `/token` request ever reaches it,
-/// and it answers with the claim set the request's `code` names: `claims-granted` has both values
-/// the rules below map, `claims-revoked` has neither.
-fn serve_mock_idp() {
-    thread::spawn(|| {
-        actix_web::rt::System::new().block_on(async {
-            // Port 0: the OS picks a free port, so the mock never collides with anything else.
-            let server = HttpServer::new(|| App::new().route("/token", web::post().to(mock_token)))
-                .bind(("127.0.0.1", 0))
-                .expect("an ephemeral port for the mock IdP");
-            let port = server
-                .addrs()
-                .first()
-                .expect("the bound mock IdP address")
-                .port();
-            MOCK_PORT
-                .set(port)
-                .expect("the mock port to be set only once");
-            server.run().await.expect("the mock IdP to start");
-        });
-    });
-
-    for _ in 0..50 {
-        if let Some(port) = MOCK_PORT.get()
-            && TcpStream::connect(("127.0.0.1", *port)).is_ok()
-        {
-            return;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    panic!("the mock IdP did not start");
-}
-
+/// The claim set the mock IdP answers with, named by the request's `code`: `claims-granted` has
+/// both values the rules below map, `claims-revoked` has neither.
 fn upstream_claims(code: &str) -> serde_json::Value {
     let groups = if code == "claims-granted" {
         serde_json::json!(["engineering", "on-call"])
@@ -672,25 +627,6 @@ fn upstream_claims(code: &str) -> serde_json::Value {
         "groups": groups,
         "tgchat": tgchat,
     })
-}
-
-async fn mock_token(body: web::Bytes) -> HttpResponse {
-    let body = String::from_utf8_lossy(&body);
-    let code = body
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("code="))
-        .unwrap_or_default();
-    // The backend only decodes the payload of this token, it is never signature-validated.
-    let id_token = format!(
-        "e30.{}.e30",
-        base64_url_no_pad_encode(upstream_claims(code).to_string().as_bytes())
-    );
-    HttpResponse::Ok().json(serde_json::json!({
-        "access_token": null,
-        "id_token": id_token,
-        "error": null,
-        "error_description": null,
-    }))
 }
 
 /// One full federated login up to `/providers/callback`, returning the raw callback response.
@@ -891,7 +827,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         GROUP_LOGIN_ADMIN.as_str(),
     )
     .await?;
-    serve_mock_idp();
+    serve_mock_idp(upstream_claims);
 
     for (url, payload) in [
         (

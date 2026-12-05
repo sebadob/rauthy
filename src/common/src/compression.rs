@@ -50,13 +50,58 @@
 //! sense to go higher than 5 for static content.
 //! When it's about the best value overall, gzip level 2 wins easily.
 use actix_web::body::{BodyStream, BoxBody};
+use actix_web::http::header::HeaderValue;
 use async_compression::brotli;
 use async_compression::tokio::bufread::{BrotliEncoder, GzipEncoder};
 use rauthy_error::ErrorResponse;
+use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::path::Path;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio_util::io::ReaderStream;
+
+/// The `Content-Encoding` a response body is served with, and the compression that produces it.
+///
+/// [`Self::Br`] and [`Self::Gzip`] use the static quality levels of this module, which are for
+/// bodies that are compressed once, cached, and then served many times.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+pub enum ContentEncoding {
+    Identity,
+    Br,
+    Gzip,
+}
+
+impl ContentEncoding {
+    /// The `Content-Encoding` header value for this encoding.
+    #[must_use]
+    pub fn header(&self) -> HeaderValue {
+        match self {
+            Self::Identity => HeaderValue::from_static("identity"),
+            Self::Br => HeaderValue::from_static("br"),
+            Self::Gzip => HeaderValue::from_static("gzip"),
+        }
+    }
+
+    /// The short code of this encoding inside a cache key.
+    #[inline]
+    #[must_use]
+    pub fn cache_code(&self) -> &'static str {
+        match self {
+            Self::Identity => "id",
+            Self::Br => "br",
+            Self::Gzip => "gz",
+        }
+    }
+
+    /// Compresses `input` with the quality of this encoding, [`Self::Identity`] being a copy.
+    pub async fn compress(&self, input: &[u8]) -> Result<Vec<u8>, ErrorResponse> {
+        match self {
+            Self::Identity => Ok(input.to_vec()),
+            Self::Br => compress_br(input).await,
+            Self::Gzip => compress_gzip(input).await,
+        }
+    }
+}
 
 /// Brotli compression with good quality for static content
 #[inline]

@@ -69,6 +69,7 @@ export interface I18n {
         devices: string;
         devicesDesc: string;
         devicesEmpty?: string;
+        emailManagedByProvider: string;
         emailUpdateConfirm: string;
         emailVerified: string;
         familyName: string;

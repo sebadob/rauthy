@@ -123,12 +123,23 @@ impl OidcProvider {
     }
 
     async fn fetch(oidc_config_endpoint: &str) -> Result<Self, RauthyError> {
-        let slf = Self::client()
+        let mut slf = Self::client()
             .get(oidc_config_endpoint)
             .send()
             .await?
             .json::<Self>()
             .await?;
+
+        // An IdP that advertises algorithms or challenge methods this client cannot use is not a
+        // reason to fail the whole discovery, so they are simply dropped.
+        for algs in [
+            &mut slf.id_token_signing_alg_values_supported,
+            &mut slf.token_endpoint_auth_signing_alg_values_supported,
+        ] {
+            algs.retain(|alg| *alg != Algorithm::Unknown);
+        }
+        slf.code_challenge_methods_supported
+            .retain(|c| *c != Challenge::Unknown);
 
         Ok(slf)
     }
@@ -201,7 +212,11 @@ impl OidcProvider {
     }
 }
 
-/// Rauthy-supported token algorithms
+/// Rauthy-supported token algorithms.
+///
+/// `#[serde(other)]` on [`Self::Unknown`] is what keeps a discovery document that advertises an
+/// algorithm this build does not know from failing the whole `OidcProvider::init`. It needs no
+/// `#[non_exhaustive]`, the catch-all variant is the runtime part of that.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Algorithm {
     RS256,
@@ -209,12 +224,61 @@ pub enum Algorithm {
     RS512,
     EdDSA,
     Ed25519,
+    #[serde(other)]
+    Unknown,
 }
 
-/// Rauthy-supported PKCE challenges
+/// Rauthy-supported PKCE challenges, with the same catch-all as [`Algorithm`].
 #[allow(non_camel_case_types)]
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Challenge {
     plain,
     S256,
+    #[serde(other)]
+    Unknown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A discovery document with values from a newer Rauthy, or from another IdP, must not fail
+    /// the whole config.
+    #[test]
+    fn unknown_discovery_values_are_catch_all_variants() {
+        let json = r#"{
+            "issuer": "https://idp.example.com/auth/v1/",
+            "authorization_endpoint": "https://idp.example.com/auth/v1/oidc/authorize",
+            "device_authorization_endpoint": "https://idp.example.com/auth/v1/device",
+            "token_endpoint": "https://idp.example.com/auth/v1/oidc/token",
+            "introspection_endpoint": "https://idp.example.com/auth/v1/oidc/introspect",
+            "userinfo_endpoint": "https://idp.example.com/auth/v1/oidc/userinfo",
+            "end_session_endpoint": "https://idp.example.com/auth/v1/oidc/logout",
+            "jwks_uri": "https://idp.example.com/auth/v1/oidc/certs",
+            "grant_types_supported": ["authorization_code", "client_credentials"],
+            "response_types_supported": ["code"],
+            "id_token_signing_alg_values_supported": ["RS256", "EdDSA", "ML-DSA-44", "ML-DSA-65"],
+            "token_endpoint_auth_signing_alg_values_supported": ["RS256", "EdDSA", "ML-DSA-44"],
+            "claims_supported": ["sub", "email"],
+            "scopes_supported": ["openid", "email"],
+            "code_challenge_methods_supported": ["S256", "custom"]
+        }"#;
+
+        let cfg = serde_json::from_str::<OidcProvider>(json).expect("a discovery document");
+        assert_eq!(
+            cfg.id_token_signing_alg_values_supported,
+            vec![
+                Algorithm::RS256,
+                Algorithm::EdDSA,
+                Algorithm::Unknown,
+                Algorithm::Unknown
+            ],
+            "unknown algs are kept as the catch-all variant"
+        );
+        assert_eq!(
+            cfg.code_challenge_methods_supported,
+            vec![Challenge::S256, Challenge::Unknown],
+            "unknown challenge methods are kept as the catch-all variant"
+        );
+    }
 }

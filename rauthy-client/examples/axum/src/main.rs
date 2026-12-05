@@ -45,7 +45,8 @@ async fn main() -> anyhow::Result<()> {
         // In almost all cases, this should just match the `client_id`.
         allowed_audiences: HashSet::from(["test".to_string()]),
         client_id: "test".to_string(),
-        // If set to 'false', tokens with a non-verified email address will be rejected.
+        // If set to 'true', tokens with an explicit `email_verified: false` claim are rejected.
+        // Tokens without the claim pass, so the 'email' scope stays optional.
         email_verified: true,
         // The issuer URL from your Rauthy deployment. Set to localhost if you start the test
         // container.

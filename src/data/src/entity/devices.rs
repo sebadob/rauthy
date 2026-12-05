@@ -49,7 +49,8 @@ impl DeviceEntity {
     }
 
     /// The `access_exp` and `refresh_exp` of a device whose tokens are issued at `now` for
-    /// `client`, on the initial grant and on each refresh.
+    /// `client`, on the initial grant and on each refresh. Each of them is the `exp` of the token
+    /// issued at `now`: the refresh token's lifetime runs from the access token's `exp`.
     #[must_use]
     pub fn expiries(client: &Client, now: DateTime<Utc>) -> (i64, Option<i64>) {
         let access_exp = now.add(chrono::Duration::seconds(i64::from(
