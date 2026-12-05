@@ -414,6 +414,17 @@ pub async fn assert_refresh_invalid_grant(res: Response, expected_messages: Opti
     }
 }
 
+/// Asserts that an authorization code grant is rejected with RFC 6749 `invalid_grant` and the given
+/// message, to pin which rejection path answered.
+pub async fn assert_code_invalid_grant(res: Response, expected_message: &str) {
+    let res = expect_status!(res, 400);
+    let err = res.json::<ErrorResponse>().await.unwrap();
+    assert_eq!(
+        (err.error, err.message.as_ref()),
+        (ErrorResponseType::InvalidGrant, expected_message)
+    );
+}
+
 pub async fn get_token_set_init_client() -> TokenSet {
     // get a token to validate
     let url_token = format!("{}/oidc/token", get_backend_url());
