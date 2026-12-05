@@ -74,6 +74,66 @@ v0.16 beforehand.
 
 [#2053](https://github.com/sebadob/rauthy/pull/2053)
 
+#### Refresh Token `nbf` - Early Refreshes
+
+A `refresh_token` is not valid before its `nbf`, and every usage before it invalidates the refresh
+token itself, the `access_token` issued with it, and the session it belongs to - nothing else of
+the user - because a token that early in the game may be a leaked one. The `nbf` rule is enforced
+by the JWT validation like every other claim, and an early usage is reported as a dedicated
+`JwtTokenNotValidYet` error type that triggers that invalidation. Until now, that `nbf` was
+`access_token.exp - 60 seconds`, which is exactly what Rauthy's own client does, and nothing else.
+A lot of other ones refresh way earlier, the common JS libraries at 120 s before expiry and the
+Angular OAuth client at 75 % of the window, and those used to crash their own session on the first
+refresh.
+
+The `nbf` is now the earlier of both `access_token.exp - 150 seconds` and `iat + 70 %` of the
+`access_token`'s lifetime. The duration covers the fixed-margin refresher, the percentage covers the
+ones that refresh at a fraction of the window, and the percentage is the rule that wins from an
+`access_token_lifetime` of 500 s on. For the bootstrap clients with their 900 s tokens, the refresh
+token became valid at 840 s and becomes valid at 630 s now.
+
+Both are new config vars in `[lifetimes]`, and `access.disable_refresh_token_nbf` still disables
+the claim completely:
+
+```toml
+[lifetimes]
+# How far before the linked `access_token`'s `exp` the `refresh_token`
+# becomes valid. This is the rule for clients that refresh a fixed time
+# before expiry, and 150 s accepts the common JS clients that refresh
+# 120 s early. Below an `access_token_lifetime` of 500 s this is the
+# rule that wins, and below 150 s the `nbf` ends up before the token's
+# own `iat`, which makes the `refresh_token` valid at issuance.
+#
+# type: duration
+# default: '150s'
+# overwritten by: REFRESH_NBF_SKEW_DURATION
+refresh_nbf_skew_duration = '150s'
+
+# How much of the linked `access_token`'s lifetime must have passed,
+# counted from its `iat`, before the `refresh_token` becomes valid.
+# This is the rule for clients that refresh at a fraction of the
+# window, like the Angular OAuth client at 75 %. It is the one that
+# wins from a client's `access_token_lifetime` of 500 s on, and it has
+# to stay above 0: an `nbf` at the token's own `iat` would make the
+# `refresh_token` valid at issuance and drop the early usage detection
+# completely.
+#
+# default: 70
+# overwritten by: REFRESH_NBF_SKEW_PERCENT
+refresh_nbf_skew_percent = 70
+```
+
+A lifetime below 150 s moves the `nbf` to before the token's own issuance, which makes the
+`refresh_token` valid the moment it was issued. That is what a client with such a lifetime does
+anyway, so nothing is protected there, and the Admin UI shows a warning for a client with a token
+lifetime below 150 s and the `refresh_token` flow enabled.
+
+The `exp` of a `refresh_token` runs from the `access_token`'s `exp` now, never from its `nbf`, so
+the configured lifetime always lands after the `nbf` and the validity window stays valid for any
+configuration. The device rows in the `devices` table follow the tokens they are issued for.
+
+[#2054](https://github.com/sebadob/rauthy/pull/2054)
+
 ### Bugfix
 
 - It was possible to trigger a `panic` depending on the configured http worker count when using

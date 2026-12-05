@@ -1,9 +1,10 @@
 use crate::common::{
-    CLIENT_ID, CLIENT_SECRET, PASSWORD, USERNAME, assert_refresh_invalid_grant,
-    authorization_response_params, authorization_response_params_decoded, code_state_from_headers,
-    cookie_csrf_headers_from_res, decode_claims, get_auth_headers, get_backend_url, get_issuer,
-    get_solved_pow, get_token_set_init_client, init_client_bcl_uri, refresh, send_login,
-    session_headers,
+    CLIENT_ID, CLIENT_SECRET, PASSWORD, TestClientSetup, TestUser, USER_PASSWORD, USERNAME,
+    assert_refresh_invalid_grant, authorization_response_params,
+    authorization_response_params_decoded, code_state_from_headers, cookie_csrf_headers_from_res,
+    create_test_client, decode_claims, delete_test_client, get_auth_headers, get_backend_url,
+    get_client, get_issuer, get_solved_pow, get_token_set_init_client, init_client_bcl_uri,
+    password_token_set_for, put_client, refresh, send_login, session_headers, update_request,
 };
 use crate::{expect_status, expect_status_json};
 use actix_web::{App, HttpResponse, HttpServer, http, web};
@@ -1097,6 +1098,55 @@ async fn test_refresh_tampered_signature_is_invalid_grant() -> Result<(), Box<dy
     let tampered = format!("{head}.{signature}");
 
     assert_refresh_invalid_grant(refresh(&reqwest::Client::new(), tampered).await, None).await;
+    Ok(())
+}
+
+/// The refresh token's `exp` runs from the access token's `exp`: the configured refresh lifetime
+/// is added to it, whatever the client's access token lifetime is. Two clients with very different
+/// access token lifetimes must therefore get the same distance between the access token's `exp`
+/// and the refresh token's `exp`.
+#[tokio::test]
+async fn test_refresh_token_exp_anchors_to_access_exp() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let user = TestUser::new("Refresh Lifetime", USER_PASSWORD).await?;
+
+    let mut distances = Vec::with_capacity(2);
+    for access_token_lifetime in [60, 900] {
+        let client = create_test_client(&TestClientSetup {
+            name: "Refresh Lifetime".to_string(),
+            flows: vec![GrantType::Password, GrantType::RefreshToken],
+            redirect_uri: "http://localhost:3000/oidc/callback".to_string(),
+            post_logout_redirect_uris: Vec::new(),
+            backchannel_logout_uri: None,
+        })
+        .await?;
+        let req = UpdateClientRequest {
+            access_token_lifetime,
+            ..update_request(get_client(&admin, &client.id).await?)
+        };
+        put_client(&http, &admin, &client.id, &req).await?;
+
+        let ts = password_token_set_for(&http, &client, &user.user.email, USER_PASSWORD).await;
+        let claims = decode_claims(
+            ts.refresh_token
+                .as_deref()
+                .expect("a refresh token for the password grant"),
+        );
+        let iat = claims["iat"].as_i64().expect("`iat` on the refresh token");
+        let exp = claims["exp"].as_i64().expect("`exp` on the refresh token");
+        // the access token's `exp` is its `iat` plus the client's access token lifetime
+        distances.push(exp - (iat + i64::from(access_token_lifetime)));
+
+        delete_test_client(&client.id).await?;
+    }
+
+    assert_eq!(
+        distances[0], distances[1],
+        "the refresh token's `exp` must be anchored to the access token's `exp`"
+    );
+
+    user.delete().await?;
     Ok(())
 }
 

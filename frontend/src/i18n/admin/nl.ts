@@ -156,6 +156,9 @@ export let I18nAdminNl: I18nAdmin = {
                 een client die deze handtekeningen kan valideren.`,
             p3: `Het algoritme voor vernieuwingstokens kan niet worden gewijzigd, omdat deze alleen door Rauthy
                 worden gebruikt.`,
+            refreshStormWarning: `Een token-levensduur onder 150 seconden maakt vernieuwingstokens geldig
+                op, of vóór, hun eigen uitgifte. Clients die op een vaste tijdsmarge vernieuwen,
+                vernieuwen daardoor continu.`,
         },
     },
     common: {

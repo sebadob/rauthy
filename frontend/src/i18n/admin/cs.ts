@@ -150,6 +150,9 @@ export let I18nAdminCs: I18nAdmin = {
                 Algoritmy RSA jsou tu jen kvůli kompatibilitě. ML-DSA vyžaduje klienta,
                 který dokáže tyto signatury ověřit.`,
             p3: `Algoritmus obnovovacích tokenů změnit nelze, protože je používá jen Rauthy.`,
+            refreshStormWarning: `Doba platnosti kratší než 150 sekund činí obnovovací tokeny platnými
+                v okamžiku jejich vydání, nebo ještě dříve. Klienti, kteří obnovují v pevném
+                časovém rozmezí, obnovují nepřetržitě.`,
         },
     },
     common: {

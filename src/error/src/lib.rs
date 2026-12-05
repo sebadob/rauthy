@@ -80,6 +80,10 @@ pub enum ErrorResponseType {
     /// A bounded outbound fetcher has no free slot, to be retried after the contained unix
     /// timestamp. Unlike `TooManyRequests`, it says nothing about the caller's own requests.
     ServiceUnavailable(i64),
+    /// RFC 7519 §4.1.5: the token was presented before its `nbf`, at a time it is not valid yet.
+    /// The refresh path keys its early-usage invalidation on this type, so an `nbf` violation is
+    /// told apart from the plain `JwtToken` errors that expiry, issuer, or clock skew produce.
+    JwtTokenNotValidYet,
 }
 
 impl Display for ErrorResponseType {
