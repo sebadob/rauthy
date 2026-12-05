@@ -79,6 +79,7 @@ export const I18nZh: I18n = {
         deviceName: '名称',
         devices: '设备',
         devicesDesc: '链接到此账户的设备',
+        emailManagedByProvider: '电子邮件地址由外部身份验证提供商管理，无法更改。',
         emailUpdateConfirm: `电子邮件地址未被更新。我们已向您的新邮箱发送了一封消息。\n
             您需要点击其中的确认链接，电子邮件地址将在被确认后更新。`,
         emailVerified: '已验证电子邮箱',

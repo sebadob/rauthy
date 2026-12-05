@@ -85,6 +85,8 @@ export const I18nEs: I18n = {
         deviceName: 'Nombre',
         devices: 'Dispositivos',
         devicesDesc: 'Dispositivos vinculados a esta cuenta',
+        emailManagedByProvider:
+            'La dirección de correo electrónico está gestionada por el proveedor de autenticación externo y no se puede cambiar.',
         emailUpdateConfirm: `La dirección de correo electrónico aún no se ha actualizado. Se ha
             enviado un mensaje a su nueva dirección.\nDebe hacer clic en el enlace de confirmación que
             contiene. Una vez confirmado, se actualizará su nueva dirección.`,

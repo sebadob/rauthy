@@ -84,6 +84,8 @@ export const I18nNb: I18n = {
         deviceName: 'Navn',
         devices: 'Enheter',
         devicesDesc: 'Enheter tilknyttet denne kontoen',
+        emailManagedByProvider:
+            'E-postadressen administreres av den eksterne autentiseringsleverandøren og kan ikke endres.',
         emailUpdateConfirm: `E-postadressen er ikke oppdatert ennå. En melding med 
             bekreftelseslenke er sendt til den nye adressen. Oppdateringen må bekreftes via lenken. 
             Etter bekreftelse settes den nye adressen.`,

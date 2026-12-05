@@ -134,6 +134,15 @@ configuration. The device rows in the `devices` table follow the tokens they are
 
 [#2054](https://github.com/sebadob/rauthy/pull/2054)
 
+#### Deny E-Mail change for federated users
+
+Federated users' values are always synced from upstream after each login. If a user changes the
+email on Rauthy, and it differs from upstream, this would reset the email with the next login. This
+is intentional. However, it's possible that this can produce very unexpected account conflicts. For
+this reason, you cannot change the email for federated users anymore.
+
+[#2057](https://github.com/sebadob/rauthy/pull/2057)
+
 ### Bugfix
 
 - It was possible to trigger a `panic` depending on the configured http worker count when using
