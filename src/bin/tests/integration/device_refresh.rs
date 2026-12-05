@@ -22,9 +22,19 @@ use std::time::Duration;
 /// this before the expiries of a device visibly move.
 const ROTATION_GAP: Duration = Duration::from_millis(1100);
 
-/// A public client with the `device_code` and the `refresh_token` flows. Its access token
-/// lifetime is the shortest allowed one, because a refresh token is only valid from its `nbf`,
-/// which is the access token lifetime minus one minute.
+/// The access token lifetime of the client these tests create. With such a short lifetime, an
+/// `exp` anchored onto the `iat` instead of the access token's `exp` is off by 60 s - far outside
+/// the tolerance of the mirroring check below.
+const DEVICE_ACCESS_LIFETIME: i32 = 60;
+
+/// `access_exp` and `refresh_exp` are written a few milliseconds before the tokens they mirror, and
+/// the device row only has a seconds resolution.
+const REFRESH_EXP_TOLERANCE: i64 = 2;
+
+/// A public client with the `device_code` and the `refresh_token` flows. Its access token lifetime
+/// is the shortest allowed one, so a refresh token is usable right away: its `nbf` is the earlier
+/// of the access token's `exp` minus the configured skew and a percentage of that lifetime, and at
+/// 60 s the duration rule lands it before the issuance.
 struct DeviceClient {
     id: String,
 }
@@ -51,7 +61,7 @@ impl DeviceClient {
 
         let req = UpdateClientRequest {
             flows_enabled: vec![GrantType::DeviceCode, GrantType::RefreshToken],
-            access_token_lifetime: 60,
+            access_token_lifetime: DEVICE_ACCESS_LIFETIME,
             ..update_request(get_client(&admin, &id).await?)
         };
         put_client(&http, &admin, &id, &req).await?;
@@ -228,6 +238,22 @@ async fn test_device_refresh_keeps_device_binding() -> Result<(), Box<dyn Error>
     assert!(
         device["refresh_exp"].as_i64().is_some(),
         "the device must keep a `refresh_exp` while its chain is in use"
+    );
+    // The row keeps the `exp` of the refresh token that was issued for it, seconds resolution,
+    // and that `exp` runs from the access token's `exp` - with a 60 s access token lifetime, any
+    // other anchor would be off by at least 60 s, far outside the tolerance.
+    let refresh_claims = decode_claims(tokens.refresh_token.as_deref().unwrap());
+    let token_exp = refresh_claims["exp"]
+        .as_i64()
+        .expect("an `exp` on the device refresh token");
+    let row_exp = device["refresh_exp"].as_i64().unwrap();
+    assert!(
+        row_exp <= token_exp && token_exp - row_exp <= REFRESH_EXP_TOLERANCE,
+        "the device's `refresh_exp` must mirror its refresh token: row {row_exp}, token {token_exp}"
+    );
+    assert!(
+        token_exp - refresh_claims["iat"].as_i64().unwrap() > i64::from(DEVICE_ACCESS_LIFETIME),
+        "the device refresh token must outlive its 60 s access token: {refresh_claims}"
     );
 
     // revoking the device deletes its rows in `refresh_tokens_devices` -> the refreshed chain is

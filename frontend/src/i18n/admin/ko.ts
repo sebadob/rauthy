@@ -146,6 +146,9 @@ export let I18nAdminKo: I18nAdmin = {
                 RSA 알고리즘은 호환성을 위해서만 존재합니다. ML-DSA는 이러한 서명을 검증할 수 있는
                 클라이언트가 필요합니다.`,
             p3: `Refresh 토큰의 알고리즘은 Rauthy에서만 사용되므로, 변경할 수 없습니다.`,
+            refreshStormWarning: `150초 미만의 토큰 수명은 Refresh 토큰을 자기 발급 시점, 또는 그
+                이전에 유효하게 만듭니다. 고정된 시간 간격으로 갱신하는 클라이언트는 갱신을
+                계속 수행하게 됩니다.`,
         },
     },
     common: {

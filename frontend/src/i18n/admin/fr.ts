@@ -160,6 +160,9 @@ export let I18nAdminFr: I18nAdmin = {
                 nécessite un client capable de valider ces signatures.`,
             p3: `L'algorithme des jetons d'actualisation ne peut pas être modifié, car ceux-ci sont utilisés
                 exclusivement par Rauthy.`,
+            refreshStormWarning: `Une durée de vie inférieure à 150 secondes rend les jetons
+                d'actualisation valides dès leur émission, voire avant. Les clients qui actualisent
+                avec une marge de temps fixe effectuent alors des actualisations continues.`,
         },
     },
     common: {

@@ -82,6 +82,8 @@ export const I18nKo: I18n = {
         deviceName: '이름',
         devices: '기기',
         devicesDesc: '이 계정에 연결된 기기',
+        emailManagedByProvider:
+            '이메일 주소는 외부 인증 제공업체에서 관리하므로 변경할 수 없습니다.',
         emailUpdateConfirm: `이메일 주소가 아직 변경되지 않았습니다. 확인 링크가 포함된 메시지가 새 주소로 
             전송되었습니다.\n메세지의 승인 링크를 클릭해야 합니다. 확인이 완료되면 새 주소로 변경됩니다.`,
         emailVerified: '이메일 인증',

@@ -84,6 +84,8 @@ export const I18nPl: I18n = {
         deviceName: 'Nazwa',
         devices: 'Urządzenia',
         devicesDesc: 'Urządzenia powiązane z tym kontem',
+        emailManagedByProvider:
+            'Adres e-mail jest zarządzany przez zewnętrznego dostawcę uwierzytelniania i nie można go zmienić.',
         emailUpdateConfirm: `Adres e-mail nie został jeszcze zmieniony. Na Twój nowy adres\nwysłano
             wiadomość. Kliknij w niej link potwierdzający. Po potwierdzeniu\nTwój nowy adres zostanie
             zapisany.`,

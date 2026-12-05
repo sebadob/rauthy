@@ -24,7 +24,7 @@ use rauthy_jwt::token::{JwtHeaderType, JwtToken};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ops::{Add, Sub};
+use std::ops::Add;
 use std::str::FromStr;
 use std::time::Duration;
 use utoipa::ToSchema;
@@ -208,9 +208,11 @@ impl TokenSet {
         } else {
             None
         };
-        // The flag describes the user that owns the token, so it does not depend on the `email`
-        // scope. It is absent only on tokens without a user, like `client_credentials`.
-        let email_verified = user.as_ref().map(|u| u.email_verified);
+        let email_verified = if scope.contains("email") {
+            user.as_ref().map(|u| u.email_verified)
+        } else {
+            None
+        };
         let roles = user.map(|u| u.roles_iter().collect());
         let groups = if scope.contains("groups") {
             user.map(|u| u.groups_iter().collect())
@@ -415,7 +417,7 @@ impl TokenSet {
             at_hash: at_hash.0.as_str(),
             sid: sid.as_ref().map(|sid| sid.0.as_str()),
             email: None,
-            email_verified: Some(user.email_verified),
+            email_verified: None,
             preferred_username: None,
             name: None,
             given_name: None,
@@ -437,6 +439,7 @@ impl TokenSet {
 
         if scope.contains("email") {
             claims.email = Some(user.email.as_str());
+            claims.email_verified = Some(user.email_verified);
         }
         if scope.contains("profile") {
             claims.given_name = Some(user.given_name.as_str());
@@ -551,17 +554,21 @@ impl TokenSet {
         };
 
         let config = RauthyConfig::get();
+        let lifetimes = &config.vars.lifetimes;
         let now = Utc::now();
         let nbf = if config.vars.access.disable_refresh_token_nbf {
             now
         } else {
-            // allow 60 second early usage
-            now.add(access_token_lifetime).sub(Duration::from_mins(1))
+            lifetimes.refresh_token_nbf(now, access_token_lifetime)
         };
+        // The configured lifetime runs from the access token's `exp`, so the refresh token
+        // stays valid for its lifetime beyond the access token's expiry, whatever the
+        // skews move its `nbf` to.
+        let access_exp = now.add(access_token_lifetime);
         let exp = if did.is_some() {
-            nbf.add(config.vars.device_grant.refresh_token_lifetime)
+            access_exp.add(config.vars.device_grant.refresh_token_lifetime)
         } else {
-            nbf.add(config.vars.lifetimes.refresh_token_lifetime)
+            access_exp.add(lifetimes.refresh_token_lifetime)
         }
         .timestamp();
 

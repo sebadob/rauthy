@@ -1,3 +1,4 @@
+use actix_web::{App, HttpResponse, HttpServer, web};
 use rauthy_api_types::clients::{
     ClientResponse, ClientSecretResponse, NewClientRequest, UpdateClientRequest,
 };
@@ -10,7 +11,9 @@ use rauthy_api_types::users::{
 };
 use rauthy_common::constants::CSRF_HEADER;
 use rauthy_common::sha256;
-use rauthy_common::utils::{base64_url_encode, base64_url_no_pad_decode, new_store_id};
+use rauthy_common::utils::{
+    base64_url_encode, base64_url_no_pad_decode, base64_url_no_pad_encode, new_store_id,
+};
 use rauthy_data::entity::consent_sources::LoginConsentContent;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::token_set::TokenSet;
@@ -19,6 +22,9 @@ use reqwest::{Response, StatusCode, header};
 use serde_json::json;
 use spow::pow::Pow;
 use std::error::Error;
+use std::net::TcpStream;
+use std::sync::OnceLock;
+use std::thread;
 use std::time::Duration;
 use tokio::sync::OnceCell;
 
@@ -1096,4 +1102,84 @@ pub async fn device_auth(
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+}
+
+/// The PKCE verifier of the federated login tests, carried as both the downstream challenge of
+/// the `rauthy` client and the upstream round trip.
+pub const PKCE_VERIFIER: &str = "Ajk3hfdVsDu8DpYuZeYbUfNIWSYdq5sKjpDcTWgM7RBsXQEkSmTNXV6wLvHUmJYQ";
+
+/// The port the mock IdP bound to, set by [`serve_mock_idp`].
+static MOCK_PORT: OnceLock<u16> = OnceLock::new();
+
+/// The mock IdP's base URL, from the port it bound to. Leaked so it can be held as a `&'static
+/// str`.
+pub fn mock_idp_base() -> &'static str {
+    let port = *MOCK_PORT.get().expect("the mock IdP to be running");
+    Box::leak(format!("http://127.0.0.1:{port}").into_boxed_str())
+}
+
+/// The mock upstream IdP for the federated login tests. Only the backend's own `/token` request
+/// ever reaches it, and it answers with the claim set [`claims`] builds from the `code` of the
+/// token request. Port 0 lets the OS pick a free port, so the mock never collides with anything
+/// else.
+pub fn serve_mock_idp(claims: fn(&str) -> serde_json::Value) {
+    if MOCK_PORT
+        .get()
+        .is_some_and(|port| TcpStream::connect(("127.0.0.1", *port)).is_ok())
+    {
+        return;
+    }
+    thread::spawn(move || {
+        actix_web::rt::System::new().block_on(async {
+            let server = HttpServer::new(move || {
+                App::new()
+                    .app_data(web::Data::new(claims))
+                    .route("/token", web::post().to(mock_idp_token))
+            })
+            .bind(("127.0.0.1", 0))
+            .expect("an ephemeral port for the mock IdP");
+            let port = server
+                .addrs()
+                .first()
+                .expect("the bound mock IdP address")
+                .port();
+            MOCK_PORT
+                .set(port)
+                .expect("the mock port to be set only once");
+            server.run().await.expect("the mock IdP to start");
+        });
+    });
+
+    for _ in 0..50 {
+        if let Some(port) = MOCK_PORT.get()
+            && TcpStream::connect(("127.0.0.1", *port)).is_ok()
+        {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    panic!("the mock IdP did not start");
+}
+
+/// The mock IdP's `/token` handler. The backend only decodes the payload of this token, it is
+/// never signature-validated.
+async fn mock_idp_token(
+    claims: web::Data<fn(&str) -> serde_json::Value>,
+    body: web::Bytes,
+) -> HttpResponse {
+    let body = String::from_utf8_lossy(&body);
+    let code = body
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("code="))
+        .unwrap_or_default();
+    let id_token = format!(
+        "e30.{}.e30",
+        base64_url_no_pad_encode(claims(code).to_string().as_bytes())
+    );
+    HttpResponse::Ok().json(json!({
+        "access_token": null,
+        "id_token": id_token,
+        "error": null,
+        "error_description": null,
+    }))
 }

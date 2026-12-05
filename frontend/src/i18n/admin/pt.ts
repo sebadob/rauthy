@@ -155,6 +155,9 @@ export let I18nAdminPt: I18nAdmin = {
                 preferida. Os algoritmos RSA existem apenas por questões de compatibilidade.
                 ML-DSA requer um Client que consegue validar estas assinaturas.`,
             p3: `O algoritmo dos refresh tokens não pode ser alterado, porque estes são usados apenas pelo Rauthy.`,
+            refreshStormWarning: `A duração de token inferior a 150 segundos torna os refresh tokens
+                válidos no momento da sua emissão, ou antes. Clientes que atualizam com uma margem
+                de tempo fixa atualizam continuamente.`,
         },
     },
     common: {

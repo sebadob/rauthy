@@ -89,6 +89,8 @@ export const I18nEn: I18n = {
         devices: 'Devices',
         devicesDesc: 'Devices linked to this account',
         devicesEmpty: 'No devices linked yet.',
+        emailManagedByProvider:
+            'The E-Mail address is managed by the external authentication provider and cannot be changed.',
         emailUpdateConfirm: `The E-Mail address has not been updated yet. A message has been\nsent 
             out to your new address. You need to click the confirmation link inside it. Once it 
             has been\nconfirmed, your new address will be updated.`,

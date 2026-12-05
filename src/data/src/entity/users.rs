@@ -1844,6 +1844,17 @@ LIMIT $2"
             None
         };
 
+        // The email of a federated user is owned by its auth provider and synced from the
+        // upstream claim on every login, so any local change would be silently reverted by
+        // the next login and can lock the account out of both logins.
+        if user.federation_uid.is_some() && old_email.is_some() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "Cannot change the E-Mail address of a federated user, it is managed by the \
+                 auth provider",
+            ));
+        }
+
         user.email = upd_user.email;
         user.given_name = upd_user.given_name.unwrap_or_default();
         user.family_name = upd_user.family_name;
@@ -1945,6 +1956,16 @@ LIMIT $2"
             // if the email should be updated, we do not do it directly -> send out confirmation
             // email to old AND new address
             if email != user.email {
+                // the request-side gate of the federated email lock in `User::update`, so no
+                // useless confirmation mail is sent out for an account the provider owns
+                if user.federation_uid.is_some() {
+                    return Err(ErrorResponse::new(
+                        ErrorResponseType::BadRequest,
+                        "Cannot change the E-Mail address of a federated user, it is managed \
+                         by the auth provider",
+                    ));
+                }
+
                 // the gate for a self-service change, and `confirm_email_address` refuses to apply
                 // such a link, so a config change mid-flight stays without effect
                 if RauthyConfig::get()
@@ -2310,6 +2331,16 @@ impl User {
         vars.user_registration.validate_email_name(&new_email)?;
 
         let mut user = Self::find(user_id).await?;
+
+        // A link created while the account was still local, or before the lock existed, must
+        // not overwrite the address the auth provider owns and syncs on every login.
+        if user.federation_uid.is_some() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "Cannot change the E-Mail address of a federated user, it is managed by the \
+                 auth provider",
+            ));
+        }
 
         // save data
         let old_email = user.email;

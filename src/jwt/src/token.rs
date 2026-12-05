@@ -238,16 +238,16 @@ impl ValidationClaims<'_> {
                 "Token has expired",
             ));
         }
-        // Important for refresh tokens during revocation which will have their `nbf` set to
-        // `exp - 60` from the linked access token. There is no security issue when we are revoking
-        // anyway.
+        // Important for refresh tokens during revocation which have an `nbf` from the linked access
+        // token's `exp`, and a revocation must accept them before that. There is no security issue
+        // when we are revoking anyway.
         #[cfg(debug_assertions)]
         if expected_type != Some(JwtTokenType::Refresh) {
             debug_assert!(!ignore_nbf);
         }
         if !ignore_nbf && self.nbf - skew > now {
             return Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
+                ErrorResponseType::JwtTokenNotValidYet,
                 "Token is not valid yet",
             ));
         }
@@ -431,10 +431,12 @@ mod tests {
             false,
             false,
         );
+        // The dedicated type is what tells the refresh path this is the leak signal, while
+        // expiry and the rest stay the plain `JwtToken` type.
         assert_eq!(
             res,
             Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
+                ErrorResponseType::JwtTokenNotValidYet,
                 "Token is not valid yet"
             ))
         );
@@ -540,6 +542,42 @@ mod tests {
             Err(ErrorResponse::new(
                 ErrorResponseType::JwtToken,
                 "Invalid `iss`"
+            ))
+        );
+
+        // The refresh path validates with `expected_type = Refresh` and `ignore_nbf = false`,
+        // so the outcome matrix for that exact call: a valid token passes, the `nbf` violation
+        // is the dedicated type that triggers the invalidation, and an expired token stays the
+        // plain type and is rejected without it.
+        let refresh = |nbf: i64, exp: i64| {
+            ValidationClaims {
+                iat: now - 60,
+                exp,
+                nbf,
+                iss,
+                typ: JwtTokenType::Refresh,
+            }
+            .validate(
+                iss,
+                Some(JwtTokenType::Refresh),
+                Duration::from_secs(0),
+                false,
+                false,
+            )
+        };
+        assert_eq!(refresh(now - 120, now + 3600), Ok(()));
+        assert_eq!(
+            refresh(now + 600, now + 3600),
+            Err(ErrorResponse::new(
+                ErrorResponseType::JwtTokenNotValidYet,
+                "Token is not valid yet"
+            ))
+        );
+        assert_eq!(
+            refresh(now - 120, now - 3),
+            Err(ErrorResponse::new(
+                ErrorResponseType::JwtToken,
+                "Token has expired"
             ))
         );
 

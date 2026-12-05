@@ -11,8 +11,10 @@ use rauthy_common::constants::REFRESH_TOKEN_VALIDATION_LEN;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::devices::DeviceEntity;
 use rauthy_data::entity::dpop_proof::DPoPProof;
+use rauthy_data::entity::issued_tokens::IssuedToken;
 use rauthy_data::entity::refresh_tokens::RefreshToken;
 use rauthy_data::entity::refresh_tokens_devices::RefreshTokenDevice;
+use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::user_consents::UserConsent;
 use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
@@ -22,7 +24,7 @@ use rauthy_jwt::claims::{JwtRefreshClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
 use std::ops::Add;
 use std::time::Duration;
-use tracing::{debug, error};
+use tracing::{debug, error, warn};
 
 /// Validates request parameters for the authorization and refresh endpoints
 pub async fn validate_auth_code_req_params(
@@ -77,7 +79,11 @@ pub async fn validate_and_refresh_token(
 ) -> Result<(TokenSet, Option<String>), ErrorResponse> {
     let clock_skew = RauthyConfig::get().vars.lifetimes.refresh_token_grace_time;
     let mut buf = Vec::with_capacity(256);
-    JwtToken::validate_claims_into(
+    // A usage before the `nbf` is the leak signal the `nbf` exists for. It is validated here like
+    // every other claim, and its dedicated error type is what triggers the invalidation below -
+    // the rule lives in the JWT validation only. Every other validation error is rejected as it
+    // is, because it has innocent explanations like expiry or clock skew.
+    if let Err(err) = JwtToken::validate_claims_into(
         refresh_token,
         Some(JwtTokenType::Refresh),
         clock_skew,
@@ -85,7 +91,12 @@ pub async fn validate_and_refresh_token(
         false,
     )
     .await
-    .map_err(refresh_error_as_invalid_grant)?;
+    {
+        if err.error == ErrorResponseType::JwtTokenNotValidYet {
+            invalidate_early_usage(refresh_token).await;
+        }
+        return Err(refresh_error_as_invalid_grant(err));
+    }
     let claims: JwtRefreshClaims =
         serde_json::from_slice(&buf).map_err(|err| refresh_error_as_invalid_grant(err.into()))?;
 
@@ -459,6 +470,84 @@ async fn rotate_refresh_token(
     }
 
     Ok(ts)
+}
+
+/// Invalidates everything a refresh token used before its `nbf` originates from: the refresh
+/// token itself, the `access_token` issued with it, and the session or device they come from -
+/// but nothing else of the user. The rows are found by the token's validation string, so this
+/// covers both kinds of refresh tokens, and a missing row just means there is nothing left to
+/// invalidate. Every step is best-effort and logged, because the refresh answers `invalid_grant`
+/// either way.
+async fn invalidate_early_usage(refresh_token: &str) {
+    if refresh_token.len() < REFRESH_TOKEN_VALIDATION_LEN {
+        return;
+    }
+    let (_, validation_str) =
+        refresh_token.split_at(refresh_token.len() - REFRESH_TOKEN_VALIDATION_LEN);
+
+    let device_rt = RefreshTokenDevice::find_opt(validation_str)
+        .await
+        .unwrap_or_else(|err| {
+            error!(
+                ?err,
+                "looking up the device refresh token of an early usage"
+            );
+            None
+        });
+    if let Some(device_rt) = device_rt {
+        warn!("device refresh token used before its `nbf`, invalidating it");
+        if let Err(err) = RefreshTokenDevice::discard(&device_rt.id).await {
+            error!(
+                ?err,
+                "discarding the device refresh token of an early usage"
+            );
+        }
+        if let Err(err) = IssuedToken::revoke_for_device(device_rt.device_id.as_str()).await {
+            error!(?err, "revoking the issued tokens of an early usage");
+        }
+        return;
+    }
+
+    let rt = RefreshToken::find_opt(validation_str)
+        .await
+        .unwrap_or_else(|err| {
+            error!(?err, "looking up the refresh token of an early usage");
+            None
+        });
+    let Some(rt) = rt else {
+        return;
+    };
+
+    warn!("refresh token used before its `nbf`, invalidating it and its session");
+    if let Err(err) = RefreshToken::discard(&rt.id).await {
+        error!(?err, "discarding the refresh token of an early usage");
+    }
+    // The `access_token` issued with this refresh token goes with it, by its `jti`. That covers a
+    // refresh token without a session, and the access token dies even when the session lookup
+    // below finds nothing.
+    if let Some(jti) = rt.access_token_jti.as_deref()
+        && let Err(err) = IssuedToken::revoke(jti.to_string()).await
+    {
+        error!(?err, "revoking the access token of an early usage");
+    }
+    if let Some(sid) = rt.session_id.as_deref() {
+        match Session::find(sid.to_string()).await {
+            Ok(session) => {
+                if let Err(err) = RefreshToken::delete_by_sid(session.id.clone()).await {
+                    error!(?err, "deleting the refresh tokens of an early usage");
+                }
+                if let Err(err) = IssuedToken::revoke_for_session(&session.id, true).await {
+                    error!(?err, "revoking the issued tokens of an early usage");
+                }
+                if let Err(err) = session.delete().await {
+                    error!(?err, "deleting the session of an early usage");
+                }
+            }
+            // the session is already gone, so there is nothing left to invalidate
+            Err(err) if err.error == ErrorResponseType::NotFound => {}
+            Err(err) => error!(?err, "looking up the session of an early usage"),
+        }
+    }
 }
 
 /// RFC 6749 §5.2: a grant rejection is `invalid_grant`, a 5xx stays an infrastructure error.
