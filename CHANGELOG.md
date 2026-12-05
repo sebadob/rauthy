@@ -157,6 +157,11 @@ this reason, you cannot change the email for federated users anymore.
 - Fixed refresh-token rejections returning a non-standard error code instead of RFC 6749
   `invalid_grant`.
   [#2052](https://github.com/sebadob/rauthy/pull/2052)
+- I introduced a change when setting `email_verified` in tokens with `v0.38.0` because of a
+  misdiagnosis of an issue. `0.38.0` sets it unconditionally, and it was now reverted back to the
+  correct behavior - set the claim only when the `email` scope was either requested or is a default
+  scope.
+  [#2058](https://github.com/sebadob/rauthy/pull/2058)
 
 ## v0.38.0
 

@@ -125,8 +125,6 @@ pub struct JwtAccessClaims<'a> {
     // user part
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<&'a str>,
-    /// Emitted whenever a user owns the token, with or without the `email` scope. Absent only on
-    /// tokens without a user, like `client_credentials`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,8 +157,6 @@ pub struct JwtIdClaims<'a> {
     pub sid: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<&'a str>,
-    /// Emitted in every ID token, with or without the `email` scope. `None` only happens when
-    /// this parses a foreign ID token that carries no such claim.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
