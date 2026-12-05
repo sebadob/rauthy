@@ -1,6 +1,6 @@
 # Changelog
 
-## UNRELEASED
+## v0.38.1
 
 ### Changes
 
@@ -134,7 +134,7 @@ configuration. The device rows in the `devices` table follow the tokens they are
 
 [#2054](https://github.com/sebadob/rauthy/pull/2054)
 
-#### Deny E-Mail change for federated users
+#### Deny E-Mail change for Federated Users
 
 Federated users' values are always synced from upstream after each login. If a user changes the
 email on Rauthy, and it differs from upstream, this would reset the email with the next login. This
@@ -154,7 +154,8 @@ this reason, you cannot change the email for federated users anymore.
   [#2041](https://github.com/sebadob/rauthy/pull/2041)
 - Fixed `Event::scim_task_failed` emitting `BackchannelLogoutFailed` instead of `ScimTaskFailed`.
   [#2044](https://github.com/sebadob/rauthy/pull/2044)
-- Fixed user picture uploads deleting the existing picture before validating the new upload and panicking on invalid storage during download.
+- Fixed user picture uploads deleting the existing picture before validating the new upload and
+  panicking on invalid storage during download.
   [#2049](https://github.com/sebadob/rauthy/pull/2049)
 - Fixed refresh-token rejections returning a non-standard error code instead of RFC 6749
   `invalid_grant`.
