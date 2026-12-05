@@ -88,6 +88,8 @@ v0.16 beforehand.
 - Fixed refresh-token rejections returning a non-standard error code instead of RFC 6749
   `invalid_grant`.
   [#2052](https://github.com/sebadob/rauthy/pull/2052)
+- Fixed authorization code rejections returning a non-standard error code instead of RFC 6749
+  `invalid_grant`.
 
 ## v0.38.0
 

@@ -1,9 +1,9 @@
 use crate::common::{
     REFRESH_TOKEN_GONE, REFRESH_TOKEN_NOT_FOUND, TestClient, TestClientSetup, USER_PASSWORD,
-    assert_refresh_invalid_grant, code_state_from_headers, cookie_csrf_headers_from_res_direct,
-    create_client, create_login_user, create_test_client, delete_client, delete_test_client,
-    delete_user, get_auth_headers, get_backend_url, get_client, get_solved_pow,
-    password_token_set_for, put_client, send_login, update_request,
+    assert_code_invalid_grant, assert_refresh_invalid_grant, code_state_from_headers,
+    cookie_csrf_headers_from_res_direct, create_client, create_login_user, create_test_client,
+    delete_client, delete_test_client, delete_user, get_auth_headers, get_backend_url, get_client,
+    get_solved_pow, password_token_set_for, put_client, send_login, update_request,
 };
 use crate::{expect_status, expect_status_json};
 use pretty_assertions::assert_eq;
@@ -214,7 +214,11 @@ async fn test_recreated_client_rejects_old_auth_code() -> Result<(), Box<dyn Err
 
     let code = auth_code(id, &b.user_email).await?;
     b.recreate_public_client().await?;
-    expect_status!(exchange_code(id, code).await, 401);
+    assert_code_invalid_grant(
+        exchange_code(id, code).await,
+        "'auth_code' could not be found inside the cache",
+    )
+    .await;
 
     b.teardown().await?;
     Ok(())

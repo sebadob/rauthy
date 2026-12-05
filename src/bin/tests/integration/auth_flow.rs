@@ -1,9 +1,9 @@
 use crate::common::{
-    CLIENT_ID, CLIENT_SECRET, PASSWORD, USERNAME, assert_refresh_invalid_grant,
-    authorization_response_params, authorization_response_params_decoded, code_state_from_headers,
-    cookie_csrf_headers_from_res, decode_claims, get_auth_headers, get_backend_url, get_issuer,
-    get_solved_pow, get_token_set_init_client, init_client_bcl_uri, refresh, send_login,
-    session_headers,
+    CLIENT_ID, CLIENT_SECRET, PASSWORD, USERNAME, assert_code_invalid_grant,
+    assert_refresh_invalid_grant, authorization_response_params,
+    authorization_response_params_decoded, code_state_from_headers, cookie_csrf_headers_from_res,
+    decode_claims, get_auth_headers, get_backend_url, get_issuer, get_solved_pow,
+    get_token_set_init_client, init_client_bcl_uri, refresh, send_login, session_headers,
 };
 use crate::{expect_status, expect_status_json};
 use actix_web::{App, HttpResponse, HttpServer, http, web};
@@ -620,8 +620,7 @@ async fn test_authorization_code_flow() -> Result<(), Box<dyn Error>> {
         .form(&req_token)
         .send()
         .await?;
-    // should be 401 - wrong code verifier given
-    expect_status!(res, 401);
+    assert_code_invalid_grant(res, "'code_verifier' does not match the challenge").await;
 
     // each failed attempt invalidates the auth code, we need to re-fetch
     req_login.pow = get_solved_pow().await;
@@ -739,8 +738,8 @@ async fn test_authorization_code_flow() -> Result<(), Box<dyn Error>> {
         .form(&req_token)
         .send()
         .await?;
-    // should be 401 - trying to use already used authorization code
-    expect_status!(res, 401);
+    // trying to use already used authorization code
+    assert_code_invalid_grant(res, "'auth_code' could not be found inside the cache").await;
 
     req_token.code = Some(code);
     let res = reqwest::Client::new()
