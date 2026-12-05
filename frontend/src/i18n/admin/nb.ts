@@ -154,6 +154,9 @@ export let I18nAdminNb: I18nAdmin = {
                 RSA algoritmer eksisterer kun av kompatibilitetsgrunner. ML-DSA krever
                 en klient som kan validere disse signaturene.`,
             p3: `Algoritmen for Refresh Tokens kan ikke endres, da disse kun skal brukes av Rauthy.`,
+            refreshStormWarning: `En tokenlevetid under 150 sekunder gjør Refresh Tokens gyldige ved
+                utstedelsen, eller tidligere. Klienter som fornyer med en fast tidsmargin vil fornye
+                kontinuerlig.`,
         },
     },
     common: {

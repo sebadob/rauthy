@@ -24,7 +24,7 @@ use rauthy_jwt::token::{JwtHeaderType, JwtToken};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ops::{Add, Sub};
+use std::ops::Add;
 use std::str::FromStr;
 use std::time::Duration;
 use utoipa::ToSchema;
@@ -551,17 +551,21 @@ impl TokenSet {
         };
 
         let config = RauthyConfig::get();
+        let lifetimes = &config.vars.lifetimes;
         let now = Utc::now();
         let nbf = if config.vars.access.disable_refresh_token_nbf {
             now
         } else {
-            // allow 60 second early usage
-            now.add(access_token_lifetime).sub(Duration::from_mins(1))
+            lifetimes.refresh_token_nbf(now, access_token_lifetime)
         };
+        // The configured lifetime runs from the access token's `exp`, so the refresh token
+        // stays valid for its lifetime beyond the access token's expiry, whatever the
+        // skews move its `nbf` to.
+        let access_exp = now.add(access_token_lifetime);
         let exp = if did.is_some() {
-            nbf.add(config.vars.device_grant.refresh_token_lifetime)
+            access_exp.add(config.vars.device_grant.refresh_token_lifetime)
         } else {
-            nbf.add(config.vars.lifetimes.refresh_token_lifetime)
+            access_exp.add(lifetimes.refresh_token_lifetime)
         }
         .timestamp();
 

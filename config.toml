@@ -97,10 +97,18 @@ danger_disable_introspect_auth = false
 rfc_8252_enable = false
 
 # By default, `refresh_token`s will have an `nbf` claim, making them
-# valid at `access_token_lifetime - 60 seconds`. Any usage before
-# this time will result in invalidation of not only the token itself,
-# but also all other linked sessions and tokens for this user to
-# prevent damage in case a client leaked the token by accident.
+# valid at the earlier of both `access_token.exp -
+# lifetimes.refresh_nbf_skew_duration` and `iat +
+# lifetimes.refresh_nbf_skew_percent` of the `access_token`'s lifetime.
+# Any usage before this time will result in invalidation of the token
+# itself, the `access_token` issued with it, and the session it belongs
+# to, and nothing else, to prevent damage in case a client leaked the
+# token by accident.
+# The duration covers clients that refresh a fixed time before expiry,
+# the percentage clients that refresh at a fraction of the window. Both
+# defaults are wide enough for the common ones: the JS clients that
+# refresh 120 s early, and the Angular OAuth client that refreshes at
+# 75 % of the window.
 # However, there are bad / lazy client implementations that do not
 # respect either `nbf` in the `refresh_token`, or the `exp` claim in
 # `access_token` and will refresh early while the current
@@ -2470,6 +2478,31 @@ filter_lang_admin = [
 #alg = 'RS256'
 
 [lifetimes]
+# How far before the linked `access_token`'s `exp` the `refresh_token`
+# becomes valid. This is the rule for clients that refresh a fixed time
+# before expiry, and 150 s accepts the common JS clients that refresh
+# 120 s early. Below an `access_token_lifetime` of 500 s this is the
+# rule that wins, and below 150 s the `nbf` ends up before the token's
+# own `iat`, which makes the `refresh_token` valid at issuance.
+#
+# type: duration
+# default: '150s'
+# overwritten by: REFRESH_NBF_SKEW_DURATION
+refresh_nbf_skew_duration = '150s'
+
+# How much of the linked `access_token`'s lifetime must have passed,
+# counted from its `iat`, before the `refresh_token` becomes valid.
+# This is the rule for clients that refresh at a fraction of the
+# window, like the Angular OAuth client at 75 %. It is the one that
+# wins from a client's `access_token_lifetime` of 500 s on, and it has
+# to stay above 0: an `nbf` at the token's own `iat` would make the
+# `refresh_token` valid at issuance and drop the early usage detection
+# completely.
+#
+# default: 70
+# overwritten by: REFRESH_NBF_SKEW_PERCENT
+refresh_nbf_skew_percent = 70
+
 # Set the grace time duration for how long in seconds the refresh
 # token should still be valid after usage. Keep this value small,
 # but do not set it to 0 with an HA deployment to not get issues with

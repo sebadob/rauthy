@@ -165,6 +165,9 @@ export let I18nAdminDe: I18nAdmin = {
                 ML-DSA benötigt einen Client, der diese Signaturen validieren kann.`,
             p3: `Der Algorithmus für Refresh Tokens kann nicht geändert werden, da diese nur von Rauthy
                 genutzt werden sollten.`,
+            refreshStormWarning: `Eine Token Lifetime unter 150 Sekunden macht Refresh Tokens bereits
+                zum Zeitpunkt ihrer Ausstellung oder davor gültig. Clients, die in einem festen
+                zeitlichen Abstand aktualisieren, aktualisieren dadurch fortlaufend.`,
         },
     },
     common: {

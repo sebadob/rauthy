@@ -238,16 +238,16 @@ impl ValidationClaims<'_> {
                 "Token has expired",
             ));
         }
-        // Important for refresh tokens during revocation which will have their `nbf` set to
-        // `exp - 60` from the linked access token. There is no security issue when we are revoking
-        // anyway.
+        // Important for refresh tokens during revocation which have an `nbf` from the linked access
+        // token's `exp`, and a revocation must accept them before that. There is no security issue
+        // when we are revoking anyway.
         #[cfg(debug_assertions)]
         if expected_type != Some(JwtTokenType::Refresh) {
             debug_assert!(!ignore_nbf);
         }
         if !ignore_nbf && self.nbf - skew > now {
             return Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
+                ErrorResponseType::JwtTokenNotValidYet,
                 "Token is not valid yet",
             ));
         }
@@ -431,10 +431,12 @@ mod tests {
             false,
             false,
         );
+        // The dedicated type is what tells the refresh path this is the leak signal, while
+        // expiry and the rest stay the plain `JwtToken` type.
         assert_eq!(
             res,
             Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
+                ErrorResponseType::JwtTokenNotValidYet,
                 "Token is not valid yet"
             ))
         );
