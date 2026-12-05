@@ -545,6 +545,42 @@ mod tests {
             ))
         );
 
+        // The refresh path validates with `expected_type = Refresh` and `ignore_nbf = false`,
+        // so the outcome matrix for that exact call: a valid token passes, the `nbf` violation
+        // is the dedicated type that triggers the invalidation, and an expired token stays the
+        // plain type and is rejected without it.
+        let refresh = |nbf: i64, exp: i64| {
+            ValidationClaims {
+                iat: now - 60,
+                exp,
+                nbf,
+                iss,
+                typ: JwtTokenType::Refresh,
+            }
+            .validate(
+                iss,
+                Some(JwtTokenType::Refresh),
+                Duration::from_secs(0),
+                false,
+                false,
+            )
+        };
+        assert_eq!(refresh(now - 120, now + 3600), Ok(()));
+        assert_eq!(
+            refresh(now + 600, now + 3600),
+            Err(ErrorResponse::new(
+                ErrorResponseType::JwtTokenNotValidYet,
+                "Token is not valid yet"
+            ))
+        );
+        assert_eq!(
+            refresh(now - 120, now - 3),
+            Err(ErrorResponse::new(
+                ErrorResponseType::JwtToken,
+                "Token has expired"
+            ))
+        );
+
         Ok(())
     }
 

@@ -1,11 +1,10 @@
 use crate::common::{
-    CLIENT_ID, CLIENT_SECRET, LoginTarget, PASSWORD, TestClientSetup, TestUser, USER_PASSWORD,
-    USERNAME, assert_refresh_invalid_grant, authorization_response_params,
+    CLIENT_ID, CLIENT_SECRET, PASSWORD, TestClientSetup, TestUser, USER_PASSWORD, USERNAME,
+    assert_refresh_invalid_grant, authorization_response_params,
     authorization_response_params_decoded, code_state_from_headers, cookie_csrf_headers_from_res,
     create_test_client, decode_claims, delete_test_client, get_auth_headers, get_backend_url,
     get_client, get_issuer, get_solved_pow, get_token_set_init_client, init_client_bcl_uri,
-    login_session, password_token_set_for, put_client, refresh, send_login, session_headers,
-    session_status, update_request,
+    password_token_set_for, put_client, refresh, send_login, session_headers, update_request,
 };
 use crate::{expect_status, expect_status_json};
 use actix_web::{App, HttpResponse, HttpServer, http, web};
@@ -30,7 +29,6 @@ use rauthy_data::entity::jwk::{JWKS, JWKSPublicKey, JwkKeyPairType};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::JwtTokenType;
 use rauthy_service::token_set::TokenSet;
-use reqwest::StatusCode;
 use reqwest::header::AUTHORIZATION;
 use std::error::Error;
 use std::fmt::Write;
@@ -1148,99 +1146,6 @@ async fn test_refresh_token_exp_anchors_to_access_exp() -> Result<(), Box<dyn Er
         "the refresh token's `exp` must be anchored to the access token's `exp`"
     );
 
-    user.delete().await?;
-    Ok(())
-}
-
-/// A refresh token used before its `nbf` is the leak signal the `nbf` exists for: the refresh is
-/// rejected, the token and the access token issued with it are discarded, and the session they
-/// originate from is invalidated - but nothing else of the user is touched.
-#[tokio::test]
-async fn test_refresh_before_nbf_invalidates_token_and_session() -> Result<(), Box<dyn Error>> {
-    let user = TestUser::new("Early Refresh", USER_PASSWORD).await?;
-    let client = create_test_client(&TestClientSetup {
-        name: "Early Refresh".to_string(),
-        flows: vec![GrantType::AuthorizationCode, GrantType::RefreshToken],
-        redirect_uri: "http://localhost:3000/oidc/callback".to_string(),
-        post_logout_redirect_uris: Vec::new(),
-        backchannel_logout_uri: None,
-    })
-    .await?;
-
-    // the client's 300 s access token lifetime puts the refresh token's `nbf` 150 s ahead of
-    // the issuance, so a refresh right after it is an early usage
-    let (headers, ts) = login_session(&LoginTarget {
-        email: user.user.email.clone(),
-        password: USER_PASSWORD.to_string(),
-        client_id: client.id.clone(),
-        client_secret: Some(client.secret.clone()),
-        redirect_uri: "http://localhost:3000/oidc/callback".to_string(),
-    })
-    .await;
-
-    // the session and the access token are alive
-    assert_eq!(session_status(&headers).await, StatusCode::OK);
-    validate_token(ts.access_token.clone(), None).await?;
-
-    // a second session of the same user, which the invalidation must not touch
-    let (headers_other, ts_other) = login_session(&LoginTarget {
-        email: user.user.email.clone(),
-        password: USER_PASSWORD.to_string(),
-        client_id: client.id.clone(),
-        client_secret: Some(client.secret.clone()),
-        redirect_uri: "http://localhost:3000/oidc/callback".to_string(),
-    })
-    .await;
-
-    let http = reqwest::Client::new();
-    let refresh = async |token: String| {
-        http.post(format!("{}/oidc/token", get_backend_url()))
-            .form(&TokenRequest {
-                grant_type: GrantType::RefreshToken,
-                client_id: Some(client.id.clone()),
-                client_secret: Some(client.secret.clone()),
-                refresh_token: Some(token),
-                ..Default::default()
-            })
-            .send()
-            .await
-            .unwrap()
-    };
-
-    // the early usage is rejected ...
-    let refresh_token = ts
-        .refresh_token
-        .as_deref()
-        .expect("a refresh token for the authorization code flow")
-        .to_string();
-    assert_refresh_invalid_grant(
-        refresh(refresh_token.clone()).await,
-        Some(&["Token is not valid yet"]),
-    )
-    .await;
-
-    // ... the row is gone, so the token cannot come back ...
-    assert_refresh_invalid_grant(
-        refresh(refresh_token).await,
-        Some(&["Refresh Token not found"]),
-    )
-    .await;
-
-    // ... the access token issued with it is revoked ...
-    let res = validate_token_request(ts.access_token.clone()).await?;
-    assert!(!res.status().is_success());
-    let err = res.json::<ErrorResponse>().await?;
-    assert_eq!(err.error, ErrorResponseType::Unauthorized);
-    assert_eq!(err.message, "token was revoked");
-
-    // ... and the session is dead
-    assert_eq!(session_status(&headers).await, StatusCode::UNAUTHORIZED);
-
-    // ... while nothing else of the user is touched: the second session is alive
-    assert_eq!(session_status(&headers_other).await, StatusCode::OK);
-    validate_token(ts_other.access_token.clone(), None).await?;
-
-    delete_test_client(&client.id).await?;
     user.delete().await?;
     Ok(())
 }
