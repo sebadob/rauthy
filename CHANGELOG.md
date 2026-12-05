@@ -132,6 +132,8 @@ The `exp` of a `refresh_token` runs from the `access_token`'s `exp` now, never f
 the configured lifetime always lands after the `nbf` and the validity window stays valid for any
 configuration. The device rows in the `devices` table follow the tokens they are issued for.
 
+[#2054](https://github.com/sebadob/rauthy/pull/2054)
+
 ### Bugfix
 
 - It was possible to trigger a `panic` depending on the configured http worker count when using
