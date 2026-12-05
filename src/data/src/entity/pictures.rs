@@ -177,13 +177,6 @@ impl UserPicture {
         user_id: String,
         mut payload: actix_multipart::Multipart,
     ) -> Result<HttpResponse, ErrorResponse> {
-        if *PICTURE_STORAGE_TYPE == PictureStorage::Disabled {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "user picture upload is disabled",
-            ));
-        }
-
         let mut user = User::find(user_id).await?;
 
         // read image data into memory (actix web limits max body size)
