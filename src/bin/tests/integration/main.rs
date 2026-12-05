@@ -12,6 +12,7 @@ mod clients;
 mod clients_dyn;
 mod cust_attrs;
 mod device_refresh;
+mod federated_email;
 mod generic;
 mod group_admin;
 mod groups;

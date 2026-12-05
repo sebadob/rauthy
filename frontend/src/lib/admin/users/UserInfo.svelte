@@ -127,10 +127,9 @@
         ),
     );
 
+    let isFederated = $derived(user.account_type?.startsWith('federated'));
     let providerName = $derived(
-        user.account_type?.startsWith('federated')
-            ? providers.filter(p => p.id == user.auth_provider_id)[0]?.name
-            : '',
+        isFederated ? providers.filter(p => p.id == user.auth_provider_id)[0]?.name : '',
     );
 
     // Roles and groups are sets: a re-ordered selection is not an edit, so both sides are sorted.
@@ -491,14 +490,28 @@
             <div class="admin-profile-grid two-columns">
                 <section class="admin-form-section edit-fields">
                     <h3>{ta.common.profile}</h3>
-                    <Input
-                        typ="email"
-                        bind:value={email}
-                        autocomplete="off"
-                        label={t.common.email}
-                        placeholder={t.common.email}
-                        required
-                    />
+                    {#if isFederated}
+                        <Tooltip text={t.account.emailManagedByProvider}>
+                            <Input
+                                typ="email"
+                                bind:value={email}
+                                autocomplete="off"
+                                label={t.common.email}
+                                placeholder={t.common.email}
+                                required
+                                disabled
+                            />
+                        </Tooltip>
+                    {:else}
+                        <Input
+                            typ="email"
+                            bind:value={email}
+                            autocomplete="off"
+                            label={t.common.email}
+                            placeholder={t.common.email}
+                            required
+                        />
+                    {/if}
 
                     <Input
                         bind:value={givenName}
