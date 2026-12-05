@@ -19,7 +19,10 @@ async fn main() -> Result<(), RauthyError> {
         "http://localhost:8080",
         client_id.clone(),
         None,
-        None,
+        // Request the same default scopes as the other examples, so the ID token actually
+        // carries the email and profile claims. Without them, Rauthy would issue the token
+        // with only the `openid` scope of the client's default scopes.
+        Some("openid email profile groups"),
         None,
         RauthyHttpsOnly::No,
         DangerAcceptInvalidCerts::Yes,
