@@ -114,7 +114,23 @@ async fn sender_default_smtp(smtp_url: &str, mut rx: mpsc::Receiver<(EMail, EMai
         .parse()
         .expect("SMTP_FROM could not be parsed correctly");
 
-    let mut mailer = create_mailer(smtp_url).await;
+    let mut mailer = match (
+        create_mailer(smtp_url).await,
+        vars.shutdown_on_connect_failure,
+    ) {
+        (Ok(mailer), _) => Some(mailer),
+        (Err(err), true) => {
+            if RauthyConfig::get().is_ha_cluster {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+            shutdown::fatal(format!("Failed to connect to SMTP: {err:?}")).await;
+        }
+        (Err(err), false) => {
+            error!(?err, "Failed to connect to SMTP");
+            None
+        }
+    };
+
     loop {
         debug!("Listening for incoming send E-Mail requests");
         if let Some((req, callback)) = rx.recv().await {
@@ -167,44 +183,57 @@ async fn sender_default_smtp(smtp_url: &str, mut rx: mpsc::Receiver<(EMail, EMai
 
             match email {
                 Ok(message) => {
-                    match mailer.send(message.clone()).await {
-                        Ok(_) => {
-                            info!("E-Mail to '{}' sent successfully!", req.address);
-                            callback.call().await;
-                            continue;
+                    if let Some(mailer) = &mailer {
+                        match mailer.send(message.clone()).await {
+                            Ok(_) => {
+                                info!("E-Mail to '{}' sent successfully!", req.address);
+                                callback.call().await;
+                                continue;
+                            }
+                            Err(err) => {
+                                error!(error = ?err, "Could not send E-Mail - establishing new connection and retrying");
+                            }
                         }
-                        Err(err) => {
-                            error!(error = ?err, "Could not send E-Mail - establishing new connection and retry");
-                        }
+                    } else {
+                        error!(
+                            "Could not send E-Mail - no mailer - establishing new connection and retrying"
+                        );
                     }
 
                     // short timeout if sending fails, maybe the network just had a short hiccup
                     tokio::time::sleep(Duration::from_millis(500)).await;
 
                     // Only try to recreate the connection if we use XOAUTH2, because it uses
-                    // expiring tokens for authentication. Normal SMTP connections should handle
-                    // reconnects automatically under the hood.
-                    if vars.smtp_conn_mode == SmtpConnMode::XOauth2 {
-                        mailer = create_mailer(smtp_url).await;
+                    // expiring tokens for authentication, or if mailer failed to connect on
+                    // startup.
+                    // Normally SMTP connections should handle reconnects automatically under the
+                    // hood.
+                    if mailer.is_none() || vars.smtp_conn_mode == SmtpConnMode::XOauth2 {
+                        mailer = create_mailer(smtp_url).await.ok();
                     }
 
-                    match mailer.send(message.clone()).await {
-                        Ok(_) => {
-                            info!("E-Mail to '{}' sent successfully after retry!", req.address);
-                            callback.call().await;
-                        }
-                        Err(err) => {
-                            // Log loudly and emit an event so admins see the failure.
+                    // Log loudly and emit an event on failure so admins see it.
+                    match &mailer {
+                        Some(mailer) => match mailer.send(message).await {
+                            Ok(_) => {
+                                info!("E-Mail to '{}' sent successfully after retry!", req.address);
+                                callback.call().await;
+                            }
+                            Err(err) => {
+                                error!(
+                                    error = ?err,
+                                    "Could not send E-Mail to '{}' even after retrying - dropping it",
+                                    req.address
+                                );
+                                emit_send_err_event(req.typ, &req.address).await;
+                            }
+                        },
+                        None => {
                             error!(
-                                error = ?err,
-                                "Could not send E-Mail to '{}' even after retrying - dropping it",
+                                "No SMTP connection after retrying - dropping E-Mail to '{}'",
                                 req.address
                             );
-                            if let Err(err) =
-                                Event::email_send_err(req.typ, &req.address).send().await
-                            {
-                                error!(?err, "Could not push EmailSendError event");
-                            }
+                            emit_send_err_event(req.typ, &req.address).await;
                         }
                     }
                 }
@@ -220,6 +249,13 @@ async fn sender_default_smtp(smtp_url: &str, mut rx: mpsc::Receiver<(EMail, EMai
     }
 }
 
+/// Emits the `EmailSendError` event so admins notice a dropped E-Mail.
+async fn emit_send_err_event(typ: EmailType, address: &str) {
+    if let Err(err) = Event::email_send_err(typ, address).send().await {
+        error!(?err, "Could not push EmailSendError event");
+    }
+}
+
 /// Builds the recipient without string formatting, so lettre quotes any display name itself.
 fn recipient(name: &str, address: &str) -> Result<message::Mailbox, AddressError> {
     Ok(message::Mailbox::new(
@@ -228,10 +264,10 @@ fn recipient(name: &str, address: &str) -> Result<message::Mailbox, AddressError
     ))
 }
 
-/// Connects to SMTP.
-///
-/// Shuts Rauthy down if the connection is not possible after retries were exceeded.
-async fn create_mailer(smtp_url: &str) -> AsyncSmtpTransport<Tokio1Executor> {
+/// Opens connection to SMTP server, retrying a few times on error
+async fn create_mailer(
+    smtp_url: &str,
+) -> Result<AsyncSmtpTransport<Tokio1Executor>, ErrorResponse> {
     let vars = &RauthyConfig::get().vars.email;
 
     let mut conn = if vars.smtp_tls_mode == EmailTlsMode::DangerInsecure {
@@ -245,10 +281,10 @@ async fn create_mailer(smtp_url: &str) -> AsyncSmtpTransport<Tokio1Executor> {
         error!(?err);
 
         if retries >= vars.connect_retries {
-            if RauthyConfig::get().is_ha_cluster {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-            }
-            shutdown::fatal("SMTP connection retries exceeded").await;
+            return Err(ErrorResponse::new(
+                ErrorResponseType::Internal,
+                "SMTP connection retries exceeded",
+            ));
         }
         retries += 1;
         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -259,7 +295,7 @@ async fn create_mailer(smtp_url: &str) -> AsyncSmtpTransport<Tokio1Executor> {
             connect_test_smtp(smtp_url, vars.smtp_port).await
         }
     }
-    conn.unwrap()
+    conn
 }
 
 #[tracing::instrument(level = "debug")]
@@ -325,7 +361,7 @@ async fn connect_test_smtp(
         .credentials(creds.clone())
         .timeout(Some(Duration::from_secs(10)))
         .build();
-    info!("SMTP connection opened");
+    info!("SMTP connection initialized");
 
     match conn.test_connection().await {
         Ok(true) => {

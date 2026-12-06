@@ -1547,13 +1547,20 @@ smtp_tls_mode = 'danger-insecure'
 
 # The number of retries that should be done for connecting to
 # the given SMTP_URL.
-# When these retries are exceeded without success, Rauthy will
-# panic and exit, so no E-Mail can get lost silently because of
-# a missing SMTP connection.
 #
 # default: 3
 # overwritten by: SMTP_CONNECT_RETRIES
 connect_retries = 3
+
+# What to do after exceeding SMTP connect retries on startup.
+# If true, rauthy will shut down, if false it will continue running
+# and retry connecting when there is an email to be sent.
+#
+# Note that setting this to false may cause emails, including
+# security-critical ones, to be undelivered.
+#
+# default: true
+#shutdown_on_connect_failure=true
 
 # You can provide a custom Root Certificate in PEM format here,
 # which then will be used for SMTP connections.

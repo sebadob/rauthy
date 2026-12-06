@@ -492,6 +492,7 @@ impl Default for Vars {
                 smtp_from: "Rauthy <rauthy@localhost>".into(),
                 smtp_tls_mode: EmailTlsMode::Tls,
                 connect_retries: 3,
+                shutdown_on_connect_failure: true,
                 jobs: VarsEmailJobs {
                     orphaned_pickup: Duration::from_mins(5),
                     scheduler_interval: Duration::from_mins(5),
@@ -5290,6 +5291,7 @@ pub struct VarsEmail {
     pub smtp_from: Cow<'static, str>,
     pub smtp_tls_mode: EmailTlsMode,
     pub connect_retries: u16,
+    pub shutdown_on_connect_failure: bool,
     pub jobs: VarsEmailJobs,
     pub smtp_conn_mode: SmtpConnMode,
     pub xoauth_url: Option<String>,
