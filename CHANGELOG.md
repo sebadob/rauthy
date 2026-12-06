@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.38.2
+
+### Bugfix
+
+The sponsor reminder scheduler that should only send max 1 email a year did not work as intended. It
+sent a new email every 10 minutes, which is exactly what I wanted to avoid, and I screwed up. This
+patch fixes it. This issue only happened on Hiqlite (as far as I can see it).
+
+Sorry for the annoyance
+
 ## v0.38.1
 
 ### Changes
