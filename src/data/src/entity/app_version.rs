@@ -1,4 +1,5 @@
 use crate::database::{Cache, DB};
+use crate::entity::config::ConfigEntity;
 use chrono::Utc;
 use hiqlite::macros::params;
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_APP_VERSION, RAUTHY_VERSION};
@@ -26,18 +27,26 @@ impl LatestAppVersion {
             return Some(slf);
         }
 
-        let sql = "SELECT data FROM config WHERE id = 'latest_version'";
-        let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!()).await.ok()
-        } else {
-            DB::pg_query_one_row(sql, &[])
+        let sql = "SELECT * FROM config WHERE id = 'latest_version'";
+        let config: Option<ConfigEntity> = if is_hiqlite() {
+            DB::hql()
+                .query_as_optional(sql, params!())
                 .await
+                .inspect_err(|err| error!(?err, "Reading the latest app version failed"))
                 .ok()
-                .map(|r| r.get::<_, Vec<u8>>("data"))
+                .flatten()
+        } else {
+            DB::pg_query_opt(sql, &[])
+                .await
+                .inspect_err(|err| error!(?err, "Reading the latest app version failed"))
+                .ok()
+                .flatten()
         };
 
-        if let Some(data) = res {
-            if let Ok(slf) = deserialize::<Self>(&data) {
+        if let Some(config) = config {
+            if let Ok(slf) = deserialize::<Self>(&config.data)
+                .inspect_err(|err| error!(?err, "Deserializing the latest app version failed"))
+            {
                 if let Err(err) = client
                     .put(Cache::App, IDX_APP_VERSION, &slf, CACHE_TTL_APP)
                     .await

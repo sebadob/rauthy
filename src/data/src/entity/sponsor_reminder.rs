@@ -1,9 +1,11 @@
 use crate::database::DB;
+use crate::entity::config::ConfigEntity;
 use hiqlite::macros::params;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
 use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};
+use tracing::error;
 
 /// Records when the yearly sponsor reminder was last sent.
 #[derive(Debug, Serialize, Deserialize)]
@@ -14,17 +16,25 @@ pub struct SponsorReminder {
 impl SponsorReminder {
     /// Returns the unix timestamp of the last sent sponsor reminder (if any)
     pub async fn find() -> Option<i64> {
-        let sql = "SELECT data FROM config WHERE id = 'sponsor_reminder'";
-        let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!()).await.ok()
-        } else {
-            DB::pg_query_one_row(sql, &[])
+        let sql = "SELECT * FROM config WHERE id = 'sponsor_reminder'";
+        let config: Option<ConfigEntity> = if is_hiqlite() {
+            DB::hql()
+                .query_as_optional(sql, params!())
                 .await
+                .inspect_err(|err| error!(?err, "Reading the sponsor reminder failed"))
                 .ok()
-                .map(|r| r.get::<_, Vec<u8>>("data"))
+                .flatten()
+        } else {
+            DB::pg_query_opt(sql, &[])
+                .await
+                .inspect_err(|err| error!(?err, "Reading the sponsor reminder failed"))
+                .ok()
+                .flatten()
         };
-
-        res.and_then(|data| deserialize::<SponsorReminder>(&data).ok())
+        let config = config?;
+        deserialize::<SponsorReminder>(&config.data)
+            .inspect_err(|err| error!(?err, "Deserializing the sponsor reminder failed"))
+            .ok()
             .map(|slf| slf.timestamp)
     }
 
