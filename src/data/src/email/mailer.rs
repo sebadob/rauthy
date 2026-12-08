@@ -213,8 +213,8 @@ async fn sender_default_smtp(smtp_url: &str, mut rx: mpsc::Receiver<(EMail, EMai
                     }
 
                     // Log loudly and emit an event on failure so admins see it.
-                    match &mailer {
-                        Some(mailer) => match mailer.send(message).await {
+                    if let Some(mailer) = &mailer {
+                        match mailer.send(message).await {
                             Ok(_) => {
                                 info!("E-Mail to '{}' sent successfully after retry!", req.address);
                                 callback.call().await;
@@ -227,14 +227,13 @@ async fn sender_default_smtp(smtp_url: &str, mut rx: mpsc::Receiver<(EMail, EMai
                                 );
                                 emit_send_err_event(req.typ, &req.address).await;
                             }
-                        },
-                        None => {
-                            error!(
-                                "No SMTP connection after retrying - dropping E-Mail to '{}'",
-                                req.address
-                            );
-                            emit_send_err_event(req.typ, &req.address).await;
                         }
+                    } else {
+                        error!(
+                            "No SMTP connection after retrying - dropping E-Mail to '{}'",
+                            req.address
+                        );
+                        emit_send_err_event(req.typ, &req.address).await;
                     }
                 }
                 Err(err) => {

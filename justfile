@@ -152,15 +152,19 @@ nginx-start:
             nginx
 
 # Just uses `cargo +nightly fmt --all`
-fmt:
+fmt-backend:
     #!/usr/bin/env bash
     set -euxo pipefail
 
     cargo +nightly fmt --all
     cd rauthy-client
     cargo +nightly fmt --all
-    cd ..
 
+fmt:
+    #!/usr/bin/env bash
+    set -euxo pipefail
+
+    just fmt-backend
     cd frontend
     npm run format
 
