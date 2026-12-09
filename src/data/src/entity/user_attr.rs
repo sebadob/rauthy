@@ -1,4 +1,4 @@
-use crate::cache::Cache;
+use crate::cache::{Cache, CacheKey};
 use crate::database::DB;
 use crate::entity::scopes::Scope;
 use crate::entity::users::User;
@@ -34,8 +34,8 @@ pub struct UserAttrConfigEntity {
 // CRUD
 impl UserAttrConfigEntity {
     #[inline(always)]
-    fn cache_idx(name: &str) -> String {
-        format!("{IDX_USER_ATTR_CONFIG}_{name}")
+    fn cache_idx(name: &str) -> (&'static str, &'static str, &str) {
+        (IDX_USER_ATTR_CONFIG, "_", name)
     }
 
     pub async fn create(new_attr: UserAttrConfigRequest) -> Result<Self, ErrorResponse> {
@@ -190,7 +190,10 @@ VALUES ($1, $2, $3, $4, $5)"#,
             .map(|key| (Cache::User, Some(Cow::from(key))));
         let cache_entries = [
             (Cache::App, Some(Cow::from(IDX_USER_ATTR_CONFIG))),
-            (Cache::App, Some(Cow::from(Self::cache_idx(&slf.name)))),
+            (
+                Cache::App,
+                Some(Cow::from(Self::cache_idx(&slf.name).into_string())),
+            ),
             (Cache::App, Some(Cow::from(IDX_SCOPES))),
         ]
         .into_iter()
@@ -340,12 +343,14 @@ VALUES ($1, $2, $3, $4, $5)"#,
 
         // The entries this write invalidates. `name` is the previous and `slf.name` the new
         // name, both can have a cached entry, and the scope cache holds the attr mappings.
-        let old_idx = Some(Cow::from(Self::cache_idx(&name)));
-        let new_idx = Some(Cow::from(Self::cache_idx(&slf.name)));
+        let old_idx = Some(Cow::from(Self::cache_idx(&name).into_string()));
+        let new_idx = Some(Cow::from(Self::cache_idx(&slf.name).into_string()));
         let user_value_keys = user_attr_ids_cleanup.iter().map(|user_id| {
             (
                 Cache::User,
-                Some(Cow::from(UserAttrValueEntity::cache_idx(user_id))),
+                Some(Cow::from(
+                    UserAttrValueEntity::cache_idx(user_id).into_string(),
+                )),
             )
         });
         let cache_entries = [
@@ -485,7 +490,7 @@ impl UserAttrValueEntity {
         .into_iter()
         .map(|r| {
             let user_id: String = r.get("user_id");
-            Self::cache_idx(&user_id)
+            Self::cache_idx(&user_id).into_string()
         })
         .collect::<Vec<_>>();
 
@@ -507,7 +512,7 @@ impl UserAttrValueEntity {
             )
             .await?
             .into_iter()
-            .map(|mut row| Self::cache_idx(&row.get::<String>("user_id")))
+            .map(|mut row| Self::cache_idx(&row.get::<String>("user_id")).into_string())
             .collect::<Vec<_>>();
 
         txn.push((
@@ -519,8 +524,8 @@ impl UserAttrValueEntity {
     }
 
     pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, ErrorResponse> {
-        let idx = Self::cache_idx(user_id);
-        if let Some(slf) = Cache::get(Cache::User, &idx).await? {
+        let idx = || Self::cache_idx(user_id);
+        if let Some(slf) = Cache::get(Cache::User, idx()).await? {
             return Ok(slf);
         }
 
@@ -536,7 +541,7 @@ SELECT * FROM user_attr_values WHERE user_id = $1"
             DB::pg_query(sql, &[&user_id], 0).await?
         };
 
-        Cache::put(Cache::User, idx, &res, CACHE_TTL_USER).await?;
+        Cache::put(Cache::User, idx(), &res, CACHE_TTL_USER).await?;
 
         Ok(res)
     }
@@ -713,8 +718,8 @@ SELECT * FROM user_attr_values WHERE user_id = $1"
 
 impl UserAttrValueEntity {
     #[inline]
-    fn cache_idx(user_id: &str) -> String {
-        format!("{IDX_USER_ATTR_CONFIG}{user_id}")
+    fn cache_idx(user_id: &str) -> (&'static str, &str) {
+        (IDX_USER_ATTR_CONFIG, user_id)
     }
 }
 
@@ -733,6 +738,19 @@ mod tests {
     use super::*;
     use crate::database::init_test_hiqlite;
     use std::time::Duration;
+
+    /// The keys in parts are the keys the `format!`s used to build: cached data stays valid.
+    #[test]
+    fn cache_keys_are_the_formatted_keys() {
+        assert_eq!(
+            UserAttrConfigEntity::cache_idx("age").into_string(),
+            format!("{IDX_USER_ATTR_CONFIG}_age")
+        );
+        assert_eq!(
+            UserAttrValueEntity::cache_idx("u-1").into_string(),
+            format!("{IDX_USER_ATTR_CONFIG}u-1")
+        );
+    }
 
     // The user that `2_init_data.sql` seeds, needed for the `user_attr_values` FKs.
     const SEED_USER: &str = "m4PJ3TnyP32LA8hzY23deme3";
@@ -770,7 +788,10 @@ mod tests {
 
     async fn cached_attr(name: &str) -> Option<UserAttrConfigEntity> {
         DB::hql()
-            .get(Cache::App, UserAttrConfigEntity::cache_idx(name))
+            .get(
+                Cache::App,
+                UserAttrConfigEntity::cache_idx(name).into_string(),
+            )
             .await
             .unwrap()
     }
@@ -911,7 +932,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let idx = UserAttrValueEntity::cache_idx(SEED_USER);
+        let idx = UserAttrValueEntity::cache_idx(SEED_USER).into_string();
         let fill = tokio::spawn(async move {
             tokio::time::sleep(RACE_FILL_DELAY).await;
             DB::hql()

@@ -1,7 +1,9 @@
 //! Thin wrapper making the hiqlite cache a [`CacheBackend`](super::CacheBackend). Errors map via
 //! rauthy-error's `From<hiqlite::Error>`.
 
-use super::{BackendConfig, CacheClient, ClusterBus, DecodeValue, EncodeValue, KVCache, StartCtx};
+use super::{
+    BackendConfig, CacheClient, CacheKey, ClusterBus, DecodeValue, EncodeValue, KVCache, StartCtx,
+};
 use crate::cache::Cache;
 use crate::database::DB;
 use crate::rauthy_config::check_table_empty;
@@ -53,18 +55,18 @@ impl BackendConfig for HiqliteConfig {
 pub struct Backend(pub(crate) &'static hiqlite::Client);
 
 impl KVCache for Backend {
-    fn raw_get<K: Into<String> + Send>(
+    fn raw_get<K: CacheKey>(
         &self,
         cache: Cache,
         key: K,
     ) -> impl Future<Output = Result<Option<bytes::Bytes>, ErrorResponse>> + Send {
         self.0
-            .get_bytes(cache, key)
+            .get_bytes(cache, key.into_string())
             .map_ok(|v| v.map(bytes::Bytes::from))
             .map_err(ErrorResponse::from)
     }
 
-    fn raw_put<K: Into<String> + Send>(
+    fn raw_put<K: CacheKey>(
         &self,
         cache: Cache,
         key: K,
@@ -72,54 +74,60 @@ impl KVCache for Backend {
         ttl: Option<i64>,
     ) -> impl Future<Output = Result<(), ErrorResponse>> + Send {
         self.0
-            .put_bytes(cache, key, value, ttl)
+            .put_bytes(cache, key.into_string(), value, ttl)
             .map_err(ErrorResponse::from)
     }
 
-    fn raw_get_remove<K: Into<String> + Send>(
+    fn raw_get_remove<K: CacheKey>(
         &self,
         cache: Cache,
         key: K,
     ) -> impl Future<Output = Result<Option<bytes::Bytes>, ErrorResponse>> + Send {
         self.0
-            .get_remove_bytes(cache, key)
+            .get_remove_bytes(cache, key.into_string())
             .map_ok(|v| v.map(bytes::Bytes::from))
             .map_err(ErrorResponse::from)
     }
 
-    fn raw_delete<K: Into<String> + Send>(
+    fn raw_delete<K: CacheKey>(
         &self,
         cache: Cache,
         key: K,
     ) -> impl Future<Output = Result<(), ErrorResponse>> + Send {
-        self.0.delete(cache, key).map_err(ErrorResponse::from)
+        self.0
+            .delete(cache, key.into_string())
+            .map_err(ErrorResponse::from)
     }
 
-    fn raw_counter_get<K: Into<String> + Send>(
+    fn raw_counter_get<K: CacheKey>(
         &self,
         cache: Cache,
         key: K,
     ) -> impl Future<Output = Result<Option<i64>, ErrorResponse>> + Send {
-        self.0.counter_get(cache, key).map_err(ErrorResponse::from)
+        self.0
+            .counter_get(cache, key.into_string())
+            .map_err(ErrorResponse::from)
     }
 
-    fn raw_counter_add<K: Into<String> + Send>(
+    fn raw_counter_add<K: CacheKey>(
         &self,
         cache: Cache,
         key: K,
         value: i64,
     ) -> impl Future<Output = Result<i64, ErrorResponse>> + Send {
         self.0
-            .counter_add(cache, key, value)
+            .counter_add(cache, key.into_string(), value)
             .map_err(ErrorResponse::from)
     }
 
-    fn raw_counter_del<K: Into<String> + Send>(
+    fn raw_counter_del<K: CacheKey>(
         &self,
         cache: Cache,
         key: K,
     ) -> impl Future<Output = Result<(), ErrorResponse>> + Send {
-        self.0.counter_del(cache, key).map_err(ErrorResponse::from)
+        self.0
+            .counter_del(cache, key.into_string())
+            .map_err(ErrorResponse::from)
     }
 
     async fn clear_cache(&self, cache: Cache) -> Result<(), ErrorResponse> {

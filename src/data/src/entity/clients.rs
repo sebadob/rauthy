@@ -555,7 +555,7 @@ VALUES ($1, $2, $3, $4)"
             return Self::find(id).await;
         }
 
-        if let Some(slf) = Cache::get(Cache::ClientEphemeral, id.clone()).await? {
+        if let Some(slf) = Cache::get(Cache::ClientEphemeral, &id).await? {
             return Ok(slf);
         }
 

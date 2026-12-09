@@ -1,4 +1,4 @@
-use crate::cache::Cache;
+use crate::cache::{Cache, CacheKey};
 use crate::database::DB;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::users::{UserValuesRequest, UserValuesResponse};
@@ -23,8 +23,8 @@ pub struct UserValues {
 
 impl UserValues {
     #[inline(always)]
-    fn cache_idx(user_id: &str) -> String {
-        format!("{IDX_USERS_VALUES}_{user_id}")
+    fn cache_idx(user_id: &str) -> (&'static str, &'static str, &str) {
+        (IDX_USERS_VALUES, "_", user_id)
     }
 
     /// CAUTION: Does also set the `preferred_username`. This should only be used with open
@@ -101,8 +101,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
     }
 
     pub async fn find(user_id: &str) -> Result<Option<Self>, ErrorResponse> {
-        let idx = Self::cache_idx(user_id);
-        let opt: Option<Option<Self>> = Cache::get(Cache::User, &idx).await?;
+        let idx = || Self::cache_idx(user_id);
+        let opt: Option<Option<Self>> = Cache::get(Cache::User, idx()).await?;
         if let Some(slf) = opt {
             return Ok(slf);
         }
@@ -114,14 +114,13 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
             DB::pg_query_opt(sql, &[&user_id]).await?
         };
 
-        Cache::put(Cache::User, idx, &slf, CACHE_TTL_USER).await?;
+        Cache::put(Cache::User, idx(), &slf, CACHE_TTL_USER).await?;
 
         Ok(slf)
     }
 
     pub async fn find_preferred_username(user_id: &str) -> Result<Option<String>, ErrorResponse> {
-        let idx = Self::cache_idx(user_id);
-        let opt: Option<Option<Self>> = Cache::get(Cache::User, &idx).await?;
+        let opt: Option<Option<Self>> = Cache::get(Cache::User, Self::cache_idx(user_id)).await?;
         if let Some(slf) = opt {
             return Ok(slf.and_then(|s| s.preferred_username));
         }
@@ -152,7 +151,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
         user_id: String,
         values: UserValuesRequest,
     ) -> Result<Option<Self>, ErrorResponse> {
-        let idx = Self::cache_idx(&user_id);
+        let idx = Self::cache_idx(&user_id).into_string();
         let sql = sql!(
             r"
 INSERT INTO
@@ -206,7 +205,7 @@ RETURNING *"
         user_id: String,
         preferred_username: String,
     ) -> Result<Option<Self>, ErrorResponse> {
-        let idx = Self::cache_idx(&user_id);
+        let idx = Self::cache_idx(&user_id).into_string();
         let sql = sql!(
             r"
 INSERT INTO
@@ -254,7 +253,7 @@ RETURNING *"
     }
 
     pub async fn delete(user_id: String) -> Result<(), ErrorResponse> {
-        let cache_idx = Self::cache_idx(&user_id);
+        let cache_idx = Self::cache_idx(&user_id).into_string();
         let sql = sql!("DELETE FROM users_values WHERE id = $1");
 
         if is_hiqlite() {
@@ -269,7 +268,7 @@ RETURNING *"
     }
 
     pub async fn delete_preferred_username(user_id: String) -> Result<(), ErrorResponse> {
-        let idx = Self::cache_idx(&user_id);
+        let idx = Self::cache_idx(&user_id).into_string();
         let sql = sql!(
             r"
 UPDATE users_values
@@ -330,5 +329,19 @@ impl From<UserValues> for UserValuesResponse {
             preferred_username: value.preferred_username,
             tz: value.tz,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The key in parts is the key the `format!` used to build: cached data stays valid.
+    #[test]
+    fn cache_idx_is_the_formatted_key() {
+        assert_eq!(
+            UserValues::cache_idx("u-1").into_string(),
+            format!("{IDX_USERS_VALUES}_u-1")
+        );
     }
 }
