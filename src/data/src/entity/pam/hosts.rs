@@ -137,40 +137,44 @@ RETURNING *
         Ok(aliases)
     }
 
-    // Find's all IPs and returns `<host_id, Vec<alias>>`
-    #[inline(always)]
-    async fn find_aliases_all() -> Result<BTreeMap<String, Vec<String>>, ErrorResponse> {
-        let sql = "SELECT * FROM pam_hosts_aliases";
-
-        let aliases = if is_hiqlite() {
-            DB::hql()
-                .query_raw(sql, params!())
-                .await?
-                .into_iter()
-                .map(|mut r| {
-                    let host_id = r.get::<String>("host_id");
-                    let alias = r.get::<String>("alias");
-                    (host_id, alias)
-                })
-                .collect::<Vec<_>>()
+    async fn find_aliases_map(
+        gid: Option<u32>,
+    ) -> Result<BTreeMap<String, Vec<String>>, ErrorResponse> {
+        let sql = if gid.is_some() {
+            r"
+SELECT a.host_id, a.alias
+FROM pam_hosts_aliases a
+JOIN pam_hosts h ON a.host_id = h.id
+WHERE h.gid = $1"
         } else {
-            DB::pg_query_rows(sql, &[], 16)
-                .await?
-                .into_iter()
-                .map(|r| {
-                    let host_id = r.get::<_, String>("host_id");
-                    let alias = r.get::<_, String>("alias");
-                    (host_id, alias)
-                })
-                .collect::<Vec<_>>()
+            "SELECT host_id, alias FROM pam_hosts_aliases"
         };
 
         let mut res: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (host_id, alias) in aliases {
-            if let Some(values) = res.get_mut(&host_id) {
-                values.push(alias);
+
+        if is_hiqlite() {
+            let rows = if let Some(gid) = gid {
+                DB::hql().query_raw(sql, params!(gid)).await?
             } else {
-                res.insert(host_id, vec![alias]);
+                DB::hql().query_raw(sql, params!()).await?
+            };
+
+            for mut row in rows {
+                let host_id = row.get::<String>("host_id");
+                let alias = row.get::<String>("alias");
+                res.entry(host_id).or_default().push(alias);
+            }
+        } else {
+            let rows = if let Some(gid) = gid {
+                DB::pg_query_rows(sql, &[&i64::from(gid)], 16).await?
+            } else {
+                DB::pg_query_rows(sql, &[], 16).await?
+            };
+
+            for row in rows {
+                let host_id = row.get::<_, String>("host_id");
+                let alias = row.get::<_, String>("alias");
+                res.entry(host_id).or_default().push(alias);
             }
         }
 
@@ -199,46 +203,46 @@ RETURNING *
         Ok(ips)
     }
 
-    // Find's all IPs and returns `<host_id, Vec<ip>>`
-    #[inline(always)]
-    async fn find_ips_all() -> Result<BTreeMap<String, Vec<IpAddr>>, ErrorResponse> {
-        let sql = "SELECT * FROM pam_hosts_ips";
-
-        let ips = if is_hiqlite() {
-            DB::hql()
-                .query_raw(sql, params!())
-                .await?
-                .into_iter()
-                .filter_map(|mut r| {
-                    if let Ok(ip) = r.get::<String>("ip").parse::<IpAddr>() {
-                        let host_id = r.get::<String>("host_id");
-                        Some((host_id, ip))
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Vec<_>>()
+    async fn find_ips_map(
+        gid: Option<u32>,
+    ) -> Result<BTreeMap<String, Vec<IpAddr>>, ErrorResponse> {
+        let sql = if gid.is_some() {
+            r"
+SELECT i.host_id, i.ip
+FROM pam_hosts_ips i
+JOIN pam_hosts h ON i.host_id = h.id
+WHERE h.gid = $1"
         } else {
-            DB::pg_query_rows(sql, &[], 16)
-                .await?
-                .into_iter()
-                .filter_map(|r| {
-                    if let Ok(ip) = r.get::<_, String>("ip").parse::<IpAddr>() {
-                        let host_id = r.get::<_, String>("host_id");
-                        Some((host_id, ip))
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Vec<_>>()
+            "SELECT host_id, ip FROM pam_hosts_ips"
         };
 
         let mut res: BTreeMap<String, Vec<IpAddr>> = BTreeMap::new();
-        for (host_id, ip) in ips {
-            if let Some(values) = res.get_mut(&host_id) {
-                values.push(ip);
+
+        if is_hiqlite() {
+            let rows = if let Some(gid) = gid {
+                DB::hql().query_raw(sql, params!(gid)).await?
             } else {
-                res.insert(host_id, vec![ip]);
+                DB::hql().query_raw(sql, params!()).await?
+            };
+
+            for mut row in rows {
+                if let Ok(ip) = row.get::<String>("ip").parse::<IpAddr>() {
+                    let host_id = row.get::<String>("host_id");
+                    res.entry(host_id).or_default().push(ip);
+                }
+            }
+        } else {
+            let rows = if let Some(gid) = gid {
+                DB::pg_query_rows(sql, &[&i64::from(gid)], 16).await?
+            } else {
+                DB::pg_query_rows(sql, &[], 16).await?
+            };
+
+            for row in rows {
+                if let Ok(ip) = row.get::<_, String>("ip").parse::<IpAddr>() {
+                    let host_id = row.get::<_, String>("host_id");
+                    res.entry(host_id).or_default().push(ip);
+                }
             }
         }
 
@@ -331,27 +335,17 @@ LIMIT 1
     }
 
     pub async fn find_in_group_full(gid: u32) -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM pam_hosts WHERE gid = $1";
-
-        let mut hosts: Vec<Self> = if is_hiqlite() {
-            DB::hql().query_map(sql, params!(gid)).await?
-        } else {
-            DB::pg_query(sql, &[&i64::from(gid)], 8).await?
+        let hosts_fut = async {
+            let sql = "SELECT * FROM pam_hosts WHERE gid = $1";
+            let hosts: Vec<Self> = if is_hiqlite() {
+                DB::hql().query_map(sql, params!(gid)).await?
+            } else {
+                DB::pg_query(sql, &[&i64::from(gid)], 8).await?
+            };
+            Ok::<_, ErrorResponse>(hosts)
         };
 
-        let aliases = Self::find_aliases_all().await?;
-        let ips = Self::find_ips_all().await?;
-
-        for host in &mut hosts {
-            if let Some(a) = aliases.get(&host.id) {
-                host.aliases = a.clone();
-            }
-            if let Some(i) = ips.get(&host.id) {
-                host.ips = i.clone();
-            }
-        }
-
-        Ok(hosts)
+        attach_aliases_and_ips(hosts_fut, Some(gid)).await
     }
 
     /// Finds basic host data.
@@ -369,27 +363,7 @@ LIMIT 1
 
     /// Finds hosts with all details, JOINs with IPs and Aliases.
     pub async fn find_all_full() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM pam_hosts";
-
-        let mut hosts: Vec<Self> = if is_hiqlite() {
-            DB::hql().query_map(sql, params!()).await?
-        } else {
-            DB::pg_query(sql, &[], 8).await?
-        };
-
-        let aliases = Self::find_aliases_all().await?;
-        let ips = Self::find_ips_all().await?;
-
-        for host in &mut hosts {
-            if let Some(a) = aliases.get(&host.id) {
-                host.aliases = a.clone();
-            }
-            if let Some(i) = ips.get(&host.id) {
-                host.ips = i.clone();
-            }
-        }
-
-        Ok(hosts)
+        attach_aliases_and_ips(Self::find_all_simple(), None).await
     }
 
     pub async fn delete(host_id: String) -> Result<(), ErrorResponse> {
@@ -616,4 +590,26 @@ impl From<PamHost> for PamHostDetailsResponse {
             aliases: h.aliases,
         }
     }
+}
+
+async fn attach_aliases_and_ips(
+    hosts_fut: impl Future<Output = Result<Vec<PamHost>, ErrorResponse>>,
+    gid: Option<u32>,
+) -> Result<Vec<PamHost>, ErrorResponse> {
+    let (mut hosts, mut aliases, mut ips) = tokio::try_join!(
+        hosts_fut,
+        PamHost::find_aliases_map(gid),
+        PamHost::find_ips_map(gid),
+    )?;
+
+    for host in &mut hosts {
+        if let Some(host_aliases) = aliases.remove(&host.id) {
+            host.aliases = host_aliases;
+        }
+        if let Some(host_ips) = ips.remove(&host.id) {
+            host.ips = host_ips;
+        }
+    }
+
+    Ok(hosts)
 }
