@@ -66,7 +66,7 @@ jobs:
         with:
           name: ui-build
       - name: Code Style Backend
-        run: cargo clippy --all-targets --all-features
+        run: cargo +nightly clippy --all-targets --all-features
 
   backend-test-hiqlite:
     name: "Backend: Integration Tests (Hiqlite)"
@@ -167,16 +167,16 @@ jobs:
           # avoid conflicts - the client does not check in a lockfile
           CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
         run: |
-          cargo clippy --all-targets
-          cargo clippy --all-targets --features actix-web
-          cargo clippy --all-targets --features axum
-          cargo clippy --all-targets --features backchannel-logout
-          cargo clippy --all-targets --features device-code
-          cargo clippy --all-targets --features qrcode
-          cargo clippy --all-targets --features rsa
-          cargo clippy --all-targets --features scim
-          cargo clippy --all-targets --features userinfo
-          cargo clippy --all-targets --features scim,axum
+          cargo +nightly clippy --all-targets
+          cargo +nightly clippy --all-targets --features actix-web
+          cargo +nightly clippy --all-targets --features axum
+          cargo +nightly clippy --all-targets --features backchannel-logout
+          cargo +nightly clippy --all-targets --features device-code
+          cargo +nightly clippy --all-targets --features qrcode
+          cargo +nightly clippy --all-targets --features rsa
+          cargo +nightly clippy --all-targets --features scim
+          cargo +nightly clippy --all-targets --features userinfo
+          cargo +nightly clippy --all-targets --features scim,axum
 
   client-examples:
     if: github.event.pull_request.draft == false
@@ -192,10 +192,10 @@ jobs:
           # avoid conflicts - the client does not check in a lockfile
           CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE: allow
         run: |
-          cargo clippy --manifest-path examples/actix-web/Cargo.toml --all-targets
-          cargo clippy --manifest-path examples/axum/Cargo.toml --all-targets
-          cargo clippy --manifest-path examples/device-code/Cargo.toml --all-targets
-          cargo clippy --manifest-path examples/generic/Cargo.toml --all-targets
+          cargo +nightly clippy --manifest-path examples/actix-web/Cargo.toml --all-targets
+          cargo +nightly clippy --manifest-path examples/axum/Cargo.toml --all-targets
+          cargo +nightly clippy --manifest-path examples/device-code/Cargo.toml --all-targets
+          cargo +nightly clippy --manifest-path examples/generic/Cargo.toml --all-targets
 
   client-test:
     if: github.event.pull_request.draft == false
