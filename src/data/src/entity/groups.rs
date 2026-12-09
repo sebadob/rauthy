@@ -143,7 +143,6 @@ impl Group {
     ) -> Result<Self, ErrorResponse> {
         let client = DB::hql();
         let group = Group::find(id).await?;
-        let users = User::find_with_group(&group.name).await?;
 
         let new_group = Self {
             id: group.id,
@@ -167,6 +166,7 @@ impl Group {
             return Ok(new_group);
         }
 
+        let users = User::find_with_group(&group.name).await?;
         let sql = "UPDATE groups SET name = $1, meta = $2 WHERE id = $3";
         if is_hiqlite() {
             let mut txn: Vec<(&str, Params)> = Vec::with_capacity(users.len() + 1);
