@@ -4,6 +4,7 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 pub mod api_keys;
+pub mod atproto;
 pub mod auth_providers;
 pub mod backup;
 pub mod blacklist;

@@ -1,5 +1,37 @@
 # Changelog
 
+## UNRELEASED
+
+### Changes
+
+#### ATProto
+
+Rauthy was reliying on 3 different 3rd party dependencies for ATProto logins. I hade issues with
+these crates in the past multiple times, and now it became clear that they even had 2 reachable
+`todo!()`s reachable via unauthenticated user input, which would DoS the whole application.
+
+They do not have security advisoriy access, no SECURITY.md, no other information, and the
+development seems to have stalled or not really pushed forwards. As a solution for this, I dropped
+all 3 dependencies and created our own `atproto` handling. This has a much lower footprint, no
+(known) security issues, does not highlight issues on `cargo audit`, and its even faster with less
+allocations.
+
+**Important:** I don't use ATProto and never will. This means, I cannot test a "real" live server.
+Rauthy mocks one during integration tests with its internal `/dev` handlers, and they are green
+(implemented by RFC), but this was never tested in the real world. If someone stumbles about a
+regression with this rework, please let know.
+
+[#2075](https://github.com/sebadob/rauthy/pull/2075)
+
+#### Forward Auth WebSockets
+
+If you were using Forward Auth with WebSockets, and your proxy has set the `X-Forwarded-Proto`
+automatically instead of you setting it yourself to e.g. `https`, Rauthy would reject that request.
+It now checks for `ws` or `wss` protocols, and treats them as their HTTP counterparts, so that they
+work automatically.
+
+[#2070](https://github.com/sebadob/rauthy/pull/2070)
+
 ## v0.38.2
 
 ### Bugfix

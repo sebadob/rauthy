@@ -1645,7 +1645,11 @@ Your account has not been compromised and no data was leaked.".into()),
                 force_passkey_attachment: None,
                 passkey_reg_type: vec![PasskeyRegType::Default, PasskeyRegType::ResidentKey],
             },
-            atproto: VarsAtproto { enable: false },
+            atproto: VarsAtproto {
+                enable: false,
+                auto_onboarding: false,
+                auto_link: false,
+            },
         }
     }
 }
@@ -1795,6 +1799,17 @@ impl Vars {
 
         if let Some(v) = t_bool(&mut table, "atproto", "enable", "ATPROTO_ENABLE") {
             self.atproto.enable = v;
+        }
+        if let Some(v) = t_bool(
+            &mut table,
+            "atproto",
+            "auto_onboarding",
+            "ATPROTO_AUTO_ONBOARDING",
+        ) {
+            self.atproto.auto_onboarding = v;
+        }
+        if let Some(v) = t_bool(&mut table, "atproto", "auto_link", "ATPROTO_AUTO_LINK") {
+            self.atproto.auto_link = v;
         }
 
         check_table_empty(&table, "atproto");
@@ -5998,6 +6013,8 @@ impl FromStr for PasskeyRegType {
 #[derive(Debug)]
 pub struct VarsAtproto {
     pub enable: bool,
+    pub auto_onboarding: bool,
+    pub auto_link: bool,
 }
 
 pub fn check_table_empty(table: &toml::Table, tbl_name: &str) {

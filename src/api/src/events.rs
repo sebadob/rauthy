@@ -1,7 +1,6 @@
 use crate::ReqPrincipal;
 use actix_web::web::{Json, Query};
 use actix_web::{HttpRequest, HttpResponse, Responder, get, post};
-use actix_web_lab::sse;
 use chrono::Utc;
 use rauthy_api_types::events::{EventResponse, EventsListenParams, EventsRequest};
 use rauthy_common::utils::{get_rand, real_ip_from_req};
@@ -103,7 +102,7 @@ pub async fn sse_events(
             format!("Cannot register SSE client: {err:?}"),
         ))
     } else {
-        Ok(sse::Sse::from_infallible_receiver(rx)
+        Ok(actix_sse::Sse::from_infallible_receiver(rx)
             .with_keep_alive(RauthyConfig::get().vars.server.see_keep_alive)
             .with_retry_duration(Duration::from_secs(10)))
     }

@@ -334,6 +334,11 @@ for private functions and in a standalone app.
   inlined — never mix inline and positional inside one call. Inline only while the line
   stays under 100 characters; when inlining would push it over, drop the inlining and use
   positional args — readability wins over cleverness.
+- **Never hand-craft JSON.** `serde_json::json!` and every other macro or hand-built
+  `serde_json::Map` that assembles an ad-hoc JSON value is forbidden. Model the payload as a
+  `Serialize` struct and let serde produce the bytes. Hand-rolled JSON is untyped, so a renamed
+  field, a typo, or wrong nesting only fails at runtime, far from the cause. The only exception
+  is tests and dev-only fixtures that build throwaway payloads.
 - **Fail fast at the top.** Check the precondition, `return Err(..)` right there, and let
   the happy path run the rest of the function at one level of indentation. Guard clauses
   beat a pyramid of `if let Some(..) { .. }` blocks, and in a `match` the `None` / error

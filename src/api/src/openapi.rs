@@ -275,7 +275,6 @@ use utoipa::{OpenApi, openapi};
     ),
     components(
         schemas(
-            entity::atproto::DnsTxtResolver,
             entity::fed_cm::FedCMAccount,
             entity::fed_cm::FedCMAccounts,
             entity::fed_cm::FedCMIdPBranding,

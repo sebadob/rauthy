@@ -313,6 +313,13 @@ async fn server_with_metrics() -> std::io::Result<()> {
             // able to build 2 different versions of `app` at this point, but I have not figured
             // out the correct type yet.
             .wrap(metrics_collector.clone())
+            // The mock ATProto server documents for the integration tests. Registered before the
+            // well-known services, because the AS metadata route shadows rauthy's own document
+            // in dev mode and serves that document whenever dev mode is off.
+            .service(dev_only::get_did_json)
+            .service(dev_only::get_oauth_protected_resource)
+            .service(dev_only::get_oauth_authorization_server)
+            .service(dev_only::get_get_session)
             .service(oidc::get_well_known)
             .service(oidc::get_well_known_oauth)
             .service(oidc::get_well_known_oauth_rfc8414)
@@ -413,6 +420,13 @@ async fn server_without_metrics() -> std::io::Result<()> {
             .wrap(RauthyPrincipalMiddleware)
             .wrap(CsrfProtectionMiddleware)
             .wrap(default_headers())
+            // The mock ATProto server documents for the integration tests. Registered before the
+            // well-known services, because the AS metadata route shadows rauthy's own document
+            // in dev mode and serves that document whenever dev mode is off.
+            .service(dev_only::get_did_json)
+            .service(dev_only::get_oauth_protected_resource)
+            .service(dev_only::get_oauth_authorization_server)
+            .service(dev_only::get_get_session)
             .service(oidc::get_well_known)
             .service(oidc::get_well_known_oauth)
             .service(oidc::get_well_known_oauth_rfc8414)
@@ -577,6 +591,8 @@ fn api_services() -> actix_web::Scope {
                 .service(dev_only::get_template)
                 .service(dev_only::get_dev_consent)
                 .service(dev_only::post_dev_only_endpoints)
+                .service(dev_only::get_atproto_authorize)
+                .service(dev_only::post_atproto_mock)
                 .service(html::get_index)
                 .service(html::get_account_html)
                 .service(html::get_admin_html)

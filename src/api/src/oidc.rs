@@ -1523,7 +1523,7 @@ pub async fn get_forward_auth(req: HttpRequest) -> Result<HttpResponse, ErrorRes
 ///
 /// Capable OIDC clients can use this endpoint to auto-discover all necessary OIDC information and
 /// endpoints that are provided by rauthy to automatically choose the best / safest options.
-async fn well_known_response() -> Result<HttpResponse, ErrorResponse> {
+pub(crate) async fn well_known_response() -> Result<HttpResponse, ErrorResponse> {
     let wk = WellKnown::json().await?;
     Ok(HttpResponse::Ok()
         .insert_header((CONTENT_TYPE, APPLICATION_JSON))

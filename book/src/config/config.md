@@ -331,6 +331,19 @@ order matches their location in the reference config below.
 # default: false
 # overwritten by: ATPROTO_ENABLE
 #enable = false
+# If `true`, a new account is created on the first ATProto login. Mimics
+# the `auto_onboarding` option of the other auth providers.
+#
+# default: false
+# overwritten by: ATPROTO_AUTO_ONBOARDING
+#auto_onboarding = false
+# If `true`, an existing account with a matching E-Mail is linked to the
+# upstream ATProto identity without the explicit link flow. Mimics the
+# `auto_link` option of the other auth providers.
+#
+# default: false
+# overwritten by: ATPROTO_AUTO_LINK
+#auto_link = false
 
 [auth_headers]
 # You can enable authn/authz headers which would be added to the
