@@ -141,8 +141,8 @@ pub async fn login_finish<'a>(
 
 /// Validates the `state` of an upstream authorization response.
 ///
-/// ATProto is skipped here: its `state` is generated and validated by the ATProto client
-/// itself, which also checks `iss` and binds its app state to `callback_id`.
+/// ATProto is skipped here: the ATProto client validates its `state`, the callback id, against
+/// the callback session, and also checks the `iss` parameter.
 /// For all other providers, `state` must always match, no matter which other values the
 /// client sent along. In particular, `iss_atproto` is only ever used for ATProto.
 fn validate_callback_state(

@@ -25,7 +25,7 @@ pub async fn get_atproto_client_metadata() -> Result<HttpResponse, ErrorResponse
                 header::ACCESS_CONTROL_ALLOW_ORIGIN,
                 HeaderValue::from_static("*"),
             ))
-            .json(&atproto::Client::get().client_metadata))
+            .json(atproto::Client::client_metadata()))
     } else {
         Err(ErrorResponse::new(
             ErrorResponseType::Internal,

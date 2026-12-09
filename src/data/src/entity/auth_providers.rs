@@ -9,13 +9,12 @@ use crate::entity::{atproto, auth_provider_cust_impls};
 use crate::language::Language;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::cookie::Cookie;
-use atrium_api::xrpc::http::header::{ACCEPT, AUTHORIZATION};
-use atrium_common::store::Store;
 use chrono::Utc;
 use cryptr::EncValue;
 use dashmap::DashMap;
 use hiqlite::macros::{FromRow, params};
 use itertools::Itertools;
+use rauthy_api_types::atproto::CallbackParams;
 use rauthy_api_types::auth_providers::{
     ClaimMapping, ClaimMappingTyp, ProviderCallbackRequest, ProviderLinkedUserResponse,
     ProviderLookupRequest, ProviderLookupResponse, ProviderRequest, ProviderResponse,
@@ -35,6 +34,7 @@ use rauthy_common::utils::{
 use rauthy_common::{http_client, is_hiqlite};
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use reqwest::header::{ACCEPT, AUTHORIZATION};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -1257,76 +1257,49 @@ impl AuthProviderCallback {
         link_cookie: &Option<AuthProviderLinkCookie>,
         payload: &ProviderCallbackRequest,
     ) -> Result<(User, ProviderMfaLogin, NewFederatedUserCreated), ErrorResponse> {
-        let atproto = atproto::Client::get();
-
-        let params = atrium_oauth::CallbackParams {
+        let params = CallbackParams {
             code: payload.code.clone(),
-            state: Some(payload.state.clone()),
+            state: payload.state.clone(),
             iss: payload.iss_atproto.clone(),
         };
         // return early if we got any error
-        let (session_manager, app_state) = atproto.callback(params).await.map_err(|error| {
-            error!(%error, "failed to complete authorization callback for ATProto");
+        let did = atproto::Client::callback(params, &self.callback_id)
+            .await
+            .map_err(|error| {
+                error!(%error, "failed to complete authorization callback for ATProto");
 
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "failed to complete authorization callback for ATProto",
-            )
-        })?;
+                // A state mismatch is a rejected callback, not a server fault, so its Forbidden
+                // response is passed through instead of masked as an internal error
+                if matches!(error.error, ErrorResponseType::Forbidden) {
+                    error
+                } else {
+                    ErrorResponse::new(
+                        ErrorResponseType::Internal,
+                        "failed to complete authorization callback for ATProto",
+                    )
+                }
+            })?;
 
-        let Some(app_state) = app_state else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "missing callback state for ATProto",
-            ));
-        };
-
-        if !constant_time_eq::constant_time_eq(app_state.as_bytes(), self.callback_id.as_bytes()) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "callback state mismatch for ATProto",
-            ));
-        }
-
-        let agent = atrium_api::agent::Agent::new(session_manager);
-
-        let Some(did) = agent.did().await else {
-            error!("missing DID for ATProto session");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "missing DID for ATProto session",
-            ));
-        };
-
-        let Some(session) = DB.get(&did).await.map_err(|error| {
+        let session = atproto::find_session(&did).await.map_err(|error| {
             error!(%error, "failed to get session for ATProto callback");
 
             ErrorResponse::new(
                 ErrorResponseType::Internal,
                 "failed to get session for ATProto callback",
             )
-        })?
-        else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "failed to complete authorization callback for atproto",
-            ));
-        };
+        })?;
 
-        let data = match agent.api.com.atproto.server.get_session().await {
-            Ok(atrium_api::types::Object { data, .. }) => data,
-            Err(error) => {
-                error!(%error, "failed to get session for ATProto callback");
+        let data = atproto::get_session(&session).await.map_err(|error| {
+            error!(%error, "failed to get session data for ATProto callback");
 
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    "failed to get session for ATProto callback",
-                ));
-            }
-        };
+            ErrorResponse::new(
+                ErrorResponseType::Internal,
+                "failed to get session data for ATProto callback",
+            )
+        })?;
 
         let claims = AuthProviderIdClaims {
-            sub: Some(Value::String(session.token_set.sub.to_string())),
+            sub: Some(Value::String(did.to_string())),
             email: data.email.map(Cow::from),
             email_verified: data.email_confirmed,
             ..Default::default()

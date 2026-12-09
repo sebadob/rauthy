@@ -105,6 +105,13 @@ pub const CACHE_TTL_AUTH_PROVIDER_CALLBACK: Option<i64> =
     Some(UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS as i64);
 pub const CACHE_TTL_SESSION: Option<i64> = Some(14400);
 pub const CACHE_TTL_USER: Option<i64> = Some(600);
+/// Cache TTL for ATProto lookups: DID documents, well-known metadata, DNS TXT records, and a
+/// resolved identity. They change rarely, but a long TTL would delay picking up a moved PDS.
+pub const CACHE_TTL_ATPROTO: Option<i64> = Some(900);
+/// Negative cache TTL for a failed ATProto identity resolution, so a repeated invalid identifier
+/// does not trigger a fresh DNS or directory lookup on every attempt. Kept short so a transient
+/// network failure clears quickly instead of locking the identifier out for a minute.
+pub const CACHE_TTL_ATPROTO_NEGATIVE: Option<i64> = Some(30);
 /// The delay a database write waits before it invalidates the cache entries it changed. A
 /// concurrent cache fill reads the database and only then puts its snapshot, and that put can
 /// land after the write has invalidated. The delay orders the write's delete after the put of

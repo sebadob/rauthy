@@ -128,6 +128,26 @@ key_path = 'tls/key.pem'
 rp_id = 'localhost'
 rp_origin = 'http://localhost:8081'
 
+[atproto]
+# Enable the ATProto provider, so the integration tests can run the full flow against the
+# backend's own mock ATProto server, which the dev handlers serve in dev mode.
+enable = true
+
+# If `true`, a new account is created on the first ATProto login. Mimics
+# the `auto_onboarding` option of the other auth providers.
+#
+# default: false
+# overwritten by: ATPROTO_AUTO_ONBOARDING
+auto_onboarding = true
+
+# If `true`, an existing account with a matching E-Mail is linked to the
+# upstream ATProto identity without the explicit link flow. Mimics the
+# `auto_link` option of the other auth providers.
+#
+# default: false
+# overwritten by: ATPROTO_AUTO_LINK
+#auto_link = false
+
 # debug builds only: everything from here on is cut by `just test-backend-heaptrack`, because a
 # release build accepts no `http://localhost` consent source.
 # the custom consent document of the dev server itself
