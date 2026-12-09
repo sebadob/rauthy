@@ -1,6 +1,5 @@
 use crate::oidc::well_known_response;
 use actix_web::{HttpResponse, get, post};
-use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::ErrorResponse;
 
 #[cfg(debug_assertions)]
@@ -104,7 +103,11 @@ pub async fn get_oauth_protected_resource() -> Result<HttpResponse, ErrorRespons
 #[cfg(debug_assertions)]
 #[get("/.well-known/oauth-authorization-server")]
 pub async fn get_oauth_authorization_server() -> Result<HttpResponse, ErrorResponse> {
-    if RauthyConfig::get().vars.dev.dev_mode {
+    if rauthy_data::rauthy_config::RauthyConfig::get()
+        .vars
+        .dev
+        .dev_mode
+    {
         atproto_mock::get_oauth_authorization_server()
     } else {
         well_known_response().await
