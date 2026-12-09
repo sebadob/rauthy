@@ -2,7 +2,6 @@
 
 use crate::database::{Cache, DB};
 use crate::entity::atproto::dns;
-use crate::rauthy_config::RauthyConfig;
 use rauthy_api_types::atproto::{OAuthAuthorizationServerMetadata, OAuthProtectedResourceMetadata};
 use rauthy_common::constants::{CACHE_TTL_ATPROTO, CACHE_TTL_ATPROTO_NEGATIVE};
 use rauthy_common::http_client;
@@ -265,7 +264,7 @@ fn did_web_url(method_specific: &str) -> Result<String, ErrorResponse> {
     // In dev mode, the ATProto documents are served by rauthy's own dev handlers on http.
     #[cfg(debug_assertions)]
     let scheme = {
-        if RauthyConfig::get().vars.dev.dev_mode {
+        if crate::rauthy_config::RauthyConfig::get().vars.dev.dev_mode {
             "http"
         } else {
             "https"
