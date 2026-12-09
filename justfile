@@ -310,17 +310,22 @@ test-hiqlite *test: test-backend-stop delete-hiqlite
       exit 1
     fi
 
-# runs the full set of tests with postgres
-test-postgres test="": test-backend-stop postgres-stop postgres-rm delete-hiqlite postgres-start
+# runs the full set of tests against an already running postgres instance (e.g. in CI)
+test-postgres-ci *test: delete-hiqlite
     #!/usr/bin/env bash
-    clear
+    [ -t 1 ] && clear
 
     cargo build
     # the Hiqlite tests are disk-backed, lets check postgres in-memory to cover this as well
     {{ test_env_vars }} {{ postgres }} HQL_CACHE_STORAGE_DISK=false ./target/debug/rauthy serve -c config-test.toml --test &
-    echo $! > {{ file_test_pid }}
+    PID=$!
+    echo "$PID" > {{ file_test_pid }}
 
     while ! curl -s localhost:8081/auth/v1/ping; do
+      if ! kill -0 "$PID" 2>/dev/null; then
+        echo ">>> test-backend exited before becoming ready"
+        exit 1
+      fi
       sleep 1
       echo '>>> Waiting for test-backend to be up and running'
     done
@@ -333,6 +338,11 @@ test-postgres test="": test-backend-stop postgres-stop postgres-rm delete-hiqlit
       just test-backend-stop
       exit 1
     fi
+
+# runs the full set of tests with postgres
+test-postgres *test: test-backend-stop postgres-stop postgres-rm postgres-start
+    #!/usr/bin/env bash
+    just test-postgres-ci "$@"
 
 # builds the frontend and exports to static html, the option `container` will build it inside a container
 build-ui where="local":

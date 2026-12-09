@@ -80,8 +80,35 @@ jobs:
         with:
           name: ui-build
       - name: Integration Tests against Hiqlite
-        # Only running Hiqlite (for now) because it's a simpler setup.
         run: just test-hiqlite
+
+  backend-test-postgres:
+    name: "Backend: Integration Tests (Postgres)"
+    needs: setup
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/sebadob/rauthy-builder:20261130
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: rauthy
+          POSTGRES_PASSWORD: 123SuperSafe
+          POSTGRES_DB: rauthy
+        options: >-
+          --health-cmd "pg_isready -h localhost -U rauthy -d rauthy"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-build
+      - name: Integration Tests against Postgres
+        env:
+          PG_HOST: postgres
+        run: just test-postgres-ci
 
   frontend-fmt:
     name: "Frontend: Format"
