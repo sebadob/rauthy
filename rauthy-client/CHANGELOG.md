@@ -1,5 +1,11 @@
 # Changelog
 
+## UNRELEASED
+
+`AccessToken` now parses the new optional `auth_time` and `amr` claims that a Rauthy backend emits
+on access tokens. They are `None` for tokens of an older backend, and for grants without any user
+authentication, like `client_credentials`.
+
 ## v0.16.0
 
 `JwkKeyPairAlg` has the FIPS 204 / RFC 9964 variants `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87`, and

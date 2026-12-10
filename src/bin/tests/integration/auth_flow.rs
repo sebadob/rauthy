@@ -1046,6 +1046,14 @@ async fn test_password_flow() -> Result<(), Box<dyn Error>> {
     let auth_time_orig = auth_time_from_token(ts.id_token.as_ref().unwrap());
     assert_eq!(auth_time_refresh, auth_time_orig);
 
+    // the access token carries the same authentication context as the id token
+    assert_eq!(claims["auth_time"].as_i64().unwrap(), auth_time_orig);
+    let id_claims = decode_claims(ts.id_token.as_ref().unwrap());
+    assert_eq!(claims["amr"], id_claims["amr"]);
+    // the refresh token carries the original authentication context forward
+    let refresh_claims = token_claims(ts.refresh_token.as_ref().unwrap());
+    assert_eq!(refresh_claims["amr"], claims["amr"]);
+
     // refresh it
     time::sleep(Duration::from_secs(2)).await;
     let res = refresh(&reqwest::Client::new(), ts.refresh_token.clone().unwrap()).await;
@@ -1067,9 +1075,17 @@ async fn test_password_flow() -> Result<(), Box<dyn Error>> {
     let auth_time = auth_time_from_token(new_ts.id_token.as_ref().unwrap());
     assert_eq!(auth_time_orig, auth_time);
 
-    let auth_time_refresh_new = auth_time_from_token(ts.refresh_token.as_ref().unwrap());
-    // the `auth_time` for the refresh token must always stay the original one
-    assert_eq!(auth_time_orig, auth_time_refresh_new);
+    // the refreshed access token keeps the original authentication context
+    assert_eq!(new_claims["auth_time"].as_i64().unwrap(), auth_time_orig);
+    assert_eq!(new_claims["amr"], claims["amr"]);
+
+    let refresh_claims_new = token_claims(new_ts.refresh_token.as_ref().unwrap());
+    // the refreshed refresh token keeps the original authentication context for the next refresh
+    assert_eq!(
+        auth_time_orig,
+        auth_time_from_token(new_ts.refresh_token.as_ref().unwrap())
+    );
+    assert_eq!(refresh_claims_new["amr"], claims["amr"]);
 
     Ok(())
 }

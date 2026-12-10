@@ -41,6 +41,9 @@ pub struct AccessToken {
     #[serde(flatten)]
     pub common: CommonClaims,
 
+    pub auth_time: Option<i64>,
+    pub amr: Option<Vec<String>>,
+
     // pub scope: &'a str,
     pub allowed_origins: Option<Vec<String>>,
     // user part

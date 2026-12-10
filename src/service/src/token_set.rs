@@ -196,6 +196,8 @@ impl TokenSet {
         resource: Option<&str>,
         act: Option<ActClaim<'_>>,
         device_code_flow: DeviceCodeFlow,
+        auth_time: Option<i64>,
+        amr: Option<&[JwtAmrValue]>,
     ) -> Result<(AccessTokenJti, String), ErrorResponse> {
         let did = match device_code_flow {
             DeviceCodeFlow::Yes(did) => Some(did),
@@ -260,6 +262,8 @@ impl TokenSet {
                 jti: Some(&issued_token.jti),
                 aud,
                 sub,
+                auth_time,
+                amr: amr.map(|amr| amr.iter().map(JwtAmrValue::as_str).collect()),
                 typ: JwtTokenType::Bearer,
                 azp: &client.id,
                 scope: Some(scope),
@@ -363,21 +367,9 @@ impl TokenSet {
         scope: &str,
         scope_customs: Option<(Vec<&Scope>, &Option<HashMap<String, Vec<u8>>>)>,
         sid: Option<SessionId>,
-        auth_code_flow: AuthCodeFlow,
+        amr: &[JwtAmrValue],
     ) -> Result<String, ErrorResponse> {
         let config = RauthyConfig::get();
-
-        let amr = if auth_code_flow == AuthCodeFlow::Yes {
-            if user.has_webauthn_enabled() {
-                JwtAmrValue::Mfa.as_str()
-            } else if user.has_otp_enabled().await {
-                JwtAmrValue::Otp.as_str()
-            } else {
-                JwtAmrValue::Pwd.as_str()
-            }
-        } else {
-            JwtAmrValue::Pwd.as_str()
-        };
 
         // Solid-OIDC ephemeral clients additionally carry the `solid` audience.
         let aud = if client.is_ephemeral() && config.vars.ephemeral_clients.enable_solid_aud {
@@ -404,6 +396,8 @@ impl TokenSet {
                 jti: None,
                 aud,
                 sub: Some(user.id.as_str()),
+                auth_time: Some(auth_time.get()),
+                amr: Some(amr.iter().map(JwtAmrValue::as_str).collect()),
                 typ: JwtTokenType::Id,
                 azp: &client.id,
                 scope: Some(Cow::Borrowed(scope)),
@@ -412,8 +406,6 @@ impl TokenSet {
                     .as_ref()
                     .map(|jkt| JktClaim { jkt: &jkt.0 }),
             },
-            amr: vec![amr],
-            auth_time: auth_time.get(),
             at_hash: at_hash.0.as_str(),
             sid: sid.as_ref().map(|sid| sid.0.as_str()),
             email: None,
@@ -538,6 +530,7 @@ impl TokenSet {
         dpop_fingerprint: Option<DpopFingerprint>,
         client: &Client,
         auth_time: AuthTime,
+        amr: &[JwtAmrValue],
         access_token_lifetime: Duration,
         scope: Option<TokenScopes<'_>>,
         is_mfa: bool,
@@ -586,6 +579,8 @@ impl TokenSet {
                     jti: Some(&jti),
                     aud: Audience::single(client.id.as_str()),
                     sub: None,
+                    auth_time: Some(auth_time.get()),
+                    amr: Some(amr.iter().map(JwtAmrValue::as_str).collect()),
                     typ: JwtTokenType::Refresh,
                     azp: &client.id,
                     scope: None,
@@ -595,9 +590,6 @@ impl TokenSet {
                         .map(|jkt| JktClaim { jkt: &jkt.0 }),
                 },
                 uid: &user.id,
-                // Only Optional for backwards compatibility with older Rauthy versions and tokens.
-                // Could be changed with v1.0.0 maybe.
-                auth_time: Some(auth_time.get()),
                 resource,
                 consent_exempt: consent_check == ConsentCheck::Exempt,
             };
@@ -666,6 +658,9 @@ impl TokenSet {
             resource,
             None,
             DeviceCodeFlow::No,
+            // this grant authenticates the client only, so there is no auth context
+            None,
+            None,
         )
         .await?;
 
@@ -694,6 +689,8 @@ impl TokenSet {
         sid: Option<SessionId>,
         resource: Option<&str>,
         act: Option<ActClaim<'_>>,
+        auth_time: Option<i64>,
+        amr: Option<Vec<JwtAmrValue>>,
     ) -> Result<Self, ErrorResponse> {
         let token_type = if dpop_fingerprint.is_some() {
             JwtTokenType::DPoP
@@ -737,6 +734,8 @@ impl TokenSet {
             None
         };
 
+        // The exchanged token carries the authentication context of its subject, as far as
+        // the subject token provides it.
         let (_jti, access_token) = Self::build_access_token(
             user,
             client,
@@ -748,6 +747,8 @@ impl TokenSet {
             resource,
             act,
             DeviceCodeFlow::No,
+            auth_time,
+            amr.as_deref(),
         )
         .await?;
 
@@ -780,6 +781,20 @@ impl TokenSet {
     ) -> Result<Self, ErrorResponse> {
         let now = Utc::now().timestamp();
         let issued = IssuedToken::create(Some(&user.id), None, Some(sid), exp).await?;
+        // Id tokens issued by Rauthy always carry both claims, so this can only fail for
+        // a malformed 'subject_token'.
+        let auth_time = subject.common.auth_time.ok_or_else(|| {
+            ErrorResponse::new(
+                ErrorResponseType::Internal,
+                "subject id token without 'auth_time' claim",
+            )
+        })?;
+        let amr = subject.common.amr.as_ref().ok_or_else(|| {
+            ErrorResponse::new(
+                ErrorResponseType::Internal,
+                "subject id token without 'amr' claim",
+            )
+        })?;
         let claims = JwtIdJagClaims {
             iss: &RauthyConfig::get().issuer,
             sub: &user.id,
@@ -790,8 +805,8 @@ impl TokenSet {
             exp,
             resource,
             scope,
-            auth_time: subject.auth_time,
-            amr: &subject.amr,
+            auth_time,
+            amr: amr.as_slice(),
             email: (subject.email.is_some() && user.email_verified).then_some(user.email.as_str()),
             cnf: dpop_fingerprint
                 .as_ref()
@@ -818,6 +833,7 @@ impl TokenSet {
         user: &User,
         client: &Client,
         auth_time: AuthTime,
+        amr: Option<&[JwtAmrValue]>,
         dpop_fingerprint: Option<DpopFingerprint>,
         nonce: Option<TokenNonce>,
         scopes: Option<TokenScopes<'_>>,
@@ -906,6 +922,25 @@ impl TokenSet {
         } else {
             JwtTokenType::Bearer
         };
+
+        // Both tokens share the same authentication context, so `amr` is resolved once here.
+        // A refresh carries its claims' values forward unchanged. Deriving them for a fresh
+        // login means checking for an enabled OTP, which is a database query that must not
+        // run twice per login. A refresh token without the claim falls back to derivation.
+        let derived_value = if auth_code_flow == AuthCodeFlow::Yes {
+            if user.has_webauthn_enabled() {
+                JwtAmrValue::Mfa
+            } else if user.has_otp_enabled().await {
+                JwtAmrValue::Otp
+            } else {
+                JwtAmrValue::Pwd
+            }
+        } else {
+            JwtAmrValue::Pwd
+        };
+        let derived_amr = vec![derived_value];
+        let amr: &[JwtAmrValue] = amr.unwrap_or(&derived_amr);
+
         let (jti, access_token) = Self::build_access_token(
             Some(user),
             client,
@@ -917,6 +952,8 @@ impl TokenSet {
             resource.as_deref(),
             None,
             device_code_flow.clone(),
+            Some(auth_time.get()),
+            Some(amr),
         )
         .await?;
 
@@ -932,7 +969,7 @@ impl TokenSet {
             &scope,
             customs_id,
             sid.clone(),
-            auth_code_flow,
+            amr,
         )
         .await?;
         let scope = scope.into_owned();
@@ -943,6 +980,7 @@ impl TokenSet {
                     dpop_fingerprint,
                     client,
                     auth_time,
+                    amr,
                     Duration::from_secs(lifetime as u64),
                     scopes.map(TokenScopes::new),
                     user.has_webauthn_enabled(),

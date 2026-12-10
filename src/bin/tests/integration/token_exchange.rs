@@ -289,6 +289,9 @@ async fn test_token_exchange() -> Result<(), Box<dyn Error>> {
     let claims = decode_claims(&ts.access_token);
     let subject_claims = decode_claims(&subject_token);
     assert_eq!(claims["sub"], subject_claims["sub"]);
+    // the exchanged token carries over the subject's authentication context
+    assert_eq!(claims["auth_time"], subject_claims["auth_time"]);
+    assert_eq!(claims["amr"], subject_claims["amr"]);
     // no requested `scope`: the exchanged token inherits the subject's scope
     assert_eq!(ts.scope.as_deref(), subject_claims["scope"].as_str());
     assert_eq!(ts.scope.as_deref(), claims["scope"].as_str());
