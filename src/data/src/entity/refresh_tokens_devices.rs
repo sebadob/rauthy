@@ -15,8 +15,8 @@ use tokio_postgres::IsolationLevel;
 /// replacement early enough for the delete to see it.
 /// Like the consent revocation (`pg_revoke_steps`).
 pub(crate) const SQL_INVALIDATE_FOR_USER: [&str; 2] = [
-    "DELETE FROM refresh_tokens_devices WHERE user_id = $1",
-    "DELETE FROM refresh_tokens WHERE user_id = $1",
+    sql!("DELETE FROM refresh_tokens_devices WHERE user_id = $1"),
+    sql!("DELETE FROM refresh_tokens WHERE user_id = $1"),
 ];
 
 /// Postgres, [`PgDiscardStep::Delete`](crate::entity::refresh_tokens::PgDiscardStep::Delete) of
@@ -182,7 +182,7 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
     }
 
     pub async fn invalidate_all_for_user(user_id: &str) -> Result<(), ErrorResponse> {
-        let sql = sql!("DELETE FROM refresh_tokens_devices WHERE user_id = $1");
+        let sql = SQL_INVALIDATE_FOR_USER[0];
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
         } else {
@@ -198,29 +198,13 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
         user_id: &str,
         devices: bool,
     ) -> Result<(), ErrorResponse> {
+        let stmts = sql_invalidate_for_user(devices);
         if is_hiqlite() {
-            let stmts: Vec<_> = if devices {
-                vec![
-                    (
-                        sql!("DELETE FROM refresh_tokens_devices WHERE user_id = $1"),
-                        params!(user_id),
-                    ),
-                    (
-                        sql!("DELETE FROM refresh_tokens WHERE user_id = $1"),
-                        params!(user_id),
-                    ),
-                ]
-            } else {
-                vec![(
-                    sql!("DELETE FROM refresh_tokens WHERE user_id = $1"),
-                    params!(user_id),
-                )]
-            };
+            let stmts: Vec<_> = stmts.iter().map(|sql| (*sql, params!(user_id))).collect();
             for res in DB::hql().txn(stmts).await? {
                 res?;
             }
         } else {
-            let stmts = sql_invalidate_for_user(devices);
             let mut cl = DB::pg().await?;
             let txn = cl
                 .build_transaction()
