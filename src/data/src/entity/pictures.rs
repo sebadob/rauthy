@@ -8,7 +8,7 @@ use actix_web::http::header::{
 };
 use actix_web::{HttpResponse, HttpResponseBuilder, web};
 use futures_util::StreamExt;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use image::ImageFormat;
 use image::imageops::FilterType;
 use rauthy_common::is_hiqlite;
@@ -93,7 +93,7 @@ impl PictureStorage {
     }
 }
 
-#[derive(Debug, Deserialize, FromPgRow)]
+#[derive(Debug, Deserialize, FromRow, FromPgRow)]
 pub struct UserPicture {
     pub id: String,
     pub content_type: String,
@@ -110,9 +110,11 @@ impl UserPicture {
         data: Option<Vec<u8>>,
     ) -> Result<String, ErrorResponse> {
         let id = new_store_id();
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO pictures (id, content_type, storage, data)
-VALUES ($1, $2, $3, $4)";
+VALUES ($1, $2, $3, $4)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -127,7 +129,7 @@ VALUES ($1, $2, $3, $4)";
 
     /// Deletes the UserPicture in the DB - does NOT delete the file on the storage.
     async fn delete(id: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM pictures WHERE id = $1";
+        let sql = sql!("DELETE FROM pictures WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
         } else {
@@ -138,9 +140,9 @@ VALUES ($1, $2, $3, $4)";
     }
 
     async fn find(id: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM pictures WHERE id = $1";
+        let sql = sql_map!(UserPicture, "SELECT * FROM pictures WHERE id = $1");
         let slf = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };

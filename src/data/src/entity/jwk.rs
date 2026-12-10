@@ -11,7 +11,7 @@ use aws_lc_rs::signature::{
 };
 use cryptr::{EncKeys, EncValue};
 use ed25519_compact::Noise;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use postgres_types::Type;
 use rauthy_api_types::oidc::{JWKSCerts, JWKSPublicKeyCerts};
 use rauthy_common::compression::ContentEncoding;
@@ -52,10 +52,11 @@ const ALGS: [JwkKeyPairAlg; 7] = [
 
 /// The Json Web Keys are saved encrypted inside the database. The encryption is the same as for a
 /// Client secret -> *ChaCha20Poly1305*
-#[derive(Serialize, Deserialize, FromPgRow)]
+#[derive(Serialize, Deserialize, FromRow, FromPgRow)]
 pub struct Jwk {
     pub kid: String,
     pub created_at: i64,
+    #[column(parse)]
     pub signature: JwkKeyPairAlg,
     pub enc_key_id: String,
     pub jwk: Vec<u8>,
@@ -75,9 +76,11 @@ impl Debug for Jwk {
 impl Jwk {
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let sig_str = self.signature.as_str();
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO jwks (kid, created_at, signature, enc_key_id, jwk)
-VALUES ($1, $2, $3, $4, $5)";
+VALUES ($1, $2, $3, $4, $5)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -144,9 +147,9 @@ impl JWKS {
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM jwks";
+        let sql = sql_map!(Jwk, "SELECT * FROM jwks");
         let res: Vec<Jwk> = if is_hiqlite() {
-            client.query_as(sql, params!()).await?
+            client.query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 8).await?
         };
@@ -845,9 +848,9 @@ impl JwkKeyPair {
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM jwks WHERE kid = $1";
+        let sql = sql_map!(Jwk, "SELECT * FROM jwks WHERE kid = $1");
         let jwk: Jwk = if is_hiqlite() {
-            client.query_as_one(sql, params!(kid)).await?
+            client.query_map_one(sql, params!(kid)).await?
         } else {
             DB::pg_query_one(sql, &[&kid]).await?
         };
@@ -878,14 +881,17 @@ impl JwkKeyPair {
         .as_str()
         .to_string();
 
-        let sql = r"
+        let sql = sql_map!(
+            Jwk,
+            r"
 SELECT * FROM jwks
 WHERE signature = $1
 ORDER BY created_at DESC
-LIMIT 1";
+LIMIT 1"
+        );
 
         let jwk_latest: Jwk = if is_hiqlite() {
-            client.query_as_one(sql, params!(signature)).await?
+            client.query_map_one(sql, params!(signature)).await?
         } else {
             DB::pg_query_one(sql, &[&signature]).await?
         };
@@ -1012,13 +1018,6 @@ pub enum JwkKeyPairAlg {
     MlDsa65,
     #[serde(rename = "ML-DSA-87")]
     MlDsa87,
-}
-
-impl From<&mut hiqlite::Row<'_>> for JwkKeyPairAlg {
-    fn from(row: &mut hiqlite::Row<'_>) -> Self {
-        let sig: String = row.get("signature");
-        JwkKeyPairAlg::from_str(&sig).expect("corrupted signature in database")
-    }
 }
 
 impl From<String> for JwkKeyPairAlg {

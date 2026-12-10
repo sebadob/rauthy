@@ -12,7 +12,7 @@ use actix_web::cookie::Cookie;
 use chrono::Utc;
 use cryptr::EncValue;
 use dashmap::DashMap;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use itertools::Itertools;
 use rauthy_api_types::atproto::CallbackParams;
 use rauthy_api_types::auth_providers::{
@@ -322,7 +322,8 @@ impl AuthProvider {
         let slf = Self::try_from_id_req(new_store_id(), payload)?;
         let typ = slf.typ.as_str();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO
 auth_providers (id, name, enabled, typ, issuer, authorization_endpoint, token_endpoint,
 userinfo_endpoint, jwks_endpoint, client_id, secret, scope, admin_claim_path, admin_claim_value,
@@ -330,7 +331,8 @@ mfa_claim_path, mfa_claim_value, claim_mappings, use_pkce, client_secret_basic,
 client_secret_post, auto_onboarding, auto_link, hide_login)
 VALUES
 ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-$21, $22, $23)";
+$21, $22, $23)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -411,7 +413,7 @@ $21, $22, $23)";
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM auth_providers WHERE id = $1";
+        let sql = sql_map!(AuthProvider, "SELECT * FROM auth_providers WHERE id = $1");
         let slf = if is_hiqlite() {
             client.query_map_one(sql, params!(id)).await?
         } else {
@@ -427,7 +429,10 @@ $21, $22, $23)";
 
     /// Tries to find an Auth Provider by the given `iss`. This function does not use any caching.
     pub async fn find_by_iss(iss: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM auth_providers WHERE issuer = $1";
+        let sql = sql_map!(
+            AuthProvider,
+            "SELECT * FROM auth_providers WHERE issuer = $1"
+        );
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(iss)).await?
         } else {
@@ -443,7 +448,7 @@ $21, $22, $23)";
             return Ok(res);
         }
 
-        let sql = "SELECT * FROM auth_providers";
+        let sql = sql_map!(AuthProvider, "SELECT * FROM auth_providers");
         let mut res: Vec<Self> = if is_hiqlite() {
             client.query_map(sql, params!()).await?
         } else {
@@ -467,9 +472,14 @@ $21, $22, $23)";
     pub async fn find_linked_users(
         id: &str,
     ) -> Result<Vec<ProviderLinkedUserResponse>, ErrorResponse> {
-        let sql = "SELECT id, email FROM users WHERE auth_provider_id = $1";
+        let sql = sql_map!(
+            ProviderLinkedUserResponse,
+            r"
+SELECT id, email FROM users WHERE auth_provider_id = $1"
+        );
+
         let users = if is_hiqlite() {
-            DB::hql().query_as(sql, params!(id)).await?
+            DB::hql().query_map(sql, params!(id)).await?
         } else {
             DB::pg_query(sql, &[&id], 0).await?
         };
@@ -478,7 +488,7 @@ $21, $22, $23)";
     }
 
     pub async fn delete(id: &str) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM auth_providers WHERE id = $1";
+        let sql = sql!("DELETE FROM auth_providers WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
         } else {
@@ -499,14 +509,16 @@ $21, $22, $23)";
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let typ = self.typ.as_str();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE auth_providers
 SET name = $1, enabled = $2, issuer = $3, typ = $4, authorization_endpoint = $5,
 token_endpoint = $6, userinfo_endpoint = $7, jwks_endpoint = $8, client_id = $9, secret = $10,
 scope = $11, admin_claim_path = $12, admin_claim_value = $13, mfa_claim_path = $14,
 mfa_claim_value = $15, claim_mappings = $16, use_pkce = $17, client_secret_basic = $18,
 client_secret_post = $19, auto_onboarding = $20, auto_link = $21, hide_login = $22
-WHERE id = $23";
+WHERE id = $23"
+        );
 
         if is_hiqlite() {
             DB::hql()

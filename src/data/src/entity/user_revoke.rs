@@ -1,6 +1,6 @@
 use crate::database::DB;
 use cryptr::utils::secure_random_alnum;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;
@@ -15,7 +15,7 @@ pub struct UserRevoke {
 impl UserRevoke {
     #[inline]
     pub async fn find(user_id: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM user_revoke WHERE user_id = $1";
+        let sql = sql_map!(UserRevoke, "SELECT * FROM user_revoke WHERE user_id = $1");
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(user_id)).await?
         } else {
@@ -36,7 +36,7 @@ impl UserRevoke {
     }
 
     pub async fn delete(user_id: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM user_revoke WHERE user_id = $1";
+        let sql = sql!("DELETE FROM user_revoke WHERE user_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
         } else {
@@ -49,11 +49,13 @@ impl UserRevoke {
     #[inline]
     pub async fn upsert(user_id: String) -> Result<Self, ErrorResponse> {
         let code = secure_random_alnum(48);
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO user_revoke (user_id, code)
 VALUES ($1, $2)
 ON CONFLICT (user_id) DO NOTHING
-RETURNING *";
+RETURNING *"
+        );
 
         let slf = if is_hiqlite() {
             let mut row = DB::hql()

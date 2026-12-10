@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
 use chrono::Utc;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::tos::ToSUserAcceptResponse;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
@@ -8,7 +8,7 @@ use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
-#[derive(Debug, Serialize, Deserialize, FromPgRow)]
+#[derive(Debug, Serialize, Deserialize, FromRow, FromPgRow)]
 pub struct ToSUserAccept {
     pub user_id: String,
     pub tos_ts: i64,
@@ -26,10 +26,12 @@ impl ToSUserAccept {
         let accept_ts = Utc::now().timestamp();
         let location = format!("{} {}", ip, location.unwrap_or_default());
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO tos_user_accept (user_id, tos_ts, accept_ts, location)
 VALUES ($1, $2, $3, $4)
-ON CONFLICT DO NOTHING";
+ON CONFLICT DO NOTHING"
+        );
         if is_hiqlite() {
             DB::hql()
                 .execute(sql, params!(&user_id, tos_ts, accept_ts, &location))
@@ -56,12 +58,15 @@ ON CONFLICT DO NOTHING";
     }
 
     pub async fn find_all(user_id: String) -> Result<Vec<Self>, ErrorResponse> {
-        let sql = r"
+        let sql = sql_map!(
+            ToSUserAccept,
+            r"
 SELECT * FROM tos_user_accept
-WHERE user_id = $1";
+WHERE user_id = $1"
+        );
 
         let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!(user_id)).await?
+            DB::hql().query_map(sql, params!(user_id)).await?
         } else {
             DB::pg_query(sql, &[&user_id], 0).await?
         };
@@ -75,15 +80,18 @@ WHERE user_id = $1";
         }
 
         let cache_idx = Self::cache_idx(&user_id);
-        let sql = r"
+        let sql = sql_map!(
+            ToSUserAccept,
+            r"
 SELECT * FROM tos_user_accept
 WHERE user_id = $1
 ORDER BY tos_ts DESC
 LIMIT 1
-";
+"
+        );
 
         let slf = if is_hiqlite() {
-            DB::hql().query_as_optional(sql, params!(user_id)).await?
+            DB::hql().query_map_optional(sql, params!(user_id)).await?
         } else {
             DB::pg_query_opt(sql, &[&user_id]).await?
         };

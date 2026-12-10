@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
 use crate::rauthy_config::RauthyConfig;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use oxrdf::vocab::rdf;
 use oxrdf::{LiteralRef, NamedNodeRef, TripleRef};
 use oxttl::{NTriplesParser, NTriplesSerializer, TurtleParser, TurtleSerializer};
@@ -21,7 +21,7 @@ const FOAF_FAMILY_NAME: &str = "http://xmlns.com/foaf/0.1/family_name";
 const FOAF_MBOX: &str = "http://xmlns.com/foaf/0.1/mbox";
 const SOLID_OIDC_ISSUER: &str = "http://www.w3.org/ns/solid/terms#oidcIssuer";
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromPgRow, utoipa::ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow, FromPgRow, utoipa::ToSchema)]
 pub struct WebId {
     pub user_id: String,
     pub expose_email: bool,
@@ -51,10 +51,10 @@ impl WebId {
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM webids WHERE user_id = $1";
+        let sql = sql_map!(WebId, "SELECT * FROM webids WHERE user_id = $1");
         let slf = if is_hiqlite() {
             client
-                .query_as_one(sql, params!(&user_id))
+                .query_map_one(sql, params!(&user_id))
                 .await
                 .unwrap_or(Self {
                     user_id,
@@ -78,11 +78,13 @@ impl WebId {
     }
 
     pub async fn upsert(web_id: WebId) -> Result<(), ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO webids (user_id, custom_triples, expose_email)
 VALUES ($1, $2, $3)
 ON CONFLICT(user_id) DO UPDATE
-SET custom_triples = $2, expose_email = $3";
+SET custom_triples = $2, expose_email = $3"
+        );
 
         if is_hiqlite() {
             DB::hql()

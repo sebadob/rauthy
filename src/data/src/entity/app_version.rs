@@ -1,7 +1,7 @@
 use crate::database::{Cache, DB};
 use crate::entity::config::ConfigEntity;
 use chrono::Utc;
-use hiqlite::macros::params;
+use hiqlite::macros::{params, sql, sql_map};
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_APP_VERSION, RAUTHY_VERSION};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
@@ -27,10 +27,13 @@ impl LatestAppVersion {
             return Some(slf);
         }
 
-        let sql = "SELECT * FROM config WHERE id = 'latest_version'";
+        let sql = sql_map!(
+            ConfigEntity,
+            "SELECT * FROM config WHERE id = 'latest_version'"
+        );
         let config: Option<ConfigEntity> = if is_hiqlite() {
             DB::hql()
-                .query_as_optional(sql, params!())
+                .query_map_optional(sql, params!())
                 .await
                 .inspect_err(|err| error!(?err, "Reading the latest app version failed"))
                 .ok()
@@ -86,9 +89,11 @@ impl LatestAppVersion {
         };
         let data = serialize(&slf)?;
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO config (id, data) VALUES ('latest_version', $1)
-ON CONFLICT(id) DO UPDATE SET data = $1";
+ON CONFLICT(id) DO UPDATE SET data = $1"
+        );
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(data)).await?;

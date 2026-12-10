@@ -1,7 +1,7 @@
 use crate::database::{Cache, DB};
 use chrono::Utc;
 use cryptr::{EncKeys, EncValue};
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::api_keys::ApiKeyResponse;
 use rauthy_common::constants::{API_KEY_LENGTH, CACHE_TTL_APP};
 use rauthy_common::utils::{deserialize, get_rand, serialize};
@@ -13,7 +13,7 @@ use std::fmt::{Debug, Formatter};
 use tracing::debug;
 use zeroize::Zeroize;
 
-#[derive(Clone, Serialize, Deserialize, FromPgRow)]
+#[derive(Clone, Serialize, Deserialize, FromRow, FromPgRow)]
 pub struct ApiKeyEntity {
     pub name: String,
     pub secret: Vec<u8>,
@@ -35,10 +35,12 @@ impl Debug for ApiKeyEntity {
 
 impl ApiKeyEntity {
     pub async fn insert(self) -> Result<(), ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO
 api_keys (name, secret, created, expires, enc_key_id, access)
-VALUES ($1, $2, $3, $4, $5, $6)";
+VALUES ($1, $2, $3, $4, $5, $6)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -106,7 +108,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     }
 
     pub async fn delete(name: &str) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM api_keys WHERE name = $1";
+        let sql = sql!("DELETE FROM api_keys WHERE name = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(name)).await?;
         } else {
@@ -118,9 +120,9 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     }
 
     pub async fn find(name: &str) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM api_keys WHERE name = $1";
+        let sql = sql_map!(ApiKeyEntity, "SELECT * FROM api_keys WHERE name = $1");
         let res = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(name)).await?
+            DB::hql().query_map_one(sql, params!(name)).await?
         } else {
             DB::pg_query_one(sql, &[&name]).await?
         };
@@ -129,9 +131,9 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM api_keys";
+        let sql = sql_map!(ApiKeyEntity, "SELECT * FROM api_keys");
         let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 0).await?
         };
@@ -155,7 +157,10 @@ VALUES ($1, $2, $3, $4, $5, $6)";
 
         let enc_key_active = &EncKeys::get_static().enc_key_active;
 
-        let sql = "UPDATE api_keys SET secret = $1, enc_key_id = $2, access = $3 WHERE name = $4";
+        let sql = sql!(
+            r"
+UPDATE api_keys SET secret = $1, enc_key_id = $2, access = $3 WHERE name = $4"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -197,10 +202,12 @@ VALUES ($1, $2, $3, $4, $5, $6)";
 
         let enc_key_active = &EncKeys::get_static().enc_key_active;
 
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE api_keys
 SET secret = $1, expires = $2, enc_key_id = $3, access = $4
-WHERE name = $5";
+WHERE name = $5"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -231,10 +238,12 @@ WHERE name = $5";
     pub async fn save(self) -> Result<(), ErrorResponse> {
         let name = self.name.clone();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE api_keys
 SET secret = $1, expires = $2, enc_key_id = $3, access = $4
-WHERE name = $5";
+WHERE name = $5"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -278,8 +287,10 @@ WHERE name = $5";
     ) -> Result<bool, ErrorResponse> {
         let name = self.name.clone();
 
-        let sql = "UPDATE api_keys SET secret = $1, access = $2, enc_key_id = $3 \
-WHERE name = $4 AND enc_key_id = $5";
+        let sql = sql!(
+            r"
+UPDATE api_keys SET secret = $1, access = $2, enc_key_id = $3 WHERE name = $4 AND enc_key_id = $5"
+        );
 
         let rows_affected = if is_hiqlite() {
             DB::hql()

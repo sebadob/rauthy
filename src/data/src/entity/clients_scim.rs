@@ -8,7 +8,7 @@ use crate::entity::users::User;
 use crate::entity::users_values::UserValues;
 use crate::rauthy_config::RauthyConfig;
 use cryptr::EncValue;
-use hiqlite::macros::params;
+use hiqlite::macros::{SqlShape, params, sql, sql_map};
 use rauthy_common::constants::APPLICATION_JSON_SCIM;
 use rauthy_common::{http_client, is_hiqlite};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -19,11 +19,12 @@ use std::fmt::Debug;
 use tokio::task;
 use tracing::{debug, error, info};
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, SqlShape)]
 pub struct ClientScim {
     pub client_id: String,
     // TODO migrate this value to an encrypted one
     pub bearer_token: String,
+    #[column(rename = "base_endpoint")]
     pub base_uri: String,
     pub sync_groups: bool,
     pub group_sync_prefix: Option<String>,
@@ -78,11 +79,13 @@ impl ClientScim {
     ) -> Result<(), ErrorResponse> {
         let bearer_encrypted = EncValue::encrypt(bearer_token.as_bytes())?.into_bytes();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO clients_scim (client_id, bearer_token, base_endpoint, sync_groups, group_sync_prefix)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (client_id) DO UPDATE
-SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix = $5";
+SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix = $5"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -115,7 +118,10 @@ SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix =
     }
 
     pub async fn find(client_id: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM clients_scim WHERE client_id = $1";
+        let sql = sql_map!(
+            ClientScim,
+            "SELECT * FROM clients_scim WHERE client_id = $1"
+        );
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(client_id)).await?
         } else {
@@ -125,7 +131,10 @@ SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix =
     }
 
     pub async fn find_opt(client_id: String) -> Result<Option<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM clients_scim WHERE client_id = $1";
+        let sql = sql_map!(
+            ClientScim,
+            "SELECT * FROM clients_scim WHERE client_id = $1"
+        );
         let slf = if is_hiqlite() {
             DB::hql()
                 .query_map_optional(sql, params!(client_id))
@@ -137,7 +146,7 @@ SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix =
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM clients_scim";
+        let sql = sql_map!(ClientScim, "SELECT * FROM clients_scim");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
         } else {
@@ -167,7 +176,7 @@ SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix =
     }
 
     pub async fn delete(client_id: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM clients_scim WHERE client_id = $1";
+        let sql = sql!("DELETE FROM clients_scim WHERE client_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(client_id)).await?;
         } else {

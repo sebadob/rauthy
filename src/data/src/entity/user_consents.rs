@@ -8,7 +8,7 @@ use crate::rauthy_config::RauthyConfig;
 use actix_web::HttpRequest;
 use actix_web::http::header;
 use chrono::Utc;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql};
 use rauthy_api_types::users::UserConsentResponse;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::real_ip_from_req;
@@ -42,7 +42,7 @@ pub(crate) const SQL_CONSENT_DELETE_BY_CLIENT: &str =
 
 /// A user's consent to a client, optionally scoped to a single resource. `resource` is empty for
 /// a consent without one.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, FromPgRow)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, FromRow, FromPgRow)]
 pub struct UserConsent {
     pub user_id: String,
     pub client_id: String,
@@ -67,7 +67,7 @@ impl UserConsent {
         let resource = resource_key(resource);
         let slf = if is_hiqlite() {
             DB::hql()
-                .query_as_optional(SQL_FIND, params!(user_id, client_id, resource))
+                .query_map_optional(SQL_FIND, params!(user_id, client_id, resource))
                 .await?
         } else {
             DB::pg_query_opt(SQL_FIND, &[&user_id, &client_id, &resource]).await?
@@ -82,14 +82,14 @@ impl UserConsent {
         let res = if let Some(resource) = resource {
             if is_hiqlite() {
                 DB::hql()
-                    .query_as(SQL_FIND_FOR_USER_RESOURCE, params!(user_id, resource))
+                    .query_map(SQL_FIND_FOR_USER_RESOURCE, params!(user_id, resource))
                     .await?
             } else {
                 DB::pg_query(SQL_FIND_FOR_USER_RESOURCE, &[&user_id, &resource], 0).await?
             }
         } else if is_hiqlite() {
             DB::hql()
-                .query_as(SQL_FIND_FOR_USER, params!(user_id))
+                .query_map(SQL_FIND_FOR_USER, params!(user_id))
                 .await?
         } else {
             DB::pg_query(SQL_FIND_FOR_USER, &[&user_id], 0).await?
@@ -379,7 +379,8 @@ fn hql_revoke() -> [(&'static str, RevokeParams); 4] {
     [
         (SQL_DELETE, RevokeParams::Resource),
         (
-            r"
+            sql!(
+                r"
 UPDATE issued_tokens SET revoked = true
 WHERE jti IN (
     SELECT access_token_jti FROM refresh_tokens
@@ -388,14 +389,17 @@ WHERE jti IN (
     SELECT access_token_jti FROM refresh_tokens_devices
     WHERE user_id = $1
       AND device_id IN (SELECT id FROM devices WHERE client_id = $2)
-)",
+)"
+            ),
             RevokeParams::Legacy,
         ),
         (SQL_RTD_DELETE_BY_USER_CLIENT, RevokeParams::Ids),
         (
-            r"
+            sql!(
+                r"
 DELETE FROM refresh_tokens
-WHERE user_id = $1 AND (client_id = $2 OR ($3 AND client_id IS NULL))",
+WHERE user_id = $1 AND (client_id = $2 OR ($3 AND client_id IS NULL))"
+            ),
             RevokeParams::Legacy,
         ),
     ]

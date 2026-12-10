@@ -8,7 +8,7 @@ use crate::ipgeo::get_location;
 use actix_web::HttpRequest;
 use actix_web::http::header::USER_AGENT;
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_derive::FromPgRow;
@@ -39,9 +39,11 @@ impl LoginLocation {
         let ip = ip.to_string();
         let browser_id = browser_id.inner().unwrap_or_default();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO login_locations (user_id, browser_id, ip, last_seen, user_agent, location)
-VALUES ($1, $2, $3, $4, $5, $6)";
+VALUES ($1, $2, $3, $4, $5, $6)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -69,7 +71,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     }
 
     pub async fn delete_for_user(user_id: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM login_locations WHERE user_id = $1";
+        let sql = sql!("DELETE FROM login_locations WHERE user_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
         } else {
@@ -82,7 +84,11 @@ VALUES ($1, $2, $3, $4, $5, $6)";
         user_id: String,
         browser_id: String,
     ) -> Result<Option<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM login_locations WHERE user_id = $1 AND browser_id = $2";
+        let sql = sql_map!(
+            LoginLocation,
+            r"
+SELECT * FROM login_locations WHERE user_id = $1 AND browser_id = $2"
+        );
 
         let slf = if is_hiqlite() {
             DB::hql()
@@ -97,7 +103,11 @@ VALUES ($1, $2, $3, $4, $5, $6)";
 
     pub async fn find_by_ip(user_id: String, ip: IpAddr) -> Result<Option<Self>, ErrorResponse> {
         let ip = ip.to_string();
-        let sql = "SELECT * FROM login_locations WHERE user_id = $1 AND ip = $2";
+        let sql = sql_map!(
+            LoginLocation,
+            r"
+SELECT * FROM login_locations WHERE user_id = $1 AND ip = $2"
+        );
 
         let slf = if is_hiqlite() {
             DB::hql()
@@ -118,10 +128,12 @@ VALUES ($1, $2, $3, $4, $5, $6)";
         let now = Utc::now().timestamp();
         let ip = ip_new.to_string();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE login_locations
 SET last_seen = $1, ip = $2, location = $3
-WHERE user_id = $4 AND browser_id = $5";
+WHERE user_id = $4 AND browser_id = $5"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -143,10 +155,12 @@ WHERE user_id = $4 AND browser_id = $5";
 
     pub async fn update_by_ip(self, location: Option<String>) -> Result<(), ErrorResponse> {
         let now = Utc::now().timestamp();
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE login_locations
 SET last_seen = $1, location = $2
-WHERE user_id = $3 AND browser_id = $4 AND ip = $5";
+WHERE user_id = $3 AND browser_id = $4 AND ip = $5"
+        );
 
         if is_hiqlite() {
             DB::hql()

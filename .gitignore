@@ -6,6 +6,7 @@ rauthy-client/examples/*/target
 rauthy-client/.idea
 rauthy-client/examples/*/.idea
 rauthy.log.*
+.hiqlite-sql/
 .vscode
 .helix
 .lapce
