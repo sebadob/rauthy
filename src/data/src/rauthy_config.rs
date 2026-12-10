@@ -4882,7 +4882,10 @@ impl Vars {
             );
         }
 
-        if self.server.proxy_mode && self.server.trusted_proxies.is_empty() {
+        // UNIX socket connections carry no peer address, so there is nothing to match against
+        // `trusted_proxies` - they pass the trust check via the dummy address instead.
+        let is_unix_listen = matches!(self.server.scheme.as_ref(), "unix_http" | "unix_https");
+        if self.server.proxy_mode && self.server.trusted_proxies.is_empty() && !is_unix_listen {
             panic!("`server.proxy_mode` is set but `server.trusted_proxies` is empty");
         }
 
@@ -7120,6 +7123,25 @@ default_scopes = ['profile']
     fn validate_rejects_pow_difficulty_above_spow_range() {
         let mut vars = vars_minimally_valid();
         vars.pow.difficulty = 100;
+        vars.validate();
+    }
+
+    #[test]
+    fn validate_accepts_proxy_mode_on_unix_socket_without_trusted_proxies() {
+        let mut vars = vars_minimally_valid();
+        vars.server.proxy_mode = true;
+        vars.server.scheme = "unix_http".into();
+        vars.validate();
+        vars.server.scheme = "unix_https".into();
+        vars.validate();
+    }
+
+    #[test]
+    #[should_panic(expected = "`server.proxy_mode` is set but `server.trusted_proxies` is empty")]
+    fn validate_rejects_proxy_mode_on_tcp_without_trusted_proxies() {
+        let mut vars = vars_minimally_valid();
+        vars.server.proxy_mode = true;
+        vars.server.scheme = "http_https".into();
         vars.validate();
     }
 
