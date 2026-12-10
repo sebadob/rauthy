@@ -1,6 +1,6 @@
 use crate::database::DB;
 use crate::entity::refresh_tokens::{finish_rotation_with, pg_discard_txn};
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -87,7 +87,7 @@ impl RefreshTokenDevice {
     }
 
     pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM refresh_tokens_devices WHERE id = $1";
+        let sql = sql!("DELETE FROM refresh_tokens_devices WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(self.id.clone())).await?;
         } else {
@@ -99,7 +99,7 @@ impl RefreshTokenDevice {
 
     /// Return an error when no rows have been affected.
     pub async fn delete_checked(&self) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM refresh_tokens_devices WHERE id = $1";
+        let sql = sql!("DELETE FROM refresh_tokens_devices WHERE id = $1");
         let rows_affected = if is_hiqlite() {
             DB::hql().execute(sql, params!(self.id.clone())).await?
         } else {
@@ -125,15 +125,20 @@ impl RefreshTokenDevice {
         if is_hiqlite() {
             // the revoke first, while the row still names its access token
             for res in DB::hql()
-                .txn(
-                    [
-                        r"
+                .txn([
+                    (
+                        sql!(
+                            r"
 UPDATE issued_tokens SET revoked = true
-WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)",
-                        "DELETE FROM refresh_tokens_devices WHERE id = $1",
-                    ]
-                    .map(|sql| (sql, params!(id))),
-                )
+WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
+                        ),
+                        params!(id),
+                    ),
+                    (
+                        sql!("DELETE FROM refresh_tokens_devices WHERE id = $1"),
+                        params!(id),
+                    ),
+                ])
                 .await?
             {
                 res?;
@@ -156,7 +161,7 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM refresh_tokens_devices";
+        let sql = sql_map!(RefreshTokenDevice, "SELECT * FROM refresh_tokens_devices");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
         } else {
@@ -166,7 +171,7 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
     }
 
     pub async fn invalidate_all() -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM refresh_tokens_devices";
+        let sql = sql!("DELETE FROM refresh_tokens_devices");
         if is_hiqlite() {
             DB::hql().execute(sql, params!()).await?;
         } else {
@@ -177,7 +182,7 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
     }
 
     pub async fn invalidate_all_for_user(user_id: &str) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM refresh_tokens_devices WHERE user_id = $1";
+        let sql = sql!("DELETE FROM refresh_tokens_devices WHERE user_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
         } else {
@@ -193,13 +198,29 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
         user_id: &str,
         devices: bool,
     ) -> Result<(), ErrorResponse> {
-        let stmts = sql_invalidate_for_user(devices);
         if is_hiqlite() {
-            let stmts: Vec<_> = stmts.iter().map(|sql| (*sql, params!(user_id))).collect();
+            let stmts: Vec<_> = if devices {
+                vec![
+                    (
+                        sql!("DELETE FROM refresh_tokens_devices WHERE user_id = $1"),
+                        params!(user_id),
+                    ),
+                    (
+                        sql!("DELETE FROM refresh_tokens WHERE user_id = $1"),
+                        params!(user_id),
+                    ),
+                ]
+            } else {
+                vec![(
+                    sql!("DELETE FROM refresh_tokens WHERE user_id = $1"),
+                    params!(user_id),
+                )]
+            };
             for res in DB::hql().txn(stmts).await? {
                 res?;
             }
         } else {
+            let stmts = sql_invalidate_for_user(devices);
             let mut cl = DB::pg().await?;
             let txn = cl
                 .build_transaction()
@@ -215,7 +236,11 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
     }
 
     pub async fn find_opt(id: &str) -> Result<Option<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM refresh_tokens_devices WHERE id = $1";
+        let sql = sql_map!(
+            RefreshTokenDevice,
+            r"
+SELECT * FROM refresh_tokens_devices WHERE id = $1"
+        );
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_optional(sql, params!(id)).await?
@@ -230,8 +255,11 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
         user_id: &str,
         jti: &str,
     ) -> Result<Option<Self>, ErrorResponse> {
-        let sql =
-            "SELECT * FROM refresh_tokens_devices WHERE user_id = $1 AND access_token_jti = $2";
+        let sql = sql_map!(
+            RefreshTokenDevice,
+            r"
+SELECT * FROM refresh_tokens_devices WHERE user_id = $1 AND access_token_jti = $2"
+        );
 
         let slf = if is_hiqlite() {
             DB::hql()
@@ -245,12 +273,14 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
     }
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO refresh_tokens_devices
 (id, device_id, user_id, nbf, exp, scope, access_token_jti)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT(id) DO UPDATE
-SET device_id = $2, user_id = $3, nbf = $4, exp = $5, scope = $6, access_token_jti = $7";
+SET device_id = $2, user_id = $3, nbf = $4, exp = $5, scope = $6, access_token_jti = $7"
+        );
 
         if is_hiqlite() {
             DB::hql()

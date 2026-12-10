@@ -4,7 +4,7 @@ use crate::entity::user_attr::UserAttrConfigEntity;
 use crate::entity::well_known::WellKnown;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::scopes::{ScopeRequest, ScopeResponse};
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_CLIENTS, IDX_SCOPES};
 use rauthy_common::is_hiqlite;
@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use tracing::debug;
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, FromPgRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, FromRow, FromPgRow)]
 pub struct Scope {
     pub id: String,
     pub name: String,
@@ -76,9 +76,11 @@ impl Scope {
             claims_at_root,
         };
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO scopes (id, name, attr_include_access, attr_include_id, claims_at_root)
-VALUES ($1, $2, $3, $4, $5)";
+VALUES ($1, $2, $3, $4, $5)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -135,7 +137,7 @@ VALUES ($1, $2, $3, $4, $5)";
                 client.delete_scope(&scope.name);
                 client.save_txn_append(&mut txn);
             }
-            txn.push(("DELETE FROM scopes WHERE id = $1", params!(&scope.id)));
+            txn.push((sql!("DELETE FROM scopes WHERE id = $1"), params!(&scope.id)));
 
             for res in DB::hql().txn(txn).await? {
                 let rows_affected = res?;
@@ -188,9 +190,9 @@ VALUES ($1, $2, $3, $4, $5)";
     }
 
     pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM scopes WHERE id = $1";
+        let sql = sql_map!(Scope, "SELECT * FROM scopes WHERE id = $1");
         let res = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
@@ -204,9 +206,9 @@ VALUES ($1, $2, $3, $4, $5)";
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM scopes";
+        let sql = sql_map!(Scope, "SELECT * FROM scopes");
         let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 6).await?
         };
@@ -296,10 +298,12 @@ VALUES ($1, $2, $3, $4, $5)";
                 }
             }
             txn.push((
-                r"
+                sql!(
+                    r"
 UPDATE scopes
 SET name = $1, attr_include_access = $2, attr_include_id = $3, claims_at_root = $4
-WHERE id = $5",
+WHERE id = $5"
+                ),
                 params!(
                     &new_scope.name,
                     &new_scope.attr_include_access,
@@ -408,10 +412,12 @@ WHERE id = $5",
         txn: &mut Vec<(&str, Params)>,
     ) {
         txn.push((
-            r"
+            sql!(
+                r"
     UPDATE scopes
     SET attr_include_access = $1, attr_include_id = $2
-    WHERE id = $3",
+    WHERE id = $3"
+            ),
             params!(attr_include_access, attr_include_id, id),
         ));
     }

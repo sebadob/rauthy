@@ -1,5 +1,6 @@
 use crate::cust_validation::validate_vec_scopes;
 use crate::oidc::LoginConsent;
+use hiqlite::macros::FromRow;
 use rauthy_common::regex::{
     RE_ALNUM, RE_ATPROTO_HANDLE, RE_CLAIM_VALUE, RE_CLIENT_ID, RE_CLIENT_NAME, RE_CODE_CHALLENGE,
     RE_JSON_PATH, RE_RESOURCE, RE_ROLE_GROUP_TARGET, RE_SCOPE_SPACE, RE_URI,
@@ -274,7 +275,7 @@ pub struct ProviderResponse {
     pub hide_login: bool,
 }
 
-#[derive(Serialize, Deserialize, FromPgRow, ToSchema)]
+#[derive(Serialize, Deserialize, FromRow, FromPgRow, ToSchema)]
 pub struct ProviderLinkedUserResponse {
     pub id: String,
     pub email: String,

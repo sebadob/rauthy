@@ -1,6 +1,6 @@
 use crate::database::DB;
 use crate::entity::config::ConfigEntity;
-use hiqlite::macros::params;
+use hiqlite::macros::{params, sql, sql_map};
 use rauthy_common::constants::RAUTHY_VERSION;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
@@ -21,9 +21,10 @@ pub struct DbVersion {
 
 impl DbVersion {
     pub async fn find() -> Option<Self> {
-        let sql = "SELECT * FROM config WHERE id = 'db_version'";
+        let sql = sql_map!(ConfigEntity, "SELECT * FROM config WHERE id = 'db_version'");
         let bytes: Vec<u8> = if is_hiqlite() {
-            let config: ConfigEntity = DB::hql().query_as_optional(sql, params!()).await.ok()??;
+            let config: ConfigEntity =
+                DB::hql().query_map_optional(sql, params!()).await.ok()??;
             config.data
         } else {
             let config: ConfigEntity = DB::pg_query_opt(sql, &[]).await.ok()??;
@@ -41,10 +42,12 @@ impl DbVersion {
             };
             let data = serialize(&slf)?;
 
-            let sql = r"
+            let sql = sql!(
+                r"
 INSERT INTO config (id, data)
 VALUES ('db_version', $1)
-ON CONFLICT(id) DO UPDATE SET data = $1";
+ON CONFLICT(id) DO UPDATE SET data = $1"
+            );
 
             if is_hiqlite() {
                 DB::hql().execute(sql, params!(data)).await?;
@@ -63,7 +66,7 @@ ON CONFLICT(id) DO UPDATE SET data = $1";
         // check DB version for compatibility
         // We check the `config` table first instead of db version, because the db version does not
         // exist in early versions while the `config` does from the very beginning.
-        let sql = "SELECT id FROM config LIMIT 1";
+        let sql = sql!("SELECT id FROM config LIMIT 1");
         let db_exists = if is_hiqlite() {
             DB::hql().query_raw(sql, params!()).await.is_ok()
         } else {
@@ -137,7 +140,16 @@ ON CONFLICT(id) DO UPDATE SET data = $1";
 
         // the passkeys table was introduced with v0.15.0
         let is_db_v0_15_0 = if is_hiqlite() {
-            DB::hql().query_raw("SELECT * FROM sqlite_master WHERE type = 'table' AND name = 'passkeys' LIMIT 1", params!()).await.is_err()
+            DB::hql()
+                .query_raw(
+                    sql!(
+                        r"
+SELECT * FROM sqlite_master WHERE type = 'table' AND name = 'passkeys' LIMIT 1"
+                    ),
+                    params!(),
+                )
+                .await
+                .is_err()
         } else {
             DB::pg_query_one_row(
                 "SELECT * FROM pg_tables WHERE tablename = 'passkeys' LIMIT 1",
@@ -158,7 +170,10 @@ ON CONFLICT(id) DO UPDATE SET data = $1";
         let is_db_pre_v0_15_0 = if is_hiqlite() {
             DB::hql()
                 .query_raw(
-                    "SELECT * FROM sqlite_master WHERE type = 'table' AND name = 'clients' LIMIT 1",
+                    sql!(
+                        r"
+SELECT * FROM sqlite_master WHERE type = 'table' AND name = 'clients' LIMIT 1"
+                    ),
                     params!(),
                 )
                 .await

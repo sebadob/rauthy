@@ -1,6 +1,6 @@
 use crate::database::DB;
 use crate::entity::pam::hosts::PamHost;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::pam::{PamGroupMembersResponse, PamGroupResponse};
 use rauthy_common::is_hiqlite;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -66,12 +66,14 @@ impl From<tokio_postgres::Row> for PamGroup {
 
 impl PamGroup {
     pub async fn insert(name: String, typ: PamGroupType) -> Result<Self, ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO pam_groups (name, typ)
 VALUES ($1, $2)
 ON CONFLICT (name) DO NOTHING
 RETURNING *
-";
+"
+        );
 
         let slf: Self = if is_hiqlite() {
             DB::hql()
@@ -85,7 +87,7 @@ RETURNING *
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM pam_groups";
+        let sql = sql_map!(PamGroup, "SELECT * FROM pam_groups");
 
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -97,7 +99,7 @@ RETURNING *
     }
 
     pub async fn find_by_id(id: u32) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM pam_groups WHERE id = $1";
+        let sql = sql_map!(PamGroup, "SELECT * FROM pam_groups WHERE id = $1");
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -109,7 +111,7 @@ RETURNING *
     }
 
     pub async fn find_by_name(name: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM pam_groups WHERE name = $1";
+        let sql = sql_map!(PamGroup, "SELECT * FROM pam_groups WHERE name = $1");
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(name)).await?
@@ -142,7 +144,7 @@ RETURNING *
             return Err(ErrorResponse::new(ErrorResponseType::BadRequest, err));
         }
 
-        let sql = "DELETE FROM pam_groups WHERE id = $1";
+        let sql = sql!("DELETE FROM pam_groups WHERE id = $1");
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?
@@ -156,11 +158,13 @@ RETURNING *
 
 impl PamGroup {
     pub async fn build_members_response(self) -> Result<PamGroupMembersResponse, ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 SELECT name FROM pam_rel_groups_users pu
 JOIN pam_users u ON pu.uid = u.id
 WHERE pu.gid = $1
-";
+"
+        );
 
         let members = if is_hiqlite() {
             DB::hql()

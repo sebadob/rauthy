@@ -1,7 +1,7 @@
 use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::pam::PamSshAuthKeyResponse;
 use rauthy_common::regex::RE_BASE64_NO_PAD;
 use rauthy_common::utils::base64_encode;
@@ -47,7 +47,7 @@ impl AuthorizedKey {
 
         if config.blacklist_used_keys {
             let blacklist_hash = Self::blacklist_hash(typ, data);
-            let sql = "SELECT 1 FROM ssh_auth_keys_used WHERE used_key_hash = $1 LIMIT 1";
+            let sql = sql!("SELECT 1 FROM ssh_auth_keys_used WHERE used_key_hash = $1 LIMIT 1");
             let count = if is_hiqlite() {
                 DB::hql()
                     .query_raw(sql, params!(blacklist_hash))
@@ -70,9 +70,11 @@ impl AuthorizedKey {
             None
         };
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO ssh_auth_keys (pam_uid, ts_added, expires, typ, data, comment)
-VALUES ($1, $2, $3, $4, $5, $6)";
+VALUES ($1, $2, $3, $4, $5, $6)"
+        );
 
         let now = Utc::now().timestamp();
         if is_hiqlite() {
@@ -92,11 +94,14 @@ VALUES ($1, $2, $3, $4, $5, $6)";
 
     /// Note: If you already know the `PamUser.id`, use `find_by_pam_uid()`
     pub async fn find_by_username(username: String) -> Result<Vec<Self>, ErrorResponse> {
-        let sql = r"
+        let sql = sql_map!(
+            AuthorizedKey,
+            r"
 SELECT * FROM ssh_auth_keys WHERE pam_uid = (
     SELECT id FROM pam_users WHERE name = $1
 )
-";
+"
+        );
 
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!(username)).await?
@@ -108,7 +113,10 @@ SELECT * FROM ssh_auth_keys WHERE pam_uid = (
     }
 
     pub async fn find_by_uid(pam_uid: u32) -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM ssh_auth_keys WHERE pam_uid = $1";
+        let sql = sql_map!(
+            AuthorizedKey,
+            "SELECT * FROM ssh_auth_keys WHERE pam_uid = $1"
+        );
 
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!(pam_uid)).await?
@@ -120,7 +128,11 @@ SELECT * FROM ssh_auth_keys WHERE pam_uid = (
     }
 
     pub async fn find_by_uid_ts(pam_uid: u32, ts_added: i64) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM ssh_auth_keys WHERE pam_uid = $1 AND ts_added = $2";
+        let sql = sql_map!(
+            AuthorizedKey,
+            r"
+SELECT * FROM ssh_auth_keys WHERE pam_uid = $1 AND ts_added = $2"
+        );
 
         let slf = if is_hiqlite() {
             DB::hql()
@@ -134,7 +146,11 @@ SELECT * FROM ssh_auth_keys WHERE pam_uid = (
     }
 
     pub async fn find_expired(expired_days_ago: u16) -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM ssh_auth_keys WHERE expires IS NOT NULL AND expires < $1";
+        let sql = sql_map!(
+            AuthorizedKey,
+            r"
+SELECT * FROM ssh_auth_keys WHERE expires IS NOT NULL AND expires < $1"
+        );
 
         let now = Utc::now()
             .sub(chrono::Duration::days(i64::from(expired_days_ago)))
@@ -157,12 +173,14 @@ SELECT * FROM ssh_auth_keys WHERE pam_uid = (
             && self.expires.is_some();
 
         // a conflict may happen if config for blacklisting has changed in the meantime
-        let sql_blacklist = r"
+        let sql_blacklist = sql!(
+            r"
 INSERT INTO ssh_auth_keys_used (used_key_hash, ts_added)
 VALUES ($1, $2)
 ON CONFLICT (used_key_hash) DO NOTHING
-";
-        let sql_delete = "DELETE FROM ssh_auth_keys WHERE pam_uid = $1 AND ts_added = $2";
+"
+        );
+        let sql_delete = sql!("DELETE FROM ssh_auth_keys WHERE pam_uid = $1 AND ts_added = $2");
 
         if is_hiqlite() {
             let mut txn = Vec::with_capacity(2);
@@ -198,7 +216,7 @@ ON CONFLICT (used_key_hash) DO NOTHING
     }
 
     pub async fn cleanup_blacklist() -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM ssh_auth_keys_used WHERE ts_added < $1";
+        let sql = sql!("DELETE FROM ssh_auth_keys_used WHERE ts_added < $1");
 
         let threshold = Utc::now()
             .sub(
@@ -220,7 +238,7 @@ ON CONFLICT (used_key_hash) DO NOTHING
     }
 
     pub async fn expire_all_keys_by_uid(pam_uid: u32) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE ssh_auth_keys SET expires = $1 WHERE pam_uid = $2";
+        let sql = sql!("UPDATE ssh_auth_keys SET expires = $1 WHERE pam_uid = $2");
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(pam_uid)).await?;

@@ -2,7 +2,7 @@ use crate::database::{Cache, DB};
 use crate::entity::auth_providers::AuthProviderTemplate;
 use actix_web::web;
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use image::imageops::FilterType;
 use image::{DynamicImage, EncodableLayout, ImageFormat};
 use rauthy_common::constants::{
@@ -86,7 +86,7 @@ impl Logo {
     pub async fn delete(id: &str, typ: &LogoType) -> Result<(), ErrorResponse> {
         match typ {
             LogoType::Client => {
-                let sql = "DELETE FROM client_logos WHERE client_id = $1";
+                let sql = sql!("DELETE FROM client_logos WHERE client_id = $1");
                 if is_hiqlite() {
                     DB::hql().execute(sql, params!(id)).await?;
                 } else {
@@ -94,7 +94,7 @@ impl Logo {
                 }
             }
             LogoType::AuthProvider => {
-                let sql = "DELETE FROM auth_provider_logos WHERE auth_provider_id = $1";
+                let sql = sql!("DELETE FROM auth_provider_logos WHERE auth_provider_id = $1");
                 if is_hiqlite() {
                     DB::hql().execute(sql, params!(id)).await?;
                 } else {
@@ -113,7 +113,7 @@ impl Logo {
     }
 
     pub async fn delete_client_logo(id: &str) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM client_logos WHERE client_id = $1 AND res != 'favicon'";
+        let sql = sql!("DELETE FROM client_logos WHERE client_id = $1 AND res != 'favicon'");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
         } else {
@@ -136,7 +136,7 @@ impl Logo {
         let res = res.as_str();
         match typ {
             LogoType::Client => {
-                let sql = "DELETE FROM client_logos WHERE client_id = $1 AND res = $2";
+                let sql = sql!("DELETE FROM client_logos WHERE client_id = $1 AND res = $2");
                 if is_hiqlite() {
                     DB::hql().execute(sql, params!(id, res)).await?;
                 } else {
@@ -144,8 +144,11 @@ impl Logo {
                 }
             }
             LogoType::AuthProvider => {
-                let sql =
-                    "DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2";
+                let sql = sql!(
+                    r"
+DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
+                );
+
                 if is_hiqlite() {
                     DB::hql().execute(sql, params!(id, res)).await?;
                 } else {
@@ -380,18 +383,22 @@ impl Logo {
 
         let sql = match typ {
             LogoType::Client => {
-                r"
+                sql!(
+                    r"
 INSERT INTO client_logos (client_id, res, content_type, data, updated)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT(client_id, res) DO UPDATE
 SET content_type = $3, data = $4, updated = $5"
+                )
             }
             LogoType::AuthProvider => {
-                r"
+                sql!(
+                    r"
 INSERT INTO auth_provider_logos (auth_provider_id, res, content_type, data, updated)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT(auth_provider_id, res) DO UPDATE
 SET content_type = $3, data = $4, updated = $5"
+                )
             }
         };
 
@@ -455,28 +462,40 @@ SET content_type = $3, data = $4, updated = $5"
         let sql = match typ {
             LogoType::Client => {
                 if use_svg_fallback {
-                    r"
+                    sql_map!(
+                        Logo,
+                        r"
 SELECT client_id AS id, res, content_type, data, updated
 FROM client_logos
 WHERE client_id = $1 AND (res = $2 OR res = $3)"
+                    )
                 } else {
-                    r"
+                    sql_map!(
+                        Logo,
+                        r"
 SELECT client_id AS id, res, content_type, data, updated
 FROM client_logos
 WHERE client_id = $1 AND res = $2"
+                    )
                 }
             }
             LogoType::AuthProvider => {
                 if use_svg_fallback {
-                    r"
+                    sql_map!(
+                        Logo,
+                        r"
 SELECT auth_provider_id AS id, res, content_type, data, updated
 FROM auth_provider_logos
 WHERE auth_provider_id = $1 AND (res = $2 OR res = $3)"
+                    )
                 } else {
-                    r"
+                    sql_map!(
+                        Logo,
+                        r"
 SELECT auth_provider_id AS id, res, content_type, data, updated
 FROM auth_provider_logos
 WHERE auth_provider_id = $1 AND res = $2"
+                    )
                 }
             }
         };
@@ -537,16 +556,25 @@ WHERE auth_provider_id = $1 AND res = $2"
         let sql = match typ {
             LogoType::Client => {
                 if use_svg_fallback {
-                    "SELECT updated FROM client_logos WHERE client_id = $1 AND (res = $2 OR res = $3)"
+                    sql!(
+                        r"
+SELECT updated FROM client_logos WHERE client_id = $1 AND (res = $2 OR res = $3)"
+                    )
                 } else {
-                    "SELECT updated FROM client_logos WHERE client_id = $1 AND res = $2"
+                    sql!("SELECT updated FROM client_logos WHERE client_id = $1 AND res = $2")
                 }
             }
             LogoType::AuthProvider => {
                 if use_svg_fallback {
-                    "SELECT updated FROM auth_provider_logos WHERE auth_provider_id = $1 AND (res = $2 OR res = $3)"
+                    sql!(
+                        r"
+SELECT updated FROM auth_provider_logos WHERE auth_provider_id = $1 AND (res = $2 OR res = $3)"
+                    )
                 } else {
-                    "SELECT updated FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
+                    sql!(
+                        r"
+SELECT updated FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
+                    )
                 }
             }
         };

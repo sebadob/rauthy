@@ -16,7 +16,7 @@ use actix_web::cookie::SameSite;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use actix_web::{HttpRequest, cookie, web};
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::generic::SearchParamsIdx;
 use rauthy_common::constants::{
     CACHE_TTL_SESSION, COOKIE_SESSION, COOKIE_SESSION_FED_CM, CSRF_HEADER,
@@ -159,7 +159,7 @@ impl MfaAssurance {
 // CRUD
 impl Session {
     pub async fn delete(self) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM sessions WHERE id = $1";
+        let sql = sql!("DELETE FROM sessions WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(&self.id)).await?;
         } else {
@@ -172,7 +172,7 @@ impl Session {
     }
 
     pub async fn delete_by_user(user_id: &str) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM sessions WHERE user_id = $1 RETURNING id";
+        let sql = sql!("DELETE FROM sessions WHERE user_id = $1 RETURNING id");
         let sids: Vec<String> = if is_hiqlite() {
             let rows = DB::hql().execute_returning(sql, params!(user_id)).await?;
 
@@ -202,7 +202,7 @@ impl Session {
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM sessions WHERE id = $1";
+        let sql = sql_map!(Session, "SELECT * FROM sessions WHERE id = $1");
         let slf: Self = if is_hiqlite() {
             client.query_map_one(sql, params!(id)).await?
         } else {
@@ -218,7 +218,10 @@ impl Session {
 
     // not cached -> only used in the admin ui and can get very big
     pub async fn find_all(state: SessionState) -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM sessions WHERE state = $1 ORDER BY exp DESC";
+        let sql = sql_map!(
+            Session,
+            "SELECT * FROM sessions WHERE state = $1 ORDER BY exp DESC"
+        );
         let sessions = if is_hiqlite() {
             DB::hql().query_map(sql, params!(state.as_str())).await?
         } else {
@@ -245,13 +248,16 @@ impl Session {
 
         if let Some(token) = continuation_token {
             if backwards {
-                let sql = r"
+                let sql = sql_map!(
+                    Session,
+                    r"
 SELECT *
 FROM sessions
 WHERE exp >= $1 AND id != $2 AND state = $3
 ORDER BY exp ASC
 LIMIT $4
-OFFSET $5";
+OFFSET $5"
+                );
 
                 let mut rows: Vec<Self> = if is_hiqlite() {
                     DB::hql()
@@ -272,13 +278,16 @@ OFFSET $5";
                 }
                 res = Some(rows);
             } else {
-                let sql = r"
+                let sql = sql_map!(
+                    Session,
+                    r"
 SELECT *
 FROM sessions
 WHERE exp <= $1 AND id != $2 AND state = $3
 ORDER BY exp DESC
 LIMIT $4
-OFFSET $5";
+OFFSET $5"
+                );
 
                 let rows: Vec<Self> = if is_hiqlite() {
                     DB::hql()
@@ -301,13 +310,16 @@ OFFSET $5";
         } else if backwards {
             // backwards without any continuation token will simply
             // serve the last elements without any other conditions
-            let sql = r"
+            let sql = sql_map!(
+                Session,
+                r"
 SELECT *
 FROM sessions
 WHERE state = $1
 ORDER BY exp ASC
 LIMIT $2
-OFFSET $3";
+OFFSET $3"
+            );
 
             let mut rows: Vec<Self> = if is_hiqlite() {
                 DB::hql()
@@ -323,13 +335,16 @@ OFFSET $3";
             }
             res = Some(rows);
         } else {
-            let sql = r"
+            let sql = sql_map!(
+                Session,
+                r"
 SELECT *
 FROM sessions
 WHERE state = $1
 ORDER BY exp DESC
 LIMIT $2
-OFFSET $3";
+OFFSET $3"
+            );
 
             let rows: Vec<Self> = if is_hiqlite() {
                 DB::hql()
@@ -357,7 +372,7 @@ OFFSET $3";
     /// Invalidates all sessions by setting the expiry to `now()`
     pub async fn invalidate_all() -> Result<(), ErrorResponse> {
         let now = Utc::now().timestamp() - 1;
-        let sql = "UPDATE sessions SET exp = $1 WHERE exp > $1";
+        let sql = sql!("UPDATE sessions SET exp = $1 WHERE exp > $1");
 
         let rows_affected = if is_hiqlite() {
             DB::hql().execute(sql, params!(now)).await?
@@ -374,7 +389,7 @@ OFFSET $3";
 
     /// Returns `Vec<SessionId>`
     pub async fn invalidate_for_user(uid: &str) -> Result<Vec<String>, ErrorResponse> {
-        let sql = "DELETE FROM sessions WHERE user_id = $1 RETURNING id";
+        let sql = sql!("DELETE FROM sessions WHERE user_id = $1 RETURNING id");
         let sids: Vec<String> = if is_hiqlite() {
             let rows = DB::hql().execute_returning(sql, params!(uid)).await?;
 
@@ -416,14 +431,16 @@ OFFSET $3";
             ));
         }
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO
 sessions (id, csrf_token, user_id, roles, groups, is_mfa, state, exp, last_seen, remote_ip)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT(id) DO UPDATE
 SET user_id = $3, roles = $4, groups = $5, is_mfa = $6, state = $7, exp = $8, last_seen = $9,
     remote_ip = $10
-WHERE sessions.exp > $11";
+WHERE sessions.exp > $11"
+        );
 
         let rows_affected = if is_hiqlite() {
             DB::hql()
@@ -481,7 +498,7 @@ WHERE sessions.exp > $11";
     /// Refreshes `last_seen` without inserting or resurrecting a session.
     pub async fn touch_last_seen(&mut self) -> Result<(), ErrorResponse> {
         let now = Utc::now().timestamp();
-        let sql = "UPDATE sessions SET last_seen = $1 WHERE id = $2 AND exp > $1";
+        let sql = sql!("UPDATE sessions SET last_seen = $1 WHERE id = $2 AND exp > $1");
 
         let rows_affected = if is_hiqlite() {
             DB::hql().execute(sql, params!(now, &self.id)).await?
@@ -571,10 +588,12 @@ WHERE sessions.exp > $11";
 
         // This function MUST NOT use `self.upsert()`, because it might insert
         // a new session during a race-condition.
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE sessions
 SET last_seen = $1, state = $2, user_id = $3, roles = $4, groups = $5, is_mfa = $6
-WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)";
+WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
+        );
 
         let rows_affected = if is_hiqlite() {
             DB::hql()
@@ -746,7 +765,7 @@ impl Session {
         let now = Utc::now().timestamp() - 1;
         let state = SessionState::LoggedOut.as_str().to_string();
 
-        let sql = "UPDATE sessions SET exp = $1, state = $2 WHERE id = $3";
+        let sql = sql!("UPDATE sessions SET exp = $1, state = $2 WHERE id = $3");
         if is_hiqlite() {
             DB::hql()
                 .execute(sql, params!(now, state, &self.id))

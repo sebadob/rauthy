@@ -2,7 +2,7 @@ use crate::database::{Cache, DB};
 use crate::entity::users::User;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::groups::{GroupRequest, GroupResponse};
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_GROUPS};
 use rauthy_common::is_hiqlite;
@@ -12,7 +12,7 @@ use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromPgRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow, FromPgRow, ToSchema)]
 pub struct Group {
     pub id: String,
     pub name: String,
@@ -42,7 +42,7 @@ impl Group {
                 .and_then(|json| serde_json::to_vec(&json).ok()),
         };
 
-        let sql = "INSERT INTO groups (id, name, meta) VALUES ($1, $2, $3)";
+        let sql = sql!("INSERT INTO groups (id, name, meta) VALUES ($1, $2, $3)");
         if is_hiqlite() {
             DB::hql()
                 .execute(
@@ -68,7 +68,7 @@ impl Group {
         let group = Group::find(id).await?;
         let users = User::find_with_group(&group.name).await?;
 
-        let sql = "DELETE FROM groups WHERE id = $1";
+        let sql = sql!("DELETE FROM groups WHERE id = $1");
 
         if is_hiqlite() {
             let mut txn: Vec<(&str, Params)> = Vec::with_capacity(users.len() + 1);
@@ -104,9 +104,9 @@ impl Group {
 
     // Returns a single group by id
     pub async fn find(id: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM groups WHERE id = $1";
+        let sql = sql_map!(Group, "SELECT * FROM groups WHERE id = $1");
         let res = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
@@ -121,9 +121,9 @@ impl Group {
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM groups";
+        let sql = sql_map!(Group, "SELECT * FROM groups");
         let res = if is_hiqlite() {
-            client.query_as(sql, params!()).await?
+            client.query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 2).await?
         };
@@ -153,7 +153,7 @@ impl Group {
         if group.name == new_group.name {
             // This update is a lot simpler. We only need to update metadata and don't need to
             // care about anything else.
-            let sql = "UPDATE groups SET meta = $1 WHERE id = $2";
+            let sql = sql!("UPDATE groups SET meta = $1 WHERE id = $2");
             if is_hiqlite() {
                 client
                     .execute(sql, params!(new_group.meta.clone(), new_group.id.clone()))
@@ -167,7 +167,7 @@ impl Group {
         }
 
         let users = User::find_with_group(&group.name).await?;
-        let sql = "UPDATE groups SET name = $1, meta = $2 WHERE id = $3";
+        let sql = sql!("UPDATE groups SET name = $1, meta = $2 WHERE id = $3");
         if is_hiqlite() {
             let mut txn: Vec<(&str, Params)> = Vec::with_capacity(users.len() + 1);
 

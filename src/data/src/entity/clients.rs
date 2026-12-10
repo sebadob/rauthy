@@ -17,7 +17,7 @@ use chrono::Utc;
 use cryptr::{EncKeys, EncValue, utils};
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::clients::{
     ClientResponse, DynamicClientRequest, DynamicClientResponse, EphemeralClientRequest,
     NewClientRequest, ScimClientRequestResponse,
@@ -71,7 +71,7 @@ WHERE id = $28";
 /// performance, when we do reads on clients, which we do most of the time.
 ///
 /// `*_lifetime` values are meant to be in seconds.
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, FromPgRow)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, FromRow, FromPgRow)]
 pub struct Client {
     pub id: String,
     pub name: Option<String>,
@@ -275,10 +275,12 @@ impl Client {
         let created = Utc::now().timestamp();
         let (_secret_plain, registration_token) = Self::generate_new_secret()?;
 
-        let sql_2 = r"
+        let sql_2 = sql!(
+            r"
 INSERT INTO
 clients_dyn (id, created, registration_token, token_endpoint_auth_method)
-VALUES ($1, $2, $3, $4)";
+VALUES ($1, $2, $3, $4)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -472,9 +474,9 @@ VALUES ($1, $2, $3, $4)";
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM clients WHERE id = $1";
+        let sql = sql_map!(Client, "SELECT * FROM clients WHERE id = $1");
         let slf: Self = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
@@ -487,9 +489,9 @@ VALUES ($1, $2, $3, $4)";
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM clients";
+        let sql = sql_map!(Client, "SELECT * FROM clients");
         let clients = if is_hiqlite() {
-            DB::hql().query_as(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 2).await?
         };
@@ -503,9 +505,12 @@ VALUES ($1, $2, $3, $4)";
         // Unfortunately, we cannot build the `IN` value upfront and use prepared statements,
         // which is why we will filter on the client side for now.
         // The
-        let sql = "SELECT * FROM clients WHERE backchannel_logout_uri IS NOT NULL";
+        let sql = sql_map!(
+            Client,
+            "SELECT * FROM clients WHERE backchannel_logout_uri IS NOT NULL"
+        );
         let clients = if is_hiqlite() {
-            DB::hql().query_as(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 0).await?
         }
@@ -523,7 +528,7 @@ VALUES ($1, $2, $3, $4)";
 
     /// Returns all registered `client_uri`s to be used during `USER_REG_OPEN_REDIRECT` checks.
     pub async fn find_all_client_uris() -> Result<Vec<String>, ErrorResponse> {
-        let sql = "SELECT client_uri FROM clients WHERE client_uri IS NOT NULL";
+        let sql = sql!("SELECT client_uri FROM clients WHERE client_uri IS NOT NULL");
         let uris = if is_hiqlite() {
             DB::hql()
                 .query_raw(sql, params!())
@@ -578,10 +583,14 @@ VALUES ($1, $2, $3, $4)";
     /// This is an expensive query using `LIKE`, only use when necessary.
     pub async fn find_with_scope(scope_name: &str) -> Result<Vec<Self>, ErrorResponse> {
         let like = format!("%{scope_name}%");
-        let sql = "SELECT * FROM clients WHERE scopes LIKE $1 OR default_scopes LIKE $1";
+        let sql = sql_map!(
+            Client,
+            r"
+SELECT * FROM clients WHERE scopes LIKE $1 OR default_scopes LIKE $1"
+        );
 
         let mut clients: Vec<Self> = if is_hiqlite() {
-            DB::hql().query_as(sql, params!(like)).await?
+            DB::hql().query_map(sql, params!(like)).await?
         } else {
             DB::pg_query(sql, &[&like], 0).await?
         };
@@ -803,10 +812,12 @@ VALUES ($1, $2, $3, $4)";
         new_kid: String,
         old_kid: &str,
     ) -> Result<bool, ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE clients
 SET secret = $1, secret_kid = $2
-WHERE id = $3 AND (secret_kid = $4 OR secret_kid IS NULL)";
+WHERE id = $3 AND (secret_kid = $4 OR secret_kid IS NULL)"
+        );
 
         let rows_affected = if is_hiqlite() {
             DB::hql()
@@ -858,10 +869,12 @@ WHERE id = $3 AND (secret_kid = $4 OR secret_kid IS NULL)";
             client_dyn.registration_token = registration_token;
         }
 
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE clients_dyn
 SET registration_token = $1, token_endpoint_auth_method = $2, last_used = $3
-WHERE id = $4";
+WHERE id = $4"
+        );
 
         if is_hiqlite() {
             let mut txn = Vec::with_capacity(2);
@@ -1926,37 +1939,51 @@ pub(crate) fn hql_delete_statements(drop_legacy: bool) -> Vec<(&'static str, boo
     let mut stmts = vec![
         (SQL_CONSENT_DELETE_BY_CLIENT, true),
         (
-            r"
+            sql!(
+                r"
 UPDATE issued_tokens SET revoked = true
 WHERE jti IN (
     SELECT access_token_jti FROM refresh_tokens_devices
     WHERE device_id IN (SELECT id FROM devices WHERE client_id = $1)
-)",
+)"
+            ),
             true,
         ),
         (
-            r"
+            sql!(
+                r"
 DELETE FROM refresh_tokens_devices
-WHERE device_id IN (SELECT id FROM devices WHERE client_id = $1)",
+WHERE device_id IN (SELECT id FROM devices WHERE client_id = $1)"
+            ),
             true,
         ),
     ];
     if drop_legacy {
         stmts.push((
-            r"
+            sql!(
+                r"
 UPDATE issued_tokens SET revoked = true
-WHERE jti IN (SELECT access_token_jti FROM refresh_tokens WHERE client_id IS NULL)",
+WHERE jti IN (SELECT access_token_jti FROM refresh_tokens WHERE client_id IS NULL)"
+            ),
             false,
         ));
-        stmts.push(("DELETE FROM refresh_tokens WHERE client_id IS NULL", false));
+        stmts.push((
+            sql!("DELETE FROM refresh_tokens WHERE client_id IS NULL"),
+            false,
+        ));
     }
     stmts.push((
-        r"
+        sql!(
+            r"
 UPDATE issued_tokens SET revoked = true
-WHERE jti IN (SELECT access_token_jti FROM refresh_tokens WHERE client_id = $1)",
+WHERE jti IN (SELECT access_token_jti FROM refresh_tokens WHERE client_id = $1)"
+        ),
         true,
     ));
-    stmts.push(("DELETE FROM refresh_tokens WHERE client_id = $1", true));
+    stmts.push((
+        sql!("DELETE FROM refresh_tokens WHERE client_id = $1"),
+        true,
+    ));
     stmts.push((SQL_CLIENT_DELETE, true));
     stmts
 }
