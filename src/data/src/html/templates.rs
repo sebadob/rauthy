@@ -86,7 +86,7 @@ pub enum HtmlTemplate {
     PasswordReset(TplPasswordReset),
     RegAccInitImmediate(TplRegAccInitImmediate),
     PasswordResetLinkAlways(bool),
-    RestrictedEmailDomain(String),
+    RestrictedEmailDomain(Vec<String>),
     StatusCode(StatusCode),
     UserValues,
 }
@@ -139,8 +139,7 @@ impl HtmlTemplate {
             | Self::ClientUrl(i)
             | Self::CsrfToken(i)
             | Self::EmailOld(i)
-            | Self::EmailNew(i)
-            | Self::RestrictedEmailDomain(i) => i.clone(),
+            | Self::EmailNew(i) => i.clone(),
             Self::ClientFaviconUpdated(i) => i.map_or_default(|i| i.to_string()),
             Self::ClientLogoUpdated(i) => i.map_or_default(|i| i.to_string()),
             Self::ConsentContent(i) => i.to_json_escaped(),
@@ -150,11 +149,25 @@ impl HtmlTemplate {
             Self::PasskeyRegType => RauthyConfig::get().vars.webauthn.passkey_reg_type_str(),
             Self::PasswordReset(i) => serde_json::to_string(i).unwrap(),
             Self::RegAccInitImmediate(i) => serde_json::to_string(i).unwrap(),
+            Self::RestrictedEmailDomain(i) => serde_json::to_string(i).unwrap(),
             Self::StatusCode(i) => i.to_string(),
             Self::UserValues => {
                 serde_json::to_string(&RauthyConfig::get().vars.user_values).unwrap()
             }
         }
+    }
+
+    /// The configured restricted E-Mail domains, sorted for a deterministic order in the UI.
+    pub(crate) fn restricted_email_domains() -> Vec<String> {
+        let mut domains: Vec<String> = RauthyConfig::get()
+            .vars
+            .user_registration
+            .domain_restriction
+            .iter()
+            .cloned()
+            .collect();
+        domains.sort_unstable();
+        domains
     }
 
     /// The registration page renders password fields only with
@@ -1102,14 +1115,7 @@ impl UserRegisterHtml<'_> {
             templates: &[
                 acc_init,
                 HtmlTemplate::ClientName(client_name),
-                HtmlTemplate::RestrictedEmailDomain(
-                    RauthyConfig::get()
-                        .vars
-                        .user_registration
-                        .domain_restriction
-                        .clone()
-                        .unwrap_or_default(),
-                ),
+                HtmlTemplate::RestrictedEmailDomain(HtmlTemplate::restricted_email_domains()),
                 HtmlTemplate::UserValues,
                 auth_providers,
             ],

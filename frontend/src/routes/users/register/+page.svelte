@@ -49,7 +49,7 @@
 
     let refEmail: undefined | HTMLInputElement = $state();
 
-    let restrictedDomain = $state('');
+    let restrictedDomains: string[] = $state([]);
     let accInit: undefined | RegAccInitImmediate = $state();
     let passwordConfirm = $state('');
     let policyAccepted = $state(false);
@@ -256,7 +256,10 @@
             }
         }
 
-        if (restrictedDomain && !emailDomainMatches(values.email, restrictedDomain)) {
+        if (
+            restrictedDomains.length > 0 &&
+            !restrictedDomains.some(domain => emailDomainMatches(values.email, domain))
+        ) {
             err = t.register.domainErr;
             return;
         }
@@ -323,7 +326,7 @@
     <title>{t?.register.register || 'Register'}</title>
 </svelte:head>
 
-<Template id={TPL_RESTRICTED_EMAIL_DOMAIN} bind:value={restrictedDomain} />
+<Template id={TPL_RESTRICTED_EMAIL_DOMAIN} bind:value={restrictedDomains} />
 <Template id={TPL_REG_ACC_INIT_IMMEDIATE} bind:value={accInit} />
 <Template id={TPL_USER_VALUES_CONFIG} bind:value={config} />
 <Template id={TPL_AUTH_PROVIDERS} bind:value={providers} />
@@ -333,9 +336,9 @@
     <div class="public-card register-card">
         <div class="domainTxt">
             <h1>{t.register.userReg}</h1>
-            {#if restrictedDomain}
+            {#if restrictedDomains.length > 0}
                 {t.register.domainRestricted}<br />
-                {t.register.domainAllowed} <code>@{restrictedDomain}</code>
+                {t.register.domainAllowed} <code>@{restrictedDomains.join(', ')}</code>
             {/if}
         </div>
 

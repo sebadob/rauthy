@@ -63,11 +63,11 @@ you may only want users to register with their work E-Mail:
 ```toml
 [user_registration]
 # Can be used when 'open_user_reg = true' to restrict the domains for
-# a registration. For instance, set it to
-# 'user_reg_domain_restriction = gmail.com' to allow only
-# registrations with 'user@gmail.com'.
+# a registration. Accepts a single String or an Array of Strings. For
+# instance, set it to 'user_reg_domain_restriction = gmail.com' to allow
+# only registrations with 'user@gmail.com'.
 #
-# overwritten by: USER_REG_DOMAIN_RESTRICTION
+# overwritten by: USER_REG_DOMAIN_RESTRICTION - single String or \n separated values
 domain_restriction = 'my-domain.com'
 ```
 
@@ -81,9 +81,14 @@ The same applies to the `domain_blacklist`, the `reserved_names` and the subaddr
 Both domain rules are compared against the exact domain part of the address, everything after the
 last `@`, and they are case-insensitive. With `domain_restriction = 'my-domain.com'`, the address
 `me@my-domain.com` is allowed, while `me@MY-DOMAIN.com` is allowed as well, and
-`me@sub.my-domain.com`, `me@evil-my-domain.com` and `me@my-domain.com.evil.tld` are not. A
-restriction covers exactly one mail server, the way a `reserved_names` entry covers exactly one
-mailbox.
+`me@sub.my-domain.com`, `me@evil-my-domain.com` and `me@my-domain.com.evil.tld` are not. Every
+entry of the restriction covers exactly one mail server, the way a `reserved_names` entry covers
+exactly one mailbox.
+
+The value accepts a single String or an Array of Strings. The registration form lists all allowed
+domains comma-separated, and registrations only work with an address of one of them. With a single
+domain, the form displays that fixed domain exactly as before. The env override
+`USER_REG_DOMAIN_RESTRICTION` accepts newline-separated values as well.
 
 ## Domain Blacklisting
 
@@ -114,11 +119,11 @@ You have the following config option:
 ```toml
 [user_registration]
 # Can be used when 'open_user_reg = true' to restrict the domains for
-# a registration. For instance, set it to
-# 'user_reg_domain_restriction = gmail.com' to allow only
-# registrations with 'user@gmail.com'.
+# a registration. Accepts a single String or an Array of Strings. For
+# instance, set it to 'user_reg_domain_restriction = gmail.com' to allow
+# only registrations with 'user@gmail.com'.
 #
-# overwritten by: USER_REG_DOMAIN_RESTRICTION
+# overwritten by: USER_REG_DOMAIN_RESTRICTION - single String or \n separated values
 #domain_restriction = 'my-domain.com'
 
 # If `open_user_reg = true`, you can blacklist certain domains on

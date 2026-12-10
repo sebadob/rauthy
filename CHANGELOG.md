@@ -42,6 +42,14 @@ work automatically.
 
 [#2070](https://github.com/sebadob/rauthy/pull/2070)
 
+#### Multiple restricted E-Mail domains during registration
+
+`user_registration.domain_restriction` accepted a single domain before and keeps working with a
+single domain exactly as it did. It now also accepts an Array of Strings, so a deployment can allow
+registration for more than one domain.
+
+[#2084](https://github.com/sebadob/rauthy/pull/2084)
+
 #### SCIM `displayName`
 
 The `displayName` during SCIM updates is now using the users full name, and only if it's empty, it
