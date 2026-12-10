@@ -908,6 +908,9 @@ async fn test_client_credentials_custom_claims() -> Result<(), Box<dyn Error>> {
     assert!(raw.get("tenant").is_none());
     assert!(raw.get("tier").is_none());
     assert!(raw.get("level").is_none());
+    // this grant authenticates the client only, so there is no authentication context
+    assert!(raw.get("auth_time").is_none());
+    assert!(raw.get("amr").is_none());
 
     // `claims_at_root`: the same claims are now emitted flattened at the token
     // root instead of nested under `custom`

@@ -388,7 +388,7 @@ async fn rotate_refresh_token(
     // here - otherwise `auth_time` (derived from `last_login`) would advance on every refresh.
     // The `auth_time` is carried on the refresh token claims instead (see below).
 
-    let auth_time = if let Some(ts) = claims.auth_time {
+    let auth_time = if let Some(ts) = claims.common.auth_time {
         AuthTime::given(ts)
     } else {
         // This is not 100% correct but will make the migration from older to new refresh

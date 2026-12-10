@@ -89,6 +89,9 @@ impl LogoutToken<'_> {
                 jti: Some(self.jti.as_ref()),
                 aud: Audience::single(self.aud),
                 sub: self.sub,
+                // a logout token carries no authentication context of its own
+                auth_time: None,
+                amr: None,
                 typ: self.typ.clone().unwrap_or(JwtTokenType::Logout),
                 azp: self.aud,
                 scope: None,

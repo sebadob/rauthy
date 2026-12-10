@@ -21,6 +21,10 @@ pub struct JwtCommonClaims<'a> {
     pub aud: Audience<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_time: Option<i64>,
+    #[serde(borrow, skip_serializing_if = "Option::is_none")]
+    pub amr: Option<Vec<&'a str>>,
     // pub nonce: Option<&'a str>,
     pub typ: JwtTokenType,
     pub azp: &'a str,
@@ -150,8 +154,6 @@ pub struct JwtIdClaims<'a> {
     #[serde(borrow, flatten)]
     pub common: JwtCommonClaims<'a>,
 
-    pub amr: Vec<&'a str>,
-    pub auth_time: i64,
     pub at_hash: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sid: Option<&'a str>,
@@ -337,8 +339,6 @@ pub struct JwtRefreshClaims<'a> {
     pub common: JwtCommonClaims<'a>,
 
     pub uid: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub auth_time: Option<i64>,
     /// RFC 8707 resource granted to the original token. Carried so a refreshed access
     /// token keeps its audience binding; a refresh may never widen the resource set.
     /// `default` for backwards compatibility with tokens issued by an older version.
@@ -442,6 +442,8 @@ mod tests {
             jti: Some("jti123"),
             aud: Audience::single("client-id"),
             sub: Some("user-id"),
+            auth_time: Some(1_700_000_000),
+            amr: Some(vec!["pwd"]),
             typ: JwtTokenType::Bearer,
             azp: "client-id",
             scope: Some(Cow::Borrowed("openid profile oap")),
@@ -502,6 +504,9 @@ mod tests {
         // reserved / common claims are unaffected
         assert_eq!(v["iss"], json!("https://auth.example.com"));
         assert_eq!(v["email"], json!("a@b.c"));
+        // the auth claims are emitted at the root of the access token
+        assert_eq!(v["auth_time"], json!(1_700_000_000));
+        assert_eq!(v["amr"], json!(["pwd"]));
     }
 
     // (b) Round-trip via `from_slice` (mirrors token introspection in `token_info.rs`):
@@ -545,6 +550,8 @@ mod tests {
             "scope",
             "azp",
             "typ",
+            "auth_time",
+            "amr",
         ] {
             assert!(
                 !cf.contains_key(reserved),
@@ -568,8 +575,6 @@ mod tests {
 
         let claims = JwtIdClaims {
             common: common(),
-            amr: vec!["pwd"],
-            auth_time: 1_700_000_000,
             at_hash: "hash",
             sid: None,
             email: None,
@@ -704,6 +709,34 @@ mod tests {
         );
     }
 
+    // Tokens issued before the access token carried these claims must still parse:
+    // both are optional and simply absent from the payload.
+    #[test]
+    fn tokens_without_auth_claims_still_parse() {
+        let strip_auth_claims = |mut value: serde_json::Value| {
+            let obj = value.as_object_mut().expect("claim object");
+            obj.remove("auth_time");
+            obj.remove("amr");
+            serde_json::to_vec(&value).unwrap()
+        };
+
+        let common_bytes = strip_auth_claims(serde_json::to_value(common()).unwrap());
+        let back = serde_json::from_slice::<JwtCommonClaims>(&common_bytes).unwrap();
+        assert!(back.auth_time.is_none());
+        assert!(back.amr.is_none());
+
+        let refresh = JwtRefreshClaims {
+            common: common(),
+            uid: "user-id",
+            resource: None,
+            consent_exempt: false,
+        };
+        let refresh_bytes = strip_auth_claims(serde_json::to_value(&refresh).unwrap());
+        let back = serde_json::from_slice::<JwtRefreshClaims>(&refresh_bytes).unwrap();
+        assert!(back.common.auth_time.is_none());
+        assert!(back.common.amr.is_none());
+    }
+
     #[test]
     fn refresh_consent_exempt_claim() {
         let claims = |consent_exempt| JwtRefreshClaims {
@@ -714,7 +747,6 @@ mod tests {
                 ..common()
             },
             uid: "user-id",
-            auth_time: Some(1_700_000_000),
             resource: None,
             consent_exempt,
         };

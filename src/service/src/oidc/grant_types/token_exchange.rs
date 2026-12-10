@@ -117,14 +117,22 @@ pub async fn grant_type_token_exchange(
         ));
     };
     // The claims borrow from this buffer, so a single one is enough as long as the subject claims
-    // are dropped before it is re-used for the `actor_token`. The only two values needed
-    // afterwards are `sub` and `scope`, and both are allocated into a `String` further down
-    // anyway, so extracting them here costs nothing extra and saves a second 512 byte buffer.
+    // are dropped before it is re-used for the `actor_token`. Everything needed afterwards is
+    // extracted here; `sub`, `scope` and `amr` are allocated into owned `String`s anyway, so
+    // extracting them costs nothing extra and saves a second 512 byte buffer.
     let mut buf = Vec::with_capacity(512);
 
     // The subject's `act` borrows from the buffer too, so its `sub`s are copied out, outermost
     // first.
-    let (subject_sub, subject_scope, subject_exp, subject_act, subject_issued) = {
+    let (
+        subject_sub,
+        subject_scope,
+        subject_exp,
+        subject_auth_time,
+        subject_amr,
+        subject_act,
+        subject_issued,
+    ) = {
         let (subject_claims, subject_issued) =
             validate_exchange_token(subject_token, subject_token_type, "subject_token", &mut buf)
                 .await?;
@@ -132,6 +140,11 @@ pub async fn grant_type_token_exchange(
             subject_claims.common.sub.map(ToString::to_string),
             subject_claims.common.scope.map(|s| s.to_string()),
             subject_claims.common.exp,
+            subject_claims.common.auth_time,
+            subject_claims
+                .common
+                .amr
+                .map(|amr| amr.into_iter().map(String::from).collect::<Vec<String>>()),
             act_chain_subs(subject_claims.act.as_ref()),
             subject_issued,
         )
@@ -303,6 +316,8 @@ pub async fn grant_type_token_exchange(
         sid,
         target,
         act,
+        subject_auth_time,
+        subject_amr,
     )
     .await?;
 
