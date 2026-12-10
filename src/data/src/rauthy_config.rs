@@ -21,7 +21,7 @@ use regex::Regex;
 use serde::Serialize;
 use spow::pow::Pow;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, btree_map};
+use std::collections::{BTreeMap, HashSet, btree_map};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 use std::ops::{Add, Sub};
@@ -1599,7 +1599,7 @@ Your account has not been compromised and no data was leaked.".into()),
             },
             user_registration: VarsUserRegistration {
                 enable: false,
-                domain_restriction: None,
+                domain_restriction: HashSet::default(),
                 domain_blacklist: Vec::default(),
                 allow_open_redirect: false,
                 post_reset_redirect_uri: None,
@@ -4495,13 +4495,14 @@ impl Vars {
         if let Some(v) = t_bool(&mut table, "user_registration", "enable", "OPEN_USER_REG") {
             self.user_registration.enable = v;
         }
-        if let Some(v) = t_str(
+        if let Some(v) = t_str_or_vec(
             &mut table,
             "user_registration",
             "domain_restriction",
             "USER_REG_DOMAIN_RESTRICTION",
         ) {
-            self.user_registration.domain_restriction = Some(v.to_lowercase());
+            self.user_registration.domain_restriction =
+                v.into_iter().map(|v| v.to_lowercase()).collect();
         }
         if let Some(v) = t_str_vec(
             &mut table,
@@ -5048,7 +5049,7 @@ impl Vars {
         if !self.user_registration.enable {
             missing.push("`user_registration.enable = true`");
         }
-        if self.user_registration.domain_restriction.is_none() {
+        if self.user_registration.domain_restriction.is_empty() {
             missing.push("`user_registration.domain_restriction = '<your domain>'`");
         }
         if !self.user_registration.reject_plus_subaddressing {
@@ -5813,7 +5814,7 @@ pub struct VarsUserPictures {
 #[derive(Debug)]
 pub struct VarsUserRegistration {
     pub enable: bool,
-    pub domain_restriction: Option<String>,
+    pub domain_restriction: HashSet<String, ahash::RandomState>,
     pub domain_blacklist: Vec<String>,
     pub allow_open_redirect: bool,
     pub post_reset_redirect_uri: Option<String>,
@@ -5824,7 +5825,7 @@ pub struct VarsUserRegistration {
 
 impl VarsUserRegistration {
     pub fn validate_email_domain(&self, email: &str) -> Result<(), ErrorResponse> {
-        if self.domain_restriction.is_none() && self.domain_blacklist.is_empty() {
+        if self.domain_restriction.is_empty() && self.domain_blacklist.is_empty() {
             return Ok(());
         }
 
@@ -5835,11 +5836,23 @@ impl VarsUserRegistration {
             ));
         };
 
-        if let Some(restriction) = &self.domain_restriction {
-            if !domain.eq_ignore_ascii_case(restriction) {
+        if !self.domain_restriction.is_empty() {
+            if !self
+                .domain_restriction
+                .iter()
+                .any(|restricted| domain.eq_ignore_ascii_case(restricted))
+            {
+                let mut domains: Vec<&str> =
+                    self.domain_restriction.iter().map(String::as_str).collect();
+                domains.sort_unstable();
+                let restricted = domains
+                    .iter()
+                    .map(|d| format!("@{d}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
-                    format!("Domains are restricted to '@{restriction}'"),
+                    format!("Domains are restricted to '{restricted}'"),
                 ));
             }
         } else if self
@@ -6249,6 +6262,44 @@ pub fn t_str_vec(
         res.push(s);
     }
     Some(res)
+}
+
+/// Accepts a single string or an array of strings. The env override holds newline-separated
+/// values, consistent with `t_str_vec`.
+fn t_str_or_vec(
+    map: &mut toml::Table,
+    parent: &str,
+    key: &str,
+    env_var: &str,
+) -> Option<Vec<String>> {
+    let value = map.remove(key);
+
+    if !env_var.is_empty()
+        && let Ok(v) = env::var(env_var)
+    {
+        return Some(
+            v.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from)
+                .collect(),
+        );
+    }
+
+    match value? {
+        Value::String(s) => Some(vec![s]),
+        Value::Array(arr) => {
+            let mut res = Vec::with_capacity(arr.len());
+            for value in arr {
+                let Value::String(s) = value else {
+                    panic!("{}", err_t(key, parent, "String"));
+                };
+                res.push(s);
+            }
+            Some(res)
+        }
+        _ => panic!("{}", err_t(key, parent, "String or Array of Strings")),
+    }
 }
 
 pub fn t_table(map: &mut toml::Table, key: &str) -> toml::Table {
@@ -6727,6 +6778,38 @@ url = 'https://consent.example.com'
         vars.user_registration
             .validate_email_domain("me@anywhere.tld")
             .expect("no domain rules configured");
+    }
+
+    #[test]
+    fn user_registration_validate_email_domain_with_a_list() {
+        let mut vars = Vars::default();
+        let mut table: toml::Table = toml::from_str(
+            "[user_registration]\ndomain_restriction = ['my-domain.com', 'other.tld']",
+        )
+        .unwrap();
+        vars.parse_user_registration(&mut table);
+
+        vars.user_registration
+            .validate_email_domain("me@my-domain.com")
+            .expect("first restricted domain");
+        vars.user_registration
+            .validate_email_domain("me@OTHER.TLD")
+            .expect("second restricted domain, case-insensitive");
+        let err = vars
+            .user_registration
+            .validate_email_domain("me@evil.tld")
+            .expect_err("outside both domains");
+        assert!(err.message.contains("@my-domain.com"), "{err:?}");
+        assert!(err.message.contains("@other.tld"), "{err:?}");
+
+        // an empty list restricts nothing
+        let mut vars = Vars::default();
+        let mut table: toml::Table =
+            toml::from_str("[user_registration]\ndomain_restriction = []").unwrap();
+        vars.parse_user_registration(&mut table);
+        vars.user_registration
+            .validate_email_domain("me@anywhere.tld")
+            .expect("empty list restricts nothing");
     }
 
     #[test]
@@ -7219,7 +7302,7 @@ default_scopes = ['profile']
         let mut vars = vars_minimally_valid();
         vars.user_registration.danger_reg_acc_init_immediate = true;
         vars.user_registration.enable = true;
-        vars.user_registration.domain_restriction = Some("localhost".to_string());
+        vars.user_registration.domain_restriction = ["localhost".to_string()].into_iter().collect();
         vars.user_registration.reject_plus_subaddressing = true;
         vars.user_values.self_service_email_change_deny = true;
         vars

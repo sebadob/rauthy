@@ -11,6 +11,7 @@ rauthy.log.*
 .lapce
 .DS_store
 .env
+.hiqlite-sql/
 .test_pid
 .tmp
 /data
@@ -30,3 +31,4 @@ templates/html
 gen-config.toml
 /assets/fido_mds/dataset.bin
 .direnv
+.ait/
