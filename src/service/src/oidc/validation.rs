@@ -20,9 +20,10 @@ use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
-use rauthy_jwt::claims::{JwtRefreshClaims, JwtTokenType};
+use rauthy_jwt::claims::{JwtAmrValue, JwtRefreshClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
 use std::ops::Add;
+use std::str::FromStr;
 use std::time::Duration;
 use tracing::{debug, error, warn};
 
@@ -398,10 +399,24 @@ async fn rotate_refresh_token(
         AuthTime::now()
     };
 
+    // Parse the wire strings into `JwtAmrValue` so the issuance pipeline stays typed.
+    let amr: Option<Vec<JwtAmrValue>> = claims
+        .common
+        .amr
+        .as_deref()
+        .map(|amr| {
+            amr.iter()
+                .copied()
+                .map(JwtAmrValue::from_str)
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+
     let result = TokenSet::from_user(
         &user,
         &client,
         auth_time,
+        amr.as_deref(),
         dpop_fingerprint,
         None,
         rt_scope.map(TokenScopes::new),

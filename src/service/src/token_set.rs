@@ -197,7 +197,7 @@ impl TokenSet {
         act: Option<ActClaim<'_>>,
         device_code_flow: DeviceCodeFlow,
         auth_time: Option<i64>,
-        amr: Option<&[&str]>,
+        amr: Option<&[JwtAmrValue]>,
     ) -> Result<(AccessTokenJti, String), ErrorResponse> {
         let did = match device_code_flow {
             DeviceCodeFlow::Yes(did) => Some(did),
@@ -263,7 +263,7 @@ impl TokenSet {
                 aud,
                 sub,
                 auth_time,
-                amr: amr.map(Vec::from),
+                amr: amr.map(|amr| amr.iter().map(JwtAmrValue::as_str).collect()),
                 typ: JwtTokenType::Bearer,
                 azp: &client.id,
                 scope: Some(scope),
@@ -367,7 +367,7 @@ impl TokenSet {
         scope: &str,
         scope_customs: Option<(Vec<&Scope>, &Option<HashMap<String, Vec<u8>>>)>,
         sid: Option<SessionId>,
-        amr: JwtAmrValue,
+        amr: &[JwtAmrValue],
     ) -> Result<String, ErrorResponse> {
         let config = RauthyConfig::get();
 
@@ -397,7 +397,7 @@ impl TokenSet {
                 aud,
                 sub: Some(user.id.as_str()),
                 auth_time: Some(auth_time.get()),
-                amr: Some(vec![amr.as_str()]),
+                amr: Some(amr.iter().map(JwtAmrValue::as_str).collect()),
                 typ: JwtTokenType::Id,
                 azp: &client.id,
                 scope: Some(Cow::Borrowed(scope)),
@@ -530,6 +530,7 @@ impl TokenSet {
         dpop_fingerprint: Option<DpopFingerprint>,
         client: &Client,
         auth_time: AuthTime,
+        amr: &[JwtAmrValue],
         access_token_lifetime: Duration,
         scope: Option<TokenScopes<'_>>,
         is_mfa: bool,
@@ -579,8 +580,7 @@ impl TokenSet {
                     aud: Audience::single(client.id.as_str()),
                     sub: None,
                     auth_time: Some(auth_time.get()),
-                    // the original authentication method is not recoverable at refresh time
-                    amr: None,
+                    amr: Some(amr.iter().map(JwtAmrValue::as_str).collect()),
                     typ: JwtTokenType::Refresh,
                     azp: &client.id,
                     scope: None,
@@ -690,7 +690,7 @@ impl TokenSet {
         resource: Option<&str>,
         act: Option<ActClaim<'_>>,
         auth_time: Option<i64>,
-        amr: Option<Vec<String>>,
+        amr: Option<Vec<JwtAmrValue>>,
     ) -> Result<Self, ErrorResponse> {
         let token_type = if dpop_fingerprint.is_some() {
             JwtTokenType::DPoP
@@ -736,10 +736,6 @@ impl TokenSet {
 
         // The exchanged token carries the authentication context of its subject, as far as
         // the subject token provides it.
-        let amr = amr
-            .as_ref()
-            .map(|amr| amr.iter().map(String::as_str).collect::<Vec<_>>());
-
         let (_jti, access_token) = Self::build_access_token(
             user,
             client,
@@ -837,6 +833,7 @@ impl TokenSet {
         user: &User,
         client: &Client,
         auth_time: AuthTime,
+        amr: Option<&[JwtAmrValue]>,
         dpop_fingerprint: Option<DpopFingerprint>,
         nonce: Option<TokenNonce>,
         scopes: Option<TokenScopes<'_>>,
@@ -926,9 +923,11 @@ impl TokenSet {
             JwtTokenType::Bearer
         };
 
-        // Both tokens share the same authentication context, so `amr` is computed once here:
-        // checking for an enabled OTP is a database query that must not run twice per login.
-        let amr = if auth_code_flow == AuthCodeFlow::Yes {
+        // Both tokens share the same authentication context, so `amr` is resolved once here.
+        // A refresh carries its claims' values forward unchanged. Deriving them for a fresh
+        // login means checking for an enabled OTP, which is a database query that must not
+        // run twice per login. A refresh token without the claim falls back to derivation.
+        let derived_value = if auth_code_flow == AuthCodeFlow::Yes {
             if user.has_webauthn_enabled() {
                 JwtAmrValue::Mfa
             } else if user.has_otp_enabled().await {
@@ -939,6 +938,8 @@ impl TokenSet {
         } else {
             JwtAmrValue::Pwd
         };
+        let derived_amr = vec![derived_value];
+        let amr: &[JwtAmrValue] = amr.unwrap_or(&derived_amr);
 
         let (jti, access_token) = Self::build_access_token(
             Some(user),
@@ -952,7 +953,7 @@ impl TokenSet {
             None,
             device_code_flow.clone(),
             Some(auth_time.get()),
-            Some(&[amr.as_str()]),
+            Some(amr),
         )
         .await?;
 
@@ -979,6 +980,7 @@ impl TokenSet {
                     dpop_fingerprint,
                     client,
                     auth_time,
+                    amr,
                     Duration::from_secs(lifetime as u64),
                     scopes.map(TokenScopes::new),
                     user.has_webauthn_enabled(),

@@ -13,7 +13,7 @@ use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
-use rauthy_jwt::claims::{JwtAccessClaims, JwtIdClaims, JwtTokenType};
+use rauthy_jwt::claims::{JwtAccessClaims, JwtAmrValue, JwtIdClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
 use std::iter;
 use std::str::FromStr;
@@ -144,7 +144,12 @@ pub async fn grant_type_token_exchange(
             subject_claims
                 .common
                 .amr
-                .map(|amr| amr.into_iter().map(String::from).collect::<Vec<String>>()),
+                .map(|amr| {
+                    amr.into_iter()
+                        .map(JwtAmrValue::from_str)
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?,
             act_chain_subs(subject_claims.act.as_ref()),
             subject_issued,
         )

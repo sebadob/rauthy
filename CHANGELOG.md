@@ -9,9 +9,10 @@
 Access tokens now also carry the `auth_time` and `amr` claims, with the same authentication context
 as the id token of the same token set. Both claims moved into the common JWT claims, so they are
 shared by all token types where they apply. A token exchange (RFC 8693) carries them over from its
-subject token. Refresh and logout tokens keep omitting them, and a `client_credentials` grant
-authenticates the client only, so its tokens carry no authentication context. Tokens issued before
-this change lack both claims and stay valid.
+subject token. A refresh carries the original values forward in its own claims, so every refreshed
+token set keeps the authentication context of the original login. Logout tokens keep omitting them,
+and a `client_credentials` grant authenticates the client only, so its tokens carry no
+authentication context. Tokens issued before this change lack both claims and stay valid.
 
 #### ATProto
 

@@ -303,6 +303,7 @@ pub async fn post_fed_cm_token(
         &client,
         AuthTime::given(user.last_login.unwrap_or_else(|| Utc::now().timestamp())),
         None,
+        None,
         payload.nonce.map(TokenNonce),
         None,
         None,

@@ -90,6 +90,7 @@ pub async fn grant_type_password(
         &user,
         &client,
         AuthTime::now(),
+        None,
         dpop_fingerprint,
         None,
         None,

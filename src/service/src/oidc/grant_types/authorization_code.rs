@@ -192,6 +192,7 @@ pub async fn grant_type_authorization_code(
         &user,
         &client,
         AuthTime::given(user.last_login.unwrap_or_else(|| Utc::now().timestamp())),
+        None,
         dpop_fingerprint,
         code.nonce.clone().map(TokenNonce),
         Some(TokenScopes::new(code.scopes.join(" "))),
