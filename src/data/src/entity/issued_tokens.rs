@@ -1,7 +1,7 @@
 use crate::database::DB;
 use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -64,10 +64,12 @@ impl IssuedToken {
 
     #[inline]
     async fn insert(&self) -> Result<(), ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO issued_tokens (jti, user_id, did, sid, exp)
 VALUES ($1, $2, $3, $4, $5)
-";
+"
+        );
         if is_hiqlite() {
             DB::hql()
                 .execute(
@@ -87,7 +89,7 @@ VALUES ($1, $2, $3, $4, $5)
     }
 
     pub async fn revoke(jti: String) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE issued_tokens SET revoked = $1 WHERE jti = $2";
+        let sql = sql!("UPDATE issued_tokens SET revoked = $1 WHERE jti = $2");
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(true, jti)).await?;
@@ -99,7 +101,7 @@ VALUES ($1, $2, $3, $4, $5)
     }
 
     pub async fn revoke_all() -> Result<(), ErrorResponse> {
-        let sql = "UPDATE issued_tokens SET revoked = $1";
+        let sql = sql!("UPDATE issued_tokens SET revoked = $1");
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(true)).await?;
@@ -111,7 +113,7 @@ VALUES ($1, $2, $3, $4, $5)
     }
 
     pub async fn revoke_for_device(did: &str) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE issued_tokens SET revoked = $1 WHERE did = $2";
+        let sql = sql!("UPDATE issued_tokens SET revoked = $1 WHERE did = $2");
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(true, did)).await?;
@@ -127,9 +129,9 @@ VALUES ($1, $2, $3, $4, $5)
         include_device_tokens: bool,
     ) -> Result<(), ErrorResponse> {
         let sql = if include_device_tokens {
-            "UPDATE issued_tokens SET revoked = $1 WHERE user_id = $2"
+            sql!("UPDATE issued_tokens SET revoked = $1 WHERE user_id = $2")
         } else {
-            "UPDATE issued_tokens SET revoked = $1 WHERE user_id = $2 AND did IS NULL"
+            sql!("UPDATE issued_tokens SET revoked = $1 WHERE user_id = $2 AND did IS NULL")
         };
 
         if is_hiqlite() {
@@ -146,9 +148,9 @@ VALUES ($1, $2, $3, $4, $5)
         include_device_tokens: bool,
     ) -> Result<(), ErrorResponse> {
         let sql = if include_device_tokens {
-            "UPDATE issued_tokens SET revoked = $1 WHERE sid = $2"
+            sql!("UPDATE issued_tokens SET revoked = $1 WHERE sid = $2")
         } else {
-            "UPDATE issued_tokens SET revoked = $1 WHERE sid = $2 AND did IS NULL"
+            sql!("UPDATE issued_tokens SET revoked = $1 WHERE sid = $2 AND did IS NULL")
         };
 
         if is_hiqlite() {
@@ -162,7 +164,7 @@ VALUES ($1, $2, $3, $4, $5)
 
     #[inline]
     pub async fn validate_not_revoked(jti: &str) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM issued_tokens WHERE jti = $1";
+        let sql = sql_map!(IssuedToken, "SELECT * FROM issued_tokens WHERE jti = $1");
 
         let opt: Option<Self> = if is_hiqlite() {
             DB::hql().query_map_optional(sql, params!(jti)).await?

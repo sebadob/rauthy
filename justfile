@@ -6,6 +6,11 @@ export TODAY := `date +%Y%m%d`
 export DEV_HOST := `echo ${PUB_URL:-localhost:8080} | cut -d':' -f1`
 export USER := `echo "$(id -u):$(id -g)"`
 
+# The sql!(), sql_map!() and sql_batch!() macros check their statements against these workspace
+# migrations at compile time. The path is relative to each crate Cargo.toml, they all live in
+# src/<crate>/.
+export HQL_MIGRATIONS := '../../migrations/hiqlite/'
+
 arch := if arch() == "x86_64" { "amd64" } else { "arm64" }
 is_mac_container := `if test -f /usr/local/bin/container; then echo true; else echo false; fi`
 docker := `which docker || which podman || which container || echo 'no-container-runtime-found'`

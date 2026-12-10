@@ -3,7 +3,7 @@ use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::HttpRequest;
 use chrono::Utc;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::constants::{PWD_CSRF_HEADER, PWD_RESET_COOKIE};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{get_rand, real_ip_from_req};
@@ -90,7 +90,7 @@ impl Display for MagicLinkUsage {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, FromPgRow)]
+#[derive(Clone, Serialize, Deserialize, FromRow, FromPgRow)]
 pub struct MagicLink {
     pub id: String,
     pub user_id: String,
@@ -137,9 +137,11 @@ impl MagicLink {
             usage: usage.to_string(),
         };
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO magic_links (id, user_id, csrf_token, exp, used, usage)
-VALUES ($1, $2, $3, $4, $5, $6)";
+VALUES ($1, $2, $3, $4, $5, $6)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -174,7 +176,8 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     }
 
     pub async fn delete_all_pwd_reset_for_user(user_id: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM magic_links WHERE user_id = $1 AND usage LIKE 'password_reset%'";
+        let sql =
+            sql!("DELETE FROM magic_links WHERE user_id = $1 AND usage LIKE 'password_reset%'");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
         } else {
@@ -185,9 +188,9 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     }
 
     pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM magic_links WHERE id = $1";
+        let sql = sql_map!(MagicLink, "SELECT * FROM magic_links WHERE id = $1");
         let res = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
@@ -196,9 +199,9 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     }
 
     pub async fn find_by_user(user_id: String) -> Result<MagicLink, ErrorResponse> {
-        let sql = "SELECT * FROM magic_links WHERE user_id = $1";
+        let sql = sql_map!(MagicLink, "SELECT * FROM magic_links WHERE user_id = $1");
         let res = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(user_id)).await?
+            DB::hql().query_map_one(sql, params!(user_id)).await?
         } else {
             DB::pg_query_one(sql, &[&user_id]).await?
         };
@@ -212,13 +215,16 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     /// Note: This is currently only used in integration tests.
     #[cfg(debug_assertions)]
     pub async fn find_pwd_reset_for_user(user_id: &str) -> Result<MagicLink, ErrorResponse> {
-        let sql = r"
+        let sql = sql_map!(
+            MagicLink,
+            r"
 SELECT * FROM magic_links
 WHERE user_id = $1 AND usage LIKE 'password_reset%'
 ORDER BY exp DESC
-LIMIT 1";
+LIMIT 1"
+        );
         let res = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(user_id)).await?
+            DB::hql().query_map_one(sql, params!(user_id)).await?
         } else {
             DB::pg_query_one(sql, &[&user_id]).await?
         };
@@ -227,7 +233,8 @@ LIMIT 1";
     }
 
     pub async fn invalidate_all_email_change(user_id: &str) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM magic_links WHERE user_id = $1 AND usage LIKE 'email_change$%'";
+        let sql =
+            sql!("DELETE FROM magic_links WHERE user_id = $1 AND usage LIKE 'email_change$%'");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
         } else {
@@ -238,7 +245,7 @@ LIMIT 1";
     }
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE magic_links SET cookie = $1, exp = $2, used = $3 WHERE id = $4";
+        let sql = sql!("UPDATE magic_links SET cookie = $1, exp = $2, used = $3 WHERE id = $4");
         if is_hiqlite() {
             DB::hql()
                 .execute(sql, params!(&self.cookie, self.exp, self.used, &self.id))

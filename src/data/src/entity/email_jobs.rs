@@ -3,7 +3,7 @@ use crate::email;
 use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::email_jobs::{EmailJobFilterType, EmailJobRequest, EmailJobResponse};
 use rauthy_common::{is_hiqlite, markdown};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -162,7 +162,7 @@ impl Display for EmailJobFilter {
 
 impl EmailJob {
     pub async fn cancel(&mut self) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE email_jobs SET status = $1 WHERE id = $2";
+        let sql = sql!("UPDATE email_jobs SET status = $1 WHERE id = $2");
 
         let status = EmailJobStatus::Canceled.value();
         if is_hiqlite() {
@@ -193,10 +193,12 @@ impl EmailJob {
         .to_string();
         let content_type = EmailContentType::from(payload.content_type).to_string();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO email_jobs (id, scheduled, status, updated, filter, content_type, subject, body)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING *";
+RETURNING *"
+        );
 
         let slf = if is_hiqlite() {
             DB::hql()
@@ -235,7 +237,7 @@ RETURNING *";
     }
 
     pub async fn find(id: i64) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM email_jobs WHERE id = $1";
+        let sql = sql_map!(EmailJob, "SELECT * FROM email_jobs WHERE id = $1");
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -247,7 +249,7 @@ RETURNING *";
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM email_jobs ORDER BY id DESC";
+        let sql = sql_map!(EmailJob, "SELECT * FROM email_jobs ORDER BY id DESC");
 
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -263,9 +265,12 @@ RETURNING *";
     /// In HA deployments, only the current leader should look for orphaned jobs and pick them
     /// up to avoid duplicate emails because of possible race conditions.
     pub async fn find_orphaned_or_schedule() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = r"
+        let sql = sql_map!(
+            EmailJob,
+            r"
 SELECT * FROM email_jobs
-WHERE status = 0 AND updated < $2 AND (scheduled IS NULL OR scheduled <= $1)";
+WHERE status = 0 AND updated < $2 AND (scheduled IS NULL OR scheduled <= $1)"
+        );
 
         let now = Utc::now().timestamp();
         let threshold = now
@@ -291,10 +296,12 @@ WHERE status = 0 AND updated < $2 AND (scheduled IS NULL OR scheduled <= $1)";
     /// - updated
     /// - last_user_ts
     pub async fn save(&mut self) -> Result<(), ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE email_jobs
 SET scheduled = $1, status = $2, updated = $3, last_user_ts = $4
-WHERE id = $5";
+WHERE id = $5"
+        );
 
         self.updated = Utc::now().timestamp();
         let status = self.status.value();

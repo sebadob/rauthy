@@ -2,7 +2,7 @@ use crate::database::{Cache, DB};
 use crate::entity::clients::Client;
 use crate::rauthy_config::RauthyConfig;
 use chrono::{DateTime, Utc};
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::users::DeviceResponse;
 use rauthy_common::constants::DEVICE_KEY_LENGTH;
 use rauthy_common::is_hiqlite;
@@ -27,7 +27,7 @@ pub(crate) const SQL_DEVICE_UPDATE_EXP: &str = r"
 UPDATE devices SET access_exp = $1, refresh_exp = $2
 WHERE id = $3 AND refresh_exp IS NOT NULL";
 
-#[derive(Debug, Deserialize, FromPgRow)]
+#[derive(Debug, Deserialize, FromRow, FromPgRow)]
 pub struct DeviceEntity {
     pub id: String,
     pub client_id: String,
@@ -65,11 +65,13 @@ impl DeviceEntity {
     }
 
     pub async fn insert(self) -> Result<(), ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO devices
 (id, client_id, user_id, created, access_exp, refresh_exp, peer_ip, name,
 client_created_micros)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -110,9 +112,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
     }
 
     pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM devices WHERE id = $1";
+        let sql = sql_map!(DeviceEntity, "SELECT * FROM devices WHERE id = $1");
         let slf = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
@@ -120,9 +122,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
     }
 
     pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM devices WHERE user_id = $1";
+        let sql = sql_map!(DeviceEntity, "SELECT * FROM devices WHERE user_id = $1");
         let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!(user_id)).await?
+            DB::hql().query_map(sql, params!(user_id)).await?
         } else {
             DB::pg_query(sql, &[&user_id], 0).await?
         };
@@ -135,9 +137,11 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
             .sub(chrono::Duration::try_hours(1).unwrap())
             .timestamp();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 DELETE FROM devices
-WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)";
+WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)"
+        );
 
         let rows_affected = if is_hiqlite() {
             DB::hql().execute(sql, params!(exp)).await?
@@ -150,7 +154,7 @@ WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)";
     }
 
     pub async fn invalidate(id: &str) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM devices WHERE id = $1";
+        let sql = sql!("DELETE FROM devices WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
         } else {
@@ -187,8 +191,14 @@ WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)";
 
         if is_hiqlite() {
             let mut txn = Vec::with_capacity(2);
-            txn.push((sql_tokens, params!(device_id)));
-            txn.push((sql_reset, params!(device_id)));
+            txn.push((
+                sql!("DELETE FROM refresh_tokens_devices WHERE device_id = $1"),
+                params!(device_id),
+            ));
+            txn.push((
+                sql!("UPDATE devices SET refresh_exp = null WHERE id = $1"),
+                params!(device_id),
+            ));
 
             for res in DB::hql().txn(txn).await? {
                 res?;
@@ -235,7 +245,7 @@ WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)";
         user_id: &str,
         name: &str,
     ) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE devices SET name = $1 WHERE id = $2 AND user_id = $3";
+        let sql = sql!("UPDATE devices SET name = $1 WHERE id = $2 AND user_id = $3");
         if is_hiqlite() {
             DB::hql()
                 .execute(sql, params!(name, device_id, user_id))

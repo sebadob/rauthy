@@ -22,7 +22,7 @@ use actix_web::http::header::{
 use actix_web::{HttpRequest, HttpResponse, HttpResponseBuilder};
 use aws_lc_rs::{digest, hmac, rand};
 use chrono::Utc;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use image::EncodableLayout;
 use rauthy_api_types::tos::ToSAwaitLoginResponse;
 use rauthy_api_types::users::{
@@ -39,7 +39,7 @@ use std::ops::Add;
 use tracing::info;
 use utoipa::ToSchema;
 
-#[derive(Clone, Deserialize, FromPgRow)]
+#[derive(Clone, Deserialize, FromRow, FromPgRow)]
 pub struct OneTimePassword {
     pub id: String,
     pub user_id: String,
@@ -111,9 +111,11 @@ impl OneTimePassword {
             is_active: false,
         };
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO one_time_password (id, user_id, name, secret, last_used, kind, is_active)
-VALUES ($1, $2, $3, $4, $5, $6, $7)";
+VALUES ($1, $2, $3, $4, $5, $6, $7)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -150,7 +152,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
     }
 
     pub async fn delete_all_otp_for_user(user_id: &str) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM one_time_password WHERE user_id = $1";
+        let sql = sql!("DELETE FROM one_time_password WHERE user_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
         } else {
@@ -161,7 +163,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
     }
 
     pub async fn delete(id: &str) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM one_time_password WHERE id = $1";
+        let sql = sql!("DELETE FROM one_time_password WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
         } else {
@@ -172,9 +174,12 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
     }
 
     pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM one_time_password WHERE id = $1";
+        let sql = sql_map!(
+            OneTimePassword,
+            "SELECT * FROM one_time_password WHERE id = $1"
+        );
         let res = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
@@ -186,10 +191,15 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
         otp_id: &String,
         user_id: &String,
     ) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM one_time_password WHERE id = $1 AND user_id = $2";
+        let sql = sql_map!(
+            OneTimePassword,
+            r"
+SELECT * FROM one_time_password WHERE id = $1 AND user_id = $2"
+        );
+
         let res = if is_hiqlite() {
             DB::hql()
-                .query_as_one(sql, params!(otp_id, user_id))
+                .query_map_one(sql, params!(otp_id, user_id))
                 .await?
         } else {
             DB::pg_query_one(sql, &[&otp_id, &user_id]).await?
@@ -202,10 +212,15 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
         kind: &OtpKind,
         user_id: &String,
     ) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM one_time_password WHERE user_id = $1 AND kind = $2";
+        let sql = sql_map!(
+            OneTimePassword,
+            r"
+SELECT * FROM one_time_password WHERE user_id = $1 AND kind = $2"
+        );
+
         let res = if is_hiqlite() {
             DB::hql()
-                .query_as_one(sql, params!(user_id, kind.as_str()))
+                .query_map_one(sql, params!(user_id, kind.as_str()))
                 .await?
         } else {
             DB::pg_query_one(sql, &[&user_id, &kind.as_str()]).await?
@@ -218,11 +233,14 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
         kind: &OtpKind,
         user_id: &String,
     ) -> Result<Self, ErrorResponse> {
-        let sql =
-            "SELECT * FROM one_time_password WHERE user_id = $1 AND kind = $2 AND is_active = true";
+        let sql = sql_map!(
+            OneTimePassword,
+            r"
+SELECT * FROM one_time_password WHERE user_id = $1 AND kind = $2 AND is_active = true"
+        );
         let res = if is_hiqlite() {
             DB::hql()
-                .query_as_one(sql, params!(user_id, kind.as_str()))
+                .query_map_one(sql, params!(user_id, kind.as_str()))
                 .await?
         } else {
             DB::pg_query_one(sql, &[&user_id, &kind.as_str()]).await?
@@ -232,9 +250,12 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
     }
 
     pub async fn find_for_user(user_id: &String) -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM one_time_password WHERE user_id = $1";
+        let sql = sql_map!(
+            OneTimePassword,
+            "SELECT * FROM one_time_password WHERE user_id = $1"
+        );
         let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!(user_id)).await?
+            DB::hql().query_map(sql, params!(user_id)).await?
         } else {
             DB::pg_query(sql, &[&user_id], 1).await?
         };
@@ -243,9 +264,14 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
     }
 
     pub async fn find_active_for_user(user_id: &String) -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM one_time_password WHERE user_id = $1 AND is_active = true";
+        let sql = sql_map!(
+            OneTimePassword,
+            r"
+SELECT * FROM one_time_password WHERE user_id = $1 AND is_active = true"
+        );
+
         let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!(user_id)).await?
+            DB::hql().query_map(sql, params!(user_id)).await?
         } else {
             DB::pg_query(sql, &[&user_id], 1).await?
         };
@@ -254,8 +280,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
     }
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
-        let sql =
-            "UPDATE one_time_password SET name = $1, last_used = $2, is_active = $3 WHERE id = $4";
+        let sql = sql!(
+            r"
+UPDATE one_time_password SET name = $1, last_used = $2, is_active = $3 WHERE id = $4"
+        );
         if is_hiqlite() {
             DB::hql()
                 .execute(

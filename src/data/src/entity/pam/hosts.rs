@@ -2,7 +2,7 @@ use crate::database::DB;
 use crate::entity::pam::users::PamUser;
 use cryptr::EncValue;
 use cryptr::utils::secure_random_alnum;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::pam::{
     PamGroupMembersResponse, PamGroupType, PamHostAccessResponse, PamHostDetailsResponse,
     PamHostSimpleResponse, PamHostUpdateRequest,
@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 use zeroize::Zeroize;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, FromRow)]
 pub struct PamHost {
     pub id: String,
     pub hostname: String,
@@ -24,24 +24,10 @@ pub struct PamHost {
     pub force_mfa: bool,
     pub local_password_only: bool,
     pub notes: Option<String>,
+    #[column(skip)]
     pub ips: Vec<IpAddr>,
+    #[column(skip)]
     pub aliases: Vec<String>,
-}
-
-impl From<&mut hiqlite::Row<'_>> for PamHost {
-    fn from(row: &mut hiqlite::Row<'_>) -> Self {
-        Self {
-            id: row.get("id"),
-            hostname: row.get("hostname"),
-            gid: row.get::<i64>("gid") as u32,
-            secret: row.get("secret"),
-            force_mfa: row.get("force_mfa"),
-            local_password_only: row.get("local_password_only"),
-            notes: row.get("notes"),
-            ips: Vec::default(),
-            aliases: Vec::default(),
-        }
-    }
 }
 
 impl From<tokio_postgres::Row> for PamHost {
@@ -71,11 +57,14 @@ impl PamHost {
         let secret = secure_random_alnum(SECRET_LEN_CLIENTS);
         let enc = EncValue::encrypt(secret.as_bytes())?.into_bytes().to_vec();
 
-        let sql = r"
+        let sql = sql_map!(
+            PamHost,
+            r"
 INSERT INTO pam_hosts (id, hostname, gid, secret, force_mfa, local_password_only)
 VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING *
-";
+"
+        );
 
         let slf = if is_hiqlite() {
             DB::hql()
@@ -104,7 +93,7 @@ RETURNING *
 
     /// Will always return empty `ips` and `aliases`
     pub async fn find_simple(host_id: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM pam_hosts WHERE id = $1";
+        let sql = sql_map!(PamHost, "SELECT * FROM pam_hosts WHERE id = $1");
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(host_id)).await?
@@ -117,7 +106,7 @@ RETURNING *
 
     #[inline(always)]
     async fn find_aliases(host_id: String) -> Result<Vec<String>, ErrorResponse> {
-        let sql = "SELECT alias FROM pam_hosts_aliases WHERE host_id = $1";
+        let sql = sql!("SELECT alias FROM pam_hosts_aliases WHERE host_id = $1");
 
         let aliases = if is_hiqlite() {
             DB::hql()
@@ -141,13 +130,15 @@ RETURNING *
         gid: Option<u32>,
     ) -> Result<BTreeMap<String, Vec<String>>, ErrorResponse> {
         let sql = if gid.is_some() {
-            r"
+            sql!(
+                r"
 SELECT a.host_id, a.alias
 FROM pam_hosts_aliases a
 JOIN pam_hosts h ON a.host_id = h.id
 WHERE h.gid = $1"
+            )
         } else {
-            "SELECT host_id, alias FROM pam_hosts_aliases"
+            sql!("SELECT host_id, alias FROM pam_hosts_aliases")
         };
 
         let mut res: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -183,7 +174,7 @@ WHERE h.gid = $1"
 
     #[inline(always)]
     async fn find_ips(host_id: String) -> Result<Vec<IpAddr>, ErrorResponse> {
-        let sql = "SELECT ip FROM pam_hosts_ips WHERE host_id = $1";
+        let sql = sql!("SELECT ip FROM pam_hosts_ips WHERE host_id = $1");
 
         let ips = if is_hiqlite() {
             DB::hql()
@@ -207,13 +198,15 @@ WHERE h.gid = $1"
         gid: Option<u32>,
     ) -> Result<BTreeMap<String, Vec<IpAddr>>, ErrorResponse> {
         let sql = if gid.is_some() {
-            r"
+            sql!(
+                r"
 SELECT i.host_id, i.ip
 FROM pam_hosts_ips i
 JOIN pam_hosts h ON i.host_id = h.id
 WHERE h.gid = $1"
+            )
         } else {
-            "SELECT host_id, ip FROM pam_hosts_ips"
+            sql!("SELECT host_id, ip FROM pam_hosts_ips")
         };
 
         let mut res: BTreeMap<String, Vec<IpAddr>> = BTreeMap::new();
@@ -250,7 +243,7 @@ WHERE h.gid = $1"
     }
 
     pub async fn find_by_id_full(id: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM pam_hosts WHERE id = $1";
+        let sql = sql_map!(PamHost, "SELECT * FROM pam_hosts WHERE id = $1");
 
         let mut slf: Self = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -269,13 +262,16 @@ WHERE h.gid = $1"
     }
 
     pub async fn find_by_ip_full(ip: IpAddr) -> Result<Self, ErrorResponse> {
-        let sql = r"
+        let sql = sql_map!(
+            PamHost,
+            r"
 SELECT * FROM pam_hosts WHERE id = (
     SELECT host_id FROM pam_hosts_ips
     WHERE ip = $1
     LIMIT 1
 )
-";
+"
+        );
         let ip = ip.to_string();
 
         let mut slf: Self = if is_hiqlite() {
@@ -295,14 +291,17 @@ SELECT * FROM pam_hosts WHERE id = (
     }
 
     pub async fn find_by_alias_full(hostname: String) -> Result<Self, ErrorResponse> {
-        let sql = r"
+        let sql = sql_map!(
+            PamHost,
+            r"
 SELECT * FROM pam_hosts WHERE hostname = $1 OR id = (
     SELECT host_id FROM pam_hosts_aliases
     WHERE alias = $1
     LIMIT 1
 )
 LIMIT 1
-";
+"
+        );
 
         let mut slf: Self = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(hostname)).await?
@@ -321,7 +320,7 @@ LIMIT 1
     }
 
     pub async fn count_with_group(gid: u32) -> Result<i64, ErrorResponse> {
-        let sql = "SELECT COUNT(*) AS count FROM pam_hosts WHERE gid = $1";
+        let sql = sql!("SELECT COUNT(*) AS count FROM pam_hosts WHERE gid = $1");
 
         let count: i64 = if is_hiqlite() {
             let mut row = DB::hql().query_raw_one(sql, params!(gid)).await?;
@@ -336,7 +335,7 @@ LIMIT 1
 
     pub async fn find_in_group_full(gid: u32) -> Result<Vec<Self>, ErrorResponse> {
         let hosts_fut = async {
-            let sql = "SELECT * FROM pam_hosts WHERE gid = $1";
+            let sql = sql_map!(PamHost, "SELECT * FROM pam_hosts WHERE gid = $1");
             let hosts: Vec<Self> = if is_hiqlite() {
                 DB::hql().query_map(sql, params!(gid)).await?
             } else {
@@ -350,7 +349,7 @@ LIMIT 1
 
     /// Finds basic host data.
     pub async fn find_all_simple() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM pam_hosts";
+        let sql = sql_map!(PamHost, "SELECT * FROM pam_hosts");
 
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -367,7 +366,7 @@ LIMIT 1
     }
 
     pub async fn delete(host_id: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM pam_hosts WHERE id = $1";
+        let sql = sql!("DELETE FROM pam_hosts WHERE id = $1");
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(host_id)).await?;
@@ -382,16 +381,18 @@ LIMIT 1
         host_id: String,
         payload: PamHostUpdateRequest,
     ) -> Result<(), ErrorResponse> {
-        let sql_update = r"
+        let sql_update = sql!(
+            r"
 UPDATE pam_hosts
 SET hostname = $1, gid = $2, force_mfa = $3, local_password_only = $4, notes = $5
 WHERE id = $6
-";
-        let sql_cleanup_1 = "DELETE FROM pam_hosts_ips WHERE host_id = $1";
-        let sql_cleanup_2 = "DELETE FROM pam_hosts_aliases WHERE host_id = $1";
+"
+        );
+        let sql_cleanup_1 = sql!("DELETE FROM pam_hosts_ips WHERE host_id = $1");
+        let sql_cleanup_2 = sql!("DELETE FROM pam_hosts_aliases WHERE host_id = $1");
 
-        let sql_ips = "INSERT INTO pam_hosts_ips (host_id, ip) VALUES ($1, $2)";
-        let sql_aliases = "INSERT INTO pam_hosts_aliases (host_id, alias) VALUES ($1, $2)";
+        let sql_ips = sql!("INSERT INTO pam_hosts_ips (host_id, ip) VALUES ($1, $2)");
+        let sql_aliases = sql!("INSERT INTO pam_hosts_aliases (host_id, alias) VALUES ($1, $2)");
 
         if is_hiqlite() {
             let mut txn = Vec::with_capacity(3 + payload.ips.len() + payload.aliases.len());
@@ -455,7 +456,7 @@ WHERE id = $6
         let secret = secure_random_alnum(SECRET_LEN_CLIENTS);
         let enc = EncValue::encrypt(secret.as_bytes())?.into_bytes().to_vec();
 
-        let sql = "UPDATE pam_hosts SET secret = $1 WHERE id = $2";
+        let sql = sql!("UPDATE pam_hosts SET secret = $1 WHERE id = $2");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(enc, host_id)).await?;
         } else {
@@ -470,11 +471,13 @@ impl PamHost {
     pub async fn build_wheel_group_response(
         &self,
     ) -> Result<PamGroupMembersResponse, ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 SELECT name FROM pam_rel_groups_users pu
 JOIN pam_users u ON pu.uid = u.id
 WHERE pu.gid = $1 AND pu.wheel = $2
-";
+"
+        );
 
         let members = if is_hiqlite() {
             DB::hql()
@@ -501,7 +504,7 @@ WHERE pu.gid = $1 AND pu.wheel = $2
 
     #[inline]
     pub async fn is_user_in_group(&self, user: &PamUser) -> bool {
-        let sql = "SELECT 1 FROM pam_rel_groups_users WHERE gid = $1 AND uid = $2";
+        let sql = sql!("SELECT 1 FROM pam_rel_groups_users WHERE gid = $1 AND uid = $2");
         if is_hiqlite() {
             DB::hql()
                 .query_raw_one(sql, params!(self.gid, user.id))

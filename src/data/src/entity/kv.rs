@@ -2,7 +2,7 @@ use crate::database::DB;
 use actix_web::HttpResponse;
 use cryptr::EncValue;
 use cryptr::utils::secure_random_alnum;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::kv::{
     KVAccessResponse, KVNamespaceResponse, KVParams, KVValueRequest, KVValueResponse,
 };
@@ -19,7 +19,7 @@ pub struct KVNamespace {
 
 impl KVNamespace {
     pub async fn insert(name: String, public: Option<bool>) -> Result<(), ErrorResponse> {
-        let sql = "INSERT INTO kv_ns (ns, public) VALUES ($1, $2)";
+        let sql = sql!("INSERT INTO kv_ns (ns, public) VALUES ($1, $2)");
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(name, public)).await?;
@@ -31,7 +31,7 @@ impl KVNamespace {
     }
 
     pub async fn find(ns: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM kv_ns WHERE ns = $1";
+        let sql = sql_map!(KVNamespace, "SELECT * FROM kv_ns WHERE ns = $1");
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(ns)).await?
@@ -43,7 +43,7 @@ impl KVNamespace {
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM kv_ns";
+        let sql = sql_map!(KVNamespace, "SELECT * FROM kv_ns");
 
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -59,7 +59,7 @@ impl KVNamespace {
         name_new: String,
         public: Option<bool>,
     ) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE kv_ns SET ns = $1, public = $2 WHERE ns = $3";
+        let sql = sql!("UPDATE kv_ns SET ns = $1, public = $2 WHERE ns = $3");
 
         if is_hiqlite() {
             DB::hql()
@@ -73,7 +73,7 @@ impl KVNamespace {
     }
 
     pub async fn delete(name: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM kv_ns WHERE ns = $1";
+        let sql = sql!("DELETE FROM kv_ns WHERE ns = $1");
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(name)).await?;
@@ -131,7 +131,7 @@ impl KVValue {
             value.as_bytes().to_vec()
         };
 
-        let sql = "INSERT INTO kv_values (ns, key, encrypted, value) VALUES ($1, $2, $3, $4)";
+        let sql = sql!("INSERT INTO kv_values (ns, key, encrypted, value) VALUES ($1, $2, $3, $4)");
 
         if is_hiqlite() {
             DB::hql()
@@ -157,7 +157,10 @@ impl KVValue {
             value.as_bytes().to_vec()
         };
 
-        let sql = "UPDATE kv_values SET encrypted = $1, value = $2 WHERE ns = $3 AND key = $4";
+        let sql = sql!(
+            r"
+UPDATE kv_values SET encrypted = $1, value = $2 WHERE ns = $3 AND key = $4"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -178,11 +181,13 @@ impl KVValue {
             value.as_bytes().to_vec()
         };
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO kv_values (ns, key, encrypted, value)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (ns, key) DO UPDATE SET encrypted = $3, value = $4
-";
+"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -196,7 +201,7 @@ ON CONFLICT (ns, key) DO UPDATE SET encrypted = $3, value = $4
     }
 
     pub async fn delete(ns: String, key: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM kv_values WHERE ns = $1 AND key = $2";
+        let sql = sql!("DELETE FROM kv_values WHERE ns = $1 AND key = $2");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(ns, key)).await?;
         } else {
@@ -206,7 +211,10 @@ ON CONFLICT (ns, key) DO UPDATE SET encrypted = $3, value = $4
     }
 
     pub async fn find(ns: String, key: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM kv_values WHERE ns = $1 AND key = $2";
+        let sql = sql_map!(
+            KVValue,
+            "SELECT * FROM kv_values WHERE ns = $1 AND key = $2"
+        );
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(ns, key)).await?
@@ -221,11 +229,14 @@ ON CONFLICT (ns, key) DO UPDATE SET encrypted = $3, value = $4
         let limit = params.limit.unwrap_or(u32::MAX);
 
         let res = if let Some(search) = params.search {
-            let sql = r"
+            let sql = sql_map!(
+                KVValue,
+                r"
 SELECT * FROM kv_values
 WHERE ns = $1 AND key LIKE $2
 ORDER BY key
-LIMIT $3";
+LIMIT $3"
+            );
             let like = format!("%{}%", search);
             if is_hiqlite() {
                 DB::hql().query_map(sql, params!(ns, like, limit)).await?
@@ -233,7 +244,12 @@ LIMIT $3";
                 DB::pg_query(sql, &[&ns, &like, &i64::from(limit)], 0).await?
             }
         } else {
-            let sql = "SELECT * FROM kv_values WHERE ns = $1 ORDER BY key LIMIT $2";
+            let sql = sql_map!(
+                KVValue,
+                r"
+SELECT * FROM kv_values WHERE ns = $1 ORDER BY key LIMIT $2"
+            );
+
             if is_hiqlite() {
                 DB::hql().query_map(sql, params!(ns, limit)).await?
             } else {
@@ -245,7 +261,7 @@ LIMIT $3";
     }
 
     pub async fn find_all_encrypted() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM kv_values WHERE encrypted = true";
+        let sql = sql_map!(KVValue, "SELECT * FROM kv_values WHERE encrypted = true");
 
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -260,12 +276,14 @@ LIMIT $3";
         let limit = params.limit.unwrap_or(u32::MAX);
 
         let res = if let Some(search) = params.search {
-            let sql = r"
+            let sql = sql!(
+                r"
 SELECT key FROM kv_values
 WHERE ns = $1 AND key LIKE $2
 ORDER BY key
 LIMIT $3
-";
+"
+            );
             let like = format!("%{}%", search);
             if is_hiqlite() {
                 DB::hql()
@@ -282,12 +300,14 @@ LIMIT $3
                     .collect()
             }
         } else {
-            let sql = r"
+            let sql = sql!(
+                r"
 SELECT key FROM kv_values
 WHERE ns = $1
 ORDER BY key
 LIMIT $2
-";
+"
+            );
 
             if is_hiqlite() {
                 DB::hql()
@@ -316,7 +336,7 @@ LIMIT $2
 
         let value = re_encrypt(self.value, new_kid)?;
 
-        let sql = "UPDATE kv_values SET value = $1 WHERE ns = $2 AND key = $3";
+        let sql = sql!("UPDATE kv_values SET value = $1 WHERE ns = $2 AND key = $3");
         if is_hiqlite() {
             DB::hql()
                 .execute(sql, params!(value, self.ns, self.key))
@@ -394,8 +414,11 @@ impl KVAccess {
             .into_bytes()
             .to_vec();
 
-        let sql =
-            "INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5)";
+        let sql = sql!(
+            r"
+INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5)"
+        );
+
         if is_hiqlite() {
             DB::hql()
                 .execute(sql, params!(&id, &ns, secret, enabled, &name))
@@ -418,7 +441,7 @@ impl KVAccess {
         enabled: bool,
         name: Option<String>,
     ) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE kv_access SET enabled = $1, name = $2 WHERE id = $3";
+        let sql = sql!("UPDATE kv_access SET enabled = $1, name = $2 WHERE id = $3");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(enabled, name, id)).await?;
         } else {
@@ -428,7 +451,7 @@ impl KVAccess {
     }
 
     pub async fn delete(id: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM kv_access WHERE id = $1";
+        let sql = sql!("DELETE FROM kv_access WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
         } else {
@@ -443,7 +466,7 @@ impl KVAccess {
             .into_bytes()
             .to_vec();
 
-        let sql = "UPDATE kv_access SET secret = $1 WHERE id = $2";
+        let sql = sql!("UPDATE kv_access SET secret = $1 WHERE id = $2");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(secret, &self.id)).await?;
         } else {
@@ -463,7 +486,7 @@ impl KVAccess {
     pub async fn save_re_encrypt_secret(self, new_kid: &str) -> Result<(), ErrorResponse> {
         let secret = re_encrypt(self.secret, new_kid)?;
 
-        let sql = "UPDATE kv_access SET secret = $1 WHERE id = $2";
+        let sql = sql!("UPDATE kv_access SET secret = $1 WHERE id = $2");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(secret, &self.id)).await?;
         } else {
@@ -474,7 +497,7 @@ impl KVAccess {
     }
 
     pub async fn find(id: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM kv_access WHERE id = $1";
+        let sql = sql_map!(KVAccess, "SELECT * FROM kv_access WHERE id = $1");
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -502,7 +525,7 @@ impl KVAccess {
             ));
         };
 
-        let sql = "SELECT * FROM kv_access WHERE id = $1";
+        let sql = sql_map!(KVAccess, "SELECT * FROM kv_access WHERE id = $1");
         let slf: Self = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
         } else {
@@ -522,7 +545,7 @@ impl KVAccess {
     }
 
     pub async fn find_all(ns: String) -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM kv_access WHERE ns = $1";
+        let sql = sql_map!(KVAccess, "SELECT * FROM kv_access WHERE ns = $1");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!(ns)).await?
         } else {
@@ -533,7 +556,7 @@ impl KVAccess {
 
     /// Returns all existing access keys for all Namespaces.
     pub async fn find_all_no_ns() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM kv_access";
+        let sql = sql_map!(KVAccess, "SELECT * FROM kv_access");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
         } else {

@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
 use chrono::Utc;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::tos::{ToSLatestResponse, ToSResponse};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 static CACHE_IDX: &str = "tos_latest";
 
-#[derive(Debug, Serialize, Deserialize, FromPgRow)]
+#[derive(Debug, Serialize, Deserialize, FromRow, FromPgRow)]
 pub struct ToS {
     pub ts: i64,
     pub author: String,
@@ -27,9 +27,11 @@ impl ToS {
     ) -> Result<(), ErrorResponse> {
         let ts = Utc::now().timestamp();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO tos (ts, author, is_html, opt_until, content)
-VALUES ($1, $2, $3, $4, $5)";
+VALUES ($1, $2, $3, $4, $5)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -54,9 +56,9 @@ VALUES ($1, $2, $3, $4, $5)";
     }
 
     pub async fn find(ts: i64) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM tos WHERE ts = $1";
+        let sql = sql_map!(ToS, "SELECT * FROM tos WHERE ts = $1");
         let res = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(ts)).await?
+            DB::hql().query_map_one(sql, params!(ts)).await?
         } else {
             DB::pg_query_one(sql, &[&ts]).await?
         };
@@ -64,9 +66,9 @@ VALUES ($1, $2, $3, $4, $5)";
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM tos";
+        let sql = sql_map!(ToS, "SELECT * FROM tos");
         let res: Vec<Self> = if is_hiqlite() {
-            DB::hql().query_as(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 0).await?
         };
@@ -79,9 +81,9 @@ VALUES ($1, $2, $3, $4, $5)";
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM tos ORDER BY ts DESC LIMIT 1";
+        let sql = sql_map!(ToS, "SELECT * FROM tos ORDER BY ts DESC LIMIT 1");
         let slf: Option<Self> = if is_hiqlite() {
-            DB::hql().query_as_optional(sql, params!()).await?
+            DB::hql().query_map_optional(sql, params!()).await?
         } else {
             DB::pg_query_opt(sql, &[]).await?
         };

@@ -3,7 +3,7 @@ use crate::entity::scopes::Scope;
 use crate::entity::users::User;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::users::{
     UserAttrConfigRequest, UserAttrConfigTyp, UserAttrConfigValueResponse, UserAttrValueResponse,
     UserAttrValuesUpdateRequest,
@@ -56,9 +56,11 @@ impl UserAttrConfigEntity {
         if is_hiqlite() {
             DB::hql()
                 .execute(
-                    r"
+                    sql!(
+                        r"
 INSERT INTO user_attr_config (name, desc, default_value, typ, user_editable)
-VALUES ($1, $2, $3, $4, $5)",
+VALUES ($1, $2, $3, $4, $5)"
+                    ),
                     params!(
                         &new_attr.name,
                         &new_attr.desc,
@@ -204,9 +206,12 @@ VALUES ($1, $2, $3, $4, $5)"#,
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM user_attr_config WHERE name = $1";
+        let sql = sql_map!(
+            UserAttrConfigEntity,
+            "SELECT * FROM user_attr_config WHERE name = $1"
+        );
         let slf: Self = if is_hiqlite() {
-            client.query_as_one(sql, params!(name)).await?
+            client.query_map_one(sql, params!(name)).await?
         } else {
             DB::pg_query_one(sql, &[&name]).await?
         };
@@ -224,9 +229,9 @@ VALUES ($1, $2, $3, $4, $5)"#,
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM user_attr_config";
+        let sql = sql_map!(UserAttrConfigEntity, "SELECT * FROM user_attr_config");
         let res = if is_hiqlite() {
-            client.query_as(sql, params!()).await?
+            client.query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 0).await?
         };
@@ -281,7 +286,7 @@ VALUES ($1, $2, $3, $4, $5)"#,
 
         // we only need to update pre-computed data in other places if the name changes
         let user_attr_ids_cleanup = if name != req_data.name {
-            let sql = "SELECT user_id FROM user_attr_values WHERE key = $1";
+            let sql = sql!("SELECT user_id FROM user_attr_values WHERE key = $1");
 
             let user_attr_cache_clear_idxs = if is_hiqlite() {
                 client
@@ -458,7 +463,7 @@ impl From<UserAttrConfigEntity> for UserAttrConfigValueResponse {
 
 /// The value for a pre-defined UserAttrConfig with all `serde_json::Value` being valid values.
 /// Important: There is no further input validation / restriction
-#[derive(Clone, Debug, Serialize, Deserialize, FromPgRow)]
+#[derive(Clone, Debug, Serialize, Deserialize, FromRow, FromPgRow)]
 pub struct UserAttrValueEntity {
     pub user_id: String,
     pub key: String,
@@ -503,7 +508,7 @@ impl UserAttrValueEntity {
     ) -> Result<Vec<String>, ErrorResponse> {
         let cache_idxs = DB::hql()
             .query_raw(
-                "SELECT user_id FROM user_attr_values WHERE key = $1",
+                sql!("SELECT user_id FROM user_attr_values WHERE key = $1"),
                 params!(key),
             )
             .await?
@@ -511,7 +516,10 @@ impl UserAttrValueEntity {
             .map(|mut row| Self::cache_idx(&row.get::<String>("user_id")))
             .collect::<Vec<_>>();
 
-        txn.push(("DELETE FROM user_attr_values WHERE key = $1", params!(key)));
+        txn.push((
+            sql!("DELETE FROM user_attr_values WHERE key = $1"),
+            params!(key),
+        ));
 
         Ok(cache_idxs)
     }
@@ -524,9 +532,14 @@ impl UserAttrValueEntity {
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM user_attr_values WHERE user_id = $1";
+        let sql = sql_map!(
+            UserAttrValueEntity,
+            r"
+SELECT * FROM user_attr_values WHERE user_id = $1"
+        );
+
         let res = if is_hiqlite() {
-            client.query_as(sql, params!(user_id)).await?
+            client.query_map(sql, params!(user_id)).await?
         } else {
             DB::pg_query(sql, &[&user_id], 0).await?
         };
@@ -632,16 +645,21 @@ impl UserAttrValueEntity {
             for value in req_data.values {
                 if delete_value(&value.value) {
                     txn.push((
-                        "DELETE FROM user_attr_values WHERE user_id = $1 AND key = $2",
+                        sql!(
+                            r"
+DELETE FROM user_attr_values WHERE user_id = $1 AND key = $2"
+                        ),
                         params!(user_id, value.key),
                     ));
                 } else {
                     let v = serde_json::to_vec(&value.value)?;
                     txn.push((
-                        r"
+                        sql!(
+                            r"
 INSERT INTO user_attr_values (user_id, key, value)
 VALUES ($1, $2, $3)
-ON CONFLICT(user_id, key) DO UPDATE SET value = $3",
+ON CONFLICT(user_id, key) DO UPDATE SET value = $3"
+                        ),
                         params!(user_id, value.key, v),
                     ));
                 }
@@ -649,8 +667,12 @@ ON CONFLICT(user_id, key) DO UPDATE SET value = $3",
 
             client.txn(txn).await?;
             client
-                .query_as(
-                    "SELECT * FROM user_attr_values WHERE user_id = $1",
+                .query_map(
+                    sql_map!(
+                        UserAttrValueEntity,
+                        r"
+SELECT * FROM user_attr_values WHERE user_id = $1"
+                    ),
                     params!(user_id),
                 )
                 .await?

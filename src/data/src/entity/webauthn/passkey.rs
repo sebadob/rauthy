@@ -4,7 +4,8 @@ use crate::entity::users::User;
 use crate::fido_mds::mds_entry::MdsEntrySimple;
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
-use hiqlite::{Params, params};
+use hiqlite::Params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::users::PasskeyResponse;
 use rauthy_common::constants::IDX_WEBAUTHN;
 use rauthy_common::is_hiqlite;
@@ -15,7 +16,7 @@ use std::fmt::{Debug, Formatter};
 use std::ops::Add;
 use webauthn_rs::prelude::{CredentialID, Passkey, Uuid};
 
-#[derive(Clone, Deserialize, Serialize, FromPgRow)]
+#[derive(Clone, Deserialize, Serialize, FromRow, FromPgRow)]
 pub struct PasskeyEntity {
     pub user_id: String,
     pub name: String,
@@ -83,12 +84,14 @@ impl PasskeyEntity {
         let user_email = user.as_ref().map(|u| u.email.clone());
         let client = DB::hql();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO passkeys (
     user_id, name, passkey_user_id, passkey, credential_id, registered, last_used, user_verified,
     resident_key, aaguid
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
+        );
 
         if is_hiqlite() {
             let mut txn = Vec::with_capacity(2);
@@ -164,7 +167,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
     }
 
     pub async fn count_for_user(user_id: String) -> Result<i64, ErrorResponse> {
-        let sql = "SELECT COUNT (*) AS count FROM passkeys WHERE user_id = $1";
+        let sql = sql!("SELECT COUNT (*) AS count FROM passkeys WHERE user_id = $1");
         let count: i64 = if is_hiqlite() {
             DB::hql()
                 .query_raw_one(sql, params!(user_id))
@@ -291,9 +294,12 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM passkeys WHERE user_id = $1 AND name = $2";
+        let sql = sql_map!(
+            PasskeyEntity,
+            "SELECT * FROM passkeys WHERE user_id = $1 AND name = $2"
+        );
         let slf = if is_hiqlite() {
-            client.query_as_one(sql, params!(user_id, name)).await?
+            client.query_map_one(sql, params!(user_id, name)).await?
         } else {
             DB::pg_query_one(sql, &[&user_id, &name]).await?
         };
@@ -305,11 +311,15 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
     }
 
     pub async fn find_rk_by_cred_id(cred_id: &[u8]) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM passkeys WHERE credential_id = $1 AND resident_key = true";
+        let sql = sql_map!(
+            PasskeyEntity,
+            r"
+SELECT * FROM passkeys WHERE credential_id = $1 AND resident_key = true"
+        );
 
         let slf = if is_hiqlite() {
             DB::hql()
-                .query_as_one(sql, params!(cred_id))
+                .query_map_one(sql, params!(cred_id))
                 .await
                 .map_err(|_| {
                     ErrorResponse::new(ErrorResponseType::NotFound, "Unknown Resident Key")
@@ -332,7 +342,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
             return Ok(bytes);
         }
 
-        let sql = "SELECT credential_id FROM passkeys WHERE user_id = $1";
+        let sql = sql!("SELECT credential_id FROM passkeys WHERE user_id = $1");
         let creds = if is_hiqlite() {
             client
                 .query_raw(sql, params!(user_id))
@@ -362,9 +372,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM passkeys WHERE user_id = $1";
+        let sql = sql_map!(PasskeyEntity, "SELECT * FROM passkeys WHERE user_id = $1");
         let pks = if is_hiqlite() {
-            client.query_as(sql, params!(user_id)).await?
+            client.query_map(sql, params!(user_id)).await?
         } else {
             DB::pg_query(sql, &[&user_id], 2).await?
         };
@@ -383,9 +393,14 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM passkeys WHERE user_id = $1 AND user_verified = true";
+        let sql = sql_map!(
+            PasskeyEntity,
+            r"
+SELECT * FROM passkeys WHERE user_id = $1 AND user_verified = true"
+        );
+
         let pks = if is_hiqlite() {
-            client.query_as(sql, params!(user_id)).await?
+            client.query_map(sql, params!(user_id)).await?
         } else {
             DB::pg_query(sql, &[&user_id], 2).await?
         };
@@ -429,10 +444,12 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
     pub async fn update_passkey(&self) -> Result<(), ErrorResponse> {
         let client = DB::hql();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE passkeys
 SET passkey = $1, last_used = $2
-WHERE user_id = $3 AND name = $4";
+WHERE user_id = $3 AND name = $4"
+        );
 
         if is_hiqlite() {
             client

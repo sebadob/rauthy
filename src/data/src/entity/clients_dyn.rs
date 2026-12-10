@@ -2,14 +2,14 @@ use crate::database::{Cache, DB};
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
 use cryptr::EncValue;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
-#[derive(Debug, Serialize, Deserialize, FromPgRow)]
+#[derive(Debug, Serialize, Deserialize, FromRow, FromPgRow)]
 pub struct ClientDyn {
     pub id: String,
     pub created: i64,
@@ -38,9 +38,9 @@ impl ClientDyn {
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM clients_dyn WHERE id = $1";
+        let sql = sql_map!(ClientDyn, "SELECT * FROM clients_dyn WHERE id = $1");
         let slf: Self = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
@@ -64,7 +64,7 @@ impl ClientDyn {
 
     pub async fn update_used(id: &str) -> Result<(), ErrorResponse> {
         let now = Utc::now().timestamp();
-        let sql = "UPDATE clients_dyn SET last_used = $1 WHERE id = $2";
+        let sql = sql!("UPDATE clients_dyn SET last_used = $1 WHERE id = $2");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(now, id)).await?;
         } else {

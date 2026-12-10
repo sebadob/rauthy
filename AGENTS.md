@@ -429,6 +429,10 @@ document it like the library it may become.
   public API cannot reach the case. This is the exception to the mockability rule below. The
   existing fake-DB and `RAUTHY_TEST_PG_URL` unit tests are legacy: not a template, and to be
   removed in the long run.
+- SQL queries need no unit tests of their own. The `sql!()` and `sql_map!()` macros validate every
+  statement against the schema at compile time, so typos, wrong columns, and renamed fields fail
+  the build instead of hiding in a test that only restates the query. This keeps entity modules
+  free of test bloat.
 - Test observable behavior and properties (monotonic, round-trips, idempotent), not
   restated constants or mirrored branches.
 - **New tests go inside the integration binary, never next to it.** A new area is one module file

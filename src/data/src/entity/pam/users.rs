@@ -1,13 +1,13 @@
 use crate::database::DB;
 use crate::entity::pam::authorized_keys::AuthorizedKey;
 use crate::entity::pam::groups::{PamGroup, PamGroupType};
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::pam::{PamGroupUserLink, PamSshAuthKeyResponse, PamUserResponse};
 use rauthy_common::is_hiqlite;
 use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, FromRow)]
 pub struct PamUser {
     pub id: u32,
     pub name: String,
@@ -15,19 +15,6 @@ pub struct PamUser {
     pub email: String,
     pub shell: String,
     pub home_dir: Option<String>,
-}
-
-impl From<&mut hiqlite::Row<'_>> for PamUser {
-    fn from(row: &mut hiqlite::Row<'_>) -> Self {
-        Self {
-            id: row.get::<i64>("id") as u32,
-            name: row.get("name"),
-            gid: row.get::<i64>("gid") as u32,
-            email: row.get("email"),
-            shell: row.get("shell"),
-            home_dir: row.get("home_dir"),
-        }
-    }
 }
 
 impl From<tokio_postgres::Row> for PamUser {
@@ -47,15 +34,20 @@ impl PamUser {
     pub async fn insert(username: String, email: String) -> Result<Self, ErrorResponse> {
         let group = PamGroup::insert(username, PamGroupType::User).await?;
 
-        let sql_user = r"
+        let sql_user = sql_map!(
+            PamUser,
+            r"
 INSERT INTO pam_users (name, gid, email, shell)
 VALUES ($1, $2, $3, '/bin/bash')
 RETURNING *
-";
-        let sql_rel = r"
+"
+        );
+        let sql_rel = sql!(
+            r"
 INSERT INTO pam_rel_groups_users (gid, uid, wheel)
 VALUES ($1, $2, false)
-";
+"
+        );
 
         let slf = if is_hiqlite() {
             let slf: Self = DB::hql()
@@ -79,7 +71,7 @@ VALUES ($1, $2, false)
     }
 
     pub async fn find_by_name(username: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM pam_users WHERE name = $1";
+        let sql = sql_map!(PamUser, "SELECT * FROM pam_users WHERE name = $1");
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(username)).await?
@@ -91,7 +83,7 @@ VALUES ($1, $2, false)
     }
 
     pub async fn find_by_id(id: u32) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM pam_users WHERE id = $1";
+        let sql = sql_map!(PamUser, "SELECT * FROM pam_users WHERE id = $1");
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -103,11 +95,14 @@ VALUES ($1, $2, false)
     }
 
     pub async fn find_by_user_id(user_id: String) -> Result<Self, ErrorResponse> {
-        let sql = r"
+        let sql = sql_map!(
+            PamUser,
+            r"
 SELECT * FROM pam_users WHERE email = (
     SELECT email FROM users WHERE id = $1
 )
-";
+"
+        );
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(user_id)).await?
@@ -119,7 +114,7 @@ SELECT * FROM pam_users WHERE email = (
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM pam_users";
+        let sql = sql_map!(PamUser, "SELECT * FROM pam_users");
 
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -131,11 +126,13 @@ SELECT * FROM pam_users WHERE email = (
     }
 
     pub async fn find_emails_unlinked() -> Result<Vec<String>, ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 SELECT u.email AS email FROM users u
 LEFT JOIN pam_users pu ON u.email = pu.email
 WHERE pu.id IS NULL
-";
+"
+        );
 
         let emails: Vec<String> = if is_hiqlite() {
             DB::hql()
@@ -160,7 +157,7 @@ WHERE pu.id IS NULL
         shell: String,
         home_dir: Option<String>,
     ) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE pam_users SET shell = $1, home_dir = $2 WHERE id = $3";
+        let sql = sql!("UPDATE pam_users SET shell = $1, home_dir = $2 WHERE id = $3");
 
         if is_hiqlite() {
             DB::hql()
@@ -177,11 +174,13 @@ WHERE pu.id IS NULL
         uid: u32,
         groups: Vec<PamGroupUserLink>,
     ) -> Result<(), ErrorResponse> {
-        let sql_remove = "DELETE FROM pam_rel_groups_users WHERE uid = $1";
-        let sql_insert = r"
+        let sql_remove = sql!("DELETE FROM pam_rel_groups_users WHERE uid = $1");
+        let sql_insert = sql!(
+            r"
 INSERT INTO pam_rel_groups_users (gid, uid, wheel)
 VALUES ($1, $2, $3)
-";
+"
+        );
 
         if is_hiqlite() {
             let mut txn = Vec::with_capacity(1 + groups.len());
@@ -216,8 +215,8 @@ VALUES ($1, $2, $3)
 
     /// Deletes this user and the linked user group.
     pub async fn delete(self) -> Result<(), ErrorResponse> {
-        let sql_user = "DELETE FROM pam_users WHERE id = $1";
-        let sql_group = "DELETE FROM pam_groups WHERE name = $1 AND typ = $2";
+        let sql_user = sql!("DELETE FROM pam_users WHERE id = $1");
+        let sql_group = sql!("DELETE FROM pam_groups WHERE name = $1 AND typ = $2");
 
         if is_hiqlite() {
             DB::hql()
