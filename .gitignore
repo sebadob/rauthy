@@ -12,6 +12,7 @@ rauthy.log.*
 .lapce
 .DS_store
 .env
+.hiqlite-sql/
 .test_pid
 .tmp
 /data

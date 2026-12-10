@@ -3369,12 +3369,12 @@ storage_type = 'db'
 enable = true
 
 # Can be used when 'open_user_reg = true' to restrict the domains for
-# a registration. For instance, set it to
-# 'user_reg_domain_restriction = gmail.com' to allow only
-# registrations with 'user@gmail.com'.
+# a registration. Accepts a single String or an Array of Strings. For
+# instance, set it to 'user_reg_domain_restriction = gmail.com' to allow
+# only registrations with 'user@gmail.com'.
 #
-# overwritten by: USER_REG_DOMAIN_RESTRICTION
-#domain_restriction = 'my-domain.com'
+# overwritten by: USER_REG_DOMAIN_RESTRICTION - single String or \n separated values
+domain_restriction = ['local', 'someother']
 
 # If `open_user_reg = true`, you can blacklist certain domains on
 # the open registration endpoint.
