@@ -94,9 +94,9 @@ to administrate the whole application and its users. There is also an account da
 user, where users will get a basic overview over their account and can self-manage some values,
 password, passkeys, and so on.
 
-![Admin UI](https://github.com/sebadob/rauthy/blob/a89a8e9712c567551cb2d25b9da8823e35794f0a/frontend/screenshots/users.png)
+![Admin UI](https://github.com/sebadob/rauthy/blob/main/frontend/screenshots/users.png)
 
-![Account Dashboard](https://github.com/sebadob/rauthy/blob/a89a8e9712c567551cb2d25b9da8823e35794f0a/frontend/screenshots/account.png)
+![Account Dashboard](https://github.com/sebadob/rauthy/blob/main/frontend/screenshots/account.png)
 
 ### Client Branding
 
@@ -105,7 +105,7 @@ whole color theme can be changed, and each client can have its own custom logo a
 for its Login page. Additionally, the theme and logo of the default `rauthy` client are also used
 for the Account and Admin page.
 
-![Client Branding](https://github.com/sebadob/rauthy/blob/c10e9421e65f386718528b15e3d0ace37aff1158/frontend/screenshots/branding.png)
+![Client Branding](https://github.com/sebadob/rauthy/blob/main/frontend/screenshots/branding.png)
 
 ### Events and Auditing
 
