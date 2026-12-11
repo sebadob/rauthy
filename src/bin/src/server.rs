@@ -32,10 +32,13 @@ use rauthy_middlewares::principal::RauthyPrincipalMiddleware;
 use std::cmp::max;
 use std::error::Error;
 use std::net::Ipv4Addr;
+#[cfg(not(target_os = "windows"))]
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
+use std::{fs, thread};
 use tokio::sync::mpsc;
 use tokio::time;
 use tracing::{debug, error, info, warn};
@@ -54,6 +57,15 @@ const BANNER: &str = r#"
                                                                   d8'
                                                                  d8'
             "#;
+
+/// Idle timeout for client connections outside proxy mode, matching common reverse proxy
+/// defaults so pooled connections survive between requests, and more importantly during the
+/// redirect dance for the auth code flow.
+const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(75);
+
+/// Idle timeout for client connections behind a reverse proxy, where connections come from
+/// long-lived pools and stay warm much longer.
+const CONNECTION_IDLE_TIMEOUT_PROXY: Duration = Duration::from_secs(600);
 
 pub async fn run(
     config_file: String,
@@ -298,6 +310,12 @@ async fn server_with_metrics() -> std::io::Result<()> {
         .build()
         .unwrap();
 
+    let connection_idle_timeout = if RauthyConfig::get().vars.server.proxy_mode {
+        CONNECTION_IDLE_TIMEOUT_PROXY
+    } else {
+        CONNECTION_IDLE_TIMEOUT
+    };
+
     let server = HttpServer::new(move || {
         let mut app = App::new()
             .wrap(RauthyLoggingMiddleware)
@@ -356,7 +374,8 @@ async fn server_with_metrics() -> std::io::Result<()> {
     })
     // overwrites the number of worker threads -> default == available cpu cores
     .workers(workers())
-    .shutdown_timeout(10);
+    .shutdown_timeout(10)
+    .keep_alive(connection_idle_timeout);
 
     match listen_scheme {
         ListenScheme::Http => {
@@ -401,10 +420,15 @@ async fn server_with_metrics() -> std::io::Result<()> {
 
         #[cfg(not(target_os = "windows"))]
         ListenScheme::UnixHttp | ListenScheme::UnixHttps => {
-            use std::os::unix::fs::PermissionsExt;
+            prepare_uds_dir(&listen_addr).await?;
 
+            let perms = RauthyConfig::get().vars.server.uds_permissions;
             let server = server.bind_uds(&listen_addr)?;
-            tokio::fs::set_permissions(listen_addr, std::fs::Permissions::from_mode(0o666)).await?;
+            tokio::fs::set_permissions(
+                listen_addr,
+                fs::Permissions::from_mode(perms.socket_mode()),
+            )
+            .await?;
             server.run().await
         }
     }
@@ -413,6 +437,12 @@ async fn server_with_metrics() -> std::io::Result<()> {
 async fn server_without_metrics() -> std::io::Result<()> {
     let listen_scheme = RauthyConfig::get().listen_scheme.clone();
     let listen_addr = RauthyConfig::get().vars.server.listen_address.to_string();
+
+    let connection_idle_timeout = if RauthyConfig::get().vars.server.proxy_mode {
+        CONNECTION_IDLE_TIMEOUT_PROXY
+    } else {
+        CONNECTION_IDLE_TIMEOUT
+    };
 
     let server = HttpServer::new(move || {
         let mut app = App::new()
@@ -463,7 +493,8 @@ async fn server_without_metrics() -> std::io::Result<()> {
     })
     // overwrites the number of worker threads -> default == available cpu cores
     .workers(workers())
-    .shutdown_timeout(10);
+    .shutdown_timeout(10)
+    .keep_alive(connection_idle_timeout);
 
     match listen_scheme {
         ListenScheme::Http => {
@@ -508,13 +539,38 @@ async fn server_without_metrics() -> std::io::Result<()> {
 
         #[cfg(not(target_os = "windows"))]
         ListenScheme::UnixHttp | ListenScheme::UnixHttps => {
-            use std::os::unix::fs::PermissionsExt;
+            prepare_uds_dir(&listen_addr).await?;
 
+            let perms = RauthyConfig::get().vars.server.uds_permissions;
             let server = server.bind_uds(&listen_addr)?;
-            tokio::fs::set_permissions(listen_addr, std::fs::Permissions::from_mode(0o666)).await?;
+            tokio::fs::set_permissions(
+                listen_addr,
+                fs::Permissions::from_mode(perms.socket_mode()),
+            )
+            .await?;
             server.run().await
         }
     }
+}
+
+/// Creates the parent directory of a UNIX domain socket path if missing and applies the
+/// configured `uds_permissions` preset to it.
+#[cfg(not(target_os = "windows"))]
+async fn prepare_uds_dir(path: impl AsRef<Path>) -> std::io::Result<()> {
+    let path = path.as_ref();
+    let perms = RauthyConfig::get().vars.server.uds_permissions;
+
+    if let Some(parent) = path.parent() {
+        // A bare filename has an empty parent component, and `.` would point at the working
+        // directory, which must never be touched.
+        if !parent.as_os_str().is_empty() && parent != Path::new(".") {
+            tokio::fs::create_dir_all(parent).await?;
+            tokio::fs::set_permissions(parent, fs::Permissions::from_mode(perms.dir_mode()))
+                .await?;
+        }
+    }
+
+    Ok(())
 }
 
 fn default_headers() -> middleware::DefaultHeaders {

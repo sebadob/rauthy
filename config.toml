@@ -3010,6 +3010,19 @@ port_https = 8443
 # overwritten by: LISTEN_SCHEME
 scheme = 'http'
 
+# Permissions for the UNIX domain socket, only used when 'scheme' is
+# 'unix_http' or 'unix_https'. Valid values:
+# owner | owner_group | public
+# Sets the mode of the socket file and its parent directory. The default
+# keeps the socket reachable for everyone, while locking write permission
+# on the parent directory to its owner, so no other process can replace
+# the socket. Check out the UNIX domain socket documentation page for
+# details.
+#
+# default: public
+# overwritten by: UDS_PERMISSIONS
+uds_permissions = 'public'
+
 # The Public URL of the whole deployment
 # The LISTEN_SCHEME + PUB_URL must match the HTTP ORIGIN HEADER
 # later on, which is especially important when running Rauthy
