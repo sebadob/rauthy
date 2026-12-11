@@ -68,12 +68,9 @@ pub struct Common<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub no_editable_attributes: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub attributes: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub string_or_json: Option<&'a str>,
+    pub no_editable_attributes: &'a str,
+    pub attributes: &'a str,
+    pub string_or_json: &'a str,
     pub account: &'a str,
     pub acc_type: &'a str,
     pub acc_type_passkey_text1: Cow<'a, str>,
@@ -94,10 +91,10 @@ pub struct Account<'a> {
     pub device_name: &'a str,
     pub devices: &'a str,
     pub devices_desc: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub devices_empty: Option<&'a str>,
+    pub devices_empty: &'a str,
     pub email_update_confirm: Cow<'a, str>,
     pub email_verified: &'a str,
+    pub email_managed_by_provider: &'a str,
     pub family_name: &'a str,
     pub federated_convert_password1: Cow<'a, str>,
     pub federated_convert_password2: Cow<'a, str>,
@@ -301,8 +298,7 @@ pub struct Mfa<'a> {
     pub passkey_name: &'a str,
     pub passkey_name_err: &'a str,
     pub password_invalid: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub test_passkey: Option<&'a str>,
+    pub test_passkey: &'a str,
     pub test: &'a str,
     pub test_error: &'a str,
     pub test_success: &'a str,
@@ -311,8 +307,7 @@ pub struct Mfa<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MfaWebauthn<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub empty: Option<&'a str>,
+    pub empty: &'a str,
     pub title: &'a str,
     pub p1: Cow<'a, str>,
     pub p2: Cow<'a, str>,
@@ -325,12 +320,9 @@ pub struct MfaWebauthn<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MfaOtp<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub empty: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub active: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub inactive: Option<&'a str>,
+    pub empty: &'a str,
+    pub active: &'a str,
+    pub inactive: &'a str,
     pub title: &'a str,
     pub title_email: &'a str,
     pub activation_code: &'a str,
@@ -528,11 +520,8 @@ impl I18nCommon<'_> {
 mod tests {
     use super::*;
 
-    /// A snapshot of the real English common translation, generated from
-    /// `frontend/src/i18n/common/en.ts`. It is the ground truth for both the shape
-    /// (which keys exist) and the exact camelCase spelling of every key. Unlike the
-    /// Admin translation, this one is already fully camelCase, so there are no
-    /// pending snake_case -> camelCase renames to keep in sync here.
+    /// A snapshot of the English common translation, the ground truth for both the shape
+    /// (which keys exist) and the exact camelCase spelling of every key.
     const EN_COMMON: &str = include_str!("en_common.json");
 
     #[test]

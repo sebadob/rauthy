@@ -3,6 +3,7 @@
 export interface I18nAdmin {
     api_key: {
         delete1: string;
+        examples: string;
         expires: string;
         generate1: string;
         generate2: string;
@@ -11,10 +12,9 @@ export interface I18nAdmin {
         generate5: string;
         keyName: string;
         limitedValidity: string;
-        examples?: string;
-        permissions?: string;
-        secret?: string;
-        validity?: string;
+        permissions: string;
+        secret: string;
+        validity: string;
     };
     attrs: {
         defaultValue: string;
@@ -34,7 +34,7 @@ export interface I18nAdmin {
         local: string;
         name: string;
         size: string;
-        title?: string;
+        title: string;
     };
     clients: {
         actorSameClient: string;
@@ -121,6 +121,7 @@ export interface I18nAdmin {
             p1: string;
             p2: string;
             p3: string;
+            refreshStormWarning: string;
         };
     };
     common: {
@@ -211,6 +212,7 @@ export interface I18nAdmin {
     editor: {
         bold: string;
         code: string;
+        format: string;
         heading1: string;
         heading2: string;
         heading3: string;
@@ -220,27 +222,26 @@ export interface I18nAdmin {
         listNumbered: string;
         listTasks: string;
         paragraph: string;
+        plainText: string;
         quote: string;
         removeFmt: string;
         strikeThrough: string;
         textArea: string;
-        format?: string;
-        plainText?: string;
     };
     email: {
         cancelJob: string;
+        delivery: string;
         filterType: string[];
         immediate: string;
         jobs: string;
+        recipients: string;
         scheduled: string;
+        scheduledDelivery: string;
         sendAllUsers: string;
         sendAllUsersFiltered: string;
         sendMail: string;
         subject: string;
         userFilter: string;
-        delivery?: string;
-        recipients?: string;
-        scheduledDelivery?: string;
     };
     error: {
         needsAdminRole: string;
@@ -345,13 +346,13 @@ export interface I18nAdmin {
         usernameNewDesc: string;
     };
     passwordPolicy: {
+        characterRules: string;
         configDesc: string;
+        expiryRules: string;
+        lengthRules: string;
         resetSet0: string;
         validForDays: string;
         validityNew: string;
-        characterRules?: string;
-        expiryRules?: string;
-        lengthRules?: string;
     };
     providers: {
         config: {
@@ -395,6 +396,17 @@ export interface I18nAdmin {
             regexCost: string;
             removeMapping: string;
             rootPemCert: string;
+            sections: {
+                access: string;
+                adminMapping: string;
+                claimHelp: string;
+                claims: string;
+                client: string;
+                endpoints: string;
+                mfaMapping: string;
+                roleGroupMapping: string;
+                tokenAuth: string;
+            };
             targetClaim: string;
             targetMissing: string;
             typGroup: string;
@@ -402,17 +414,6 @@ export interface I18nAdmin {
             valueAdminClaim: string;
             valueClaim: string;
             valueMfaClaim: string;
-            sections?: {
-                access?: string;
-                adminMapping?: string;
-                claimHelp?: string;
-                claims?: string;
-                client?: string;
-                endpoints?: string;
-                mfaMapping?: string;
-                roleGroupMapping?: string;
-                tokenAuth?: string;
-            };
         };
         delete: {
             areYouSure: string;
@@ -434,13 +435,13 @@ export interface I18nAdmin {
     scopes: {
         claimsAtRoot: string;
         claimsAtRootWarning: string;
+        defaultBadge: string;
         defaultNoMod: string;
         delete1: string;
         deleteDefault: string;
         mapping1: string;
         mapping2: string;
         name: string;
-        defaultBadge?: string;
     };
     search: {
         orderBy: string;
@@ -517,6 +518,8 @@ export interface I18nAdmin {
         pwdSendEmailBtn: string;
         pwdSendEmailDesc: string;
         savePassword: string;
+        searchName: string;
+        searchUsername: string;
         selfServiceDesc: string;
         sendResetEmail: string;
     };

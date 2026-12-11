@@ -42,14 +42,10 @@ pub struct I18nAdmin<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiKey<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub validity: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub permissions: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub secret: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub examples: Option<&'a str>,
+    pub validity: &'a str,
+    pub permissions: &'a str,
+    pub secret: &'a str,
+    pub examples: &'a str,
     pub delete1: &'a str,
     pub expires: &'a str,
     pub generate1: &'a str,
@@ -82,8 +78,7 @@ pub struct Attrs<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Backup<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<&'a str>,
+    pub title: &'a str,
     pub create_backup: &'a str,
     pub disabled_desc: &'a str,
     pub last_modified: &'a str,
@@ -198,6 +193,7 @@ pub struct ClientsTokenLifetime<'a> {
     pub p1: &'a str,
     pub p2: Cow<'a, str>,
     pub p3: &'a str,
+    pub refresh_storm_warning: &'a str,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -310,10 +306,8 @@ pub struct DocsHashing<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Editor<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub format: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub plain_text: Option<&'a str>,
+    pub format: &'a str,
+    pub plain_text: &'a str,
     pub bold: &'a str,
     pub code: &'a str,
     pub heading1: &'a str,
@@ -334,18 +328,15 @@ pub struct Editor<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Email<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub delivery: Option<&'a str>,
+    pub delivery: &'a str,
     pub cancel_job: &'a str,
     /// MUST be in the order: 'none', 'in_group', 'not_in_group', 'has_role', 'has_not_role'
     pub filter_type: Vec<&'a str>,
     pub immediate: &'a str,
     pub jobs: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recipients: Option<&'a str>,
+    pub recipients: &'a str,
     pub scheduled: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub scheduled_delivery: Option<&'a str>,
+    pub scheduled_delivery: &'a str,
     pub send_all_users: &'a str,
     pub send_all_users_filtered: &'a str,
     pub send_mail: &'a str,
@@ -499,12 +490,9 @@ pub struct Pam<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PasswordPolicy<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub length_rules: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub character_rules: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expiry_rules: Option<&'a str>,
+    pub length_rules: &'a str,
+    pub character_rules: &'a str,
+    pub expiry_rules: &'a str,
     pub config_desc: &'a str,
     pub reset_set0: &'a str,
     pub valid_for_days: &'a str,
@@ -523,8 +511,7 @@ pub struct Providers<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProvidersConfig<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sections: Option<Sections<'a>>,
+    pub sections: Sections<'a>,
     pub allow_insecure_tls: &'a str,
     pub auto_link: &'a str,
     pub auto_link_desc1: Cow<'a, str>,
@@ -607,8 +594,7 @@ pub struct Roles<'a> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scopes<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub default_badge: Option<&'a str>,
+    pub default_badge: &'a str,
     pub claims_at_root: &'a str,
     pub claims_at_root_warning: Cow<'a, str>,
     pub default_no_mod: &'a str,
@@ -683,6 +669,8 @@ pub struct Users<'a> {
     pub pwd_send_email_btn: &'a str,
     pub pwd_send_email_desc: &'a str,
     pub save_password: &'a str,
+    pub search_name: &'a str,
+    pub search_username: &'a str,
     pub self_service_desc: &'a str,
     pub send_reset_email: &'a str,
 }
@@ -862,8 +850,7 @@ impl I18nAdmin<'_> {
 mod tests {
     use super::*;
 
-    /// A snapshot of the real English Admin translation, generated from
-    /// `frontend/src/i18n/admin/en.ts`. It is the ground truth for both the shape
+    /// A snapshot of the English Admin translation, the ground truth for both the shape
     /// (which keys exist) and the exact camelCase spelling of every key.
     const EN_ADMIN: &str = include_str!("en_admin.json");
 

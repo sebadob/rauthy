@@ -91,7 +91,7 @@
 {/snippet}
 
 <div class="page-header">
-    <h2 class="ui-page-title">{ta.backup.title ?? 'Backups'}</h2>
+    <h2 class="ui-page-title">{ta.backup.title}</h2>
     {#if !isDisabled}
         <div class="actions">
             {#if success}<IconCheck />{/if}

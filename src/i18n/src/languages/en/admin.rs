@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: Some("Validity"),
-            permissions: Some("Permissions"),
-            secret: Some("Secret"),
-            examples: Some("Usage examples"),
+            validity: "Validity",
+            permissions: "Permissions",
+            secret: "Secret",
+            examples: "Usage examples",
             delete1: "Are you sure, that you want to delete this API Key?",
             expires: "Expiry",
             generate1: "Here you can generate a new secret for this API Key.",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "User Editable",
         },
         backup: Backup {
-            title: Some("Backups"),
+            title: "Backups",
             create_backup: "Create Backup",
             disabled_desc: "This functionality only exists, if Hiqlite is configured as the database.",
             last_modified: "Last Modified",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "The token lifetime applies to Access and ID tokens and is given in seconds.",
-                p2: "If the client supports EdDSA / Ed25519 algorithms, it should always be the preferred choice. RSA algorithms exist for compatibility only.".into(),
+                p2: "If the client supports EdDSA / Ed25519 algorithms, it should always be the preferred choice. RSA algorithms exist for compatibility only. ML-DSA requires a client that can validate these signatures.".into(),
                 p3: "The algorithm for refresh tokens cannot be changed, since these are used by Rauthy only.",
+                refresh_storm_warning: "A token lifetime below 150 seconds makes refresh tokens valid at, or before, their own issuance. Clients that refresh on a fixed time margin will refresh continuously.",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "The source code can be found here",
         },
         editor: Editor {
-            format: Some("Format"),
-            plain_text: Some("Plain text"),
+            format: "Format",
+            plain_text: "Plain text",
             bold: "Bold",
             code: "Code",
             heading1: "Heading 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "Edit Text",
         },
         email: Email {
-            delivery: Some("Delivery"),
+            delivery: "Delivery",
             cancel_job: "Cancel Job",
             filter_type: vec!["None", "In Group", "Not in Group", "Has Role", "Has not Role"],
             immediate: "Immediate",
             jobs: "E-Mail Jobs",
-            recipients: Some("Recipients"),
+            recipients: "Recipients",
             scheduled: "Scheduled Dispatch",
-            scheduled_delivery: Some("Scheduled"),
+            scheduled_delivery: "Scheduled",
             send_all_users: "This E-Mail will be sent to all users.",
             send_all_users_filtered: "This E-Mail will be sent to all users filtered by:",
             send_mail: "Send E-Mail",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "The Username should be chosen carefully. Once created, it cannot be changed easily afterwards for security reasons.".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: Some("Password length"),
-            character_rules: Some("Character requirements"),
-            expiry_rules: Some("Expiry and reuse"),
+            length_rules: "Password length",
+            character_rules: "Character requirements",
+            expiry_rules: "Expiry and reuse",
             config_desc: "Policy for new passwords.",
             reset_set0: "The value 0 deactivates the requirement.",
             valid_for_days: "Valid For Days",
@@ -356,7 +357,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: Some(Sections {
+                sections: Sections {
                     role_group_mapping: "Roles and Groups",
                     token_auth: "Token authentication",
                     admin_mapping: "Admin access",
@@ -366,7 +367,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     endpoints: "Endpoints",
                     client: "Client credentials",
                     claims: "Claim mapping",
-                }),
+                },
                 allow_insecure_tls: "Allow insecure TLS",
                 auto_link: "Auto-Link User",
                 auto_link_desc1: "If Auto-Link User is activated, the login via this provider will automatically link a possibly existing, non-linked user to this provider.".into(),
@@ -433,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: Some("default"),
+            default_badge: "default",
             claims_at_root: "Emit claims at token root",
             claims_at_root_warning: "This scope's mapped attributes are written at the token root instead of being nested under 'custom'. You own collision-correctness: if a mapped attribute name collides with a reserved JWT claim, token issuance fails. Root-level custom claims may also break with future protocol or feature changes. Reference:".into(),
             default_no_mod: "This is a default OIDC Scope. These are immutable.",
@@ -518,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "Send Reset E-Mail",
             pwd_send_email_desc: "You may send out a new reset E-Mail, if the user has not received one.",
             save_password: "Save Password",
+            search_name: "Name",
+            search_username: "Username",
             self_service_desc: "You can either set a new password, or send out a reset E-Mail.",
             send_reset_email: "Send Reset E-Mail",
         },

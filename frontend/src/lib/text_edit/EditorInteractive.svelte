@@ -30,7 +30,7 @@
     <header>
         <h2>{title}</h2>
         <div class="format">
-            <span class="format-label" id={formatId}>{ta.editor.format ?? 'Format'}</span>
+            <span class="format-label" id={formatId}>{ta.editor.format}</span>
             <div class="format-options" role="radiogroup" aria-labelledby={formatId}>
                 <label>
                     <input type="radio" name={formatId} value="Markdown" bind:group={mode} />
@@ -38,7 +38,7 @@
                 </label>
                 <label>
                     <input type="radio" name={formatId} value="Text" bind:group={mode} />
-                    <span>{ta.editor.plainText ?? 'Plain text'}</span>
+                    <span>{ta.editor.plainText}</span>
                 </label>
             </div>
         </div>

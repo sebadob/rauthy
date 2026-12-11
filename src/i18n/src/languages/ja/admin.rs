@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: None,
-            permissions: None,
-            secret: None,
-            examples: None,
+            validity: "有効期間",
+            permissions: "権限",
+            secret: "Secret",
+            examples: "使用例",
             delete1: "この API Key を削除してもよろしいですか？",
             expires: "有効期限",
             generate1: "ここで、この API Key の新しい Secret を生成できます。",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "ユーザーが編集可能",
         },
         backup: Backup {
-            title: None,
+            title: "バックアップ",
             create_backup: "バックアップを作成",
             disabled_desc: "この機能は、データベースに Hiqlite を使っている場合だけ使えます。",
             last_modified: "最終更新",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "Token の有効期間は Access Token と ID Token に適用され、秒で指定します。",
-                p2: "Client が EdDSA / Ed25519 のアルゴリズムに対応していれば、常にそれを優先してください。RSA のアルゴリズムは互換性のためだけにあります。".into(),
+                p2: "Client が EdDSA / Ed25519 のアルゴリズムに対応していれば、常にそれを優先してください。RSA のアルゴリズムは互換性のためだけにあります。ML-DSAは、これらの署名を検証できる Client を必要とします。".into(),
                 p3: "Refresh Token は Rauthy だけが使うため、そのアルゴリズムは変更できません。",
+                refresh_storm_warning: "150 秒未満の Token 有効期間では、Refresh Token は発行の時点で、あるいはそれ以前から有効になります。固定の時間間隔で Refresh を行う Client は、継続的に Refresh を繰り返すことになります。",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "ソースコードはこちら",
         },
         editor: Editor {
-            format: None,
-            plain_text: None,
+            format: "形式",
+            plain_text: "プレーンテキスト",
             bold: "太字",
             code: "コード",
             heading1: "見出し 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "テキストを編集",
         },
         email: Email {
-            delivery: None,
+            delivery: "配信",
             cancel_job: "ジョブを取り消す",
             filter_type: vec!["なし", "グループに所属", "グループに非所属", "ロールあり", "ロールなし"],
             immediate: "すぐに送信",
             jobs: "メール送信ジョブ",
-            recipients: None,
+            recipients: "受信者",
             scheduled: "予約送信",
-            scheduled_delivery: None,
+            scheduled_delivery: "予約",
             send_all_users: "このメールはすべてのユーザーに送信されます。",
             send_all_users_filtered: "このメールは、次の条件で絞り込んだすべてのユーザーに送信されます:",
             send_mail: "メールを送信",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "ユーザー名は慎重に決めてください。安全上の理由から、作成後に簡単には変更できません。".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: None,
-            character_rules: None,
-            expiry_rules: None,
+            length_rules: "パスワード長",
+            character_rules: "文字要件",
+            expiry_rules: "有効期限と再利用",
             config_desc: "新しいパスワードのポリシー。",
             reset_set0: "0 にすると、その条件は無効になります。",
             valid_for_days: "有効日数",
@@ -356,7 +357,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: None,
+                sections: Sections {
+                    role_group_mapping: "ロールとグループ",
+                    token_auth: "トークン認証",
+                    admin_mapping: "管理者アクセス",
+                    mfa_mapping: "多要素認証",
+                    claim_help: "JSONPath 構文と例",
+                    access: "アクセスとリンク",
+                    endpoints: "エンドポイント",
+                    client: "クライアント資格情報",
+                    claims: "クレームマッピング",
+                },
                 allow_insecure_tls: "安全でない TLS を許可する",
                 auto_link: "ユーザーを自動で連携",
                 auto_link_desc1: "「ユーザーを自動で連携」を有効にすると、このプロバイダーでログインしたときに、まだ連携していない既存のユーザーがいれば自動でこのプロバイダーと連携します。".into(),
@@ -423,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: None,
+            default_badge: "デフォルト",
             claims_at_root: "Claim を Token の最上位に出力する",
             claims_at_root_warning: "この Scope に対応付けた属性は、「custom」の下ではなく Token の最上位に書き込まれます。名前の衝突を避ける責任はあなたにあります: 対応付けた属性の名前が予約済みの JWT Claim と衝突すると、Token を発行できません。最上位の独自 Claim は、今後のプロトコルや機能の変更で動かなくなる可能性もあります。参考:".into(),
             default_no_mod: "これは OIDC の既定の Scope です。変更できません。",
@@ -508,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "リセットメールを送信",
             pwd_send_email_desc: "ユーザーが受け取っていない場合は、リセットメールを新たに送れます。",
             save_password: "パスワードを保存",
+            search_name: "名前",
+            search_username: "ユーザー名",
             self_service_desc: "新しいパスワードを設定するか、リセットメールを送れます。",
             send_reset_email: "リセットメールを送信",
         },

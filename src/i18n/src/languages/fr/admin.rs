@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: None,
-            permissions: None,
-            secret: None,
-            examples: None,
+            validity: "Validité",
+            permissions: "Permissions",
+            secret: "Secret",
+            examples: "Exemples d'utilisation",
             delete1: "Êtes-vous sûr de vouloir supprimer cette clé API ?",
             expires: "Expiration",
             generate1: "Ici, vous pouvez générer un nouveau secret pour cette clé API.",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "Modifiable par l'utilisateur",
         },
         backup: Backup {
-            title: None,
+            title: "Sauvegardes",
             create_backup: "Créer une sauvegarde",
             disabled_desc: "Cette fonctionnalité n'est disponible que si Hiqlite est configuré comme base de données.",
             last_modified: "Dernière modification",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "La durée de vie du jeton s'applique aux jetons d'accès et d'identification et est exprimée en secondes.",
-                p2: "Si le client prend en charge les algorithmes EdDSA/ed25519, il est toujours préférable de les utiliser. Les algorithmes RSA existent uniquement à des fins de compatibilité.".into(),
+                p2: "Si le client prend en charge les algorithmes EdDSA/ed25519, il est toujours préférable de les utiliser. Les algorithmes RSA existent uniquement à des fins de compatibilité. ML-DSA nécessite un client capable de valider ces signatures.".into(),
                 p3: "L'algorithme des jetons d'actualisation ne peut pas être modifié, car ceux-ci sont utilisés exclusivement par Rauthy.",
+                refresh_storm_warning: "Une durée de vie inférieure à 150 secondes rend les jetons d'actualisation valides dès leur émission, voire avant. Les clients qui actualisent avec une marge de temps fixe effectuent alors des actualisations continues.",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "Le code source est disponible ici",
         },
         editor: Editor {
-            format: None,
-            plain_text: None,
+            format: "Format",
+            plain_text: "Texte brut",
             bold: "Gras",
             code: "Code",
             heading1: "Titre 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "Modifier le texte",
         },
         email: Email {
-            delivery: None,
+            delivery: "Envoi",
             cancel_job: "Annuler la tâche",
             filter_type: vec!["Aucun", "Dans le groupe", "Hors du groupe", "A le rôle", "N'a pas le rôle"],
             immediate: "Immédiat",
             jobs: "Tâches d'envoi d'e-mails",
-            recipients: None,
+            recipients: "Destinataires",
             scheduled: "Envoi programmé",
-            scheduled_delivery: None,
+            scheduled_delivery: "Programmé",
             send_all_users: "Cet e-mail sera envoyé à tous les utilisateurs.",
             send_all_users_filtered: "Cet e-mail sera envoyé à tous les utilisateurs filtrés par :",
             send_mail: "Envoyer un e-mail",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "Le nom d'utilisateur doit être choisi avec soin. Une fois créé, il ne peut pas être modifié facilement par la suite pour des raisons de sécurité.".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: None,
-            character_rules: None,
-            expiry_rules: None,
+            length_rules: "Longueur du mot de passe",
+            character_rules: "Exigences de caractères",
+            expiry_rules: "Expiration et réutilisation",
             config_desc: "Politique relative aux nouveaux mots de passe.",
             reset_set0: "La valeur 0 désactive l'exigence.",
             valid_for_days: "Durée de validité (jours)",
@@ -356,7 +357,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: None,
+                sections: Sections {
+                    role_group_mapping: "Rôles et groupes",
+                    token_auth: "Authentification par jeton",
+                    admin_mapping: "Accès administrateur",
+                    mfa_mapping: "Authentification multifacteur",
+                    claim_help: "Syntaxe JSONPath et exemples",
+                    access: "Accès et liaison",
+                    endpoints: "Points de terminaison",
+                    client: "Identifiants du client",
+                    claims: "Correspondance des claims",
+                },
                 allow_insecure_tls: "Autoriser TLS non sécurisé",
                 auto_link: "Lien automatique avec l'utilisateur",
                 auto_link_desc1: "Si l'option Lien automatique avec l'utilisateur est activée, la connexion via ce fournisseur liera automatiquement un utilisateur existant, mais non lié, à ce fournisseur.".into(),
@@ -423,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: None,
+            default_badge: "défaut",
             claims_at_root: "Émettre les claims à la racine du jeton",
             claims_at_root_warning: "Les attributs associés à cette portée sont écrits à la racine du jeton au lieu d'être imbriqués sous « custom ». C'est à vous d'éviter les collisions : si le nom d'un attribut associé entre en collision avec un claim JWT réservé, l'émission du jeton échoue. Les claims personnalisés placés à la racine peuvent aussi casser lors de futures évolutions du protocole ou de nouvelles fonctionnalités. Référence :".into(),
             default_no_mod: "Il s'agit d'une portée OIDC par défaut. Ces portées sont immuables.",
@@ -508,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "Envoyer un e-mail de réinitialisation",
             pwd_send_email_desc: "Vous pouvez envoyer un nouvel e-mail de réinitialisation si l'utilisateur n'en a pas reçu.",
             save_password: "Enregistrer le mot de passe",
+            search_name: "Nom",
+            search_username: "Nom d'utilisateur",
             self_service_desc: "Vous pouvez soit définir un nouveau mot de passe, soit envoyer un e-mail de réinitialisation.",
             send_reset_email: "Envoyer un e-mail de réinitialisation",
         },

@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: Some("Validità"),
-            permissions: Some("Permessi"),
-            secret: Some("Segreto"),
-            examples: Some("Esempi di utilizzo"),
+            validity: "Validità",
+            permissions: "Permessi",
+            secret: "Segreto",
+            examples: "Esempi di utilizzo",
             delete1: "Vuoi eliminare questa chiave API?",
             expires: "Scadenza",
             generate1: "Puoi generare un nuovo segreto per questa chiave API.",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "Modificabile dall’utente",
         },
         backup: Backup {
-            title: Some("Backup"),
+            title: "Backup",
             create_backup: "Crea backup",
             disabled_desc: "Questa funzione è disponibile quando il database configurato è Hiqlite.",
             last_modified: "Ultima modifica",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "La durata dei token di accesso e ID si esprime in secondi.",
-                p2: "Preferisci EdDSA / Ed25519 quando il client li supporta. Gli algoritmi RSA sono disponibili per compatibilità.".into(),
+                p2: "Preferisci EdDSA / Ed25519 quando il client li supporta. Gli algoritmi RSA sono disponibili per compatibilità. ML-DSA richiede un client in grado di verificare queste firme.".into(),
                 p3: "Solo Rauthy usa i token di aggiornamento, il cui algoritmo è fisso.",
+                refresh_storm_warning: "Una durata del token inferiore a 150 secondi rende i token di aggiornamento validi al momento del rilascio, o prima. I client che aggiornano con un margine di tempo fisso si aggiornano continuamente.",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "Consulta il codice sorgente",
         },
         editor: Editor {
-            format: Some("Formato"),
-            plain_text: Some("Testo semplice"),
+            format: "Formato",
+            plain_text: "Testo semplice",
             bold: "Grassetto",
             code: "Codice",
             heading1: "Titolo 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "Modifica testo",
         },
         email: Email {
-            delivery: Some("Consegna"),
+            delivery: "Consegna",
             cancel_job: "Annulla invio",
             filter_type: vec!["Nessuno", "Nel gruppo", "Fuori dal gruppo", "Con il ruolo", "Senza il ruolo"],
             immediate: "Immediato",
             jobs: "Invii email",
-            recipients: Some("Destinatari"),
+            recipients: "Destinatari",
             scheduled: "Invio programmato",
-            scheduled_delivery: Some("Programmato"),
+            scheduled_delivery: "Programmato",
             send_all_users: "L’email verrà inviata a tutti gli utenti.",
             send_all_users_filtered: "L’email verrà inviata agli utenti che corrispondono a questo filtro:",
             send_mail: "Invia email",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "Scegli con cura il nome utente. Dopo la creazione, modificarlo è complesso per motivi di sicurezza.".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: Some("Lunghezza della password"),
-            character_rules: Some("Requisiti dei caratteri"),
-            expiry_rules: Some("Scadenza e riutilizzo"),
+            length_rules: "Lunghezza della password",
+            character_rules: "Requisiti dei caratteri",
+            expiry_rules: "Scadenza e riutilizzo",
             config_desc: "Requisiti per le nuove password.",
             reset_set0: "Imposta 0 per disattivare il requisito.",
             valid_for_days: "Validità in giorni",
@@ -356,7 +357,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: Some(Sections {
+                sections: Sections {
                     role_group_mapping: "Ruoli e gruppi",
                     token_auth: "Autenticazione del token",
                     admin_mapping: "Accesso amministratore",
@@ -366,7 +367,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     endpoints: "Endpoint",
                     client: "Credenziali del client",
                     claims: "Mappatura dei claim",
-                }),
+                },
                 allow_insecure_tls: "Consenti TLS non sicuro",
                 auto_link: "Collega automaticamente l’utente",
                 auto_link_desc1: "Quando un utente esistente accede tramite il provider, Rauthy può collegare l’account al provider automaticamente.".into(),
@@ -433,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: Some("Predefinito"),
+            default_badge: "Predefinito",
             claims_at_root: "Inserisci i claim al livello principale del token",
             claims_at_root_warning: "Gli attributi associati a questo ambito vengono scritti al livello principale del token, fuori da custom. Se un nome coincide con un claim JWT riservato, l’emissione fallisce. Future modifiche al protocollo o alle funzionalità possono introdurre conflitti. Riferimento:".into(),
             default_no_mod: "Gli ambiti predefiniti di OIDC sono immutabili.",
@@ -518,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "Invia email di ripristino",
             pwd_send_email_desc: "Se l’utente non ha ricevuto l’email per impostare la password, puoi inviarla di nuovo.",
             save_password: "Salva password",
+            search_name: "Nome",
+            search_username: "Nome utente",
             self_service_desc: "Puoi impostare una nuova password o inviare all’utente un’email di ripristino.",
             send_reset_email: "Invia email di ripristino",
         },

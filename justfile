@@ -189,6 +189,11 @@ fido-mds-prep source="https://mds.fidoalliance.org/" out="assets/fido_mds/datase
 i18n-prep:
     cargo run -p rauthy-i18n-prep --features rauthy-i18n/__i18n-prep
 
+# Converts the frontend UI translations into the Rust language files and the EN test fixtures.
+# Run this after updating any locale module, then refresh bundles and interfaces with i18n-prep.
+i18n-convert:
+    node scripts/i18n-to-rust.ts
+
 # delete the local hiqlite database
 delete-hiqlite:
     #!/usr/bin/env bash

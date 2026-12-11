@@ -5,7 +5,7 @@
 </script>
 
 <details>
-    <summary>{ta.providers.config.sections?.claimHelp ?? 'JSONPath syntax and examples'}</summary>
+    <summary>{ta.providers.config.sections.claimHelp}</summary>
     <div class="ui-muted-copy">
         <p>{@html ta.providers.config.jsonPath.p2}</p>
         <ul>

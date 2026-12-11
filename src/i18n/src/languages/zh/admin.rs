@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: None,
-            permissions: None,
-            secret: None,
-            examples: None,
+            validity: "有效期",
+            permissions: "权限",
+            secret: "密钥",
+            examples: "使用示例",
             delete1: "您确定要删除此API密钥吗？",
             expires: "过期时间",
             generate1: "您可以在此处为此API密钥生成新的密钥。",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "用户可编辑",
         },
         backup: Backup {
-            title: None,
+            title: "备份",
             create_backup: "创建备份",
             disabled_desc: "此功能仅在配置Hiqlite作为数据库时存在。",
             last_modified: "最后修改",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "令牌生命周期适用于访问令牌和ID令牌，以秒为单位。",
-                p2: "如果客户端支持EdDSA / Ed25519算法，这应该是首选。 RSA算法仅出于兼容性考虑而存在。".into(),
+                p2: "如果客户端支持EdDSA / Ed25519算法，这应该是首选。 RSA算法仅出于兼容性考虑而存在。ML-DSA需要能够验证这些签名的客户端。".into(),
                 p3: "刷新令牌的算法无法更改，因为这些令牌仅供Rauthy使用。",
+                refresh_storm_warning: "令牌生命周期低于 150 秒时，刷新令牌会在其签发之时，或之前，生效。 按固定时间余量刷新的客户端将持续不断地刷新。",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "源代码可以在这里找到",
         },
         editor: Editor {
-            format: None,
-            plain_text: None,
+            format: "格式",
+            plain_text: "纯文本",
             bold: "粗体",
             code: "代码",
             heading1: "标题1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "编辑文本",
         },
         email: Email {
-            delivery: None,
+            delivery: "投递",
             cancel_job: "取消任务",
             filter_type: vec!["无", "在组中", "不在组中", "拥有角色", "没有角色"],
             immediate: "立即",
             jobs: "电子邮件任务",
-            recipients: None,
+            recipients: "收件人",
             scheduled: "预定发送",
-            scheduled_delivery: None,
+            scheduled_delivery: "已计划",
             send_all_users: "此邮件将发送给所有用户。",
             send_all_users_filtered: "此邮件将发送给按以下条件筛选的用户：",
             send_mail: "发送邮件",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "应谨慎选择用户名。出于安全原因，创建后很难轻易更改。".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: None,
-            character_rules: None,
-            expiry_rules: None,
+            length_rules: "密码长度",
+            character_rules: "字符要求",
+            expiry_rules: "有效期与重复使用",
             config_desc: "新密码策略。",
             reset_set0: "值0表示停用要求。",
             valid_for_days: "有效天数",
@@ -356,7 +357,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: None,
+                sections: Sections {
+                    role_group_mapping: "角色与群组",
+                    token_auth: "令牌认证",
+                    admin_mapping: "管理员访问",
+                    mfa_mapping: "多因素认证",
+                    claim_help: "JSONPath 语法与示例",
+                    access: "访问与关联",
+                    endpoints: "端点",
+                    client: "客户端凭据",
+                    claims: "声明映射",
+                },
                 allow_insecure_tls: "允许不安全的TLS",
                 auto_link: "自动链接用户",
                 auto_link_desc1: "如果激活自动链接用户，通过此提供商登录将自动将可能存在的 未链接用户与此提供商链接。".into(),
@@ -423,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: None,
+            default_badge: "默认",
             claims_at_root: "Emit claims at token root",
             claims_at_root_warning: "This scope's mapped attributes are written at the token root instead of being nested under 'custom'. You own collision-correctness: if a mapped attribute name collides with a reserved JWT claim, token issuance fails. Root-level custom claims may also break with future protocol or feature changes. Reference:".into(),
             default_no_mod: "这是默认OIDC作用域。这些是不可变的。",
@@ -508,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "发送重置邮件",
             pwd_send_email_desc: "如果用户未收到邮件，您可以发送新的重置邮件。",
             save_password: "保存密码",
+            search_name: "名字",
+            search_username: "用户名",
             self_service_desc: "您可以设置新密码或发送重置邮件。",
             send_reset_email: "发送重置邮件",
         },

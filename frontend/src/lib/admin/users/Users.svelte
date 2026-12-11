@@ -31,8 +31,8 @@
     // Both name fields support server-side lookup. Only given and family names are in the list.
     const SEARCH_EMAIL = t.common.email;
     const SEARCH_ID = 'ID';
-    const SEARCH_NAME = ta.users.searchName ?? 'Name';
-    const SEARCH_USERNAME = ta.users.searchUsername ?? 'Username';
+    const SEARCH_NAME = ta.users.searchName;
+    const SEARCH_USERNAME = ta.users.searchUsername;
     // Limit how often typing can trigger a server search.
     const SERVER_SEARCH_THROTTLE_MS = 250;
 

@@ -2,165 +2,303 @@
 
 pub(crate) static HASHES_ADMIN: ::phf::Map<&'static str, &'static str> = ::phf::Map {
     key: 16287231350648472473,
-    disps: &[
-        (0, 1),
-        (0, 8),
-        (1, 1),
-        (1, 0),
-        (0, 1),
-    ],
+    disps: &[(0, 1), (0, 8), (1, 1), (1, 0), (0, 1)],
     entries: &[
-        ("de", "f4a611a18cf311a5"),
-        ("nb", "f0de51060afcb81a"),
-        ("es", "dbb7e37f62f03dbc"),
-        ("pt", "812ea3a0059787e6"),
-        ("ko", "e5c7312b82946d19"),
-        ("zhhans", "561db982b5d8c726"),
-        ("ru", "536afef7753b733c"),
-        ("ja", "7b6ad53813269a81"),
-        ("fr", "5d8437e7651a4313"),
-        ("nl", "636195b71511ff05"),
-        ("en", "dc526920629f072b"),
-        ("cs", "ac09386d712a986a"),
-        ("it", "e2d2bb382f13401d"),
-        ("uk", "918d50b4a7b977ed"),
+        ("de", "50017e92ed91f694"),
+        ("nb", "416d37f7da811702"),
+        ("es", "be63ea4f1462b163"),
+        ("pt", "c25af17923456c33"),
+        ("ko", "bfe1ee79c01348e6"),
+        ("zhhans", "d3f19b8e3aa740df"),
+        ("ru", "408df03a1de25661"),
+        ("ja", "55b0b35ecd771e1c"),
+        ("fr", "49f3ef7bb4e7d149"),
+        ("nl", "ae0e83ee5dfcd182"),
+        ("en", "601c269ffc1958bd"),
+        ("cs", "a4ca266cade1b457"),
+        ("it", "7517e8b3e4ed9435"),
+        ("uk", "5447af20b6ed8a57"),
     ],
 };
 
 pub(crate) static I18N_ADMIN_BR: ::phf::Map<&'static str, &'static [u8]> = ::phf::Map {
     key: 16287231350648472473,
-    disps: &[
-        (3, 0),
-        (1, 1),
-        (1, 1),
-        (13, 5),
-        (0, 8),
-    ],
+    disps: &[(0, 0), (0, 1), (3, 4), (0, 13), (1, 0)],
     entries: &[
-        ("536afef7753b733c", include_bytes!("../static/admin/ru_536afef7753b733c.br")),
-        ("7b6ad53813269a81", include_bytes!("../static/admin/ja_7b6ad53813269a81.br")),
-        ("e5c7312b82946d19", include_bytes!("../static/admin/ko_e5c7312b82946d19.br")),
-        ("ac09386d712a986a", include_bytes!("../static/admin/cs_ac09386d712a986a.br")),
-        ("f0de51060afcb81a", include_bytes!("../static/admin/nb_f0de51060afcb81a.br")),
-        ("561db982b5d8c726", include_bytes!("../static/admin/zhhans_561db982b5d8c726.br")),
-        ("dc526920629f072b", include_bytes!("../static/admin/en_dc526920629f072b.br")),
-        ("e2d2bb382f13401d", include_bytes!("../static/admin/it_e2d2bb382f13401d.br")),
-        ("812ea3a0059787e6", include_bytes!("../static/admin/pt_812ea3a0059787e6.br")),
-        ("918d50b4a7b977ed", include_bytes!("../static/admin/uk_918d50b4a7b977ed.br")),
-        ("636195b71511ff05", include_bytes!("../static/admin/nl_636195b71511ff05.br")),
-        ("dbb7e37f62f03dbc", include_bytes!("../static/admin/es_dbb7e37f62f03dbc.br")),
-        ("5d8437e7651a4313", include_bytes!("../static/admin/fr_5d8437e7651a4313.br")),
-        ("f4a611a18cf311a5", include_bytes!("../static/admin/de_f4a611a18cf311a5.br")),
+        (
+            "408df03a1de25661",
+            include_bytes!("../static/admin/ru_408df03a1de25661.br"),
+        ),
+        (
+            "ae0e83ee5dfcd182",
+            include_bytes!("../static/admin/nl_ae0e83ee5dfcd182.br"),
+        ),
+        (
+            "bfe1ee79c01348e6",
+            include_bytes!("../static/admin/ko_bfe1ee79c01348e6.br"),
+        ),
+        (
+            "be63ea4f1462b163",
+            include_bytes!("../static/admin/es_be63ea4f1462b163.br"),
+        ),
+        (
+            "c25af17923456c33",
+            include_bytes!("../static/admin/pt_c25af17923456c33.br"),
+        ),
+        (
+            "55b0b35ecd771e1c",
+            include_bytes!("../static/admin/ja_55b0b35ecd771e1c.br"),
+        ),
+        (
+            "a4ca266cade1b457",
+            include_bytes!("../static/admin/cs_a4ca266cade1b457.br"),
+        ),
+        (
+            "50017e92ed91f694",
+            include_bytes!("../static/admin/de_50017e92ed91f694.br"),
+        ),
+        (
+            "5447af20b6ed8a57",
+            include_bytes!("../static/admin/uk_5447af20b6ed8a57.br"),
+        ),
+        (
+            "7517e8b3e4ed9435",
+            include_bytes!("../static/admin/it_7517e8b3e4ed9435.br"),
+        ),
+        (
+            "601c269ffc1958bd",
+            include_bytes!("../static/admin/en_601c269ffc1958bd.br"),
+        ),
+        (
+            "d3f19b8e3aa740df",
+            include_bytes!("../static/admin/zhhans_d3f19b8e3aa740df.br"),
+        ),
+        (
+            "49f3ef7bb4e7d149",
+            include_bytes!("../static/admin/fr_49f3ef7bb4e7d149.br"),
+        ),
+        (
+            "416d37f7da811702",
+            include_bytes!("../static/admin/nb_416d37f7da811702.br"),
+        ),
     ],
 };
 
 pub(crate) static I18N_ADMIN_GZ: ::phf::Map<&'static str, &'static [u8]> = ::phf::Map {
     key: 16287231350648472473,
-    disps: &[
-        (3, 0),
-        (1, 1),
-        (1, 1),
-        (13, 5),
-        (0, 8),
-    ],
+    disps: &[(0, 0), (0, 1), (3, 4), (0, 13), (1, 0)],
     entries: &[
-        ("536afef7753b733c", include_bytes!("../static/admin/ru_536afef7753b733c.gz")),
-        ("7b6ad53813269a81", include_bytes!("../static/admin/ja_7b6ad53813269a81.gz")),
-        ("e5c7312b82946d19", include_bytes!("../static/admin/ko_e5c7312b82946d19.gz")),
-        ("ac09386d712a986a", include_bytes!("../static/admin/cs_ac09386d712a986a.gz")),
-        ("f0de51060afcb81a", include_bytes!("../static/admin/nb_f0de51060afcb81a.gz")),
-        ("561db982b5d8c726", include_bytes!("../static/admin/zhhans_561db982b5d8c726.gz")),
-        ("dc526920629f072b", include_bytes!("../static/admin/en_dc526920629f072b.gz")),
-        ("e2d2bb382f13401d", include_bytes!("../static/admin/it_e2d2bb382f13401d.gz")),
-        ("812ea3a0059787e6", include_bytes!("../static/admin/pt_812ea3a0059787e6.gz")),
-        ("918d50b4a7b977ed", include_bytes!("../static/admin/uk_918d50b4a7b977ed.gz")),
-        ("636195b71511ff05", include_bytes!("../static/admin/nl_636195b71511ff05.gz")),
-        ("dbb7e37f62f03dbc", include_bytes!("../static/admin/es_dbb7e37f62f03dbc.gz")),
-        ("5d8437e7651a4313", include_bytes!("../static/admin/fr_5d8437e7651a4313.gz")),
-        ("f4a611a18cf311a5", include_bytes!("../static/admin/de_f4a611a18cf311a5.gz")),
+        (
+            "408df03a1de25661",
+            include_bytes!("../static/admin/ru_408df03a1de25661.gz"),
+        ),
+        (
+            "ae0e83ee5dfcd182",
+            include_bytes!("../static/admin/nl_ae0e83ee5dfcd182.gz"),
+        ),
+        (
+            "bfe1ee79c01348e6",
+            include_bytes!("../static/admin/ko_bfe1ee79c01348e6.gz"),
+        ),
+        (
+            "be63ea4f1462b163",
+            include_bytes!("../static/admin/es_be63ea4f1462b163.gz"),
+        ),
+        (
+            "c25af17923456c33",
+            include_bytes!("../static/admin/pt_c25af17923456c33.gz"),
+        ),
+        (
+            "55b0b35ecd771e1c",
+            include_bytes!("../static/admin/ja_55b0b35ecd771e1c.gz"),
+        ),
+        (
+            "a4ca266cade1b457",
+            include_bytes!("../static/admin/cs_a4ca266cade1b457.gz"),
+        ),
+        (
+            "50017e92ed91f694",
+            include_bytes!("../static/admin/de_50017e92ed91f694.gz"),
+        ),
+        (
+            "5447af20b6ed8a57",
+            include_bytes!("../static/admin/uk_5447af20b6ed8a57.gz"),
+        ),
+        (
+            "7517e8b3e4ed9435",
+            include_bytes!("../static/admin/it_7517e8b3e4ed9435.gz"),
+        ),
+        (
+            "601c269ffc1958bd",
+            include_bytes!("../static/admin/en_601c269ffc1958bd.gz"),
+        ),
+        (
+            "d3f19b8e3aa740df",
+            include_bytes!("../static/admin/zhhans_d3f19b8e3aa740df.gz"),
+        ),
+        (
+            "49f3ef7bb4e7d149",
+            include_bytes!("../static/admin/fr_49f3ef7bb4e7d149.gz"),
+        ),
+        (
+            "416d37f7da811702",
+            include_bytes!("../static/admin/nb_416d37f7da811702.gz"),
+        ),
     ],
 };
 
 pub(crate) static HASHES_COMMON: ::phf::Map<&'static str, &'static str> = ::phf::Map {
     key: 16287231350648472473,
-    disps: &[
-        (1, 7),
-        (0, 12),
-        (2, 6),
-        (0, 9),
-        (3, 0),
-    ],
+    disps: &[(1, 7), (0, 12), (2, 6), (0, 9), (3, 0)],
     entries: &[
-        ("uk", "de73fe686d83f1f9"),
-        ("nl", "47112a002504f259"),
-        ("nb", "22b410615dfd1136"),
-        ("pl", "78e0c44d01aa8c5d"),
-        ("pt", "ff02bd5364e39a97"),
-        ("ru", "1e8aa4c1e4ad7f11"),
-        ("cs", "29735e90bba03c7f"),
-        ("de", "afbe25e937ef1efb"),
-        ("it", "2f84cb539868f0a4"),
-        ("zhhans", "ec8f7e882c2494fa"),
-        ("ja", "c6cfe2bb8dd1f7be"),
-        ("ko", "e7f11f7383489f5c"),
-        ("fr", "8aa7d8c7676af781"),
-        ("en", "14d5ca4cb84c6f5f"),
-        ("es", "f1092e36297cc382"),
+        ("uk", "e23ae7d91d903b46"),
+        ("nl", "fbd9262d6ed4f61e"),
+        ("nb", "bd9d56c90cc96751"),
+        ("pl", "551ffe59ac42ad4f"),
+        ("pt", "9b346537aa1ead1b"),
+        ("ru", "fc4b0f8849f0d476"),
+        ("cs", "892405d8d42e75d3"),
+        ("de", "6a6512039700c59f"),
+        ("it", "d818593c3e79b1a1"),
+        ("zhhans", "47d35aaa80cd32e7"),
+        ("ja", "6055f5c9ed9b1ee5"),
+        ("ko", "2546bb2d39ac46f1"),
+        ("fr", "e5ed3881e96888b4"),
+        ("en", "dec31b5e4e1a0f46"),
+        ("es", "b8e3d6388180ddec"),
     ],
 };
 
 pub(crate) static I18N_COMMON_BR: ::phf::Map<&'static str, &'static [u8]> = ::phf::Map {
-    key: 16287231350648472473,
-    disps: &[
-        (0, 7),
-        (0, 11),
-        (5, 0),
-        (0, 1),
-        (0, 12),
-    ],
+    key: 16263683158343804936,
+    disps: &[(0, 11), (1, 0), (11, 8), (0, 1), (0, 1)],
     entries: &[
-        ("ff02bd5364e39a97", include_bytes!("../static/common/pt_ff02bd5364e39a97.br")),
-        ("de73fe686d83f1f9", include_bytes!("../static/common/uk_de73fe686d83f1f9.br")),
-        ("f1092e36297cc382", include_bytes!("../static/common/es_f1092e36297cc382.br")),
-        ("8aa7d8c7676af781", include_bytes!("../static/common/fr_8aa7d8c7676af781.br")),
-        ("47112a002504f259", include_bytes!("../static/common/nl_47112a002504f259.br")),
-        ("1e8aa4c1e4ad7f11", include_bytes!("../static/common/ru_1e8aa4c1e4ad7f11.br")),
-        ("e7f11f7383489f5c", include_bytes!("../static/common/ko_e7f11f7383489f5c.br")),
-        ("ec8f7e882c2494fa", include_bytes!("../static/common/zhhans_ec8f7e882c2494fa.br")),
-        ("22b410615dfd1136", include_bytes!("../static/common/nb_22b410615dfd1136.br")),
-        ("14d5ca4cb84c6f5f", include_bytes!("../static/common/en_14d5ca4cb84c6f5f.br")),
-        ("78e0c44d01aa8c5d", include_bytes!("../static/common/pl_78e0c44d01aa8c5d.br")),
-        ("2f84cb539868f0a4", include_bytes!("../static/common/it_2f84cb539868f0a4.br")),
-        ("29735e90bba03c7f", include_bytes!("../static/common/cs_29735e90bba03c7f.br")),
-        ("c6cfe2bb8dd1f7be", include_bytes!("../static/common/ja_c6cfe2bb8dd1f7be.br")),
-        ("afbe25e937ef1efb", include_bytes!("../static/common/de_afbe25e937ef1efb.br")),
+        (
+            "47d35aaa80cd32e7",
+            include_bytes!("../static/common/zhhans_47d35aaa80cd32e7.br"),
+        ),
+        (
+            "e5ed3881e96888b4",
+            include_bytes!("../static/common/fr_e5ed3881e96888b4.br"),
+        ),
+        (
+            "b8e3d6388180ddec",
+            include_bytes!("../static/common/es_b8e3d6388180ddec.br"),
+        ),
+        (
+            "892405d8d42e75d3",
+            include_bytes!("../static/common/cs_892405d8d42e75d3.br"),
+        ),
+        (
+            "d818593c3e79b1a1",
+            include_bytes!("../static/common/it_d818593c3e79b1a1.br"),
+        ),
+        (
+            "551ffe59ac42ad4f",
+            include_bytes!("../static/common/pl_551ffe59ac42ad4f.br"),
+        ),
+        (
+            "2546bb2d39ac46f1",
+            include_bytes!("../static/common/ko_2546bb2d39ac46f1.br"),
+        ),
+        (
+            "e23ae7d91d903b46",
+            include_bytes!("../static/common/uk_e23ae7d91d903b46.br"),
+        ),
+        (
+            "9b346537aa1ead1b",
+            include_bytes!("../static/common/pt_9b346537aa1ead1b.br"),
+        ),
+        (
+            "dec31b5e4e1a0f46",
+            include_bytes!("../static/common/en_dec31b5e4e1a0f46.br"),
+        ),
+        (
+            "6055f5c9ed9b1ee5",
+            include_bytes!("../static/common/ja_6055f5c9ed9b1ee5.br"),
+        ),
+        (
+            "bd9d56c90cc96751",
+            include_bytes!("../static/common/nb_bd9d56c90cc96751.br"),
+        ),
+        (
+            "fbd9262d6ed4f61e",
+            include_bytes!("../static/common/nl_fbd9262d6ed4f61e.br"),
+        ),
+        (
+            "fc4b0f8849f0d476",
+            include_bytes!("../static/common/ru_fc4b0f8849f0d476.br"),
+        ),
+        (
+            "6a6512039700c59f",
+            include_bytes!("../static/common/de_6a6512039700c59f.br"),
+        ),
     ],
 };
 
 pub(crate) static I18N_COMMON_GZ: ::phf::Map<&'static str, &'static [u8]> = ::phf::Map {
-    key: 16287231350648472473,
-    disps: &[
-        (0, 7),
-        (0, 11),
-        (5, 0),
-        (0, 1),
-        (0, 12),
-    ],
+    key: 16263683158343804936,
+    disps: &[(0, 11), (1, 0), (11, 8), (0, 1), (0, 1)],
     entries: &[
-        ("ff02bd5364e39a97", include_bytes!("../static/common/pt_ff02bd5364e39a97.gz")),
-        ("de73fe686d83f1f9", include_bytes!("../static/common/uk_de73fe686d83f1f9.gz")),
-        ("f1092e36297cc382", include_bytes!("../static/common/es_f1092e36297cc382.gz")),
-        ("8aa7d8c7676af781", include_bytes!("../static/common/fr_8aa7d8c7676af781.gz")),
-        ("47112a002504f259", include_bytes!("../static/common/nl_47112a002504f259.gz")),
-        ("1e8aa4c1e4ad7f11", include_bytes!("../static/common/ru_1e8aa4c1e4ad7f11.gz")),
-        ("e7f11f7383489f5c", include_bytes!("../static/common/ko_e7f11f7383489f5c.gz")),
-        ("ec8f7e882c2494fa", include_bytes!("../static/common/zhhans_ec8f7e882c2494fa.gz")),
-        ("22b410615dfd1136", include_bytes!("../static/common/nb_22b410615dfd1136.gz")),
-        ("14d5ca4cb84c6f5f", include_bytes!("../static/common/en_14d5ca4cb84c6f5f.gz")),
-        ("78e0c44d01aa8c5d", include_bytes!("../static/common/pl_78e0c44d01aa8c5d.gz")),
-        ("2f84cb539868f0a4", include_bytes!("../static/common/it_2f84cb539868f0a4.gz")),
-        ("29735e90bba03c7f", include_bytes!("../static/common/cs_29735e90bba03c7f.gz")),
-        ("c6cfe2bb8dd1f7be", include_bytes!("../static/common/ja_c6cfe2bb8dd1f7be.gz")),
-        ("afbe25e937ef1efb", include_bytes!("../static/common/de_afbe25e937ef1efb.gz")),
+        (
+            "47d35aaa80cd32e7",
+            include_bytes!("../static/common/zhhans_47d35aaa80cd32e7.gz"),
+        ),
+        (
+            "e5ed3881e96888b4",
+            include_bytes!("../static/common/fr_e5ed3881e96888b4.gz"),
+        ),
+        (
+            "b8e3d6388180ddec",
+            include_bytes!("../static/common/es_b8e3d6388180ddec.gz"),
+        ),
+        (
+            "892405d8d42e75d3",
+            include_bytes!("../static/common/cs_892405d8d42e75d3.gz"),
+        ),
+        (
+            "d818593c3e79b1a1",
+            include_bytes!("../static/common/it_d818593c3e79b1a1.gz"),
+        ),
+        (
+            "551ffe59ac42ad4f",
+            include_bytes!("../static/common/pl_551ffe59ac42ad4f.gz"),
+        ),
+        (
+            "2546bb2d39ac46f1",
+            include_bytes!("../static/common/ko_2546bb2d39ac46f1.gz"),
+        ),
+        (
+            "e23ae7d91d903b46",
+            include_bytes!("../static/common/uk_e23ae7d91d903b46.gz"),
+        ),
+        (
+            "9b346537aa1ead1b",
+            include_bytes!("../static/common/pt_9b346537aa1ead1b.gz"),
+        ),
+        (
+            "dec31b5e4e1a0f46",
+            include_bytes!("../static/common/en_dec31b5e4e1a0f46.gz"),
+        ),
+        (
+            "6055f5c9ed9b1ee5",
+            include_bytes!("../static/common/ja_6055f5c9ed9b1ee5.gz"),
+        ),
+        (
+            "bd9d56c90cc96751",
+            include_bytes!("../static/common/nb_bd9d56c90cc96751.gz"),
+        ),
+        (
+            "fbd9262d6ed4f61e",
+            include_bytes!("../static/common/nl_fbd9262d6ed4f61e.gz"),
+        ),
+        (
+            "fc4b0f8849f0d476",
+            include_bytes!("../static/common/ru_fc4b0f8849f0d476.gz"),
+        ),
+        (
+            "6a6512039700c59f",
+            include_bytes!("../static/common/de_6a6512039700c59f.gz"),
+        ),
     ],
 };

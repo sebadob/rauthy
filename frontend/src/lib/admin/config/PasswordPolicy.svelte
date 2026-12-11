@@ -97,7 +97,7 @@
 <Form action="/auth/v1/password_policy" {onSubmit}>
     {#if policy}
         <div class="ui-section-stack">
-            <Section title={ta.passwordPolicy.lengthRules ?? 'Password length'}>
+            <Section title={ta.passwordPolicy.lengthRules}>
                 <div class="ui-field-grid">
                     <Input
                         typ="number"
@@ -122,7 +122,7 @@
                     />
                 </div>
             </Section>
-            <Section title={ta.passwordPolicy.characterRules ?? 'Character requirements'}>
+            <Section title={ta.passwordPolicy.characterRules}>
                 <div class="ui-field-grid">
                     <Input
                         typ="number"
@@ -164,7 +164,7 @@
                     />
                 </div>
             </Section>
-            <Section title={ta.passwordPolicy.expiryRules ?? 'Expiry and reuse'}>
+            <Section title={ta.passwordPolicy.expiryRules}>
                 <p class="ui-muted-copy">
                     {ta.passwordPolicy.validityNew}
                     {ta.passwordPolicy.resetSet0}

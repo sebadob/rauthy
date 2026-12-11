@@ -20,7 +20,7 @@ use rauthy_api_types::users::{LoginResponse, Userinfo};
 use rauthy_common::compression::{ContentEncoding, compress_br_dyn, compress_gzip_dyn};
 use rauthy_common::constants::{
     APPLICATION_JSON, COOKIE_MFA, HEADER_HTML, HEADER_RETRY_NOT_BEFORE, PROVIDER_ATPROTO,
-    VARY_ENCODING,
+    VARY_ENCODING, VARY_LOCALE,
 };
 use rauthy_common::language::Language;
 use rauthy_common::utils::real_ip_from_req;
@@ -595,7 +595,10 @@ pub async fn get_callback_html(
 
     let lang = Language::try_from(&req).unwrap_or_default();
     let body = CallbackHtml::build(&lang, ThemeCssFull::find_theme_ts_rauthy().await?);
-    Ok(HttpResponse::Ok().insert_header(HEADER_HTML).body(body))
+    Ok(HttpResponse::Ok()
+        .insert_header(HEADER_HTML)
+        .insert_header((VARY, VARY_LOCALE))
+        .body(body))
 }
 
 /// JWT Token public JWKS

@@ -95,7 +95,7 @@
 </script>
 
 <div class="sections">
-    <Section title={ta.api_key.validity ?? 'Validity'}>
+    <Section title={ta.api_key.validity}>
         <InputCheckbox ariaLabel={ta.api_key.limitedValidity} bind:checked={doesExpire}>
             {ta.api_key.limitedValidity}
         </InputCheckbox>
@@ -112,7 +112,7 @@
             </div>
         {/if}
     </Section>
-    <Section title={ta.api_key.permissions ?? 'Permissions'}>
+    <Section title={ta.api_key.permissions}>
         <ApiKeyMatrix {key} bind:finalize={finalizeMatrix} />
     </Section>
 </div>

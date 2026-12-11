@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: None,
-            permissions: None,
-            secret: None,
-            examples: None,
+            validity: "유효 기간",
+            permissions: "권한",
+            secret: "Secret",
+            examples: "사용 예시",
             delete1: "이 API 키를 삭제하시겠습니까?",
             expires: "만료일",
             generate1: "이 API 키에 대한 새 Secret을 생성할 수 있습니다.",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "User Editable",
         },
         backup: Backup {
-            title: None,
+            title: "Backups",
             create_backup: "Create Backup",
             disabled_desc: "This functionality only exists, if Hiqlite is configured as the database.",
             last_modified: "Last Modified",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "토큰 수명은 액세스 토큰과 ID 토큰에 적용되며, 초 단위입니다.",
-                p2: "클라이언트가 EdDSA 또는 ed25519 알고리즘을 지원하면, 항상 선호되는 옵션이어야 합니다. RSA 알고리즘은 호환성을 위해서만 존재합니다.".into(),
+                p2: "클라이언트가 EdDSA 또는 ed25519 알고리즘을 지원하면, 항상 선호되는 옵션이어야 합니다. RSA 알고리즘은 호환성을 위해서만 존재합니다. ML-DSA는 이러한 서명을 검증할 수 있는 클라이언트가 필요합니다.".into(),
                 p3: "Refresh 토큰의 알고리즘은 Rauthy에서만 사용되므로, 변경할 수 없습니다.",
+                refresh_storm_warning: "150초 미만의 토큰 수명은 Refresh 토큰을 자기 발급 시점, 또는 그 이전에 유효하게 만듭니다. 고정된 시간 간격으로 갱신하는 클라이언트는 갱신을 계속 수행하게 됩니다.",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "Rauthy의 소스코드",
         },
         editor: Editor {
-            format: None,
-            plain_text: None,
+            format: "형식",
+            plain_text: "일반 텍스트",
             bold: "Bold",
             code: "Code",
             heading1: "Heading 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "Edit Text",
         },
         email: Email {
-            delivery: None,
+            delivery: "전달",
             cancel_job: "Cancel Job",
             filter_type: vec!["None", "In Group", "Not in Group", "Has Role", "Has not Role"],
             immediate: "Immediate",
             jobs: "E-Mail Jobs",
-            recipients: None,
+            recipients: "수신자",
             scheduled: "Scheduled Dispatch",
-            scheduled_delivery: None,
+            scheduled_delivery: "예약됨",
             send_all_users: "This E-Mail will be sent to all users.",
             send_all_users_filtered: "This E-Mail will be sent to all users filtered by:",
             send_mail: "Send E-Mail",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "The Username should be chosen carefully. Once created, it cannot be changed easily afterwards for security reasons.".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: None,
-            character_rules: None,
-            expiry_rules: None,
+            length_rules: "비밀번호 길이",
+            character_rules: "문자 요구 사항",
+            expiry_rules: "만료 및 재사용",
             config_desc: "새 비밀번호에 대한 정책입니다.",
             reset_set0: "0으로 설정하면 비활성화됩니다.",
             valid_for_days: "기간 제한",
@@ -356,7 +357,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: None,
+                sections: Sections {
+                    role_group_mapping: "역할과 그룹",
+                    token_auth: "토큰 인증",
+                    admin_mapping: "관리자 접근",
+                    mfa_mapping: "다중 인증",
+                    claim_help: "JSONPath 구문 및 예시",
+                    access: "접근 및 연결",
+                    endpoints: "엔드포인트",
+                    client: "클라이언트 자격 증명",
+                    claims: "클레임 매핑",
+                },
                 allow_insecure_tls: "안전하지 않은 TLS 허용",
                 auto_link: "Auto-Link User",
                 auto_link_desc1: "If Auto-Link User is activated, the login via this provider will automatically link a possibly existing, non-linked user to this provider.".into(),
@@ -423,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: None,
+            default_badge: "기본",
             claims_at_root: "Emit claims at token root",
             claims_at_root_warning: "This scope's mapped attributes are written at the token root instead of being nested under 'custom'. You own collision-correctness: if a mapped attribute name collides with a reserved JWT claim, token issuance fails. Root-level custom claims may also break with future protocol or feature changes. Reference:".into(),
             default_no_mod: "이것은 OIDC 기본 범위 중 하나입니다. 변경할 수 없습니다.",
@@ -508,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "재설정 이메일 보내기",
             pwd_send_email_desc: "새 비밀번호를 설정하거나, 재설정 이메일을 보낼 수 있습니다.",
             save_password: "비밀번호 저장",
+            search_name: "이름",
+            search_username: "사용자 이름",
             self_service_desc: "새 비밀번호를 설정하거나, 재설정 이메일을 보낼 수 있습니다.",
             send_reset_email: "재설정 이메일 보내기",
         },

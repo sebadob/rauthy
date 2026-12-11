@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: None,
-            permissions: None,
-            secret: None,
-            examples: None,
+            validity: "Термін дії",
+            permissions: "Дозволи",
+            secret: "Секрет",
+            examples: "Приклади використання",
             delete1: "Дійсно видалити цей API-ключ?",
             expires: "Термін дії",
             generate1: "Тут ви можете згенерувати новий секрет для цього API ключа.",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "Редагується користувачем",
         },
         backup: Backup {
-            title: None,
+            title: "Резервні копії",
             create_backup: "Створити резервну копію",
             disabled_desc: "Ця функція доступна, лише якщо Hiqlite налаштовано як базу даних.",
             last_modified: "Востаннє змінено",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "Час життя токена застосовується до токенів доступу (Access) та ID-токенів і вказується в секундах.",
-                p2: "Якщо клієнт підтримує алгоритми EdDSA / Ed25519, їм завжди слід віддавати перевагу. Алгоритми RSA існують лише для сумісності.".into(),
+                p2: "Якщо клієнт підтримує алгоритми EdDSA / Ed25519, їм завжди слід віддавати перевагу. Алгоритми RSA існують лише для сумісності. ML-DSA потребує клієнта, який вміє перевіряти такі підписи.".into(),
                 p3: "Алгоритм для refresh-токенів не може бути змінений, оскільки вони використовуються лише Rauthy.",
+                refresh_storm_warning: "Час життя токена менший за 150 секунд робить refresh-токени чинними в момент їх випуску, або раніше. Клієнти, які оновлюють їх за фіксованим часовим запасом, роблять це безперервно.",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "Вихідний код можна знайти тут",
         },
         editor: Editor {
-            format: None,
-            plain_text: None,
+            format: "Формат",
+            plain_text: "Простий текст",
             bold: "Жирний",
             code: "Код",
             heading1: "Заголовок 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "Редагувати текст",
         },
         email: Email {
-            delivery: None,
+            delivery: "Доставка",
             cancel_job: "Скасувати завдання",
             filter_type: vec!["Немає", "В групі", "Не в групі", "Має роль", "Не має ролі"],
             immediate: "Негайно",
             jobs: "Завдання E-Mail",
-            recipients: None,
+            recipients: "Одержувачі",
             scheduled: "Запланована відправка",
-            scheduled_delivery: None,
+            scheduled_delivery: "Заплановано",
             send_all_users: "Цей E-Mail буде надіслано всім користувачам.",
             send_all_users_filtered: "Цей E-Mail буде надіслано всім користувачам, відфільтрованим за:",
             send_mail: "Надіслати E-Mail",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "Ім'я користувача слід обирати уважно. Після створення його неможливо буде легко змінити з міркувань безпеки.".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: None,
-            character_rules: None,
-            expiry_rules: None,
+            length_rules: "Довжина пароля",
+            character_rules: "Вимоги до символів",
+            expiry_rules: "Термін дії та повторне використання",
             config_desc: "Політика для нових паролів.",
             reset_set0: "Значення 0 деактивує вимогу.",
             valid_for_days: "Дійсний (днів)",
@@ -356,7 +357,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: None,
+                sections: Sections {
+                    role_group_mapping: "Ролі та групи",
+                    token_auth: "Автентифікація токена",
+                    admin_mapping: "Доступ адміністратора",
+                    mfa_mapping: "Багатофакторна автентифікація",
+                    claim_help: "Синтаксис JSONPath та приклади",
+                    access: "Доступ та привʼязка",
+                    endpoints: "Ендпоінти",
+                    client: "Облікові дані клієнта",
+                    claims: "Співвідношення claims",
+                },
                 allow_insecure_tls: "Дозволити небезпечний TLS",
                 auto_link: "Автоматична прив'язка",
                 auto_link_desc1: "Якщо активовано \"Авто-прив'язку\", вхід через цього провайдера автоматично прив'яже можливо існуючого, не прив'язаного користувача до цього провайдера.".into(),
@@ -423,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: None,
+            default_badge: "за замовчуванням",
             claims_at_root: "Emit claims at token root",
             claims_at_root_warning: "This scope's mapped attributes are written at the token root instead of being nested under 'custom'. You own collision-correctness: if a mapped attribute name collides with a reserved JWT claim, token issuance fails. Root-level custom claims may also break with future protocol or feature changes. Reference:".into(),
             default_no_mod: "Це стандартний OIDC скоуп. Вони є незмінними.",
@@ -508,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "Надіслати лист для відновлення",
             pwd_send_email_desc: "Ви можете надіслати нового листа для відновлення, якщо користувач його не отримав.",
             save_password: "Зберегти пароль",
+            search_name: "Ім’я",
+            search_username: "Ім’я користувача",
             self_service_desc: "Ви можете встановити новий пароль або надіслати листа для його відновлення.",
             send_reset_email: "Надіслати лист для відновлення",
         },

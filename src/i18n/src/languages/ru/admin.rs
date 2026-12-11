@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: None,
-            permissions: None,
-            secret: None,
-            examples: None,
+            validity: "Срок действия",
+            permissions: "Разрешения",
+            secret: "Секрет",
+            examples: "Примеры использования",
             delete1: "Вы уверены, что хотите удалить этот API-ключ?",
             expires: "Срок действия",
             generate1: "Здесь вы можете сгенерировать новый секрет для этого API-ключа.",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "Редактируемый пользователем",
         },
         backup: Backup {
-            title: None,
+            title: "Резервные копии",
             create_backup: "Создать резервную копию",
             disabled_desc: "Эта функция доступна только при использовании Hiqlite в качестве базы данных.",
             last_modified: "Последнее изменение",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "Время жизни токена применяется к токенам доступа и ID-токенам и указывается в секундах.",
-                p2: "Если клиент поддерживает алгоритмы EdDSA / Ed25519, они всегда должны быть предпочтительным выбором. Алгоритмы RSA существуют только для совместимости.".into(),
+                p2: "Если клиент поддерживает алгоритмы EdDSA / Ed25519, они всегда должны быть предпочтительным выбором. Алгоритмы RSA существуют только для совместимости. ML-DSA требует клиента, способного проверять такие подписи.".into(),
                 p3: "Алгоритм для токенов обновления нельзя изменить, так как они используются только Rauthy.",
+                refresh_storm_warning: "Время жизни токена менее 150 секунд делает токены обновления действительными в момент их выпуска, или раньше. Клиенты, которые обновляют токен по фиксированному временному запасу, делают это непрерывно.",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "Исходный код можно найти здесь",
         },
         editor: Editor {
-            format: None,
-            plain_text: None,
+            format: "Формат",
+            plain_text: "Простой текст",
             bold: "Жирный",
             code: "Код",
             heading1: "Заголовок 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "Редактировать текст",
         },
         email: Email {
-            delivery: None,
+            delivery: "Доставка",
             cancel_job: "Отменить задание",
             filter_type: vec!["Нет", "В группе", "Не в группе", "Имеет роль", "Не имеет роли"],
             immediate: "Немедленно",
             jobs: "Задания E-Mail",
-            recipients: None,
+            recipients: "Получатели",
             scheduled: "Запланированная отправка",
-            scheduled_delivery: None,
+            scheduled_delivery: "Запланировано",
             send_all_users: "Это письмо будет отправлено всем пользователям.",
             send_all_users_filtered: "Это письмо будет отправлено всем пользователям с фильтром:",
             send_mail: "Отправить E-Mail",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "Имя пользователя следует выбирать тщательно. После создания его нельзя легко изменить по соображениям безопасности.".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: None,
-            character_rules: None,
-            expiry_rules: None,
+            length_rules: "Длина пароля",
+            character_rules: "Требования к символам",
+            expiry_rules: "Срок действия и повторное использование",
             config_desc: "Политика для новых паролей.",
             reset_set0: "Значение 0 деактивирует требование.",
             valid_for_days: "Действителен дней",
@@ -356,7 +357,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: None,
+                sections: Sections {
+                    role_group_mapping: "Роли и группы",
+                    token_auth: "Аутентификация токена",
+                    admin_mapping: "Доступ администратора",
+                    mfa_mapping: "Многофакторная аутентификация",
+                    claim_help: "Синтаксис JSONPath и примеры",
+                    access: "Доступ и привязка",
+                    endpoints: "Эндпоинты",
+                    client: "Учетные данные клиента",
+                    claims: "Сопоставление claims",
+                },
                 allow_insecure_tls: "Разрешить небезопасный TLS",
                 auto_link: "Автопривязка пользователя",
                 auto_link_desc1: "Если автопривязка пользователя активирована, вход через этого провайдера автоматически привяжет возможно существующего, непривязанного пользователя к этому провайдеру.".into(),
@@ -423,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: None,
+            default_badge: "по умолчанию",
             claims_at_root: "Emit claims at token root",
             claims_at_root_warning: "This scope's mapped attributes are written at the token root instead of being nested under 'custom'. You own collision-correctness: if a mapped attribute name collides with a reserved JWT claim, token issuance fails. Root-level custom claims may also break with future protocol or feature changes. Reference:".into(),
             default_no_mod: "Это стандартная область OIDC. Стандартные области неизменяемы.",
@@ -508,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "Отправить письмо для сброса",
             pwd_send_email_desc: "Вы можете отправить новое письмо для сброса, если пользователь его не получил.",
             save_password: "Сохранить пароль",
+            search_name: "Имя",
+            search_username: "Имя пользователя",
             self_service_desc: "Вы можете либо установить новый пароль, либо отправить письмо для сброса.",
             send_reset_email: "Отправить письмо для сброса",
         },

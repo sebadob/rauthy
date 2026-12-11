@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: None,
-            permissions: None,
-            secret: None,
-            examples: None,
+            validity: "Validez",
+            permissions: "Permisos",
+            secret: "Secreto",
+            examples: "Ejemplos de uso",
             delete1: "¿Seguro que desea eliminar esta API Key?",
             expires: "Caducidad",
             generate1: "Aquí puede generar un nuevo secret para esta API Key.",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "Editable por el usuario",
         },
         backup: Backup {
-            title: None,
+            title: "Copias de seguridad",
             create_backup: "Crear copia de seguridad",
             disabled_desc: "Esta función solo existe si Hiqlite está configurado como base de datos.",
             last_modified: "Última modificación",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "La duración del token se aplica a los Access tokens y los ID tokens y se indica en segundos.",
-                p2: "Si el Client admite algoritmos EdDSA / Ed25519, deberían ser siempre la opción preferida. Los algoritmos RSA solo existen por compatibilidad.".into(),
+                p2: "Si el Client admite algoritmos EdDSA / Ed25519, deberían ser siempre la opción preferida. Los algoritmos RSA solo existen por compatibilidad. ML-DSA requiere un Client que puede validar estas firmas.".into(),
                 p3: "El algoritmo de los refresh tokens no se puede cambiar, ya que solo los usa Rauthy.",
+                refresh_storm_warning: "Una duración de token inferior a 150 segundos hace que los refresh tokens sean válidos en su propia emisión, o antes. Los clientes que actualizan con un margen de tiempo fijo actualizan de forma continua.",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "El código fuente está disponible aquí",
         },
         editor: Editor {
-            format: None,
-            plain_text: None,
+            format: "Formato",
+            plain_text: "Texto plano",
             bold: "Negrita",
             code: "Código",
             heading1: "Título 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "Editar texto",
         },
         email: Email {
-            delivery: None,
+            delivery: "Entrega",
             cancel_job: "Cancelar tarea",
             filter_type: vec!["Ninguno", "En el grupo", "No en el grupo", "Con el rol", "Sin el rol"],
             immediate: "Inmediato",
             jobs: "Tareas de correo electrónico",
-            recipients: None,
+            recipients: "Destinatarios",
             scheduled: "Envío programado",
-            scheduled_delivery: None,
+            scheduled_delivery: "Programado",
             send_all_users: "Este correo electrónico se enviará a todos los usuarios.",
             send_all_users_filtered: "Este correo electrónico se enviará a todos los usuarios filtrados por:",
             send_mail: "Enviar correo electrónico",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "El nombre de usuario debe elegirse con cuidado. Una vez creado, no se puede cambiar fácilmente por motivos de seguridad.".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: None,
-            character_rules: None,
-            expiry_rules: None,
+            length_rules: "Longitud de la contraseña",
+            character_rules: "Requisitos de caracteres",
+            expiry_rules: "Vencimiento y reutilización",
             config_desc: "Política para las nuevas contraseñas.",
             reset_set0: "El valor 0 desactiva el requisito.",
             valid_for_days: "Válida durante (días)",
@@ -356,7 +357,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: None,
+                sections: Sections {
+                    role_group_mapping: "Roles y grupos",
+                    token_auth: "Autenticación de token",
+                    admin_mapping: "Acceso de administrador",
+                    mfa_mapping: "Autenticación multifactor",
+                    claim_help: "Sintaxis JSONPath y ejemplos",
+                    access: "Acceso y vinculación",
+                    endpoints: "Endpoints",
+                    client: "Credenciales del Client",
+                    claims: "Mapeo de claims",
+                },
                 allow_insecure_tls: "Permitir TLS no seguro",
                 auto_link: "Vincular usuario automáticamente",
                 auto_link_desc1: "Si se activa 'Vincular usuario automáticamente', el inicio de sesión mediante este proveedor vinculará automáticamente a este proveedor un usuario que ya exista y que aún no esté vinculado.".into(),
@@ -423,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: None,
+            default_badge: "predeterminado",
             claims_at_root: "Emitir claims en la raíz del token",
             claims_at_root_warning: "Los atributos asignados de este scope se escriben en la raíz del token, en lugar de agruparse bajo 'custom'. Usted es responsable de evitar colisiones: si el nombre de un atributo asignado coincide con una claim JWT reservada, la emisión del token falla. Las claims personalizadas en la raíz también pueden dejar de funcionar con futuros cambios del protocolo o de funciones. Referencia:".into(),
             default_no_mod: "Este es un Scope OIDC predeterminado. No se pueden modificar.",
@@ -508,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "Enviar correo de restablecimiento",
             pwd_send_email_desc: "Puede enviar un nuevo correo de restablecimiento si el usuario no ha recibido ninguno.",
             save_password: "Guardar contraseña",
+            search_name: "Nombre",
+            search_username: "Nombre de usuario",
             self_service_desc: "Puede establecer una nueva contraseña o enviar un correo de restablecimiento.",
             send_reset_email: "Enviar correo de restablecimiento",
         },

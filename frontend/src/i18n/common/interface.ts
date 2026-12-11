@@ -11,6 +11,7 @@ export interface I18n {
         accessRenew: string;
         accessRenewDelete: string;
         account: string;
+        attributes: string;
         birthdate: string;
         canModifyFor: string;
         changePassword: string;
@@ -26,6 +27,8 @@ export interface I18n {
         deviceName: string;
         devices: string;
         devicesDesc: string;
+        devicesEmpty: string;
+        emailManagedByProvider: string;
         emailUpdateConfirm: string;
         emailVerified: string;
         familyName: string;
@@ -43,6 +46,7 @@ export interface I18n {
         navInfo: string;
         navLogout: string;
         navMfa: string;
+        noEditableAttributes: string;
         other: string;
         pam: {
             addSshKey: string;
@@ -104,6 +108,7 @@ export interface I18n {
         residentKeyTooltip: string;
         roles: string;
         street: string;
+        stringOrJson: string;
         user: string;
         userCreated: string;
         userEnabled: string;
@@ -113,10 +118,6 @@ export interface I18n {
         webIdDescData: string;
         webIdExpertMode: string;
         zip: string;
-        attributes?: string;
-        devicesEmpty?: string;
-        noEditableAttributes?: string;
-        stringOrJson?: string;
     };
     authorize: {
         busy: string;
@@ -253,16 +254,16 @@ export interface I18n {
         noKey: string;
         otp: {
             activationCode: string;
+            active: string;
             code: string;
+            empty: string;
+            inactive: string;
             registerNew: string;
             resendOtp: string;
             sessionExpired: string;
             sessionExpiresIn: string;
             title: string;
             titleEmail: string;
-            active?: string;
-            empty?: string;
-            inactive?: string;
         };
         passkeyName: string;
         passkeyNameErr: string;
@@ -277,18 +278,18 @@ export interface I18n {
         requestCanceled: string;
         test: string;
         testError: string;
+        testPasskey: string;
         testSuccess: string;
         webauthn: {
             docLinkText: string;
+            empty: string;
             p1: string;
             p2: string;
             p3: string;
             registerNew: string;
             title: string;
             unsupportedText: string;
-            empty?: string;
         };
-        testPasskey?: string;
     };
     pagination: {
         entries: string;

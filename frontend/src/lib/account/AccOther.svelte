@@ -85,7 +85,7 @@
         {#each attrs as a (a.name)}
             <Input
                 bind:value={a.value}
-                formatBadge={t.account.stringOrJson ?? 'String / JSON'}
+                formatBadge={t.account.stringOrJson}
                 autocomplete="off"
                 label={a.name}
                 placeholder={a.default_value?.toString()
@@ -96,7 +96,7 @@
             />
         {:else}
             <p class="ui-muted-copy">
-                {t.account.noEditableAttributes ?? 'No editable attributes.'}
+                {t.account.noEditableAttributes}
             </p>
         {/each}
     </div>

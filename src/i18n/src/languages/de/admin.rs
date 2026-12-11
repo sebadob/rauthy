@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: None,
-            permissions: None,
-            secret: None,
-            examples: None,
+            validity: "Gültigkeit",
+            permissions: "Berechtigungen",
+            secret: "Secret",
+            examples: "Verwendungsbeispiele",
             delete1: "Soll dieser API Key wirklich gelöscht werden?",
             expires: "Erlischt",
             generate1: "Hier kann ein neues Secret für diesen API Key generiert werden.",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "Durch Benutzer Editierbar",
         },
         backup: Backup {
-            title: None,
+            title: "Backups",
             create_backup: "Backup Erstellen",
             disabled_desc: "Diese Funktionen stehen nur zur Verfügung, wenn Hiqlite als Datenbank konfiguriert ist.",
             last_modified: "Zuletzt Modifiziert",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "Die Token Lifetime wird auf Access und ID Tokens angewandt und wird in Sekunden angegeben.",
-                p2: "Sollte der Client EdDSA / Ed25519 Algorithmen unterstützen, sollte dies die bevorzugte Wahl sein. RSA Algorithmen existieren lediglich aus Kompatibilitätsgründen.".into(),
+                p2: "Sollte der Client EdDSA / Ed25519 Algorithmen unterstützen, sollte dies die bevorzugte Wahl sein. RSA Algorithmen existieren lediglich aus Kompatibilitätsgründen. ML-DSA benötigt einen Client, der diese Signaturen validieren kann.".into(),
                 p3: "Der Algorithmus für Refresh Tokens kann nicht geändert werden, da diese nur von Rauthy genutzt werden sollten.",
+                refresh_storm_warning: "Eine Token Lifetime unter 150 Sekunden macht Refresh Tokens bereits zum Zeitpunkt ihrer Ausstellung oder davor gültig. Clients, die in einem festen zeitlichen Abstand aktualisieren, aktualisieren dadurch fortlaufend.",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "Der source code kann hier gefunden werden",
         },
         editor: Editor {
-            format: None,
-            plain_text: None,
+            format: "Format",
+            plain_text: "Klartext",
             bold: "Fett",
             code: "Code",
             heading1: "Überschrift 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "Text Bearbeiten",
         },
         email: Email {
-            delivery: None,
+            delivery: "Zustellung",
             cancel_job: "Job Abbrechen",
             filter_type: vec!["Keiner", "In Gruppe", "Nicht in Gruppe", "Hat Rolle", "Hat nicht Rolle"],
             immediate: "Sofort",
             jobs: "E-Mail Jobs",
-            recipients: None,
+            recipients: "Empfänger",
             scheduled: "Termin-Versand",
-            scheduled_delivery: None,
+            scheduled_delivery: "Geplant",
             send_all_users: "Diese E-Mail wird an alle Benutzer gesendet.",
             send_all_users_filtered: "Diese E-Mail wird an alle Benutzer gesendet, gefiltert durch:",
             send_mail: "E-Mail senden",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "Der Benutzername sollte sorgfältig gewählt werden. Er lässt sich aus sicherheitstechnischen Gründen nachträglich nicht einfach ändern.".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: None,
-            character_rules: None,
-            expiry_rules: None,
+            length_rules: "Passwortlänge",
+            character_rules: "Zeichenvorgaben",
+            expiry_rules: "Ablauf und Wiederverwendung",
             config_desc: "Regeln für neue Passwörter.",
             reset_set0: "Der Wert 0 deaktiviert die Bedingung.",
             valid_for_days: "Gültigkeit Tage",
@@ -356,7 +357,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: None,
+                sections: Sections {
+                    role_group_mapping: "Rollen und Gruppen",
+                    token_auth: "Token-Authentifizierung",
+                    admin_mapping: "Admin-Zugriff",
+                    mfa_mapping: "Multi-Faktor-Authentifizierung",
+                    claim_help: "JSONPath-Syntax und Beispiele",
+                    access: "Zugriff und Verknüpfung",
+                    endpoints: "Endpunkte",
+                    client: "Client-Zugangsdaten",
+                    claims: "Claim-Mapping",
+                },
                 allow_insecure_tls: "Erlaube unsicheres TLS",
                 auto_link: "Auto-Link Benutzer",
                 auto_link_desc1: "Wenn Auto-Link Benutzer aktiviert ist, wird beim Login über diesen Provider automatisch ein eventuell existierender, nicht-verlinkter Benutzer mit diesem Provider verbunden.".into(),
@@ -423,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: None,
+            default_badge: "Standard",
             claims_at_root: "Setze claims auf Token root Ebene",
             claims_at_root_warning: "Die zusätzlichen claims werden auf Token root Ebene gesetzt anstatt standardmäßig unter 'custom'. Das kann zu Kollisionen führen, sollten hier standard claims überschrieben werden. Der Admin ist verantwortlich für die korrekte Nutzung. Im Falle einer Kollision wird ein Fehler geloggt und es wird kein Token ausgestellt. Es gibt keine Garantie, dass jetzt funktionierende Claims auch in Zukunft funktionieren werden, sollte es ein Update seitens Rauthy geben.".into(),
             default_no_mod: "Dies ist ein Default OIDC Scope. Diese sind unveränderbar.",
@@ -508,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "Reset E-Mail Senden",
             pwd_send_email_desc: "Es kann eine neue Reset E-Mail gesendet werden, sollte der Benutzer keine erhalten haben.",
             save_password: "Passwort Speichern",
+            search_name: "Name",
+            search_username: "Benutzername",
             self_service_desc: "Es kann entweder ein neues Passwort gesetzt, oder eine Reset E-Mail versendet werden.",
             send_reset_email: "Reset E-Mail Senden",
         },

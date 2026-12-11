@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: None,
-            permissions: None,
-            secret: None,
-            examples: None,
+            validity: "Gyldighet",
+            permissions: "Rettigheter",
+            secret: "Secret",
+            examples: "Brukseksempler",
             delete1: "Skal denne API nøkkelen slettes?",
             expires: "Utløper",
             generate1: "Her kan man opprette et nytt Secret for denne API nøkkelen.",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "Redigerbart av brukere",
         },
         backup: Backup {
-            title: None,
+            title: "Backups",
             create_backup: "Lag Backup",
             disabled_desc: "Disse funksjonene er kun tilgjengelige hvis Hiqlite er konfigurert som database.",
             last_modified: "Sist endret",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "Tokenets levetid brukes for Access og ID Tokens og angis i sekunder.",
-                p2: "Hvis klienten støtter EdDSA / ed25519 algoritmer, bør dette være det foretrukne valget. RSA algoritmer eksisterer kun av kompatibilitetsgrunner.".into(),
+                p2: "Hvis klienten støtter EdDSA / ed25519 algoritmer, bør dette være det foretrukne valget. RSA algoritmer eksisterer kun av kompatibilitetsgrunner. ML-DSA krever en klient som kan validere disse signaturene.".into(),
                 p3: "Algoritmen for Refresh Tokens kan ikke endres, da disse kun skal brukes av Rauthy.",
+                refresh_storm_warning: "En tokenlevetid under 150 sekunder gjør Refresh Tokens gyldige ved utstedelsen, eller tidligere. Klienter som fornyer med en fast tidsmargin vil fornye kontinuerlig.",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "Kildekoden finnes her",
         },
         editor: Editor {
-            format: None,
-            plain_text: None,
+            format: "Format",
+            plain_text: "Klartekst",
             bold: "Bold",
             code: "Code",
             heading1: "Heading 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "Edit Text",
         },
         email: Email {
-            delivery: None,
+            delivery: "Levering",
             cancel_job: "Cancel Job",
             filter_type: vec!["None", "In Group", "Not in Group", "Has Role", "Has not Role"],
             immediate: "Immediate",
             jobs: "E-Mail Jobs",
-            recipients: None,
+            recipients: "Mottakere",
             scheduled: "Scheduled Dispatch",
-            scheduled_delivery: None,
+            scheduled_delivery: "Planlagt",
             send_all_users: "This E-Mail will be sent to all users.",
             send_all_users_filtered: "This E-Mail will be sent to all users filtered by:",
             send_mail: "Send E-Mail",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "Brukernavnet bør velges nøye. Når det er opprettet, kan det ikke enkelt endres senere av sikkerhetsgrunner.".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: None,
-            character_rules: None,
-            expiry_rules: None,
+            length_rules: "Passordlengde",
+            character_rules: "Tegnkrav",
+            expiry_rules: "Uløp og gjenbruk",
             config_desc: "Regler for nye passord.",
             reset_set0: "Verdien 0 deaktiverer kravet.",
             valid_for_days: "Gyldig i dager",
@@ -356,7 +357,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: None,
+                sections: Sections {
+                    role_group_mapping: "Roller og grupper",
+                    token_auth: "Token-autentisering",
+                    admin_mapping: "Admin-tilgang",
+                    mfa_mapping: "Multifaktorautentisering",
+                    claim_help: "JSONPath-syntaks og eksempler",
+                    access: "Tilgang og lenking",
+                    endpoints: "Endepunkter",
+                    client: "Klientautentisering",
+                    claims: "Claim-mapping",
+                },
                 allow_insecure_tls: "Tillat usikker TLS",
                 auto_link: "Auto-link bruker",
                 auto_link_desc1: "Hvis auto-link bruker er aktivert, vil en eventuell eksisterende, ikke-koblet bruker automatisk kobles til denne leverandøren ved innlogging.".into(),
@@ -423,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: None,
+            default_badge: "standard",
             claims_at_root: "Emit claims at token root",
             claims_at_root_warning: "This scope's mapped attributes are written at the token root instead of being nested under 'custom'. You own collision-correctness: if a mapped attribute name collides with a reserved JWT claim, token issuance fails. Root-level custom claims may also break with future protocol or feature changes. Reference:".into(),
             default_no_mod: "Dette er en standard OIDC Scope. Disse kan ikke endres.",
@@ -508,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "Send e-post for tilbakestilling",
             pwd_send_email_desc: "Du kan sende en ny e-post for tilbakestilling hvis brukeren ikke har mottatt en.",
             save_password: "Lagre passord",
+            search_name: "Navn",
+            search_username: "Brukernavn",
             self_service_desc: "Du kan enten sette et nytt passord eller sende en e-post for tilbakestilling.",
             send_reset_email: "Send e-post for tilbakestilling",
         },

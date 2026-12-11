@@ -122,7 +122,7 @@
         {#each attrsCombined as a}
             <Input
                 bind:value={a.value}
-                formatBadge={t.account.stringOrJson ?? 'String / JSON'}
+                formatBadge={t.account.stringOrJson}
                 autocomplete="off"
                 label={a.name}
                 placeholder={a.defaultValue ? a.defaultValue : a.desc || ''}

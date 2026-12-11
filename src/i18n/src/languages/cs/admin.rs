@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: None,
-            permissions: None,
-            secret: None,
-            examples: None,
+            validity: "Platnost",
+            permissions: "Oprávnění",
+            secret: "Tajný klíč",
+            examples: "Příklady použití",
             delete1: "Opravdu chcete tento API klíč smazat?",
             expires: "Platnost",
             generate1: "Zde můžete pro tento API klíč vygenerovat nové tajemství.",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "Upravuje uživatel",
         },
         backup: Backup {
-            title: None,
+            title: "Zálohy",
             create_backup: "Vytvořit zálohu",
             disabled_desc: "Tato funkce existuje, jen pokud je jako databáze nastavený Hiqlite.",
             last_modified: "Naposledy změněno",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "Doba platnosti se týká přístupových a ID tokenů a zadává se v sekundách.",
-                p2: "Pokud klient podporuje algoritmy EdDSA / Ed25519, vždy jim dejte přednost. Algoritmy RSA jsou tu jen kvůli kompatibilitě.".into(),
+                p2: "Pokud klient podporuje algoritmy EdDSA / Ed25519, vždy jim dejte přednost. Algoritmy RSA jsou tu jen kvůli kompatibilitě. ML-DSA vyžaduje klienta, který dokáže tyto signatury ověřit.".into(),
                 p3: "Algoritmus obnovovacích tokenů změnit nelze, protože je používá jen Rauthy.",
+                refresh_storm_warning: "Doba platnosti kratší než 150 sekund činí obnovovací tokeny platnými v okamžiku jejich vydání, nebo ještě dříve. Klienti, kteří obnovují v pevném časovém rozmezí, obnovují nepřetržitě.",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "Zdrojový kód najdete zde",
         },
         editor: Editor {
-            format: None,
-            plain_text: None,
+            format: "Formát",
+            plain_text: "Prostý text",
             bold: "Tučně",
             code: "Kód",
             heading1: "Nadpis 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "Upravit text",
         },
         email: Email {
-            delivery: None,
+            delivery: "Doručení",
             cancel_job: "Zrušit rozesílku",
             filter_type: vec!["Žádný", "Ve skupině", "Mimo skupinu", "Má roli", "Nemá roli"],
             immediate: "Ihned",
             jobs: "Rozesílky e-mailů",
-            recipients: None,
+            recipients: "Příjemci",
             scheduled: "Naplánované odeslání",
-            scheduled_delivery: None,
+            scheduled_delivery: "Naplánováno",
             send_all_users: "Tento e-mail dostanou všichni uživatelé.",
             send_all_users_filtered: "Tento e-mail dostanou všichni uživatelé podle filtru:",
             send_mail: "Odeslat e-mail",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "Uživatelské jméno volte pečlivě. Po vytvoření ho z bezpečnostních důvodů nejde snadno změnit.".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: None,
-            character_rules: None,
-            expiry_rules: None,
+            length_rules: "Délka hesla",
+            character_rules: "Zeichenvorgaben",
+            expiry_rules: "Platnost a opětovné použití",
             config_desc: "Pravidla pro nová hesla.",
             reset_set0: "Hodnota 0 požadavek vypne.",
             valid_for_days: "Platnost ve dnech",
@@ -356,7 +357,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: None,
+                sections: Sections {
+                    role_group_mapping: "Role a skupiny",
+                    token_auth: "Ověření tokenu",
+                    admin_mapping: "Správcovský přístup",
+                    mfa_mapping: "Multifaktorní ověření",
+                    claim_help: "Syntax JSONPath a příklady",
+                    access: "Přístup a propojení",
+                    endpoints: "Koncové body",
+                    client: "Kredence klienta",
+                    claims: "Mapování claims",
+                },
                 allow_insecure_tls: "Povolit nezabezpečené TLS",
                 auto_link: "Automaticky propojit uživatele",
                 auto_link_desc1: "Je-li zapnuté automatické propojení, přihlášení přes tohoto poskytovatele automaticky propojí případného existujícího, dosud nepropojeného uživatele.".into(),
@@ -423,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: None,
+            default_badge: "výchozí",
             claims_at_root: "Claimy v kořeni tokenu",
             claims_at_root_warning: "Mapované atributy tohoto rozsahu se zapisují do kořene tokenu, ne do 'custom'. Za kolize odpovídáte vy: pokud se název mapovaného atributu shoduje s vyhrazeným claimem JWT, vydání tokenu selže. Vlastní claimy v kořeni se navíc mohou rozbít při budoucích změnách protokolu nebo funkcí. Odkaz:".into(),
             default_no_mod: "Toto je výchozí rozsah OIDC. Výchozí rozsahy nelze měnit.",
@@ -508,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "Poslat e-mail k obnovení",
             pwd_send_email_desc: "Pokud uživatel e-mail k obnovení nedostal, můžete poslat nový.",
             save_password: "Uložit heslo",
+            search_name: "Jméno",
+            search_username: "Uživatelské jméno",
             self_service_desc: "Můžete nastavit nové heslo, nebo poslat e-mail k obnovení.",
             send_reset_email: "Poslat e-mail k obnovení",
         },

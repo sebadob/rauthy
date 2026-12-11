@@ -18,7 +18,7 @@
 
     let ta = useI18nAdmin();
 
-    const secretTab = ta.api_key.secret ?? 'Secret';
+    const secretTab = ta.api_key.secret;
     const tabs = [ta.tabs.config, secretTab];
     let selected = $state(tabs[0]);
 </script>

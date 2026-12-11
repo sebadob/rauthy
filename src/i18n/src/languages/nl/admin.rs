@@ -3,10 +3,10 @@ use crate::admin::*;
 pub(crate) fn build() -> I18nAdmin<'static> {
     I18nAdmin {
         api_key: ApiKey {
-            validity: None,
-            permissions: None,
-            secret: None,
-            examples: None,
+            validity: "Geldigheid",
+            permissions: "Rechten",
+            secret: "Geheim",
+            examples: "Gebruiksvoorbeelden",
             delete1: "Weet u zeker dat u deze API-sleutel wilt verwijderen?",
             expires: "Vervaldatum",
             generate1: "Hier kunt u een nieuw geheim genereren voor deze API-sleutel.",
@@ -29,7 +29,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             user_editable: "Door gebruiker bewerkbaar",
         },
         backup: Backup {
-            title: None,
+            title: "Back-ups",
             create_backup: "Back-up maken",
             disabled_desc: "Deze functionaliteit bestaat alleen als Hiqlite is geconfigureerd als de database.",
             last_modified: "Laatst gewijzigd",
@@ -120,8 +120,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
             token_lifetime: ClientsTokenLifetime {
                 p1: "De token-levensduur is van toepassing op Access- en ID-tokens en wordt opgegeven in seconden.",
-                p2: "Als de client EdDSA / Ed25519-algoritmen ondersteunt, moet dit altijd de voorkeurskeuze zijn. RSA-algoritmen bestaan alleen voor compatibiliteit.".into(),
+                p2: "Als de client EdDSA / Ed25519-algoritmen ondersteunt, moet dit altijd de voorkeurskeuze zijn. RSA-algoritmen bestaan alleen voor compatibiliteit. ML-DSA vereist een client die deze handtekeningen kan valideren.".into(),
                 p3: "Het algoritme voor vernieuwingstokens kan niet worden gewijzigd, omdat deze alleen door Rauthy worden gebruikt.",
+                refresh_storm_warning: "Een token-levensduur onder 150 seconden maakt vernieuwingstokens geldig op, of vóór, hun eigen uitgifte. Clients die op een vaste tijdsmarge vernieuwen, vernieuwen daardoor continu.",
             },
         },
         common: AdminCommon {
@@ -210,8 +211,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             source: "De broncode is hier te vinden",
         },
         editor: Editor {
-            format: None,
-            plain_text: None,
+            format: "Formaat",
+            plain_text: "Platte tekst",
             bold: "Vet",
             code: "Code",
             heading1: "Kop 1",
@@ -229,14 +230,14 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             text_area: "Tekst bewerken",
         },
         email: Email {
-            delivery: None,
+            delivery: "Verzending",
             cancel_job: "Taak annuleren",
             filter_type: vec!["Geen", "In groep", "Niet in groep", "Heeft rol", "Heeft rol niet"],
             immediate: "Direct",
             jobs: "E-Mail taken",
-            recipients: None,
+            recipients: "Ontvangers",
             scheduled: "Geplande verzending",
-            scheduled_delivery: None,
+            scheduled_delivery: "Gepland",
             send_all_users: "Deze e-mail wordt naar alle gebruikers gestuurd.",
             send_all_users_filtered: "Deze e-mail wordt naar alle gebruikers gestuurd gefilterd op:",
             send_mail: "E-Mail versturen",
@@ -346,9 +347,9 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             username_new_desc: "De gebruikersnaam moet zorgvuldig worden gekozen. Eenmaal aangemaakt kan deze niet gemakkelijk achteraf worden gewijzigd om veiligheidsredenen.".into(),
         },
         password_policy: PasswordPolicy {
-            length_rules: None,
-            character_rules: None,
-            expiry_rules: None,
+            length_rules: "Wachtwoordlengte",
+            character_rules: "Tekenvereisten",
+            expiry_rules: "Verloop en hergebruik",
             config_desc: "Beleid voor nieuwe wachtwoorden.",
             reset_set0: "De waarde 0 deactiveert de vereiste.",
             valid_for_days: "Geldig voor dagen",
@@ -356,7 +357,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
         },
         providers: Providers {
             config: ProvidersConfig {
-                sections: None,
+                sections: Sections {
+                    role_group_mapping: "Rollen en groepen",
+                    token_auth: "Tokenauthenticatie",
+                    admin_mapping: "Admin-toegang",
+                    mfa_mapping: "Multifactorauthenticatie",
+                    claim_help: "JSONPath-syntaxis en voorbeelden",
+                    access: "Toegang en koppeling",
+                    endpoints: "Endpoints",
+                    client: "Clientreferenties",
+                    claims: "Claim-mapping",
+                },
                 allow_insecure_tls: "Onveilige TLS toestaan",
                 auto_link: "Gebruiker automatisch koppelen",
                 auto_link_desc1: "Als Gebruiker automatisch koppelen is geactiveerd, wordt bij inloggen via deze provider automatisch een mogelijk bestaande, niet-gekoppelde gebruiker aan deze provider gekoppeld.".into(),
@@ -423,7 +434,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             },
         },
         scopes: Scopes {
-            default_badge: None,
+            default_badge: "standaard",
             claims_at_root: "Claims op tokenroot plaatsen",
             claims_at_root_warning: "Wanneer ingeschakeld, worden de toegewezen attributen van dit bereik op de tokenroot geschreven in plaats van te worden genest onder 'custom'. U bent verantwoordelijk voor correcte botsingen: als een toegewezen attribuutnaam botst met een gereserveerde JWT-claim, mislukt de tokenuitgifte. Root-niveau aangepaste claims kunnen ook breken bij toekomstige protocol- of functiewijzigingen. Referentie:".into(),
             default_no_mod: "Dit is een standaard OIDC-scope. Deze zijn onveranderlijk.",
@@ -508,6 +519,8 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             pwd_send_email_btn: "Reset e-mail versturen",
             pwd_send_email_desc: "U kunt een nieuwe reset-e-mail sturen als de gebruiker er geen heeft ontvangen.",
             save_password: "Wachtwoord opslaan",
+            search_name: "Naam",
+            search_username: "Gebruikersnaam",
             self_service_desc: "U kunt een nieuw wachtwoord instellen of een reset-e-mail versturen.",
             send_reset_email: "Reset e-mail versturen",
         },
