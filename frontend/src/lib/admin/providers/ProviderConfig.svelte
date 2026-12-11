@@ -108,7 +108,7 @@
 <div class="provider-form">
     <Form action={`/auth/v1/providers/${provider.id}`} {onSubmit}>
         <div class="sections">
-            <Section title={ta.providers.config.sections?.access ?? 'Access and linking'}>
+            <Section title={ta.providers.config.sections.access}>
                 <LabeledValue label="ID" mono>{provider.id}</LabeledValue>
                 <div class="switches">
                     <InputCheckbox ariaLabel={ta.common.enabled} bind:checked={provider.enabled}>
@@ -146,7 +146,7 @@
                 {/if}
             </Section>
 
-            <Section title={ta.providers.config.sections?.endpoints ?? 'Endpoints'}>
+            <Section title={ta.providers.config.sections.endpoints}>
                 <div class="field-grid">
                     <ProviderConfigURLs
                         bind:issuer={provider.issuer}

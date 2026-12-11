@@ -70,7 +70,6 @@
             options={languages}
             {borderless}
             {uppercase}
-            hideScrollbar
             bind:value={selected}
             anchored={openTop}
         />

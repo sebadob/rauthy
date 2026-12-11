@@ -3,10 +3,10 @@
 //! of a refresh token's scope to the consent grant.
 
 use rauthy_api_types::oidc::LoginConsent;
+use rauthy_common::language::Language;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::consent_sources::{ConsentContent, ConsentDocs, LoginConsentContent};
 use rauthy_data::entity::user_consents::UserConsent;
-use rauthy_data::language::Language;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 

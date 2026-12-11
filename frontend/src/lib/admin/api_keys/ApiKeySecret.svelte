@@ -51,7 +51,7 @@
 </script>
 
 <div class="sections">
-    <Section title={ta.api_key.secret ?? 'Secret'}>
+    <Section title={ta.api_key.secret}>
         {#snippet actions()}
             <Button level={!secret ? 1 : 2} onclick={generateSecret} isLoading={generating}>
                 {t.passwordReset.generate}
@@ -70,7 +70,7 @@
     </Section>
 
     {#if secret}
-        <Section title={ta.api_key.examples ?? 'Usage examples'}>
+        <Section title={ta.api_key.examples}>
             <p class="ui-muted-copy">{@html ta.api_key.generate3}</p>
             <pre class="auth-example"><code>{'API-Key <api_key>'}</code></pre>
             <div class="example">

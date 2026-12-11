@@ -25,13 +25,13 @@ use crate::common::{
     cookie_csrf_headers_from_res_direct, get_backend_url, get_solved_pow, send_login,
 };
 use crate::{expect_status, expect_status_json};
-use rauthy_api_types::generic::Language;
 use rauthy_api_types::oidc::LoginRequest;
 use rauthy_api_types::users::{
     MfaModTokenRequest, MfaModTokenResponse, MfaPurpose, NewUserRequest, OtpActivateRequest,
     OtpAuthStartRequest, OtpCreateRequest, OtpGetResponse, OtpKind, UpdateUserRequest,
     UserResponseSimple, WebauthnAuthStartRequest,
 };
+use rauthy_common::language::Language;
 use rauthy_common::sha256;
 use rauthy_common::utils::{base64_url_encode, new_store_id};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};

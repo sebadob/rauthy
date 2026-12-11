@@ -4872,6 +4872,7 @@ dependencies = [
  "rauthy-data",
  "rauthy-error",
  "rauthy-handlers",
+ "rauthy-i18n-prep",
  "rauthy-jwt",
  "rauthy-ldap",
  "rauthy-middlewares",
@@ -4919,6 +4920,7 @@ dependencies = [
 name = "rauthy-common"
 version = "0.38.3"
 dependencies = [
+ "accept-language",
  "actix-web",
  "ammonia",
  "argon2",
@@ -4926,10 +4928,12 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "bincode-next",
+ "blake2",
  "chrono",
  "cidr",
  "flume",
  "gethostname",
+ "hex",
  "pretty_assertions",
  "pulldown-cmark",
  "rand 0.10.5",
@@ -4939,9 +4943,11 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "strum",
  "tokio",
  "tokio-util",
  "tracing",
+ "utoipa",
  "zeroize",
 ]
 
@@ -4996,6 +5002,7 @@ dependencies = [
  "rauthy-common",
  "rauthy-derive",
  "rauthy-error",
+ "rauthy-i18n",
  "rauthy-notify",
  "rcgen",
  "refinery",
@@ -5092,6 +5099,7 @@ dependencies = [
  "rauthy-common",
  "rauthy-data",
  "rauthy-error",
+ "rauthy-i18n",
  "rauthy-jwt",
  "rauthy-service",
  "rust-embed",
@@ -5107,6 +5115,31 @@ dependencies = [
  "utoipa-swagger-ui",
  "validator",
  "zeroize",
+]
+
+[[package]]
+name = "rauthy-i18n"
+version = "0.38.3"
+dependencies = [
+ "phf 0.14.0",
+ "pretty_assertions",
+ "rauthy-common",
+ "rauthy-error",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rauthy-i18n-prep"
+version = "0.38.3"
+dependencies = [
+ "async-compression",
+ "blake2",
+ "hex",
+ "phf_codegen",
+ "rauthy-i18n",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

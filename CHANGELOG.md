@@ -1,5 +1,34 @@
 # Changelog
 
+## UNRELEASED
+
+### Changes
+
+#### Reworked I18n Setup
+
+Since Rauthy got more and more translations, the i18n setup for the UI needed a rework. The old
+setup was fine for a couple of languages, but it got worse with each new addition. The reason was
+that a client always had to download the whole package instead of only the requested language. If
+was set up this was a long time ago for ease of use, and it did not fit our needs anymore.
+
+The rework made maintenability even better. You only update a Rust `enum`, run `cargo check` once,
+and the compiler will tell you about every location you need to update, apart from one easy to catch
+exception.
+
+A client now downloads only the bundle of its own language instead of every language of that kind,
+which cuts the translation payload by ~93% in both plain and brotli form:
+
+| Bundle             | Old, all languages | New, one language (avg) |
+| ------------------ | ------------------ | ----------------------- |
+| Common, plain JSON | 267 KB             | ~18 KB                  |
+| Common, brotli     | 88 KB              | ~6 KB                   |
+| Admin, plain JSON  | 500 KB             | ~36 KB                  |
+| Admin, brotli      | 161 KB             | ~12 KB                  |
+
+Admin strings are only fetched by the Admin UI, and the savings are the same for plain and brotli.
+
+[#1841](https://github.com/sebadob/rauthy/pull/1841)
+
 ## v0.38.3
 
 ### Security

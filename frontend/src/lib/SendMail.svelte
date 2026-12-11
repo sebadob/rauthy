@@ -207,9 +207,7 @@
                     </div>
                 {/if}
                 <div class="delivery-field">
-                    <label class="admin-field-label" for={deliveryId}
-                        >{ta.email.delivery ?? 'Delivery'}</label
-                    >
+                    <label class="admin-field-label" for={deliveryId}>{ta.email.delivery}</label>
                     <div class="delivery-select">
                         <select
                             id={deliveryId}

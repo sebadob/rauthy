@@ -60,6 +60,15 @@ pub static TEXT_TURTLE: &str = "text/turtle";
 /// on the wrong field serves the first stored variant to every client.
 pub static VARY_ENCODING: &str = "Accept-Encoding";
 
+/// Responses that select their body by the request locale via the `locale` cookie or the
+/// `Accept-Language` header, without compression negotiation. Both headers decide which
+/// representation a cache must store separately.
+pub static VARY_LOCALE: &str = "Cookie, Accept-Language";
+
+/// Locale-selected responses that additionally compress per `Accept-Encoding`, such as the
+/// cached HTML pages. All three headers influence the selected representation.
+pub static VARY_LOCALE_ENCODING: &str = "Accept-Encoding, Cookie, Accept-Language";
+
 pub static TOKEN_API_KEY: &str = "API-Key";
 pub static TOKEN_BEARER: &str = "Bearer";
 pub static TOKEN_DPOP: &str = "DPoP";

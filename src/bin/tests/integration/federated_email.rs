@@ -10,9 +10,9 @@ use crate::common::{
 };
 use crate::{expect_status, expect_status_json};
 use rauthy_api_types::auth_providers::{ProviderCallbackRequest, ProviderLoginRequest};
-use rauthy_api_types::generic::Language;
 use rauthy_api_types::oidc::LoginConsent;
 use rauthy_api_types::users::{UpdateUserRequest, UpdateUserSelfRequest, UserResponse};
+use rauthy_common::language::Language;
 use rauthy_common::sha256;
 use rauthy_common::utils::{base64_url_encode, new_store_id};
 use reqwest::header::{self, HeaderMap, HeaderValue};

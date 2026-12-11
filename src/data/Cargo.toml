@@ -15,6 +15,7 @@ rauthy-api-types = { path = "../api_types" }
 rauthy-common = { path = "../common" }
 rauthy-derive = { path = "../macros" }
 rauthy-error = { path = "../error" }
+rauthy-i18n = { path = "../i18n" }
 rauthy-notify = { path = "../notify" }
 
 accept-language = { workspace = true }

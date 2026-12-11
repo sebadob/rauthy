@@ -6,11 +6,11 @@ use rauthy_api_types::auth_providers::ProviderLoginRequest;
 use rauthy_common::constants::{
     COOKIE_UPSTREAM_CALLBACK, PROVIDER_ATPROTO, UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS,
 };
+use rauthy_common::language::Language;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::atproto;
 use rauthy_data::entity::auth_providers::{AuthProvider, AuthProviderCallback};
 use rauthy_data::entity::clients::Client;
-use rauthy_data::language::Language;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use std::fmt::Write;

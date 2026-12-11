@@ -1,13 +1,15 @@
 use crate::entity::consent_sources::LoginConsentContent;
 use crate::entity::password::PasswordPolicy;
-use crate::language::Language;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::http::StatusCode;
+use actix_web::http::header::VARY;
 use actix_web::{HttpResponse, HttpResponseBuilder};
 use askama::Template;
 use rauthy_api_types::generic::PasswordPolicyResponse;
-use rauthy_common::constants::HEADER_HTML;
+use rauthy_common::constants::{HEADER_HTML, VARY_LOCALE};
+use rauthy_common::language::Language;
 use rauthy_error::ErrorResponse;
+use rauthy_i18n::{I18nAdmin, I18nCommon};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::fmt::{Debug, Display, Formatter};
@@ -193,10 +195,41 @@ impl HtmlTemplate {
     }
 }
 
+/// The bare language code used in `/auth/v1/i18n/...` URLs. The frontend requests translations
+/// with its canonical codes (`zh`, never `zhhans`), and taking the first two characters of
+/// `html_lang()` yields exactly those codes for every language.
+fn i18n_code(lang: Language) -> &'static str {
+    &lang.html_lang()[..2]
+}
+
+/// Builds the complete admin preload tag for inline insertion via Askama's `safe` filter. This is
+/// deliberate raw markup. Every interpolated value is internally controlled, the bare language code
+/// and the content hash of the bundle the endpoint serves for it.
+fn i18n_admin_preload(lang: Language) -> String {
+    let code = i18n_code(lang);
+    // Polish has no admin translation, the bundle falls back to English like the endpoint does.
+    let hash = I18nAdmin::from(&lang).content_hash();
+    // Eight characters are enough entropy to turn every translation update into a new URL. The
+    // endpoint ignores the query, it exists purely to cache-bust browsers.
+    let hash8 = &hash[..8];
+    format!(
+        r#"<link rel="preload" as="fetch" type="application/json" href="/auth/v1/i18n/admin/{code}?h={hash8}" />"#
+    )
+}
+
+/// The cache-busting hash prefix of the common bundle preload URL for [`lang`]. The endpoint
+/// ignores the query parameter, it exists purely to make every translation update a new URL.
+fn i18n_common_hash(lang: Language) -> String {
+    I18nCommon::from(&lang).content_hash()[..8].to_owned()
+}
+
 #[derive(Default, Template)]
 #[template(path = "html/index.html")]
 pub struct IndexHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -207,6 +240,9 @@ impl IndexHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = IndexHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates: &[
@@ -223,6 +259,9 @@ impl IndexHtml<'_> {
 #[template(path = "html/account.html")]
 pub struct AccountHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -233,6 +272,9 @@ impl AccountHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64, templates: &[HtmlTemplate]) -> String {
         let res = AccountHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates,
@@ -245,6 +287,9 @@ impl AccountHtml<'_> {
 #[template(path = "html/admin.html")]
 pub struct AdminHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -255,6 +300,9 @@ impl AdminHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -268,6 +316,9 @@ impl AdminHtml<'_> {
 #[template(path = "html/device.html")]
 pub struct DeviceHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -278,6 +329,9 @@ impl DeviceHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = DeviceHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates: &[HtmlTemplate::DeviceUserCodeLength(
@@ -293,6 +347,9 @@ impl DeviceHtml<'_> {
 #[template(path = "html/fedcm.html")]
 pub struct FedCMHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -303,6 +360,8 @@ impl FedCMHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = FedCMHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -316,6 +375,9 @@ impl FedCMHtml<'_> {
 #[template(path = "html/error.html")]
 pub struct ErrorHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -333,6 +395,9 @@ impl ErrorHtml<'_> {
     {
         let res = ErrorHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates: &[
@@ -348,6 +413,7 @@ impl ErrorHtml<'_> {
     pub fn response(body: String, status_code: StatusCode) -> HttpResponse {
         HttpResponseBuilder::new(status_code)
             .insert_header(HEADER_HTML)
+            .insert_header((VARY, VARY_LOCALE))
             .body(body)
     }
 }
@@ -362,6 +428,9 @@ impl ErrorHtml<'_> {
 #[template(path = "html/error/error.html")]
 pub struct Error1Html<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -379,6 +448,9 @@ impl Error1Html<'_> {
     {
         let res = Error1Html {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates: &[
@@ -395,6 +467,9 @@ impl Error1Html<'_> {
 #[template(path = "html/error/error/error.html")]
 pub struct Error2Html<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -412,6 +487,9 @@ impl Error2Html<'_> {
     {
         let res = Error2Html {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates: &[
@@ -428,6 +506,9 @@ impl Error2Html<'_> {
 #[template(path = "html/error/error/error/error.html")]
 pub struct Error3Html<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -445,6 +526,9 @@ impl Error3Html<'_> {
     {
         let res = Error3Html {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates: &[
@@ -461,6 +545,9 @@ impl Error3Html<'_> {
 #[template(path = "html/admin/api_keys.html")]
 pub struct AdminApiKeysHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -471,6 +558,9 @@ impl AdminApiKeysHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminApiKeysHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -484,6 +574,9 @@ impl AdminApiKeysHtml<'_> {
 #[template(path = "html/admin/attributes.html")]
 pub struct AdminAttributesHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -494,6 +587,9 @@ impl AdminAttributesHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminAttributesHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -507,6 +603,9 @@ impl AdminAttributesHtml<'_> {
 #[template(path = "html/admin/blacklist.html")]
 pub struct AdminBlacklistHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -517,6 +616,9 @@ impl AdminBlacklistHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminBlacklistHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -530,6 +632,9 @@ impl AdminBlacklistHtml<'_> {
 #[template(path = "html/admin/clients.html")]
 pub struct AdminClientsHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -540,6 +645,9 @@ impl AdminClientsHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminClientsHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -553,6 +661,9 @@ impl AdminClientsHtml<'_> {
 #[template(path = "html/admin/config/argon2.html")]
 pub struct AdminConfigArgon2Html<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -563,6 +674,9 @@ impl AdminConfigArgon2Html<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminConfigArgon2Html {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -576,6 +690,9 @@ impl AdminConfigArgon2Html<'_> {
 #[template(path = "html/admin/config/backups.html")]
 pub struct AdminConfigBackupsHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -586,6 +703,9 @@ impl AdminConfigBackupsHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminConfigBackupsHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -599,6 +719,9 @@ impl AdminConfigBackupsHtml<'_> {
 #[template(path = "html/admin/config/encryption.html")]
 pub struct AdminConfigEncryptionHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -609,6 +732,9 @@ impl AdminConfigEncryptionHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminConfigEncryptionHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -622,6 +748,9 @@ impl AdminConfigEncryptionHtml<'_> {
 #[template(path = "html/admin/config/jwks.html")]
 pub struct AdminConfigJwksHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -632,6 +761,9 @@ impl AdminConfigJwksHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminConfigJwksHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -645,6 +777,9 @@ impl AdminConfigJwksHtml<'_> {
 #[template(path = "html/admin/config/policy.html")]
 pub struct AdminConfigPolicyHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -655,6 +790,9 @@ impl AdminConfigPolicyHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminConfigPolicyHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -668,6 +806,9 @@ impl AdminConfigPolicyHtml<'_> {
 #[template(path = "html/admin/config/tos.html")]
 pub struct AdminConfigToSHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -678,6 +819,9 @@ impl AdminConfigToSHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminConfigToSHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -691,6 +835,9 @@ impl AdminConfigToSHtml<'_> {
 #[template(path = "html/admin/docs.html")]
 pub struct AdminDocsHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -701,6 +848,9 @@ impl AdminDocsHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminDocsHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -714,6 +864,9 @@ impl AdminDocsHtml<'_> {
 #[template(path = "html/admin/events.html")]
 pub struct AdminEventsHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -724,6 +877,9 @@ impl AdminEventsHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminEventsHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -737,6 +893,9 @@ impl AdminEventsHtml<'_> {
 #[template(path = "html/admin/groups.html")]
 pub struct AdminGroupsHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -747,6 +906,9 @@ impl AdminGroupsHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminGroupsHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -760,6 +922,9 @@ impl AdminGroupsHtml<'_> {
 #[template(path = "html/admin/kv.html")]
 pub struct AdminKVHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -770,6 +935,9 @@ impl AdminKVHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminKVHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -783,6 +951,9 @@ impl AdminKVHtml<'_> {
 #[template(path = "html/admin/roles.html")]
 pub struct AdminRolesHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -793,6 +964,9 @@ impl AdminRolesHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminRolesHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -806,6 +980,9 @@ impl AdminRolesHtml<'_> {
 #[template(path = "html/admin/scopes.html")]
 pub struct AdminScopesHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -816,6 +993,9 @@ impl AdminScopesHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminScopesHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -829,6 +1009,9 @@ impl AdminScopesHtml<'_> {
 #[template(path = "html/admin/pam.html")]
 pub struct AdminPAMHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -839,6 +1022,9 @@ impl AdminPAMHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminPAMHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -852,6 +1038,9 @@ impl AdminPAMHtml<'_> {
 #[template(path = "html/admin/sessions.html")]
 pub struct AdminSessionsHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -862,6 +1051,9 @@ impl AdminSessionsHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminSessionsHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -875,6 +1067,9 @@ impl AdminSessionsHtml<'_> {
 #[template(path = "html/admin/users.html")]
 pub struct AdminUsersHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -885,6 +1080,9 @@ impl AdminUsersHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = AdminUsersHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -898,6 +1096,9 @@ impl AdminUsersHtml<'_> {
 #[template(path = "html/oidc/authorize.html")]
 pub struct AuthorizeHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -913,6 +1114,9 @@ impl AuthorizeHtml<'_> {
     ) -> String {
         let res = AuthorizeHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id,
             theme_ts,
             templates,
@@ -926,6 +1130,9 @@ impl AuthorizeHtml<'_> {
 #[template(path = "html/oidc/callback.html")]
 pub struct CallbackHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -936,6 +1143,8 @@ impl CallbackHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = CallbackHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -949,6 +1158,9 @@ impl CallbackHtml<'_> {
 #[template(path = "html/admin/providers.html")]
 pub struct ProvidersHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -959,6 +1171,9 @@ impl ProvidersHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = ProvidersHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -972,6 +1187,9 @@ impl ProvidersHtml<'_> {
 #[template(path = "html/providers/callback.html")]
 pub struct ProviderCallbackHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -982,6 +1200,8 @@ impl ProviderCallbackHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         let res = ProviderCallbackHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
             client_id: "rauthy",
             theme_ts,
             ..Default::default()
@@ -995,6 +1215,9 @@ impl ProviderCallbackHtml<'_> {
 #[template(path = "html/oidc/logout.html")]
 pub struct LogoutHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -1005,6 +1228,9 @@ impl LogoutHtml<'_> {
     pub fn build(csrf_token: String, lang: &Language, theme_ts: i64) -> String {
         let res = LogoutHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates: &[HtmlTemplate::CsrfToken(csrf_token)],
@@ -1018,6 +1244,9 @@ impl LogoutHtml<'_> {
 #[template(path = "html/users/{id}/reset/reset.html")]
 pub struct PwdResetHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -1030,6 +1259,9 @@ impl PwdResetHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64, template: TplPasswordReset) -> String {
         let res = PwdResetHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates: &[
@@ -1071,6 +1303,9 @@ impl TooManyRequestsHtml {
 #[template(path = "html/users/{id}/email_confirm/email_confirm.html")]
 pub struct UserEmailChangeConfirmHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -1081,6 +1316,9 @@ impl UserEmailChangeConfirmHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64, templates: &[HtmlTemplate]) -> String {
         UserEmailChangeConfirmHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates,
@@ -1094,6 +1332,9 @@ impl UserEmailChangeConfirmHtml<'_> {
 #[template(path = "html/users/register.html")]
 pub struct UserRegisterHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -1110,6 +1351,9 @@ impl UserRegisterHtml<'_> {
     ) -> String {
         UserRegisterHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates: &[
@@ -1129,6 +1373,9 @@ impl UserRegisterHtml<'_> {
 #[template(path = "html/users/{id}/revoke/revoke.html")]
 pub struct UserRevokeHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -1139,6 +1386,9 @@ impl UserRevokeHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64) -> String {
         UserRevokeHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates: &[],
@@ -1152,6 +1402,9 @@ impl UserRevokeHtml<'_> {
 #[template(path = "html/users/password_reset.html")]
 pub struct UserPasswordResetHtml<'a> {
     lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
     client_id: &'a str,
     theme_ts: i64,
     templates: &'a [HtmlTemplate],
@@ -1162,6 +1415,9 @@ impl UserPasswordResetHtml<'_> {
     pub fn build(lang: &Language, theme_ts: i64, logo_updated: Option<i64>) -> String {
         UserPasswordResetHtml {
             lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
             templates: &[HtmlTemplate::ClientLogoUpdated(logo_updated)],
@@ -1193,5 +1449,45 @@ mod tests {
         let kv = AdminKVHtml::build(&Language::En, 0);
         let groups = AdminGroupsHtml::build(&Language::En, 0);
         assert_ne!(kv, groups);
+    }
+
+    #[test]
+    fn i18n_preload_link_carries_the_bare_language_code() {
+        let zh = AdminKVHtml::build(&Language::ZhHans, 0);
+        assert!(
+            zh.contains(r#"<html lang="zh-Hans">"#),
+            "missing html lang attribute"
+        );
+        assert!(
+            zh.contains("/auth/v1/i18n/common/zh?h="),
+            "preload must use the bare zh code with its cache buster"
+        );
+
+        let de = AccountHtml::build(&Language::De, 0, &[]);
+        assert!(
+            de.contains("/auth/v1/i18n/common/de?h="),
+            "preload must use the bare de code with its cache buster"
+        );
+    }
+
+    #[test]
+    fn admin_pages_carry_the_admin_preload_link() {
+        let admin = AdminKVHtml::build(&Language::De, 0);
+        assert!(
+            admin.contains(r#"href="/auth/v1/i18n/admin/de?h="#),
+            "missing unescaped admin preload link with cache buster"
+        );
+
+        let pl = AdminKVHtml::build(&Language::Pl, 0);
+        assert!(
+            pl.contains("/auth/v1/i18n/admin/pl?h="),
+            "Polish must use its canonical code with the English bundle hash"
+        );
+
+        let public = AccountHtml::build(&Language::De, 0, &[]);
+        assert!(
+            !public.contains("/auth/v1/i18n/admin/"),
+            "public pages must never preload admin translations"
+        );
     }
 }

@@ -298,11 +298,12 @@ different crates under the hood), it must be `V<id>__`.
 Internationalization has been reworked a few times until it reached the current, hopefully
 easy-to-understand state:
 
-For the UI, everything you need to do is to take a look at `frontend/src/i18n`. This folder will
-container `admin` and `common`. Translations are split into these categories so that a normal user
-would never have to fetch any translations that are only necessary for the Admin UI part. Therefore,
-if you add anything, make sure it is done in the correct section. It is done in this way to have all
-the type-checked instead of the usual "fetch some JSON and interpret it"-way of doing it.
+For the UI, everything is type-checked instead of the usual "fetch some JSON and interpret it"-way
+of doing it. The backend serves the translations as bundles per language, split into `common` and
+`admin`, so that a normal user would never have to fetch any translations that are only necessary
+for the Admin UI part. The translation data lives in the backend under `src/i18n/src/languages/`,
+and the TypeScript interfaces in `frontend/src/i18n/` are generated from those Rust structs.
+Therefore, if you add anything, make sure it is done in the correct section.
 
 You can access them inside the code via already existing hooks and I always use `t` for the `common`
 translations, and `ta` for all `admin` translations:
@@ -322,11 +323,18 @@ time of writing). Basically in the block beginning with `templates: VarsTemplate
 
 #### Adding a new Language
 
-In the frontend, as mentioned before, just take a look at `frontend/src/i18n`. In the backend, the
-compiler is your best friend. If you update the `Language` enum in `src/data/src/language.rs` with
-a new value, the compiler will yell at you about all the locations that need an update. The code was
-written in a way that everywhere where you might need it, it will do a `match` on the `Language`
-`enum`. This way, you cannot forget to update anything.
+The compiler is your best friend here. Add the new variant to the `Language` enum in
+`src/common/src/language.rs`, always at the end, because the binary discriminants of existing
+variants must not shift. Then run `cargo check` and fix every site it reports — the matches on
+`Language` are exhaustive, so the UI translation wiring in `src/i18n/src/lib.rs`, the email
+templates in `src/data/src/email/i18n/`, and the `vars.templates` defaults in
+`src/data/src/rauthy_config.rs` will all be listed.
+
+Two things stay invisible to the compiler: add the parse arms for the new code in `FromStr` (the
+i18n integration test iterates every language and fails on a missing one), and write the actual
+translations — the UI strings under `src/i18n/src/languages/<lang>/`, the emails in the config
+defaults above. After any translation change run `just i18n-prep`, which regenerates the bundles,
+the phf maps and the frontend type interfaces.
 
 ### CSS
 
@@ -386,8 +394,8 @@ the backend automatically.
 
 ### Password Reset UI Checks
 
-From `frontend/`, run `npm run test:webauthn` for the endpoint-routing checks
-(CI runs this too). After generating the WASM modules with `just build-wasm`
+From `frontend/`, run `npm run test:webauthn` for the endpoint-routing checks (CI runs this too).
+After generating the WASM modules with `just build-wasm`
 from the repository root, run `npm run test:password-reset` for the built reset
 page in Chromium. Install Playwright's Chromium or set
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to an existing binary.

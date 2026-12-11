@@ -12,7 +12,6 @@ use futures::{StreamExt, stream};
 use pretty_assertions::assert_eq;
 use rauthy_api_types::api_keys::{AccessGroup, AccessRights, ApiKeyAccess, ApiKeyRequest};
 use rauthy_api_types::clients::{NewClientRequest, UpdateClientRequest};
-use rauthy_api_types::generic::Language;
 use rauthy_api_types::oidc::{
     GrantType, JwkKeyPairAlg, LoginConsent, LoginRefreshRequest, LoginRequest, TokenRequest,
 };
@@ -20,6 +19,7 @@ use rauthy_api_types::users::{
     NewUserRequest, RequestResetRequest, UpdateUserRequest, UserConsentDeleteResponse,
     UserConsentResponse, UserConsentsDeleteResponse, UserResponse, UserResponseSimple, Userinfo,
 };
+use rauthy_common::language::Language;
 use rauthy_common::utils::new_store_id;
 use rauthy_data::entity::consent_sources::{ConsentContent, ConsentSourceType};
 use rauthy_service::oidc::bcl_logout_token::LogoutToken;

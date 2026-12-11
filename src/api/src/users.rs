@@ -1,6 +1,6 @@
 use crate::{ReqPrincipal, content_len_limit};
 use actix_web::http::StatusCode;
-use actix_web::http::header::{ACCEPT, HeaderName, HeaderValue, LOCATION};
+use actix_web::http::header::{ACCEPT, HeaderName, HeaderValue, LOCATION, VARY};
 use actix_web::mime::TEXT_HTML;
 use actix_web::web::{Json, Query};
 use actix_web::{HttpRequest, HttpResponse, ResponseError, delete, get, patch, post, put, web};
@@ -11,8 +11,9 @@ use rauthy_api_types::oidc::PasswordResetResponse;
 use rauthy_api_types::users::*;
 use rauthy_common::constants::{
     COOKIE_MFA, HEADER_ALLOW_ALL_ORIGINS, HEADER_HTML, HEADER_JSON, PWD_CSRF_HEADER,
-    PWD_RESET_COOKIE, TEXT_TURTLE,
+    PWD_RESET_COOKIE, TEXT_TURTLE, VARY_LOCALE,
 };
+use rauthy_common::language::Language;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::email::email_registered_already::send_email_registered_already;
@@ -54,7 +55,6 @@ use rauthy_data::html::HtmlCached;
 use rauthy_data::html::templates::{Error3Html, ErrorHtml, UserRevokeHtml};
 use rauthy_data::ipgeo;
 use rauthy_data::ipgeo::get_location;
-use rauthy_data::language::Language;
 use rauthy_data::rauthy_config::{RauthyConfig, UserValueConfigValue, VarsUserValuesConfig};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{JwtCommonClaims, JwtTokenType};
@@ -1435,7 +1435,10 @@ pub async fn get_user_email_confirm(
     let lang = Language::try_from(&req).unwrap_or_default();
     let (user_id, confirm_id) = path.into_inner();
     match User::confirm_email_address(req, user_id, confirm_id).await {
-        Ok(html) => HttpResponse::Ok().insert_header(HEADER_HTML).body(html),
+        Ok(html) => HttpResponse::Ok()
+            .insert_header(HEADER_HTML)
+            .insert_header((VARY, VARY_LOCALE))
+            .body(html),
         Err(err) => {
             let status = err.status_code();
             let body = Error3Html::build(
@@ -1508,6 +1511,7 @@ pub async fn get_user_password_reset(
                 HttpResponse::Ok()
                     .cookie(cookie)
                     .insert_header(HEADER_HTML)
+                    .insert_header((VARY, VARY_LOCALE))
                     .body(content)
             }
         }
@@ -1606,7 +1610,10 @@ pub async fn get_user_revoke(
         }
     };
 
-    HttpResponse::Ok().content_type(TEXT_HTML).body(html)
+    HttpResponse::Ok()
+        .insert_header((VARY, VARY_LOCALE))
+        .content_type(TEXT_HTML)
+        .body(html)
 }
 
 #[inline]
@@ -2486,7 +2493,7 @@ pub async fn get_user_webid(id: web::Path<String>) -> Result<HttpResponse, Error
             Some(user.given_name)
         },
         family_name: user.family_name,
-        language: user.language.into(),
+        language: user.language,
     };
 
     WebId::try_into_turtle(resp)

@@ -84,6 +84,9 @@ pretty_assertions = "1"
 reqwest = { workspace = true, features = ["multipart"] }
 aws-lc-rs = { workspace = true }
 
+[build-dependencies]
+rauthy-i18n-prep = { path = "../i18n-prep" }
+
 [[test]]
 name = "integration"
 path = "tests/integration/main.rs"

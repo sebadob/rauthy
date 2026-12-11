@@ -10,13 +10,13 @@ use crate::html::templates::{
     DeviceHtml, FedCMHtml, HtmlTemplate, IndexHtml, LogoutHtml, ProviderCallbackHtml,
     ProvidersHtml, UserPasswordResetHtml, UserRegisterHtml,
 };
-use crate::language::Language;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::body::BoxBody;
 use actix_web::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, VARY};
 use actix_web::{HttpRequest, HttpResponse};
 use rauthy_common::compression::{compress_br, compress_br_dyn, compress_gzip, compress_gzip_dyn};
-use rauthy_common::constants::{HEADER_HTML, VARY_ENCODING};
+use rauthy_common::constants::{HEADER_HTML, VARY_LOCALE_ENCODING};
+use rauthy_common::language::Language;
 use rauthy_error::ErrorResponse;
 use serde::Deserialize;
 use templates::AdminDocsHtml;
@@ -121,6 +121,8 @@ impl HtmlCached {
         } else {
             "none"
         };
+        // A missing `Content-Encoding` means identity per RFC 9110, so "none" is never sent.
+        let content_encoding = (encoding != "none").then_some(encoding);
 
         let lang = Language::try_from(&req).unwrap_or_default();
         debug!(language = ?lang);
@@ -129,11 +131,14 @@ impl HtmlCached {
                 .get_bytes(Cache::Html, self.cache_key(lang, encoding))
                 .await?
             {
-                return Ok(HttpResponse::Ok()
-                    .insert_header((CONTENT_ENCODING, encoding))
-                    .insert_header((VARY, VARY_ENCODING))
-                    .insert_header(HEADER_HTML)
-                    .body(bytes));
+                let mut builder = HttpResponse::Ok();
+                builder
+                    .insert_header((VARY, VARY_LOCALE_ENCODING))
+                    .insert_header(HEADER_HTML);
+                if let Some(content_encoding) = content_encoding {
+                    builder.insert_header((CONTENT_ENCODING, content_encoding));
+                }
+                return Ok(builder.body(bytes));
             }
             self.cache_key(lang, encoding)
         } else {
@@ -211,11 +216,14 @@ impl HtmlCached {
                 .put_bytes(Cache::Html, cache_key, bytes.clone(), None)
                 .await?;
 
-            Ok(HttpResponse::Ok()
-                .insert_header((CONTENT_ENCODING, encoding))
-                .insert_header((VARY, VARY_ENCODING))
-                .insert_header(HEADER_HTML)
-                .body(bytes))
+            let mut builder = HttpResponse::Ok();
+            builder
+                .insert_header((VARY, VARY_LOCALE_ENCODING))
+                .insert_header(HEADER_HTML);
+            if let Some(content_encoding) = content_encoding {
+                builder.insert_header((CONTENT_ENCODING, content_encoding));
+            }
+            Ok(builder.body(bytes))
         } else {
             let body = match encoding {
                 // gzip wins over brotli for dynamic, fast compression
@@ -224,11 +232,14 @@ impl HtmlCached {
                 _ => BoxBody::new(html),
             };
 
-            Ok(HttpResponse::Ok()
-                .insert_header((CONTENT_ENCODING, encoding))
-                .insert_header((VARY, VARY_ENCODING))
-                .insert_header(HEADER_HTML)
-                .body(body))
+            let mut builder = HttpResponse::Ok();
+            builder
+                .insert_header((VARY, VARY_LOCALE_ENCODING))
+                .insert_header(HEADER_HTML);
+            if let Some(content_encoding) = content_encoding {
+                builder.insert_header((CONTENT_ENCODING, content_encoding));
+            }
+            Ok(builder.body(body))
         }
     }
 }

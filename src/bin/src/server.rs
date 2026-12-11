@@ -22,8 +22,8 @@ use rauthy_handlers::openapi::ApiDoc;
 use rauthy_handlers::swagger_ui::{OPENAPI_CONFIG, OPENAPI_JSON};
 use rauthy_handlers::{
     api_keys, atproto, auth_providers, backup, blacklist, clients, cors_preflight, dev_only, email,
-    events, fed_cm, generic, groups, html, kv, oidc, pam, roles, scopes, sessions, swagger_ui,
-    themes, tos, users,
+    events, fed_cm, generic, groups, html, i18n, kv, oidc, pam, roles, scopes, sessions,
+    swagger_ui, themes, tos, users,
 };
 use rauthy_middlewares::csrf_protection::CsrfProtectionMiddleware;
 use rauthy_middlewares::ip_blacklist::RauthyIpBlacklistMiddleware;
@@ -869,6 +869,8 @@ fn api_services() -> actix_web::Scope {
                 .service(oidc::get_well_known_oauth)
                 .service(generic::get_health)
                 .service(generic::get_i18n_config)
+                .service(i18n::get_i18n_common)
+                .service(i18n::get_i18n_admin)
                 .service(generic::get_ready)
                 .service(swagger_ui::get_openapi_doc)
                 .service(swagger_ui::get_swagger_ui)

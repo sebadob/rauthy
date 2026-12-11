@@ -5,6 +5,7 @@ use actix_web::http::header;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use rauthy_api_types::oidc::{GrantType, LoginConsent, LoginRefreshRequest, LoginRequest};
 use rauthy_common::constants::COOKIE_MFA;
+use rauthy_common::language::Language;
 use rauthy_common::sha256;
 use rauthy_common::utils::{get_rand, real_ip_from_req};
 use rauthy_data::api_cookie::ApiCookie;
@@ -23,7 +24,6 @@ use rauthy_data::entity::user_consents::{PendingConsent, UserConsent};
 use rauthy_data::entity::users::{AccountType, User};
 use rauthy_data::entity::webauthn::auth_req::{WebauthnLoginReq, WebauthnToSAwaitData};
 use rauthy_data::entity::webauthn::rk_token::ResidentKeyToken;
-use rauthy_data::language::Language;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_data::{
     AuthStep, AuthStepAwaitMfa, AuthStepLoggedIn, AwaitToSAccept, MfaMethod, MfaMethods,

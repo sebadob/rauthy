@@ -21,13 +21,13 @@ use crate::common::{
 };
 use crate::{expect_status, expect_status_json};
 use aws_lc_rs::hmac;
-use rauthy_api_types::generic::Language;
 use rauthy_api_types::oidc::{LoginConsent, LoginRequest};
 use rauthy_api_types::users::{
     MfaModTokenRequest, MfaModTokenResponse, MfaPurpose, NewUserRequest, OtpActivateRequest,
     OtpAuthFinishRequest, OtpAuthStartRequest, OtpCreateRequest, OtpGetResponse, OtpKind,
     UpdateUserRequest, UserConsentResponse, UserResponseSimple,
 };
+use rauthy_common::language::Language;
 use rauthy_common::sha256;
 use rauthy_common::utils::{base64_url_encode, new_store_id};
 use rauthy_error::{ErrorResponse, ErrorResponseType};

@@ -2,12 +2,12 @@ use crate::common::{USER_PASSWORD, get_auth_headers, get_backend_url, session_he
 use crate::{expect_status, expect_status_json};
 use pretty_assertions::assert_eq;
 use rauthy_api_types::api_keys::{AccessGroup, AccessRights, ApiKeyAccess, ApiKeyRequest};
-use rauthy_api_types::generic::Language;
 use rauthy_api_types::groups::GroupRequest;
 use rauthy_api_types::roles::RoleRequest;
 use rauthy_api_types::users::{
     NewUserRequest, UpdateUserRequest, UserResponse, UserResponseSimple,
 };
+use rauthy_common::language::Language;
 use rauthy_common::utils::{get_rand, new_store_id};
 use rauthy_data::entity::groups::Group;
 use rauthy_data::entity::roles::Role;

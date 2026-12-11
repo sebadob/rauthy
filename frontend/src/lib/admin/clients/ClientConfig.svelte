@@ -791,7 +791,7 @@
                     placeholder={ta.clients.claims}
                     rows={10}
                     bind:value={jsonClaims}
-                    formatBadge={t.account.stringOrJson ?? 'String / JSON'}
+                    formatBadge={t.account.stringOrJson}
                 />
                 <InputCheckbox ariaLabel={ta.clients.claimsAtRoot} bind:checked={claimsAtRoot}>
                     {ta.clients.claimsAtRoot}

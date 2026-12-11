@@ -2,7 +2,6 @@
     import Button from '#lib/button/Button.svelte';
     import { onMount, untrack } from 'svelte';
     import MfaMethod from '#lib/MfaMethod.svelte';
-    import { I18nEn } from '../../i18n/common/en';
     import Input from '#lib/form/Input.svelte';
     import { useI18n } from '#state/i18n.svelte.js';
     import { useSession } from '#state/session.svelte.js';
@@ -506,9 +505,7 @@
         title={t.mfa.webauthn.title}
         loading={loadingPasskeys}
         error={passkeyError}
-        empty={passkeys.length === 0 && !showPasskeyInput
-            ? (t.mfa.webauthn.empty ?? I18nEn.mfa.webauthn.empty)
-            : undefined}
+        empty={passkeys.length === 0 && !showPasskeyInput ? t.mfa.webauthn.empty : undefined}
     >
         {#snippet actions()}
             {#if isWebauthnSupported && !showPasskeyInput}
@@ -585,9 +582,7 @@
             title={t.mfa.otp.title}
             loading={loadingOtps}
             error={otpError}
-            empty={!hasOtp && !(mfaModToken && showOtpInput)
-                ? (t.mfa.otp.empty ?? I18nEn.mfa.otp.empty)
-                : undefined}
+            empty={!hasOtp && !(mfaModToken && showOtpInput) ? t.mfa.otp.empty : undefined}
         >
             {#snippet actions()}
                 {#if !hasOtp && !(mfaModToken && showOtpInput)}

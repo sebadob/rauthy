@@ -85,7 +85,7 @@
 </script>
 
 <fieldset class="claim-mappings">
-    <legend>{ta.providers.config.sections?.roleGroupMapping ?? 'Roles and Groups'}</legend>
+    <legend>{ta.providers.config.sections.roleGroupMapping}</legend>
     <p class="ui-muted-copy">{ta.providers.config.mapRoleGroups}</p>
 
     {#each rules as rule, idx (idx)}

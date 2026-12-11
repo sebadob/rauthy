@@ -57,7 +57,7 @@
     let ta = useI18nAdmin();
 </script>
 
-<Section title={ta.providers.config.sections?.client ?? 'Client credentials'}>
+<Section title={ta.providers.config.sections.client}>
     <div class="credentials">
         <div class="fields" class:integrated={!!clientControls}>
             <Input
@@ -104,7 +104,7 @@
         </div>
     </div>
     <div class="methods">
-        <h4>{ta.providers.config.sections?.tokenAuth ?? 'Token authentication'}</h4>
+        <h4>{ta.providers.config.sections.tokenAuth}</h4>
         <div class="switches">
             {@render clientControls?.()}
             <InputCheckbox ariaLabel="client_secret_basic" bind:checked={clientSecretBasic}>
@@ -123,11 +123,11 @@
     </div>
 </Section>
 
-<Section title={ta.providers.config.sections?.claims ?? 'Claim mapping'}>
+<Section title={ta.providers.config.sections.claims}>
     <div class="claims">
         <p class="ui-muted-copy">{ta.providers.config.jsonPath.p1}</p>
         <fieldset class="claim-pair">
-            <legend>{ta.providers.config.sections?.adminMapping ?? 'Admin access'}</legend>
+            <legend>{ta.providers.config.sections.adminMapping}</legend>
             <p class="ui-muted-copy">{ta.providers.config.mapUser}</p>
             <Input
                 bind:value={adminClaimPath}
@@ -148,9 +148,7 @@
             />
         </fieldset>
         <fieldset class="claim-pair">
-            <legend
-                >{ta.providers.config.sections?.mfaMapping ?? 'Multi-factor authentication'}</legend
-            >
+            <legend>{ta.providers.config.sections.mfaMapping}</legend>
             <p class="ui-muted-copy">{ta.providers.config.mapMfa}</p>
             <Input
                 bind:value={mfaClaimPath}

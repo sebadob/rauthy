@@ -65,8 +65,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: ui-build
+      - name: Prep i18n data
+        run: just i18n-prep
       - name: Code Style Backend
-        run: cargo +nightly clippy --all-targets --all-features
+        run: cargo +nightly clippy --all-targets
 
   backend-test-hiqlite:
     name: "Backend: Integration Tests (Hiqlite)"
@@ -79,6 +81,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: ui-build
+      - name: Prep i18n data
+        run: just i18n-prep
       - name: Integration Tests against Hiqlite
         run: just test-hiqlite
 
@@ -105,6 +109,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: ui-build
+      - name: Prep i18n data
+        run: just i18n-prep
       - name: Integration Tests against Postgres
         env:
           PG_HOST: postgres

@@ -1,9 +1,9 @@
 use crate::common::{get_auth_headers, get_backend_url};
 use crate::{expect_status, expect_status_json};
 use pretty_assertions::assert_eq;
-use rauthy_api_types::generic::Language;
 use rauthy_api_types::roles::RoleRequest;
 use rauthy_api_types::users::{NewUserRequest, UserResponse, UserResponseSimple};
+use rauthy_common::language::Language;
 use rauthy_common::utils::new_store_id;
 use rauthy_data::entity::roles::Role;
 use std::error::Error;

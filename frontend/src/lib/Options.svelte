@@ -113,6 +113,22 @@
         }
     });
 
+    let needsGutter = $state(false);
+
+    function updateGutter() {
+        const el = refOptions;
+        if (!el) {
+            return;
+        }
+
+        const count = optionsFiltered.length;
+        needsGutter = count > 0 && !hideScrollbar && el.scrollHeight > el.clientHeight + 1;
+    }
+
+    $effect(() => {
+        updateGutter();
+    });
+
     function focusCurrElem() {
         if (refOptions) {
             let button = refOptions.getElementsByTagName('button')[selected];
@@ -132,6 +148,7 @@
                 selected = options.findIndex(opt => opt === value) || 0;
                 focusCurrElem();
             }
+            updateGutter();
         }
     }
 
@@ -211,7 +228,12 @@
             />
         {/if}
 
-        <div bind:this={refOptions} class="popoverOptions" class:hide-scrollbar={hideScrollbar}>
+        <div
+            bind:this={refOptions}
+            class="popoverOptions"
+            class:hide-scrollbar={hideScrollbar}
+            class:needs-gutter={needsGutter}
+        >
             {#each optionsFiltered as option, i}
                 <Button invisible invisibleOutline onclick={ev => select(ev, option)}>
                     <div
@@ -296,12 +318,15 @@
         flex-direction: column;
         min-block-size: 0;
         overflow: auto;
-        scrollbar-gutter: stable both-edges;
+    }
+
+    /* only reserve the gutter while a bar is actually rendered, short lists hug content */
+    .popoverOptions.needs-gutter {
+        scrollbar-gutter: stable;
     }
 
     .popoverOptions.hide-scrollbar {
         scrollbar-width: none;
-        scrollbar-gutter: auto;
     }
 
     .popoverOptions.hide-scrollbar::-webkit-scrollbar {

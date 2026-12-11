@@ -118,9 +118,7 @@
         <div class="scopesList">
             {#each scopesFiltered as scope (scope.id)}
                 <NavButtonTile
-                    badge={isDefaultScope(scope.name)
-                        ? (ta.scopes.defaultBadge ?? 'default')
-                        : undefined}
+                    badge={isDefaultScope(scope.name) ? ta.scopes.defaultBadge : undefined}
                     onclick={() => sid.set(scope.id)}
                     selected={sid.get() === scope.id}
                 >
