@@ -2,6 +2,27 @@
 
 ## UNRELEASED
 
+### Security
+
+#### ATProto
+
+Rauthy was relying on 3 different 3rd party dependencies for ATProto logins. I had issues with
+these crates in the past multiple times, and now it became clear that they even had 2 reachable
+`todo!()`s reachable via unauthenticated user input, which would DoS the whole application.
+
+They do not have security advisory access, no SECURITY.md, no other information, and the
+development seems to have stalled or not really pushed forward. As a solution for this, I dropped
+all 3 dependencies and created our own `atproto` handling. This has a much lower footprint, no
+(known) security issues, does not highlight issues on `cargo audit`, and it's even faster with less
+allocations.
+
+**Important:** I don't use ATProto and never will. This means, I cannot test a "real" live server.
+Rauthy mocks one during integration tests with its internal `/dev` handlers, and they are green
+(implemented by RFC), but this was never tested in the real world. If someone stumbles across a
+regression with this rework, please let me know.
+
+[#2075](https://github.com/sebadob/rauthy/pull/2075)
+
 ### Changes
 
 #### Access Token `auth_time` / `amr`
@@ -9,29 +30,9 @@
 Access tokens now also carry the `auth_time` and `amr` claims, with the same authentication context
 as the id token of the same token set. Both claims moved into the common JWT claims, so they are
 shared by all token types where they apply. A token exchange (RFC 8693) carries them over from its
-subject token. A refresh carries the original values forward in its own claims, so every refreshed
-token set keeps the authentication context of the original login. Logout tokens keep omitting them,
-and a `client_credentials` grant authenticates the client only, so its tokens carry no
-authentication context. Tokens issued before this change lack both claims and stay valid.
+subject token.
 
-#### ATProto
-
-Rauthy was reliying on 3 different 3rd party dependencies for ATProto logins. I hade issues with
-these crates in the past multiple times, and now it became clear that they even had 2 reachable
-`todo!()`s reachable via unauthenticated user input, which would DoS the whole application.
-
-They do not have security advisoriy access, no SECURITY.md, no other information, and the
-development seems to have stalled or not really pushed forwards. As a solution for this, I dropped
-all 3 dependencies and created our own `atproto` handling. This has a much lower footprint, no
-(known) security issues, does not highlight issues on `cargo audit`, and its even faster with less
-allocations.
-
-**Important:** I don't use ATProto and never will. This means, I cannot test a "real" live server.
-Rauthy mocks one during integration tests with its internal `/dev` handlers, and they are green
-(implemented by RFC), but this was never tested in the real world. If someone stumbles about a
-regression with this rework, please let know.
-
-[#2075](https://github.com/sebadob/rauthy/pull/2075)
+[#2085](https://github.com/sebadob/rauthy/pull/2085)
 
 #### Forward Auth WebSockets
 
@@ -64,6 +65,46 @@ Rauthy now makes use of the new macros that were added with hiqlite-0.17 for com
 SQL. This does not change anything for the enduser, but it provided better maintainability.
 
 [#2082](https://github.com/sebadob/rauthy/pull/2082)
+
+#### UNIX Domain Socket Permissions
+
+Listening on a UNIX domain socket now sets the permissions of the socket file and its parent
+directory from the new `server.uds_permissions`. Valid values are `owner`, `owner_group`, and
+`public`, which map to `0o600`/`0o700`, `0o660`/`0o750`, and `0o666`/`0o755`.
+
+This will probably be hardened with the next major release to `owner_group`, but to not introduce
+breaking changes now, the default is `public`, which is exactly the current behavior.
+
+```toml
+# Permissions for the UNIX domain socket, only used when 'scheme' is
+# 'unix_http' or 'unix_https'. Valid values:
+# owner | owner_group | public
+# Sets the mode of the socket file and its parent directory. The default
+# keeps the socket reachable for everyone, while locking write permission
+# on the parent directory to its owner, so no other process can replace
+# the socket. Check out the UNIX domain socket documentation page for
+# details.
+#
+# default: public
+# overwritten by: UDS_PERMISSIONS
+uds_permissions = 'public'
+```
+
+[#2090](https://github.com/sebadob/rauthy/pull/2090)
+
+#### Connection Idle Timeout
+
+Rauthy was using `actix-web`s default idle timeouts for clients connections. I just found out that
+the defaults are stupidly low for any application that needs more than a single page lookup. They
+were 5 seconds by default. This has now been increased to 75 seconds to mimic most reverse proxy
+defaults. This value is high enough that connections survive the redirect dance during the auth
+code flow, which makes the whole thing much more efficient and even a tiny bit faster.
+
+When `proxy_mode` is enabled, the idle timeout is set to 10 minutes instead. When Rauthy is running
+behind a proxy, you want pooled connections, and keep them warm. It makes no sense to shut them down
+and re-connect all the time only because you might not have constant traffic every few seconds.
+
+[#2090](https://github.com/sebadob/rauthy/pull/2090)
 
 ## v0.38.2
 
