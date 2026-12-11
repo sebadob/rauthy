@@ -36,7 +36,7 @@ pub async fn get_static_assets(
         HttpResponse::Ok()
             .insert_header((
                 CACHE_CONTROL,
-                HeaderValue::from_static("max-age=15552000; public"),
+                HeaderValue::from_static("max-age=15552000, public"),
             ))
             .insert_header((CONTENT_ENCODING, encoding))
             .insert_header((VARY, VARY_ENCODING))
