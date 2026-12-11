@@ -115,14 +115,7 @@ impl HtmlTemplate {
             "tpl_otp_length" => Ok((Self::OtpLength(RauthyConfig::get().vars.otp.length), None)),
             "tpl_passkey_reg_type" => Ok((Self::PasskeyRegType, None)),
             "tpl_restricted_email_domain" => Ok((
-                Self::RestrictedEmailDomain(
-                    RauthyConfig::get()
-                        .vars
-                        .user_registration
-                        .domain_restriction
-                        .clone()
-                        .unwrap_or_default(),
-                ),
+                Self::RestrictedEmailDomain(Self::restricted_email_domains()),
                 None,
             )),
             "tpl_password_reset" => {

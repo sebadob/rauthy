@@ -3,18 +3,17 @@ use crate::database::{Cache, DB};
 use crate::entity::groups::Group;
 use crate::entity::logos::{Logo, LogoType};
 use crate::entity::roles::Role;
-use crate::entity::users::User;
+use crate::entity::users::{SaveOutcome, User};
 use crate::entity::users_values::UserValues;
 use crate::entity::{atproto, auth_provider_cust_impls};
 use crate::rauthy_config::RauthyConfig;
 use actix_web::cookie::Cookie;
-use atrium_api::xrpc::http::header::{ACCEPT, AUTHORIZATION};
-use atrium_common::store::Store;
 use chrono::Utc;
 use cryptr::EncValue;
 use dashmap::DashMap;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use itertools::Itertools;
+use rauthy_api_types::atproto::CallbackParams;
 use rauthy_api_types::auth_providers::{
     ClaimMapping, ClaimMappingTyp, ProviderCallbackRequest, ProviderLinkedUserResponse,
     ProviderLookupRequest, ProviderLookupResponse, ProviderRequest, ProviderResponse,
@@ -35,13 +34,14 @@ use rauthy_common::utils::{
 use rauthy_common::{http_client, is_hiqlite};
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use reqwest::header::{ACCEPT, AUTHORIZATION};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
-use tracing::{debug, error};
+use tracing::{debug, error, warn};
 use utoipa::ToSchema;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, postgres_types::FromSql)]
@@ -322,7 +322,8 @@ impl AuthProvider {
         let slf = Self::try_from_id_req(new_store_id(), payload)?;
         let typ = slf.typ.as_str();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO
 auth_providers (id, name, enabled, typ, issuer, authorization_endpoint, token_endpoint,
 userinfo_endpoint, jwks_endpoint, client_id, secret, scope, admin_claim_path, admin_claim_value,
@@ -330,7 +331,8 @@ mfa_claim_path, mfa_claim_value, claim_mappings, use_pkce, client_secret_basic,
 client_secret_post, auto_onboarding, auto_link, hide_login)
 VALUES
 ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-$21, $22, $23)";
+$21, $22, $23)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -411,7 +413,7 @@ $21, $22, $23)";
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM auth_providers WHERE id = $1";
+        let sql = sql_map!(AuthProvider, "SELECT * FROM auth_providers WHERE id = $1");
         let slf = if is_hiqlite() {
             client.query_map_one(sql, params!(id)).await?
         } else {
@@ -427,7 +429,10 @@ $21, $22, $23)";
 
     /// Tries to find an Auth Provider by the given `iss`. This function does not use any caching.
     pub async fn find_by_iss(iss: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM auth_providers WHERE issuer = $1";
+        let sql = sql_map!(
+            AuthProvider,
+            "SELECT * FROM auth_providers WHERE issuer = $1"
+        );
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(iss)).await?
         } else {
@@ -443,7 +448,7 @@ $21, $22, $23)";
             return Ok(res);
         }
 
-        let sql = "SELECT * FROM auth_providers";
+        let sql = sql_map!(AuthProvider, "SELECT * FROM auth_providers");
         let mut res: Vec<Self> = if is_hiqlite() {
             client.query_map(sql, params!()).await?
         } else {
@@ -467,9 +472,14 @@ $21, $22, $23)";
     pub async fn find_linked_users(
         id: &str,
     ) -> Result<Vec<ProviderLinkedUserResponse>, ErrorResponse> {
-        let sql = "SELECT id, email FROM users WHERE auth_provider_id = $1";
+        let sql = sql_map!(
+            ProviderLinkedUserResponse,
+            r"
+SELECT id, email FROM users WHERE auth_provider_id = $1"
+        );
+
         let users = if is_hiqlite() {
-            DB::hql().query_as(sql, params!(id)).await?
+            DB::hql().query_map(sql, params!(id)).await?
         } else {
             DB::pg_query(sql, &[&id], 0).await?
         };
@@ -478,7 +488,7 @@ $21, $22, $23)";
     }
 
     pub async fn delete(id: &str) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM auth_providers WHERE id = $1";
+        let sql = sql!("DELETE FROM auth_providers WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
         } else {
@@ -499,14 +509,16 @@ $21, $22, $23)";
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let typ = self.typ.as_str();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE auth_providers
 SET name = $1, enabled = $2, issuer = $3, typ = $4, authorization_endpoint = $5,
 token_endpoint = $6, userinfo_endpoint = $7, jwks_endpoint = $8, client_id = $9, secret = $10,
 scope = $11, admin_claim_path = $12, admin_claim_value = $13, mfa_claim_path = $14,
 mfa_claim_value = $15, claim_mappings = $16, use_pkce = $17, client_secret_basic = $18,
 client_secret_post = $19, auto_onboarding = $20, auto_link = $21, hide_login = $22
-WHERE id = $23";
+WHERE id = $23"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -996,6 +1008,18 @@ impl AuthProvider {
             Ok(None)
         }
     }
+
+    #[inline]
+    pub fn validate_enabled(&self) -> Result<(), ErrorResponse> {
+        if self.enabled {
+            Ok(())
+        } else {
+            Err(ErrorResponse::new(
+                ErrorResponseType::Forbidden,
+                "providder is disabled",
+            ))
+        }
+    }
 }
 
 impl TryFrom<AuthProvider> for ProviderResponse {
@@ -1185,6 +1209,7 @@ impl AuthProviderCallback {
             return Err(ErrorResponse::new(ErrorResponseType::Internal, msg));
         }
 
+        let mut id_token_err = None;
         if let Some(id_token) = ts.id_token {
             let claims_bytes = AuthProviderIdClaims::self_as_bytes_from_token(&id_token)?;
 
@@ -1196,10 +1221,12 @@ impl AuthProviderCallback {
                     Ok(res) => return Ok(res),
                     Err(err) => {
                         debug!("Error validating the user extracted from the id_claims: {err}");
+                        id_token_err = Some(err);
                     }
                 },
                 Err(err) => {
                     debug!("Failed to extract claims from id_token: {err}. Trying access token.");
+                    id_token_err = Some(err);
                 }
             }
         }
@@ -1227,6 +1254,8 @@ impl AuthProviderCallback {
             }
 
             claims.validate_update_user(provider, link_cookie).await
+        } else if let Some(err) = id_token_err {
+            Err(err)
         } else {
             let err = "Neither `access_token` nor `id_token` existed";
             error!("{err}");
@@ -1240,76 +1269,49 @@ impl AuthProviderCallback {
         link_cookie: &Option<AuthProviderLinkCookie>,
         payload: &ProviderCallbackRequest,
     ) -> Result<(User, ProviderMfaLogin, NewFederatedUserCreated), ErrorResponse> {
-        let atproto = atproto::Client::get();
-
-        let params = atrium_oauth::CallbackParams {
+        let params = CallbackParams {
             code: payload.code.clone(),
-            state: Some(payload.state.clone()),
+            state: payload.state.clone(),
             iss: payload.iss_atproto.clone(),
         };
         // return early if we got any error
-        let (session_manager, app_state) = atproto.callback(params).await.map_err(|error| {
-            error!(%error, "failed to complete authorization callback for ATProto");
+        let did = atproto::Client::callback(params, &self.callback_id)
+            .await
+            .map_err(|error| {
+                error!(%error, "failed to complete authorization callback for ATProto");
 
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "failed to complete authorization callback for ATProto",
-            )
-        })?;
+                // A state mismatch is a rejected callback, not a server fault, so its Forbidden
+                // response is passed through instead of masked as an internal error
+                if matches!(error.error, ErrorResponseType::Forbidden) {
+                    error
+                } else {
+                    ErrorResponse::new(
+                        ErrorResponseType::Internal,
+                        "failed to complete authorization callback for ATProto",
+                    )
+                }
+            })?;
 
-        let Some(app_state) = app_state else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "missing callback state for ATProto",
-            ));
-        };
-
-        if !constant_time_eq::constant_time_eq(app_state.as_bytes(), self.callback_id.as_bytes()) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "callback state mismatch for ATProto",
-            ));
-        }
-
-        let agent = atrium_api::agent::Agent::new(session_manager);
-
-        let Some(did) = agent.did().await else {
-            error!("missing DID for ATProto session");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "missing DID for ATProto session",
-            ));
-        };
-
-        let Some(session) = DB.get(&did).await.map_err(|error| {
+        let session = atproto::find_session(&did).await.map_err(|error| {
             error!(%error, "failed to get session for ATProto callback");
 
             ErrorResponse::new(
                 ErrorResponseType::Internal,
                 "failed to get session for ATProto callback",
             )
-        })?
-        else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "failed to complete authorization callback for atproto",
-            ));
-        };
+        })?;
 
-        let data = match agent.api.com.atproto.server.get_session().await {
-            Ok(atrium_api::types::Object { data, .. }) => data,
-            Err(error) => {
-                error!(%error, "failed to get session for ATProto callback");
+        let data = atproto::get_session(&session).await.map_err(|error| {
+            error!(%error, "failed to get session data for ATProto callback");
 
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    "failed to get session for ATProto callback",
-                ));
-            }
-        };
+            ErrorResponse::new(
+                ErrorResponseType::Internal,
+                "failed to get session data for ATProto callback",
+            )
+        })?;
 
         let claims = AuthProviderIdClaims {
-            sub: Some(Value::String(session.token_set.sub.to_string())),
+            sub: Some(Value::String(did.to_string())),
             email: data.email.map(Cow::from),
             email_verified: data.email_confirmed,
             ..Default::default()
@@ -1760,7 +1762,20 @@ impl AuthProviderIdClaims<'_> {
             user.last_failed_login = None;
             user.failed_login_attempts = None;
 
-            user.save(old_email).await?;
+            match user.save_checked(old_email).await? {
+                SaveOutcome::Saved => {}
+                SaveOutcome::EmailAlreadyInUse => {
+                    warn!(
+                        user_id = user.id,
+                        provider_id = provider.id,
+                        "Cannot sync email from auth provider because another account already uses it"
+                    );
+                    return Err(ErrorResponse::new(
+                        ErrorResponseType::BadRequest,
+                        "Cannot sync email from auth provider because another account already uses it",
+                    ));
+                }
+            }
             user
         } else {
             // Create a new federated user

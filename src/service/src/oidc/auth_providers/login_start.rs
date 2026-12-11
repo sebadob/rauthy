@@ -1,7 +1,6 @@
 use crate::oidc::consent_grant::{ConsentRequest, consented_docs};
 use actix_web::cookie::Cookie;
 use actix_web::http::header::HeaderValue;
-use atrium_oauth::{AuthorizeOptions, KnownScope, Scope as ScopeAtproto};
 use cryptr::utils::secure_random_alnum;
 use rauthy_api_types::auth_providers::ProviderLoginRequest;
 use rauthy_common::constants::{
@@ -38,6 +37,7 @@ pub async fn login_start<'a>(
 ) -> Result<(Cookie<'a>, String, HeaderValue), ErrorResponse> {
     let provider = AuthProvider::find(&payload.provider_id).await?;
 
+    provider.validate_enabled()?;
     if !RauthyConfig::get().vars.atproto.enable && provider.issuer == PROVIDER_ATPROTO {
         return Err(ErrorResponse::new(
             ErrorResponseType::BadRequest,
@@ -120,33 +120,27 @@ pub async fn login_start<'a>(
         .handle
         .filter(|_| provider.issuer == PROVIDER_ATPROTO)
     {
-        // Reject literal internal hosts before server-side atproto resolution.
-        validate_atproto_identifier(&input)?;
+        // Intentional: with dev mode on, rauthy's own dev-only handlers serve the ATProto
+        // documents, so the full flow can be tested locally against this backend without a real
+        // server. That requires loopback and private targets, so the guard is skipped here in
+        // every build where dev mode is enabled — it is the marker for such a local setup.
+        if !RauthyConfig::get().vars.dev.dev_mode {
+            validate_atproto_identifier(&input)?;
+        }
 
-        // The atrium crates' `Handle` parser only accepts the bare domain form, so drop a
-        // leading `@` (which `RE_ATPROTO_HANDLE` allows) before passing it along.
+        // The handle parser only accepts the bare domain form, so drop a leading `@` before
+        // passing it along.
         let input = input.strip_prefix('@').unwrap_or(&input);
 
-        let atproto = atproto::Client::get();
-
-        let options = AuthorizeOptions {
-            state: Some(slf.callback_id.clone()),
-            redirect_uri: Some(RauthyConfig::get().provider_callback_uri.clone()),
-            scopes: vec![
-                ScopeAtproto::Unknown("transition:email".to_owned()),
-                ScopeAtproto::Known(KnownScope::Atproto),
-                ScopeAtproto::Known(KnownScope::TransitionGeneric),
-            ],
-            ..Default::default()
-        };
-
-        location = atproto.authorize(input, options).await.map_err(|error| {
-            error!(%error, "failed to start authorization for ATProto");
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "failed to start authorization for ATProto",
-            )
-        })?;
+        location = atproto::Client::authorize(input, &slf.callback_id)
+            .await
+            .map_err(|error| {
+                error!(%error, "failed to start authorization for ATProto");
+                ErrorResponse::new(
+                    ErrorResponseType::Internal,
+                    "failed to start authorization for ATProto",
+                )
+            })?;
     }
 
     let cookie = ApiCookie::build(

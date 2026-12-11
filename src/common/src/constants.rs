@@ -54,6 +54,11 @@ pub static HEADER_RETRY_NOT_BEFORE: &str = "x-retry-not-before";
 pub static APPLICATION_JSON: &str = "application/json";
 pub static APPLICATION_JSON_SCIM: &str = "application/scim+json";
 pub static TEXT_TURTLE: &str = "text/turtle";
+/// Every response body that was picked from the request's `Accept-Encoding`, also the
+/// pre-compressed assets, themes, and HTML pages. `Vary` names request headers, and a
+/// `Content-Encoding` of the response is not one of them (RFC 9110 § 12.5.5), so a cache which keys
+/// on the wrong field serves the first stored variant to every client.
+pub static VARY_ENCODING: &str = "Accept-Encoding";
 
 pub static TOKEN_API_KEY: &str = "API-Key";
 pub static TOKEN_BEARER: &str = "Bearer";
@@ -100,6 +105,13 @@ pub const CACHE_TTL_AUTH_PROVIDER_CALLBACK: Option<i64> =
     Some(UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS as i64);
 pub const CACHE_TTL_SESSION: Option<i64> = Some(14400);
 pub const CACHE_TTL_USER: Option<i64> = Some(600);
+/// Cache TTL for ATProto lookups: DID documents, well-known metadata, DNS TXT records, and a
+/// resolved identity. They change rarely, but a long TTL would delay picking up a moved PDS.
+pub const CACHE_TTL_ATPROTO: Option<i64> = Some(900);
+/// Negative cache TTL for a failed ATProto identity resolution, so a repeated invalid identifier
+/// does not trigger a fresh DNS or directory lookup on every attempt. Kept short so a transient
+/// network failure clears quickly instead of locking the identifier out for a minute.
+pub const CACHE_TTL_ATPROTO_NEGATIVE: Option<i64> = Some(30);
 /// The delay a database write waits before it invalidates the cache entries it changed. A
 /// concurrent cache fill reads the database and only then puts its snapshot, and that put can
 /// land after the write has invalidated. The delay orders the write's delete after the put of
@@ -118,6 +130,9 @@ pub static IDX_GROUPS: &str = "groups_";
 pub static IDX_JWK_KID: &str = "jwk_kid_";
 pub static IDX_JWK_LATEST: &str = "jwk_latest_";
 pub static IDX_JWKS: &str = "jkws_";
+/// The prefix of every cached `GET /oidc/certs` body. The request flags and the encoding are
+/// appended by `rauthy_data::entity::jwk`, and the `ETag` of the body is what a client validates.
+pub static IDX_JWKS_CERTS: &str = "jwks_certs_";
 pub static IDX_LOGIN_TIME: &str = "login_time_";
 pub static IDX_MFA_MOD: &str = "mfa_mod_";
 pub static IDX_PASSWORD_RULES: &str = "password_rules_";

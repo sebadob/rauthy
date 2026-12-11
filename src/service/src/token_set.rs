@@ -24,18 +24,22 @@ use rauthy_jwt::token::{JwtHeaderType, JwtToken};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ops::{Add, Sub};
+use std::ops::Add;
 use std::str::FromStr;
 use std::time::Duration;
 use utoipa::ToSchema;
 
 pub struct AccessTokenJti(String);
 
+/// The hash of the `alg` that signed the ID token, which builds the OIDC Core 3.1.3.6 `at_hash`.
+/// The RSA sets use their own SHA-2 hash, and everything else uses the hash its signature is
+/// computed over: SHA-512 for EdDSA, and the 64 byte SHAKE256 of FIPS 204 for ML-DSA.
 #[derive(Clone, Copy)]
 pub enum AtHashAlg {
     Sha256,
     Sha384,
     Sha512,
+    Shake256,
 }
 
 impl FromStr for AtHashAlg {
@@ -46,10 +50,11 @@ impl FromStr for AtHashAlg {
             "RS256" => Self::Sha256,
             "RS384" => Self::Sha384,
             "RS512" | "EdDSA" | "Ed25519" => Self::Sha512,
+            "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" => Self::Shake256,
             _ => {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::Internal,
-                    "Cannot build AtHashAlg from value".to_string(),
+                    format!("Cannot build AtHashAlg from '{value}'"),
                 ));
             }
         };
@@ -62,13 +67,31 @@ pub struct AtHash(pub String);
 impl AtHash {
     #[must_use]
     pub fn build(access_token: &[u8], alg: AtHashAlg) -> Self {
-        let hash = match alg {
-            AtHashAlg::Sha256 => digest::digest(&digest::SHA256, access_token),
-            AtHashAlg::Sha384 => digest::digest(&digest::SHA384, access_token),
-            AtHashAlg::Sha512 => digest::digest(&digest::SHA512, access_token),
+        let mut buf = [0u8; 64];
+        let len = match alg {
+            AtHashAlg::Sha256 => {
+                buf[..32].copy_from_slice(digest::digest(&digest::SHA256, access_token).as_ref());
+                32
+            }
+            AtHashAlg::Sha384 => {
+                buf[..48].copy_from_slice(digest::digest(&digest::SHA384, access_token).as_ref());
+                48
+            }
+            AtHashAlg::Sha512 => {
+                buf.copy_from_slice(digest::digest(&digest::SHA512, access_token).as_ref());
+                64
+            }
+            // RFC 9964 signs with SHAKE256, and `aws_lc_rs::digest` has no SHAKE at all, so this
+            // one comes from RustCrypto. Its 64 byte output is the one FIPS 204 hashes with.
+            AtHashAlg::Shake256 => {
+                let mut ctx = shake::Shake256::default();
+                shake::digest::Update::update(&mut ctx, access_token);
+                let mut reader = shake::digest::ExtendableOutput::finalize_xof(ctx);
+                shake::digest::XofReader::read(&mut reader, &mut buf);
+                64
+            }
         };
-        let bytes = hash.as_ref();
-        let (left_bits, _) = bytes.split_at(bytes.len() / 2);
+        let (left_bits, _) = buf.split_at(len / 2);
         Self(base64_url_no_pad_encode(left_bits))
     }
 
@@ -173,6 +196,8 @@ impl TokenSet {
         resource: Option<&str>,
         act: Option<ActClaim<'_>>,
         device_code_flow: DeviceCodeFlow,
+        auth_time: Option<i64>,
+        amr: Option<&[JwtAmrValue]>,
     ) -> Result<(AccessTokenJti, String), ErrorResponse> {
         let did = match device_code_flow {
             DeviceCodeFlow::Yes(did) => Some(did),
@@ -185,9 +210,11 @@ impl TokenSet {
         } else {
             None
         };
-        // The flag describes the user that owns the token, so it does not depend on the `email`
-        // scope. It is absent only on tokens without a user, like `client_credentials`.
-        let email_verified = user.as_ref().map(|u| u.email_verified);
+        let email_verified = if scope.contains("email") {
+            user.as_ref().map(|u| u.email_verified)
+        } else {
+            None
+        };
         let roles = user.map(|u| u.roles_iter().collect());
         let groups = if scope.contains("groups") {
             user.map(|u| u.groups_iter().collect())
@@ -235,6 +262,8 @@ impl TokenSet {
                 jti: Some(&issued_token.jti),
                 aud,
                 sub,
+                auth_time,
+                amr: amr.map(|amr| amr.iter().map(JwtAmrValue::as_str).collect()),
                 typ: JwtTokenType::Bearer,
                 azp: &client.id,
                 scope: Some(scope),
@@ -338,21 +367,9 @@ impl TokenSet {
         scope: &str,
         scope_customs: Option<(Vec<&Scope>, &Option<HashMap<String, Vec<u8>>>)>,
         sid: Option<SessionId>,
-        auth_code_flow: AuthCodeFlow,
+        amr: &[JwtAmrValue],
     ) -> Result<String, ErrorResponse> {
         let config = RauthyConfig::get();
-
-        let amr = if auth_code_flow == AuthCodeFlow::Yes {
-            if user.has_webauthn_enabled() {
-                JwtAmrValue::Mfa.as_str()
-            } else if user.has_otp_enabled().await {
-                JwtAmrValue::Otp.as_str()
-            } else {
-                JwtAmrValue::Pwd.as_str()
-            }
-        } else {
-            JwtAmrValue::Pwd.as_str()
-        };
 
         // Solid-OIDC ephemeral clients additionally carry the `solid` audience.
         let aud = if client.is_ephemeral() && config.vars.ephemeral_clients.enable_solid_aud {
@@ -379,6 +396,8 @@ impl TokenSet {
                 jti: None,
                 aud,
                 sub: Some(user.id.as_str()),
+                auth_time: Some(auth_time.get()),
+                amr: Some(amr.iter().map(JwtAmrValue::as_str).collect()),
                 typ: JwtTokenType::Id,
                 azp: &client.id,
                 scope: Some(Cow::Borrowed(scope)),
@@ -387,12 +406,10 @@ impl TokenSet {
                     .as_ref()
                     .map(|jkt| JktClaim { jkt: &jkt.0 }),
             },
-            amr: vec![amr],
-            auth_time: auth_time.get(),
             at_hash: at_hash.0.as_str(),
             sid: sid.as_ref().map(|sid| sid.0.as_str()),
             email: None,
-            email_verified: Some(user.email_verified),
+            email_verified: None,
             preferred_username: None,
             name: None,
             given_name: None,
@@ -414,6 +431,7 @@ impl TokenSet {
 
         if scope.contains("email") {
             claims.email = Some(user.email.as_str());
+            claims.email_verified = Some(user.email_verified);
         }
         if scope.contains("profile") {
             claims.given_name = Some(user.given_name.as_str());
@@ -512,6 +530,7 @@ impl TokenSet {
         dpop_fingerprint: Option<DpopFingerprint>,
         client: &Client,
         auth_time: AuthTime,
+        amr: &[JwtAmrValue],
         access_token_lifetime: Duration,
         scope: Option<TokenScopes<'_>>,
         is_mfa: bool,
@@ -528,17 +547,21 @@ impl TokenSet {
         };
 
         let config = RauthyConfig::get();
+        let lifetimes = &config.vars.lifetimes;
         let now = Utc::now();
         let nbf = if config.vars.access.disable_refresh_token_nbf {
             now
         } else {
-            // allow 60 second early usage
-            now.add(access_token_lifetime).sub(Duration::from_mins(1))
+            lifetimes.refresh_token_nbf(now, access_token_lifetime)
         };
+        // The configured lifetime runs from the access token's `exp`, so the refresh token
+        // stays valid for its lifetime beyond the access token's expiry, whatever the
+        // skews move its `nbf` to.
+        let access_exp = now.add(access_token_lifetime);
         let exp = if did.is_some() {
-            nbf.add(config.vars.device_grant.refresh_token_lifetime)
+            access_exp.add(config.vars.device_grant.refresh_token_lifetime)
         } else {
-            nbf.add(config.vars.lifetimes.refresh_token_lifetime)
+            access_exp.add(lifetimes.refresh_token_lifetime)
         }
         .timestamp();
 
@@ -556,6 +579,8 @@ impl TokenSet {
                     jti: Some(&jti),
                     aud: Audience::single(client.id.as_str()),
                     sub: None,
+                    auth_time: Some(auth_time.get()),
+                    amr: Some(amr.iter().map(JwtAmrValue::as_str).collect()),
                     typ: JwtTokenType::Refresh,
                     azp: &client.id,
                     scope: None,
@@ -565,9 +590,6 @@ impl TokenSet {
                         .map(|jkt| JktClaim { jkt: &jkt.0 }),
                 },
                 uid: &user.id,
-                // Only Optional for backwards compatibility with older Rauthy versions and tokens.
-                // Could be changed with v1.0.0 maybe.
-                auth_time: Some(auth_time.get()),
                 resource,
                 consent_exempt: consent_check == ConsentCheck::Exempt,
             };
@@ -636,6 +658,9 @@ impl TokenSet {
             resource,
             None,
             DeviceCodeFlow::No,
+            // this grant authenticates the client only, so there is no auth context
+            None,
+            None,
         )
         .await?;
 
@@ -664,6 +689,8 @@ impl TokenSet {
         sid: Option<SessionId>,
         resource: Option<&str>,
         act: Option<ActClaim<'_>>,
+        auth_time: Option<i64>,
+        amr: Option<Vec<JwtAmrValue>>,
     ) -> Result<Self, ErrorResponse> {
         let token_type = if dpop_fingerprint.is_some() {
             JwtTokenType::DPoP
@@ -707,6 +734,8 @@ impl TokenSet {
             None
         };
 
+        // The exchanged token carries the authentication context of its subject, as far as
+        // the subject token provides it.
         let (_jti, access_token) = Self::build_access_token(
             user,
             client,
@@ -718,6 +747,8 @@ impl TokenSet {
             resource,
             act,
             DeviceCodeFlow::No,
+            auth_time,
+            amr.as_deref(),
         )
         .await?;
 
@@ -750,6 +781,20 @@ impl TokenSet {
     ) -> Result<Self, ErrorResponse> {
         let now = Utc::now().timestamp();
         let issued = IssuedToken::create(Some(&user.id), None, Some(sid), exp).await?;
+        // Id tokens issued by Rauthy always carry both claims, so this can only fail for
+        // a malformed 'subject_token'.
+        let auth_time = subject.common.auth_time.ok_or_else(|| {
+            ErrorResponse::new(
+                ErrorResponseType::Internal,
+                "subject id token without 'auth_time' claim",
+            )
+        })?;
+        let amr = subject.common.amr.as_ref().ok_or_else(|| {
+            ErrorResponse::new(
+                ErrorResponseType::Internal,
+                "subject id token without 'amr' claim",
+            )
+        })?;
         let claims = JwtIdJagClaims {
             iss: &RauthyConfig::get().issuer,
             sub: &user.id,
@@ -760,8 +805,8 @@ impl TokenSet {
             exp,
             resource,
             scope,
-            auth_time: subject.auth_time,
-            amr: &subject.amr,
+            auth_time,
+            amr: amr.as_slice(),
             email: (subject.email.is_some() && user.email_verified).then_some(user.email.as_str()),
             cnf: dpop_fingerprint
                 .as_ref()
@@ -788,6 +833,7 @@ impl TokenSet {
         user: &User,
         client: &Client,
         auth_time: AuthTime,
+        amr: Option<&[JwtAmrValue]>,
         dpop_fingerprint: Option<DpopFingerprint>,
         nonce: Option<TokenNonce>,
         scopes: Option<TokenScopes<'_>>,
@@ -876,6 +922,25 @@ impl TokenSet {
         } else {
             JwtTokenType::Bearer
         };
+
+        // Both tokens share the same authentication context, so `amr` is resolved once here.
+        // A refresh carries its claims' values forward unchanged. Deriving them for a fresh
+        // login means checking for an enabled OTP, which is a database query that must not
+        // run twice per login. A refresh token without the claim falls back to derivation.
+        let derived_value = if auth_code_flow == AuthCodeFlow::Yes {
+            if user.has_webauthn_enabled() {
+                JwtAmrValue::Mfa
+            } else if user.has_otp_enabled().await {
+                JwtAmrValue::Otp
+            } else {
+                JwtAmrValue::Pwd
+            }
+        } else {
+            JwtAmrValue::Pwd
+        };
+        let derived_amr = vec![derived_value];
+        let amr: &[JwtAmrValue] = amr.unwrap_or(&derived_amr);
+
         let (jti, access_token) = Self::build_access_token(
             Some(user),
             client,
@@ -887,6 +952,8 @@ impl TokenSet {
             resource.as_deref(),
             None,
             device_code_flow.clone(),
+            Some(auth_time.get()),
+            Some(amr),
         )
         .await?;
 
@@ -902,7 +969,7 @@ impl TokenSet {
             &scope,
             customs_id,
             sid.clone(),
-            auth_code_flow,
+            amr,
         )
         .await?;
         let scope = scope.into_owned();
@@ -913,6 +980,7 @@ impl TokenSet {
                     dpop_fingerprint,
                     client,
                     auth_time,
+                    amr,
                     Duration::from_secs(lifetime as u64),
                     scopes.map(TokenScopes::new),
                     user.has_webauthn_enabled(),
@@ -957,16 +1025,30 @@ mod tests {
 
         let sha512 = AtHash::build(ref_token, AtHashAlg::Sha512);
         assert_eq!(&sha512.0, "p2LHG4H-8pYDc0hyVOo3iIHvZJUqe9tbj3jESOuXbkY");
+
+        // the first 32 of the 64 bytes of `hashlib.shake_256(ref_token)`
+        let shake256 = AtHash::build(ref_token, AtHashAlg::Shake256);
+        assert_eq!(&shake256.0, "sB_U72jyb0WgtX8TsVoqJnm6CD295W9gfSDRxkilB3I");
     }
 
     #[test]
     fn test_at_hash_uses_id_token_alg() {
-        let client = Client {
-            access_token_alg: "RS256".to_string(),
-            id_token_alg: "EdDSA".to_string(),
-            ..Default::default()
-        };
-        let at_hash = AtHash::for_client(b"token", &client).unwrap();
-        assert_eq!(at_hash.0, AtHash::build(b"token", AtHashAlg::Sha512).0);
+        let cases = [
+            ("EdDSA", AtHashAlg::Sha512),
+            ("ML-DSA-65", AtHashAlg::Shake256),
+        ];
+        for (id_token_alg, expected) in cases {
+            let client = Client {
+                access_token_alg: "RS256".to_string(),
+                id_token_alg: id_token_alg.to_string(),
+                ..Default::default()
+            };
+            let at_hash = AtHash::for_client(b"token", &client).unwrap();
+            assert_eq!(
+                at_hash.0,
+                AtHash::build(b"token", expected).0,
+                "{id_token_alg}"
+            );
+        }
     }
 }

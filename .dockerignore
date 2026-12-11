@@ -1,3 +1,4 @@
+.ait
 .devcontainer
 .git
 .github
@@ -5,6 +6,8 @@
 .idea
 .lapce
 .gitignore
+.tmp
+.zed
 
 book
 bootstrap

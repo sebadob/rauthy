@@ -5,6 +5,7 @@ use actix_web::web::Query;
 use actix_web::{HttpRequest, HttpResponse, Responder, get, web};
 use rauthy_client::handler::{OidcCallbackParams, OidcCookieInsecure, OidcSetRedirectStatus};
 use rauthy_client::principal::PrincipalOidc;
+use tracing::info;
 
 type ConfigExt = web::Data<Config>;
 
@@ -60,12 +61,13 @@ pub async fn get_callback(
     };
     let callback_res =
         rauthy_client::handler::actix_web::oidc_callback(&req, params, enc_key, insecure).await;
-    let (cookie_str, token_set, _id_claims) = match callback_res {
+    let (cookie_str, token_set, id_claims) = match callback_res {
         Ok(res) => res,
         Err(err) => {
             return HttpResponse::BadRequest().body(format!("Invalid OIDC Callback: {err}"));
         }
     };
+    info!("ID token claims: {id_claims:?}");
 
     // At this point, the redirect was valid and everything was fine.
     // Depending on how you like to proceed, you could create an independent session for the user,

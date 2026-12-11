@@ -124,10 +124,16 @@ pub static RE_TOKEN_ENDPOINT_AUTH_METHOD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(client_secret_post|client_secret_basic|none)$").unwrap());
 
 // The leading `@` of the handle form is optional. It is accepted for convenience (users often
-// type handles like `@alice.bsky.social`) and stripped again before being passed to the atrium
-// crates, whose `Handle` parser only accepts the bare domain form.
+// type handles like `@alice.bsky.social`) and stripped again before being passed to the atproto
+// resolver, whose handle parser only accepts the bare domain form.
 pub static RE_ATPROTO_HANDLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]|@?(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)$").unwrap()
+});
+
+// The handle-only domain syntax behind `RE_ATPROTO_HANDLE`, without the optional `@` and the DID
+// alternative. The atproto resolver validates the bare form with it after the `@` was stripped.
+pub static RE_ATPROTO_HANDLE_DOMAIN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$").unwrap()
 });
 
 #[cfg(test)]

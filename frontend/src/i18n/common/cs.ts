@@ -82,6 +82,8 @@ export const I18nCs: I18n = {
         deviceName: 'Název',
         devices: 'Zařízení',
         devicesDesc: 'Zařízení propojená s tímto účtem',
+        emailManagedByProvider:
+            'E-mailovou adresu spravuje externí poskytovatel autentizace, proto ji nelze změnit.',
         emailUpdateConfirm: `E-mailová adresa ještě není změněná. Na novou adresu jsme poslali\nzprávu
             s odkazem, na který musíte kliknout. Po potvrzení\nse adresa změní.`,
         emailVerified: 'E-mail ověřen',

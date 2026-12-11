@@ -12,6 +12,9 @@ pub async fn update_client(
     id: String,
     client_req: UpdateClientRequest,
 ) -> Result<(Client, Option<(ClientScim, bool)>), ErrorResponse> {
+    Client::validate_token_alg(&client_req.access_token_alg)?;
+    Client::validate_token_alg(&client_req.id_token_alg)?;
+
     let mut client = Client::find(id).await?;
 
     client.name = client_req.name;

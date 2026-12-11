@@ -137,11 +137,30 @@
         tokenExchange: initialClient.flows_enabled.includes(AuthFlowTokenExchange),
     });
 
-    const optionsAlgs: JwkKeyPairAlg[] = ['RS256', 'RS384', 'RS512', 'EdDSA', 'Ed25519'];
+    // ML-DSA-87 is not listed: Rauthy only generates 44 and 65, 87 is accepted for validation
+    // of remote keys only. Both values need `access.pqc_signatures_enabled`.
+    const optionsAlgs: JwkKeyPairAlg[] = [
+        'RS256',
+        'RS384',
+        'RS512',
+        'EdDSA',
+        'Ed25519',
+        'ML-DSA-44',
+        'ML-DSA-65',
+    ];
     let accessTokenAlg: JwkKeyPairAlg = $state(initialClient.access_token_alg);
     let idTokenAlg: JwkKeyPairAlg = $state(initialClient.id_token_alg);
     let tokenLifetime: string = $state(initialClient.access_token_lifetime.toString());
     let authCodeLifetime: string = $state(initialClient.auth_code_lifetime.toString());
+
+    // A refresh token is valid from its `nbf`, which is at the access token's `exp` minus the
+    // configured skew, and at 70 % of its lifetime, whichever comes first. Below this lifetime,
+    // the duration rule lands the `nbf` before the token's own issuance, so every client that
+    // refreshes on a fixed margin refreshes as soon as it received the tokens.
+    const REFRESH_STORM_LIFETIME = 150;
+    let isRefreshStormRisk = $derived(
+        flows.refreshToken && Number.parseInt(tokenLifetime) < REFRESH_STORM_LIFETIME,
+    );
 
     let scopes: SelectItem[] = $state(
         untrack(() =>
@@ -736,6 +755,10 @@
                         errMsg="10 <= Auth Code Lifetime <= 300"
                     />
                 </div>
+
+                {#if isRefreshStormRisk}
+                    <p class="warn">{ta.clients.tokenLifetime.refreshStormWarning}</p>
+                {/if}
             </Section>
 
             <Section title="Token Algorithms">

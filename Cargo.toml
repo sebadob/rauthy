@@ -4,7 +4,7 @@ members = ["src/*"]
 exclude = ["rauthy-client"]
 
 [workspace.package]
-version = "0.38.1-20261201"
+version = "0.38.2"
 edition = "2024"
 authors = ["Sebastian Dobe <sebastiandobe@mailbox.org>"]
 license = "Apache-2.0"
@@ -32,7 +32,8 @@ strip = false
 accept-language = "3"
 actix-multipart = "0.8"
 actix-web = { version = "4", features = ["rustls-0_23"] }
-actix-web-lab = "0.29"
+actix-sse = "0.3"
+actix-web-lab = "0.30"
 actix-web-prom = "0.10"
 ahash = "0.8.12"
 ammonia = "4.1"
@@ -45,10 +46,6 @@ async-compression = { version = "0.4.41", features = [
   "gzip",
   "tokio",
 ] }
-atrium-api = "0.26"
-atrium-common = "0.1.4"
-atrium-identity = "0.2"
-atrium-oauth = { version = "0.2", default-features = false }
 aws-lc-rs = "1.19"
 base64 = "0.23"
 bincode-next = { version = "3.1.1", features = ["derive", "serde"] }
@@ -109,6 +106,7 @@ lettre = { version = "0.11", default-features = false, features = [
 maxminddb = "0.32"
 mime = "0.3.17"
 mime_guess = "2"
+ml-dsa = { version = "0.1.2", features = ["zeroize"] }
 num_cpus = "1"
 oxrdf = "0.3.5"
 oxttl = "0.2.5"
@@ -152,6 +150,7 @@ serde = { version = "1", features = ["derive"] }
 serde_cbor_2 = "0.13"
 serde_json = "1"
 serde_urlencoded = "0.7.1"
+shake = "0.1"
 spow = { version = "0.7", features = ["server"] }
 strum = { version = "0.28", features = ["derive"] }
 svg-hush = "0.9.4"

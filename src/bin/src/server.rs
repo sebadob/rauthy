@@ -11,6 +11,7 @@ use rauthy_data::database::{Cache, DB};
 use rauthy_data::email::mailer;
 use rauthy_data::email::mailer::EMail;
 use rauthy_data::email::mailer_callback::EMailCallback;
+use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::pictures::UserPicture;
 use rauthy_data::events::health_watch::watch_health;
 use rauthy_data::events::listener::EventListener;
@@ -155,6 +156,27 @@ pub async fn run(
         shutdown::fatal(format!("Invalid user picture configuration: {err}")).await;
     }
 
+    // A client with an algorithm Rauthy has no key for is rejected on every write, and an
+    // `[[id_jag.audiences]]` entry stops the node at startup. Flipping
+    // `access.pqc_signatures_enabled` back to `false` is neither: the stored `ML-DSA` keys keep
+    // signing, `rotate` stops generating new ones, and `jwks_cleanup` never deletes the newest set
+    // of an algorithm, so every node names the clients that are affected.
+    if !RauthyConfig::get().vars.access.pqc_signatures_enabled
+        && let Ok(mut clients) = Client::find_all().await
+    {
+        clients.retain(|c| {
+            c.access_token_alg.starts_with("ML-DSA") || c.id_token_alg.starts_with("ML-DSA")
+        });
+        for client in clients {
+            warn!(
+                "Client '{}' signs its `access_token` with {} and its `id_token` with {}, while \
+                `access.pqc_signatures_enabled` is off - that key set keeps signing, is never \
+                rotated, and each token request fails once it is gone",
+                client.id, client.access_token_alg, client.id_token_alg
+            );
+        }
+    }
+
     // We need to clear some caches
     DB::hql().clear_cache(Cache::Html).await?;
     // whole App cache to make sure config changes are always updated
@@ -291,6 +313,13 @@ async fn server_with_metrics() -> std::io::Result<()> {
             // able to build 2 different versions of `app` at this point, but I have not figured
             // out the correct type yet.
             .wrap(metrics_collector.clone())
+            // The mock ATProto server documents for the integration tests. Registered before the
+            // well-known services, because the AS metadata route shadows rauthy's own document
+            // in dev mode and serves that document whenever dev mode is off.
+            .service(dev_only::get_did_json)
+            .service(dev_only::get_oauth_protected_resource)
+            .service(dev_only::get_oauth_authorization_server)
+            .service(dev_only::get_get_session)
             .service(oidc::get_well_known)
             .service(oidc::get_well_known_oauth)
             .service(oidc::get_well_known_oauth_rfc8414)
@@ -391,6 +420,13 @@ async fn server_without_metrics() -> std::io::Result<()> {
             .wrap(RauthyPrincipalMiddleware)
             .wrap(CsrfProtectionMiddleware)
             .wrap(default_headers())
+            // The mock ATProto server documents for the integration tests. Registered before the
+            // well-known services, because the AS metadata route shadows rauthy's own document
+            // in dev mode and serves that document whenever dev mode is off.
+            .service(dev_only::get_did_json)
+            .service(dev_only::get_oauth_protected_resource)
+            .service(dev_only::get_oauth_authorization_server)
+            .service(dev_only::get_get_session)
             .service(oidc::get_well_known)
             .service(oidc::get_well_known_oauth)
             .service(oidc::get_well_known_oauth_rfc8414)
@@ -555,6 +591,8 @@ fn api_services() -> actix_web::Scope {
                 .service(dev_only::get_template)
                 .service(dev_only::get_dev_consent)
                 .service(dev_only::post_dev_only_endpoints)
+                .service(dev_only::get_atproto_authorize)
+                .service(dev_only::post_atproto_mock)
                 .service(html::get_index)
                 .service(html::get_account_html)
                 .service(html::get_admin_html)

@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d9a252b3.js";
+            window.path_to_searchindex_js = "../searchindex-0cdbe99d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a3da8eef.js"></script>
@@ -183,6 +183,8 @@ once, one for each algorithm Rauthy supports signing tokens with, which are</p>
 <li>RS384</li>
 <li>RS512</li>
 <li>EdDSA</li>
+<li>ML-DSA-44</li>
+<li>ML-DSA-65</li>
 </ul>
 <p>The <strong>RSA</strong> algorithms exist for compatibility. The <code>RS256</code> is the only mandatory algorithm by the OIDC RFC and
 the <code>RS384</code>and <code>RS512</code> basically come for free, when you implement <code>RS256</code>. However, these algorithms, produce
@@ -195,6 +197,66 @@ to be as fast as possible (without sacrificing security of course).</p>
 generate and produces the smallest signatures and therefore total token size. These are the default when you create
 a new client, but some applications do not support them. If you have trouble logging in because of a problem with the
 signature, try to change it to <code>RS256</code>.</p>
+<h2 id="ml-dsa-fips-204"><a class="header" href="#ml-dsa-fips-204">ML-DSA (FIPS 204)</a></h2>
+<p><code>ML-DSA</code> is the post-quantum signature algorithm from <strong>FIPS 204</strong>, and Rauthy serializes its keys exactly like
+<strong>RFC 9964</strong>: on <code>GET /oidc/certs</code> they are published with the <code>kty</code> <strong><code>AKP</code></strong> and their public key in the <code>pub</code>
+member. <code>ML-DSA-44</code> and <code>ML-DSA-65</code> can be picked as a client’s signing algorithm, <code>ML-DSA-87</code> is accepted for
+validation only and is never generated or signed with.</p>
+<p>Key generation is disabled by default and is switched on with:</p>
+<pre><code class="language-toml">[access]
+# Generates `ML-DSA-44` and `ML-DSA-65` keys at bootstrap and on rotation, and makes
+# them selectable as a client's token signing algorithm.
+#
+# default: false
+# overwritten by: PQC_SIGNATURES_ENABLED
+pqc_signatures_enabled = false
+</code></pre>
+<p>Flipping it to <code>true</code> on a running deployment is the supported way in: the next key rotation, which the
+<code>JWKs</code> page of the Admin UI triggers immediately, adds the <code>ML-DSA-44</code> and <code>ML-DSA-65</code> keys and makes
+them selectable. With it <code>false</code> no <code>ML-DSA</code> row is ever written, which is what makes an upgrade from
+an older release change nothing.</p>
+<p>Releases up to <code>v0.38.0</code> cannot read an <code>ML-DSA</code> row in the <code>jwks</code> table and answer <code>/oidc/certs</code> with a <code>500</code>.
+Rauthy normally guarantees a downgrade to any earlier release, and enabling the switch is the one case that
+breaks it: in <code>[[cluster]]</code> mode the switch is flipped only when every node of the cluster runs a newer release
+than <code>v0.38.0</code>, never during a rolling upgrade. Once the keys exist, disabling the switch does not undo that,
+because the cleanup keeps the newest key of every algorithm and at least one <code>ML-DSA</code> row stays in the table; a
+downgrade to <code>v0.38.0</code> or older needs those rows deleted in the DB. A deployment that never enables the switch
+can always downgrade.</p>
+<p>A client that was set to <code>ML-DSA</code> while the switch was on keeps signing with the key set that is already in the
+table when the switch is off again, because the newest key of every algorithm is never cleaned up. Rauthy stops
+rotating that set, rejects the algorithm for every other client, and names each of these clients in its startup
+log.</p>
+<p>These signatures are big: <code>ML-DSA-65</code> signs 3.309 bytes, which is ~4.4k characters base64url, so a Bearer token
+signed with it is ~4.9k characters on its own. This is what the default <code>access.token_len_limit</code> of 8192 accounts
+for, also for an ML-DSA-87 token from another issuer, and <code>ML-DSA-44</code> (2.420 bytes) is the better choice for an
+<code>id_token_alg</code>, which travels through the browser.
+The public key of an <code>AKP</code> key is 1.312 / 1.952 bytes, which makes the whole <code>/oidc/certs</code> response multiple
+kilobytes bigger than an <code>Ed25519</code> only set. Because of that, the endpoint sends an <code>ETag</code> with
+<code>Cache-Control: public, max-age=0, must-revalidate</code> and answers a matching <code>If-None-Match</code> with an
+empty <code>304</code>. Its body is cached pre-compressed for <code>Accept-Encoding: gzip</code> and <code>br</code>, built once with
+the static compression level at the first request after a startup, a rotation, or a cache invalidation,
+and served from the cache as it is. Every response names what it was served with in <code>Content-Encoding</code>
+and varies on <code>Vary: Accept-Encoding</code>, which is the request header a shared cache has to key these
+variants on. A client which asks for <code>identity</code>, or names no <code>Accept-Encoding</code> at all,
+gets the JSON as it is, and the best compression a client accepts wins, because these bodies are
+rebuilt once per rotation. Every request shape is cached on its own: each combination of <code>skip_okp</code>,
+<code>skip_akp</code> and <code>rfc_9864</code> has its own pre-compressed entry, and the key of every entry carries the
+Rauthy release, so a rolling upgrade never reads a set another release serialized. All of them are
+invalidated with a key rotation, and with the cleanup of expired keys.</p>
+<p>While <code>access.pqc_signatures_enabled</code> is on, <code>ML-DSA-44</code> and <code>ML-DSA-65</code> are also advertised in the <code>.well-known</code> document
+for <code>id_token_signing_alg_values_supported</code>, <code>token_endpoint_auth_signing_alg_values_supported</code> and
+<code>dpop_signing_alg_values_supported</code>.</p>
+<p>Signing and validation are fast, a <code>ML-DSA-65</code> signature is created in ~0.3 ms and validated in ~0.06 ms, which is
+faster than <code>RS256</code>.</p>
+<p>Clients with strict JWKS parsers, which fail on a key type they do not know, can skip the <code>AKP</code> keys per request,
+the same way <code>skip_okp=true</code> skips <code>OKP</code>:</p>
+<pre><code class="language-text">GET /oidc/certs?skip_akp=true
+</code></pre>
+<p><code>skip_akp</code> defaults to the inverse of <code>access.pqc_signatures_enabled</code>: a deployment that does not generate
+post-quantum keys does not serve them either, and one that does publishes its <code>AKP</code> keys until a client asks
+for the reduced set. All three switches shape the collection response only, a single key is always served by
+<code>GET /oidc/certs/{kid}</code>.</p>
+<p>The <code>rauthy-client</code> library validates <code>AKP</code> keys only with its opt-in <code>ml-dsa</code> feature.</p>
 <h2 id="key-rotation"><a class="header" href="#key-rotation">Key Rotation</a></h2>
 <p>As long as your private key’s do not leak, you technically do not need to rotate keys and generate new ones.
 However, it is good practice to do this regularly. Usually, you don’t need to care about this. Rauthy rotates its JWKS

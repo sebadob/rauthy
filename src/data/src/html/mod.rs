@@ -12,10 +12,10 @@ use crate::html::templates::{
 };
 use crate::rauthy_config::RauthyConfig;
 use actix_web::body::BoxBody;
-use actix_web::http::header::{ACCEPT_ENCODING, VARY};
+use actix_web::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, VARY};
 use actix_web::{HttpRequest, HttpResponse};
 use rauthy_common::compression::{compress_br, compress_br_dyn, compress_gzip, compress_gzip_dyn};
-use rauthy_common::constants::HEADER_HTML;
+use rauthy_common::constants::{HEADER_HTML, VARY_ENCODING};
 use rauthy_common::language::Language;
 use rauthy_error::ErrorResponse;
 use serde::Deserialize;
@@ -130,8 +130,8 @@ impl HtmlCached {
                 .await?
             {
                 return Ok(HttpResponse::Ok()
-                    .insert_header(("content-encoding", encoding))
-                    .insert_header((VARY, "content-encoding"))
+                    .insert_header((CONTENT_ENCODING, encoding))
+                    .insert_header((VARY, VARY_ENCODING))
                     .insert_header(HEADER_HTML)
                     .body(bytes));
             }
@@ -212,8 +212,8 @@ impl HtmlCached {
                 .await?;
 
             Ok(HttpResponse::Ok()
-                .insert_header(("content-encoding", encoding))
-                .insert_header((VARY, "content-encoding"))
+                .insert_header((CONTENT_ENCODING, encoding))
+                .insert_header((VARY, VARY_ENCODING))
                 .insert_header(HEADER_HTML)
                 .body(bytes))
         } else {
@@ -225,8 +225,8 @@ impl HtmlCached {
             };
 
             Ok(HttpResponse::Ok()
-                .insert_header(("content-encoding", encoding))
-                .insert_header((VARY, "content-encoding"))
+                .insert_header((CONTENT_ENCODING, encoding))
+                .insert_header((VARY, VARY_ENCODING))
                 .insert_header(HEADER_HTML)
                 .body(body))
         }

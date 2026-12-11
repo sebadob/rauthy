@@ -1,22 +1,20 @@
 use crate::common::{
-    accept_all, consent_required, cookie_csrf_headers_from_res_direct, get_auth_headers,
-    get_backend_url, get_solved_pow,
+    PKCE_VERIFIER, accept_all, consent_required, cookie_csrf_headers_from_res_direct,
+    get_auth_headers, get_backend_url, get_solved_pow, mock_idp_base, serve_mock_idp,
 };
 use crate::{expect_status, expect_status_json};
-use actix_web::{App, HttpResponse, HttpServer, web};
 use rauthy_api_types::auth_providers::{
     ClaimMapping, ClaimMappingTyp, ProviderCallbackRequest, ProviderLoginRequest,
 };
+use rauthy_api_types::generic::Language;
 use rauthy_api_types::oidc::LoginConsent;
-use rauthy_api_types::users::UpdateUserRequest;
+use rauthy_api_types::users::{NewUserRequest, UpdateUserRequest};
 use rauthy_common::sha256;
-use rauthy_common::utils::{base64_url_encode, base64_url_no_pad_encode, new_store_id};
+use rauthy_common::utils::{base64_url_encode, new_store_id};
+use rauthy_error::{ErrorResponse, ErrorResponseType};
 use reqwest::header::{self, HeaderMap, HeaderValue};
 use std::error::Error;
-use std::net::TcpStream;
-use std::sync::{LazyLock, OnceLock};
-use std::thread;
-use std::time::Duration;
+use std::sync::LazyLock;
 
 /// Every name this file's tests create carries this suffix, so two runs on one backend never share
 /// a role, a group, or a federated user.
@@ -34,7 +32,7 @@ const ISSUER: &str = "http://localhost:1/claim-mapping-test";
 const UNREACHABLE: &str = "http://localhost:1";
 
 /// The upstream endpoints and the onboarding flag differ between the config tests, which never
-/// reach an upstream, and the login tests, which must reach the mock IdP below.
+/// reach an upstream, and the login tests, which must reach the mock IdP of [`serve_mock_idp`].
 struct ProviderSpec<'a> {
     issuer: &'a str,
     base: &'a str,
@@ -586,61 +584,22 @@ static GROUP_ADMIN_ROLE: LazyLock<String> =
     LazyLock::new(|| format!("rauthy_admin:{}", GROUP_LOGIN_ADMIN.as_str()));
 static FED_EMAIL: LazyLock<String> =
     LazyLock::new(|| format!("cm-federated-{}@localhost", *SUFFIX));
+static CONFLICT_EMAIL: LazyLock<String> =
+    LazyLock::new(|| format!("cm-conflict-{}@localhost", *SUFFIX));
 /// A role that only the local admin grants. It is never named by any rule, so the reconcile must
 /// never touch it.
 const LOCAL_ROLE: &str = "bs_role_1";
-/// The port the mock IdP bound to, set by [`serve_mock_idp`].
-static MOCK_PORT: OnceLock<u16> = OnceLock::new();
-const PKCE_VERIFIER: &str = "Ajk3hfdVsDu8DpYuZeYbUfNIWSYdq5sKjpDcTWgM7RBsXQEkSmTNXV6wLvHUmJYQ";
-
-/// The mock IdP's base URL, from the port it bound to. Leaked so a [`ProviderSpec`] can hold it
-/// as a `&'static str`.
-fn mock_base() -> &'static str {
-    let port = *MOCK_PORT.get().expect("the mock IdP to be running");
-    Box::leak(format!("http://127.0.0.1:{port}").into_boxed_str())
-}
 
 fn login_spec() -> ProviderSpec<'static> {
     ProviderSpec {
         issuer: ISSUER_LOGIN,
-        base: mock_base(),
+        base: mock_idp_base(),
         auto_onboarding: true,
     }
 }
 
-/// The upstream IdP for the login tests. Only the backend's own `/token` request ever reaches it,
-/// and it answers with the claim set the request's `code` names: `claims-granted` has both values
-/// the rules below map, `claims-revoked` has neither.
-fn serve_mock_idp() {
-    thread::spawn(|| {
-        actix_web::rt::System::new().block_on(async {
-            // Port 0: the OS picks a free port, so the mock never collides with anything else.
-            let server = HttpServer::new(|| App::new().route("/token", web::post().to(mock_token)))
-                .bind(("127.0.0.1", 0))
-                .expect("an ephemeral port for the mock IdP");
-            let port = server
-                .addrs()
-                .first()
-                .expect("the bound mock IdP address")
-                .port();
-            MOCK_PORT
-                .set(port)
-                .expect("the mock port to be set only once");
-            server.run().await.expect("the mock IdP to start");
-        });
-    });
-
-    for _ in 0..50 {
-        if let Some(port) = MOCK_PORT.get()
-            && TcpStream::connect(("127.0.0.1", *port)).is_ok()
-        {
-            return;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    panic!("the mock IdP did not start");
-}
-
+/// The claim set the mock IdP answers with, named by the request's `code`: `claims-granted` has
+/// both values the rules below map, `claims-revoked` has neither.
 fn upstream_claims(code: &str) -> serde_json::Value {
     let groups = if code == "claims-granted" {
         serde_json::json!(["engineering", "on-call"])
@@ -652,10 +611,15 @@ fn upstream_claims(code: &str) -> serde_json::Value {
     } else {
         serde_json::json!(["other:admin"])
     };
+    let email = if code == "email-conflict" {
+        CONFLICT_EMAIL.as_str()
+    } else {
+        FED_EMAIL.as_str()
+    };
     serde_json::json!({
         "iss": ISSUER_LOGIN,
         "sub": "cm-fed-1",
-        "email": FED_EMAIL.as_str(),
+        "email": email,
         "email_verified": true,
         "given_name": "Cm",
         "family_name": "Federated",
@@ -665,33 +629,13 @@ fn upstream_claims(code: &str) -> serde_json::Value {
     })
 }
 
-async fn mock_token(body: web::Bytes) -> HttpResponse {
-    let body = String::from_utf8_lossy(&body);
-    let code = body
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("code="))
-        .unwrap_or_default();
-    // The backend only decodes the payload of this token, it is never signature-validated.
-    let id_token = format!(
-        "e30.{}.e30",
-        base64_url_no_pad_encode(upstream_claims(code).to_string().as_bytes())
-    );
-    HttpResponse::Ok().json(serde_json::json!({
-        "access_token": null,
-        "id_token": id_token,
-        "error": null,
-        "error_description": null,
-    }))
-}
-
-/// One full federated login: an init session, `/providers/login`, then the upstream callback that
-/// carries `code`, which names the claim set the mock IdP answers with.
-async fn federated_login(
+/// One full federated login up to `/providers/callback`, returning the raw callback response.
+async fn federated_login_callback(
     http: &reqwest::Client,
     url: &str,
     provider_id: &str,
     code: &str,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<reqwest::Response, Box<dyn Error>> {
     let res = http.post(format!("{url}/oidc/session")).send().await?;
     let mut headers = cookie_csrf_headers_from_res_direct(res).await?;
 
@@ -765,6 +709,18 @@ async fn federated_login(
         })
         .send()
         .await?;
+    Ok(res)
+}
+
+/// One full federated login: an init session, `/providers/login`, then the upstream callback that
+/// carries `code`, which names the claim set the mock IdP answers with.
+async fn federated_login(
+    http: &reqwest::Client,
+    url: &str,
+    provider_id: &str,
+    code: &str,
+) -> Result<(), Box<dyn Error>> {
+    let res = federated_login_callback(http, url, provider_id, code).await?;
     // A completed login is 202 with the auth code, or 205 when the new account needs a password.
     let status = res.status().as_u16();
     assert!(
@@ -862,6 +818,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         FED_EMAIL.as_str(),
     )
     .await?;
+    delete_user_by_email(&http, &backend_url, &auth_headers, CONFLICT_EMAIL.as_str()).await?;
     delete_by_name(
         &http,
         &backend_url,
@@ -870,7 +827,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         GROUP_LOGIN_ADMIN.as_str(),
     )
     .await?;
-    serve_mock_idp();
+    serve_mock_idp(upstream_claims);
 
     for (url, payload) in [
         (
@@ -1063,6 +1020,73 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         user["roles"]
     );
 
+    // When the linked provider returns an email already held by another local account, login is
+    // denied with a provider sync explanation and both accounts keep their stored state.
+    let fed_user_id = user["id"]
+        .as_str()
+        .expect("the federated user id")
+        .to_string();
+    let res = http
+        .post(format!("{backend_url}/users"))
+        .headers(auth_headers.clone())
+        .json(&NewUserRequest {
+            given_name: Some("Conflict".to_string()),
+            family_name: None,
+            email: CONFLICT_EMAIL.clone(),
+            preferred_username: None,
+            language: Language::En,
+            roles: vec!["user".to_string()],
+            groups: None,
+            user_expires: None,
+            tz: None,
+        })
+        .send()
+        .await?;
+    let conflict_user = expect_status_json!(res, 200, serde_json::Value);
+    let conflict_user_id = conflict_user["id"]
+        .as_str()
+        .expect("the conflict user id")
+        .to_string();
+
+    let res = federated_login_callback(&http, &backend_url, &id, "email-conflict").await?;
+    let err = expect_status_json!(res, 400, ErrorResponse);
+    assert_eq!(err.error, ErrorResponseType::BadRequest);
+    assert_eq!(
+        err.message, "Cannot sync email from auth provider because another account already uses it",
+        "unexpected provider email conflict message"
+    );
+
+    let res = http
+        .get(format!("{backend_url}/users/{fed_user_id}"))
+        .headers(auth_headers.clone())
+        .send()
+        .await?;
+    let fed_after = expect_status_json!(res, 200, serde_json::Value);
+    assert_eq!(fed_after["email"].as_str(), Some(FED_EMAIL.as_str()));
+    assert_eq!(fed_after["auth_provider_id"].as_str(), Some(id.as_str()));
+    assert_eq!(fed_after["federation_uid"].as_str(), Some("cm-fed-1"));
+
+    let res = http
+        .get(format!("{backend_url}/users/{conflict_user_id}"))
+        .headers(auth_headers.clone())
+        .send()
+        .await?;
+    let conflict_after = expect_status_json!(res, 200, serde_json::Value);
+    assert_eq!(
+        conflict_after["email"].as_str(),
+        Some(CONFLICT_EMAIL.as_str())
+    );
+    assert!(conflict_after["auth_provider_id"].is_null());
+    assert!(conflict_after["federation_uid"].is_null());
+
+    // Restoring the original upstream email claim succeeds for the same linked local account.
+    federated_login(&http, &backend_url, &id, "claims-granted").await?;
+    let fed_restored = get_federated_user(&http, &backend_url, &auth_headers).await?;
+    assert_eq!(fed_restored["id"].as_str(), Some(fed_user_id.as_str()));
+    assert_eq!(fed_restored["email"].as_str(), Some(FED_EMAIL.as_str()));
+    assert_eq!(fed_restored["auth_provider_id"].as_str(), Some(id.as_str()));
+    assert_eq!(fed_restored["federation_uid"].as_str(), Some("cm-fed-1"));
+
     let res = http
         .delete(format!("{backend_url}/providers/{id}"))
         .headers(auth_headers.clone())
@@ -1070,6 +1094,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         .await?;
     expect_status!(res, 200);
     delete_user_by_email(&http, &backend_url, &auth_headers, FED_EMAIL.as_str()).await?;
+    delete_user_by_email(&http, &backend_url, &auth_headers, CONFLICT_EMAIL.as_str()).await?;
     delete_by_name(
         &http,
         &backend_url,

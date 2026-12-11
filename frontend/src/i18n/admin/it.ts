@@ -138,8 +138,10 @@ export const I18nAdminIt: I18nAdmin = {
         },
         tokenLifetime: {
             p1: 'La durata dei token di accesso e ID si esprime in secondi.',
-            p2: 'Preferisci EdDSA / Ed25519 quando il client li supporta. Gli algoritmi RSA sono disponibili per compatibilità.',
+            p2: 'Preferisci EdDSA / Ed25519 quando il client li supporta. Gli algoritmi RSA sono disponibili per compatibilità. ML-DSA richiede un client in grado di verificare queste firme.',
             p3: 'Solo Rauthy usa i token di aggiornamento, il cui algoritmo è fisso.',
+            refreshStormWarning:
+                'Una durata del token inferiore a 150 secondi rende i token di aggiornamento validi al momento del rilascio, o prima. I client che aggiornano con un margine di tempo fisso si aggiornano continuamente.',
         },
     },
     common: {

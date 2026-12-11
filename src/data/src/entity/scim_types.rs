@@ -228,6 +228,15 @@ impl ScimUser {
         let custom =
             UserAttrValueEntity::find_key_value_by_scope(client_scopes, user.id.clone()).await?;
 
+        // RFC 7643 4.1.1: the name of the user, suitable for display to end-users. Some Service
+        // Providers like Grist use it as the users' name, so it should not be the email.
+        let full_name = user.full_name();
+        let display_name = if full_name.is_empty() {
+            user.email.clone()
+        } else {
+            full_name
+        };
+
         Ok(Self {
             schemas: Some(vec!["urn:ietf:params:scim:schemas:core:2.0:User".into()]),
             // must be None, set by the service provider
@@ -240,7 +249,7 @@ impl ScimUser {
                 family_name: Some(user.family_name.unwrap_or_default()),
                 given_name: Some(user.given_name),
             }),
-            display_name: Some(user.email.clone()),
+            display_name: Some(display_name),
             preferred_language,
             locale,
             timezone,

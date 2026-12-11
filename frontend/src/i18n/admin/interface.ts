@@ -132,6 +132,7 @@ export interface I18nAdmin {
             p1: string;
             p2: string;
             p3: string;
+            refreshStormWarning: string;
         };
     };
     common: {

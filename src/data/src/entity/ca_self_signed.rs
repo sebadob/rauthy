@@ -1,7 +1,7 @@
 use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
 use cryptr::EncValue;
-use hiqlite::macros::params;
+use hiqlite::macros::{params, sql};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -45,7 +45,7 @@ impl SelfSignedCA {
     pub async fn find_or_generate_new() -> Result<Self, ErrorResponse> {
         let now = OffsetDateTime::now_utc();
 
-        let sql = "SELECT data FROM config WHERE id = 'ca'";
+        let sql = sql!("SELECT data FROM config WHERE id = 'ca'");
         let slf: Option<Self> = if is_hiqlite() {
             DB::hql().query_map_optional(sql, params!()).await?
         } else {
@@ -75,12 +75,14 @@ impl SelfSignedCA {
         };
         let slf_bytes = serialize(&slf)?;
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO config (id, data)
 VALUES ($1, $2)
 ON CONFLICT (id) DO UPDATE
 SET data = $2
-";
+"
+        );
         if is_hiqlite() {
             DB::hql().execute(sql, params!("ca", slf_bytes)).await?;
         } else {

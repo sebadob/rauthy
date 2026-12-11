@@ -85,6 +85,8 @@ export const I18nNl: I18n = {
         deviceName: 'Naam',
         devices: 'Apparaten',
         devicesDesc: 'Apparaten gekoppeld aan dit account',
+        emailManagedByProvider:
+            'Het e-mailadres wordt beheerd door de externe authenticatieprovider en kan niet worden gewijzigd.',
         emailUpdateConfirm: `Het e-mailadres is nog niet bijgewerkt. Er is een bericht verstuurd\nnaar
             uw nieuwe adres. U moet op de bevestigingslink daarin klikken. Zodra het\nbevestigd is,
             wordt uw nieuwe adres bijgewerkt.`,

@@ -2,7 +2,7 @@ use crate::database::DB;
 use crate::entity::clients::Client;
 use crate::entity::user_consents::resource_key;
 use chrono::Utc;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -113,14 +113,16 @@ impl RefreshToken {
     ) -> Result<(), ErrorResponse> {
         match grant {
             RefreshTokenGrant::Unchecked => {
-                let sql = r"
+                let sql = sql!(
+                    r"
 INSERT INTO refresh_tokens
 (id, user_id, nbf, exp, scope, is_mfa, session_id, access_token_jti, client_id,
 client_created_micros)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT(id) DO UPDATE
 SET user_id = $2, nbf = $3, exp = $4, scope = $5, session_id = $7, access_token_jti = $8,
-    client_id = $9, client_created_micros = $10";
+    client_id = $9, client_created_micros = $10"
+                );
 
                 if is_hiqlite() {
                     DB::hql()
@@ -162,14 +164,16 @@ SET user_id = $2, nbf = $3, exp = $4, scope = $5, session_id = $7, access_token_
             RefreshTokenGrant::Required { resource } => {
                 let resource = resource_key(resource);
                 let rows = if is_hiqlite() {
-                    let sql = r"
+                    let sql = sql!(
+                        r"
 INSERT INTO refresh_tokens
 (id, user_id, nbf, exp, scope, is_mfa, session_id, access_token_jti, client_id,
 client_created_micros)
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 WHERE EXISTS (
     SELECT 1 FROM user_consents WHERE user_id = $2 AND client_id = $9 AND resource = $11
-)";
+)"
+                    );
 
                     DB::hql()
                         .execute(
@@ -236,7 +240,7 @@ WHERE EXISTS (
     }
 
     pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM refresh_tokens WHERE id = $1";
+        let sql = sql!("DELETE FROM refresh_tokens WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(self.id.clone())).await?;
         } else {
@@ -247,7 +251,7 @@ WHERE EXISTS (
 
     /// Return an error when no rows have been affected.
     pub async fn delete_checked(&self) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM refresh_tokens WHERE id = $1";
+        let sql = sql!("DELETE FROM refresh_tokens WHERE id = $1");
         let rows_affected = if is_hiqlite() {
             DB::hql().execute(sql, params!(self.id.clone())).await?
         } else {
@@ -288,7 +292,7 @@ WHERE EXISTS (
     }
 
     pub async fn delete_by_sid(session_id: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM refresh_tokens WHERE session_id = $1";
+        let sql = sql!("DELETE FROM refresh_tokens WHERE session_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(session_id)).await?;
         } else {
@@ -350,7 +354,7 @@ WHERE EXISTS (
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM refresh_tokens";
+        let sql = sql_map!(RefreshToken, "SELECT * FROM refresh_tokens");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
         } else {
@@ -363,7 +367,11 @@ WHERE EXISTS (
         user_id: &str,
         access_token_jti: &str,
     ) -> Result<Option<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM refresh_tokens WHERE user_id = $1 AND access_token_jti = $2";
+        let sql = sql_map!(
+            RefreshToken,
+            r"
+SELECT * FROM refresh_tokens WHERE user_id = $1 AND access_token_jti = $2"
+        );
 
         let slf = if is_hiqlite() {
             DB::hql()
@@ -378,7 +386,7 @@ WHERE EXISTS (
 
     pub async fn invalidate_all() -> Result<(), ErrorResponse> {
         let now = Utc::now().timestamp();
-        let sql = "DELETE FROM refresh_tokens";
+        let sql = sql!("DELETE FROM refresh_tokens");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(now)).await?;
         } else {
@@ -389,7 +397,7 @@ WHERE EXISTS (
     }
 
     pub async fn invalidate_for_user(user_id: &str) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM refresh_tokens WHERE user_id = $1";
+        let sql = sql!("DELETE FROM refresh_tokens WHERE user_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
         } else {
@@ -399,7 +407,7 @@ WHERE EXISTS (
     }
 
     pub async fn find_delete(id: &str) -> Result<Self, ErrorResponse> {
-        let sql = "DELETE FROM refresh_tokens WHERE id = $1 RETURNING *";
+        let sql = sql!("DELETE FROM refresh_tokens WHERE id = $1 RETURNING *");
 
         let slf = if is_hiqlite() {
             DB::hql()
@@ -413,7 +421,7 @@ WHERE EXISTS (
     }
 
     pub async fn find_opt(id: &str) -> Result<Option<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM refresh_tokens WHERE id = $1";
+        let sql = sql_map!(RefreshToken, "SELECT * FROM refresh_tokens WHERE id = $1");
 
         let slf = if is_hiqlite() {
             DB::hql().query_map_optional(sql, params!(id)).await?

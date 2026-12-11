@@ -25,3 +25,4 @@ example.
 - `userinfo` to provide additional functions to live-validate tokens against the `/userinfo`
   endpoint
 - `rsa` to be able to verify RSA-signed tokens (by default, only `EdDSA` is supported)
+- `ml-dsa` to be able to verify FIPS 204 / RFC 9964 `ML-DSA` signed tokens

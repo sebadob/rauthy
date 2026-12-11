@@ -219,7 +219,7 @@ impl AuthCode {
             Ok(())
         } else {
             Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
+                ErrorResponseType::InvalidGrant,
                 "Invalid `redirect_uri`",
             ))
         }
@@ -405,6 +405,37 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.error, ErrorResponseType::BadRequest);
         assert_eq!(err.message, "`redirect_uri` must not contain any of: # ,");
+    }
+
+    #[test]
+    fn test_validate_redirect_uri_exact_rejects_other_registered_uri() {
+        let client = crate::entity::clients::tests::redirect_test_client(
+            "two-uris",
+            "https://app.example.com/a,https://app.example.com/b",
+        );
+        let code = AuthCode {
+            id: "c0de".to_string(),
+            exp: 0,
+            client_id: client.id.clone(),
+            client_created_micros: client.created_micros,
+            redirect_uri: "https://app.example.com/a".to_string(),
+            user_id: "user".to_string(),
+            session_id: None,
+            challenge: None,
+            challenge_method: None,
+            nonce: None,
+            scopes: vec!["openid".to_string()],
+            resource: None,
+            state: None,
+        };
+
+        code.validate_redirect_uri_exact(&client, "https://app.example.com/a", false)
+            .unwrap();
+        let err = code
+            .validate_redirect_uri_exact(&client, "https://app.example.com/b", false)
+            .unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::InvalidGrant);
+        assert_eq!(err.message, "Invalid `redirect_uri`");
     }
 
     #[test]

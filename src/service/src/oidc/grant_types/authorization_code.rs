@@ -96,15 +96,19 @@ pub async fn grant_type_authorization_code(
     }
 
     let idx = req_data.code.as_ref().unwrap().to_owned();
-    let Some(code) = AuthCode::find_remove(idx).await? else {
-        warn!(
-            "'auth_code' could not be found inside the cache - Host: {}",
-            real_ip_from_req(&req)?,
-        );
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "'auth_code' could not be found inside the cache",
-        ));
+    let code = match AuthCode::find_remove(idx).await {
+        Ok(Some(code)) => code,
+        Err(err) if err.error != ErrorResponseType::Unauthorized => return Err(err),
+        _ => {
+            warn!(
+                "'auth_code' could not be found inside the cache - Host: {}",
+                real_ip_from_req(&req)?,
+            );
+            return Err(ErrorResponse::new(
+                ErrorResponseType::InvalidGrant,
+                "'auth_code' could not be found inside the cache",
+            ));
+        }
     };
     // validate the oidc code
     code.validate_redirect_uri_exact(
@@ -115,19 +119,19 @@ pub async fn grant_type_authorization_code(
     if code.client_id != client_id {
         let err = format!("Wrong 'code' for client_id '{client_id}'");
         warn!(err);
-        return Err(ErrorResponse::new(ErrorResponseType::Unauthorized, err));
+        return Err(ErrorResponse::new(ErrorResponseType::InvalidGrant, err));
     }
     if !code.is_for_client(&client) {
         warn!("The Authorization Code was issued for a deleted client");
         return Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
+            ErrorResponseType::InvalidGrant,
             "'auth_code' could not be found inside the cache",
         ));
     }
     if code.exp < Utc::now().timestamp() {
         warn!("The Authorization Code has expired");
         return Err(ErrorResponse::new(
-            ErrorResponseType::SessionExpired,
+            ErrorResponseType::InvalidGrant,
             "The Authorization Code has expired",
         ));
     }
@@ -144,7 +148,7 @@ pub async fn grant_type_authorization_code(
             if !code.challenge.eq(&req_data.code_verifier) {
                 warn!("'code_verifier' does not match the challenge");
                 return Err(ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
+                    ErrorResponseType::InvalidGrant,
                     "'code_verifier' does not match the challenge",
                 ));
             }
@@ -155,7 +159,7 @@ pub async fn grant_type_authorization_code(
             if code.challenge != Some(hash_base64) {
                 warn!("'code_verifier' does not match the challenge");
                 return Err(ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
+                    ErrorResponseType::InvalidGrant,
                     "'code_verifier' does not match the challenge",
                 ));
             }
@@ -188,6 +192,7 @@ pub async fn grant_type_authorization_code(
         &user,
         &client,
         AuthTime::given(user.last_login.unwrap_or_else(|| Utc::now().timestamp())),
+        None,
         dpop_fingerprint,
         code.nonce.clone().map(TokenNonce),
         Some(TokenScopes::new(code.scopes.join(" "))),

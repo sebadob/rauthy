@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
 use chrono::Utc;
-use hiqlite::macros::params;
+use hiqlite::macros::{SqlShape, params, sql, sql_map};
 use rauthy_api_types::themes::ThemeRequestResponse;
 use rauthy_common::compression::{compress_br, compress_gzip};
 use rauthy_common::constants::BUILD_TIME;
@@ -15,7 +15,7 @@ use tracing::error;
 static LATEST_CSS_VERSION: i32 = 1;
 static CACHE_KEY_EMAIL_CSS: &str = "css_rauthy_light_email";
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SqlShape)]
 pub struct ThemeCssFull {
     pub client_id: String,
     // used for the etag
@@ -105,16 +105,21 @@ impl From<ThemeCssFull> for ThemeRequestResponse {
 impl ThemeCssFull {
     /// Returns either the custom theme for a client, if it exists, and the default on any error.
     pub async fn find_with_default(client_id: String) -> Result<Self, ErrorResponse> {
-        // TODO cache these - they are fetched for each HTML Cached Get
-        let sql = "SELECT * FROM themes WHERE client_id = $1";
+        if let Some(slf) = DB::hql().get(Cache::ThemeTs, &client_id).await? {
+            return Ok(slf);
+        }
+
+        let sql = sql_map!(ThemeCssFull, "SELECT * FROM themes WHERE client_id = $1");
         let slf: Self = if is_hiqlite() {
             DB::hql()
-                .query_map_optional(sql, params!(client_id))
+                .query_map_optional(sql, params!(&client_id))
                 .await?
         } else {
             DB::pg_query_opt(sql, &[&client_id]).await?
         }
         .unwrap_or_default();
+
+        DB::hql().put(Cache::ThemeTs, client_id, &slf, None).await?;
 
         Ok(slf)
     }
@@ -124,7 +129,7 @@ impl ThemeCssFull {
     pub async fn find_with_fallback(client_id: String) -> Result<Self, ErrorResponse> {
         let is_rauthy = client_id == "rauthy";
 
-        let sql = "SELECT * FROM themes WHERE client_id = $1";
+        let sql = sql_map!(ThemeCssFull, "SELECT * FROM themes WHERE client_id = $1");
         let opt: Option<Self> = if is_hiqlite() {
             DB::hql()
                 .query_map_optional(sql, params!(client_id))
@@ -194,7 +199,7 @@ impl ThemeCssFull {
 
     pub async fn delete(client_id: String) -> Result<(), ErrorResponse> {
         let id = client_id.clone();
-        let sql = "DELETE FROM themes WHERE client_id = $1";
+        let sql = sql!("DELETE FROM themes WHERE client_id = $1");
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
@@ -219,12 +224,14 @@ impl ThemeCssFull {
         let light = light.as_bytes();
         let dark = dark.as_bytes();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO themes (client_id, last_update, version, light, dark, border_radius)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (client_id) DO UPDATE
 SET last_update = $2, version = $3, light = $4, dark = $5, border_radius = $6
-";
+"
+        );
 
         if is_hiqlite() {
             DB::hql()

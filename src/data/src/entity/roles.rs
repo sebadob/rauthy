@@ -2,7 +2,7 @@ use crate::database::{Cache, DB};
 use crate::entity::users::User;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::roles::{RoleRequest, RoleResponse};
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_ROLES};
 use rauthy_common::is_hiqlite;
@@ -12,7 +12,7 @@ use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromPgRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow, FromPgRow, ToSchema)]
 pub struct Role {
     pub id: String,
     pub name: String,
@@ -41,7 +41,7 @@ impl Role {
                 .and_then(|json| serde_json::to_vec(&json).ok()),
         };
 
-        let sql = "INSERT INTO roles (id, name, meta) VALUES ($1, $2, $3)";
+        let sql = sql!("INSERT INTO roles (id, name, meta) VALUES ($1, $2, $3)");
         if is_hiqlite() {
             DB::hql()
                 .execute(
@@ -75,7 +75,7 @@ impl Role {
 
         let users = User::find_with_role(&role.name).await?;
 
-        let sql = "DELETE FROM roles WHERE id = $1";
+        let sql = sql!("DELETE FROM roles WHERE id = $1");
         if is_hiqlite() {
             let mut txn: Vec<(&str, Params)> = Vec::with_capacity(users.len() + 1);
 
@@ -109,9 +109,9 @@ impl Role {
     }
 
     pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM roles WHERE id = $1";
+        let sql = sql_map!(Role, "SELECT * FROM roles WHERE id = $1");
         let res = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
@@ -125,9 +125,9 @@ impl Role {
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM roles";
+        let sql = sql_map!(Role, "SELECT * FROM roles");
         let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 3).await?
         };
@@ -157,7 +157,7 @@ impl Role {
         if role.name == new_role.name {
             // This update is a lot simpler. We only need to update metadata and don't need to
             // care about anything else.
-            let sql = "UPDATE roles SET meta = $1 WHERE id = $2";
+            let sql = sql!("UPDATE roles SET meta = $1 WHERE id = $2");
             if is_hiqlite() {
                 DB::hql()
                     .execute(sql, params!(new_role.meta.clone(), new_role.id.clone()))
@@ -170,7 +170,7 @@ impl Role {
             return Ok(new_role);
         }
 
-        let sql = "UPDATE roles SET name = $1, meta = $2 WHERE id = $3";
+        let sql = sql!("UPDATE roles SET name = $1, meta = $2 WHERE id = $3");
         if is_hiqlite() {
             let mut txn: Vec<(&str, Params)> = Vec::with_capacity(users.len() + 1);
 

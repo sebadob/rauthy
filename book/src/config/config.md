@@ -56,10 +56,18 @@ order matches their location in the reference config below.
 #danger_disable_introspect_auth = false
 
 # By default, `refresh_token`s will have an `nbf` claim, making them
-# valid at `access_token_lifetime - 60 seconds`. Any usage before
-# this time will result in invalidation of not only the token itself,
-# but also all other linked sessions and tokens for this user to
-# prevent damage in case a client leaked the token by accident.
+# valid at the earlier of both `access_token.exp -
+# lifetimes.refresh_nbf_skew_duration` and `iat +
+# lifetimes.refresh_nbf_skew_percent` of the `access_token`'s lifetime.
+# Any usage before this time will result in invalidation of the token
+# itself, the `access_token` issued with it, and the session it belongs
+# to, and nothing else, to prevent damage in case a client leaked the
+# token by accident.
+# The duration covers clients that refresh a fixed time before expiry,
+# the percentage clients that refresh at a fraction of the window. Both
+# defaults are wide enough for the common ones: the JS clients that
+# refresh 120 s early, and the Angular OAuth client that refreshes at
+# 75 % of the window.
 # However, there are bad / lazy client implementations that do not
 # respect either `nbf` in the `refresh_token`, or the `exp` claim in
 # `access_token` and will refresh early while the current
@@ -183,18 +191,59 @@ order matches their location in the reference config below.
 #client_credentials_map_sub = false
 
 # Sets the limit in characters for the maximum JWT token length that
-# will be accepted when validating it. The default of 4096 is high
-# enough that you should never worry about this value. A typical
-# `id_token` with quite a few additional custom attributes and scopes,
-# signed with RS512, will usually be below 2000 characters.
+# will be accepted when validating it. A typical `id_token` with quite
+# a few additional custom attributes and scopes, signed with RS512,
+# will usually be below 2000 characters, so the default is high
+# enough that you should never worry about this value.
 #
 # Only if you create very big tokens and you get errors on the
 # `/userinfo` for instance, you might want to increase this value.
 # Otherwise, don't worry about it.
 #
-# default: 4096
+# The default covers ML-DSA signing: a Bearer token signed with
+# ML-DSA-65 is ~4900 characters, because its signature alone is 4412,
+# and an ML-DSA-87 token from another issuer is ~6600. A reverse proxy
+# must keep up too: nginx `large_client_header_buffers` defaults to 8k,
+# and the `Authorization` header of such a token is close to that.
+#
+# default: 8192
 # overwritten by: TOKEN_LEN_LIMIT
-#token_len_limit = 4096
+#token_len_limit = 8192
+
+# Generates ML-DSA (FIPS 204) signing keys during bootstrap and key
+# rotation, and publishes them on the `/oidc/certs` endpoint as `AKP`
+# keys with the `ML-DSA-44` and `ML-DSA-65` algorithms.
+#
+# The default is `false`, because strict JWKS parsers of existing
+# clients may reject the new `kty`, and the tokens are considerably
+# bigger. This will become `true` with a future major release.
+#
+# With `false` no `ML-DSA` key is ever written, which is what makes an
+# upgrade from an older release change nothing. A running deployment
+# enables it by setting this to `true` and rotating its keys, which the
+# `JWKs` page of the Admin UI does immediately.
+#
+# Rauthy usually guarantees a downgrade to any earlier release, and
+# this is the one case that breaks it: releases up to `v0.38.0` cannot
+# read an `ML-DSA` row in the `jwks` table and answer `/oidc/certs`
+# with a `500`. With `[[cluster]]` that means: enable it only when
+# every node runs a newer release than `v0.38.0`, never during a
+# rolling upgrade. And once the keys exist, a downgrade is not
+# possible by disabling this again: the key cleanup always keeps the
+# newest key of every algorithm, so at least one `ML-DSA` row stays in
+# the table, and an older release needs those rows deleted in the DB.
+#
+# Clients that were set to `ML-DSA` while it was on keep signing with
+# the key set in the `jwks` table after it is disabled again. Rauthy
+# stops rotating that set and names every such client in its startup
+# log.
+#
+# Clients that cannot handle `AKP` keys can skip them per request with
+# `GET /oidc/certs?skip_akp=true`.
+#
+# default: false
+# overwritten by: PQC_SIGNATURES_ENABLED
+#pqc_signatures_enabled = false
 
 # Revoke JWT access + refresh tokens if a user does a dedicated logout
 # from the account dashboard via the logout button, or when a
@@ -282,6 +331,19 @@ order matches their location in the reference config below.
 # default: false
 # overwritten by: ATPROTO_ENABLE
 #enable = false
+# If `true`, a new account is created on the first ATProto login. Mimics
+# the `auto_onboarding` option of the other auth providers.
+#
+# default: false
+# overwritten by: ATPROTO_AUTO_ONBOARDING
+#auto_onboarding = false
+# If `true`, an existing account with a matching E-Mail is linked to the
+# upstream ATProto identity without the explicit link flow. Mimics the
+# `auto_link` option of the other auth providers.
+#
+# default: false
+# overwritten by: ATPROTO_AUTO_LINK
+#auto_link = false
 
 [auth_headers]
 # You can enable authn/authz headers which would be added to the
@@ -2342,11 +2404,37 @@ filter_lang_admin = [
 #scopes = ['chat.read']
 # The signing algorithm of the ID-JAG. RS256 is the only one
 # every Resource Authorization Server must support.
-# Possible values: RS256, RS384, RS512, EdDSA, Ed25519
+# Possible values: RS256, RS384, RS512, EdDSA, Ed25519, ML-DSA-44,
+# ML-DSA-65. The ML-DSA values need `access.pqc_signatures_enabled`.
 # default: 'RS256'
 #alg = 'RS256'
 
 [lifetimes]
+# How far before the linked `access_token`'s `exp` the `refresh_token`
+# becomes valid. This is the rule for clients that refresh a fixed time
+# before expiry, and 150 s accepts the common JS clients that refresh
+# 120 s early. Below an `access_token_lifetime` of 500 s this is the
+# rule that wins, and below 150 s the `nbf` ends up before the token's
+# own `iat`, which makes the `refresh_token` valid at issuance.
+#
+# type: duration
+# default: '150s'
+# overwritten by: REFRESH_NBF_SKEW_DURATION
+#refresh_nbf_skew_duration = '150s'
+
+# How much of the linked `access_token`'s lifetime must have passed,
+# counted from its `iat`, before the `refresh_token` becomes valid.
+# This is the rule for clients that refresh at a fraction of the
+# window, like the Angular OAuth client at 75 %. It is the one that
+# wins from a client's `access_token_lifetime` of 500 s on, and it has
+# to stay above 0: an `nbf` at the token's own `iat` would make the
+# `refresh_token` valid at issuance and drop the early usage detection
+# completely.
+#
+# default: 70
+# overwritten by: REFRESH_NBF_SKEW_PERCENT
+#refresh_nbf_skew_percent = 70
+
 # Set the grace time duration for how long in seconds the refresh
 # token should still be valid after usage. Keep this value small,
 # but do not set it to 0 with an HA deployment to not get issues with

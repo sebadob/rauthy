@@ -80,6 +80,8 @@ export const I18nJa: I18n = {
         deviceName: '名前',
         devices: 'デバイス',
         devicesDesc: 'このアカウントに紐づいたデバイス',
+        emailManagedByProvider:
+            'Eメールアドレスは外部認証プロバイダーが管理しているため、変更できません。',
         emailUpdateConfirm:
             'メールアドレスはまだ変更されていません。新しいアドレスにメッセージを\n送りました。その中の確認リンクをクリックしてください。確認が済むと、\n新しいアドレスに変更されます。',
         emailVerified: 'メールアドレス確認',

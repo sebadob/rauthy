@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d9a252b3.js";
+            window.path_to_searchindex_js = "searchindex-0cdbe99d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a3da8eef.js"></script>
@@ -409,7 +409,7 @@ the <a href="#minimal-production-config">Minimal Production Config</a>.</p>
 <p>For getting a first look at Rauthy, you can start it with docker (or any other container runtime) on
 your localhost. The image contains a basic default config which is sufficient for local testing
 (don’t use it in production, it contains hardcoded secrets).</p>
-<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.0
+<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.2
 </code></pre>
 <blockquote class="blockquote-tag blockquote-tag-warning">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Warning</p>
@@ -443,7 +443,7 @@ a minimal setup that is able to send E-Mails. The easiest way (works on localhos
       - "1080:1080"
 
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.38.0
+    image: ghcr.io/sebadob/rauthy:0.38.2
     environment:
       - LOCAL_TEST=true
       - SMTP_URL=mailcrab
@@ -550,7 +550,7 @@ the <a href="#production-config">Production Config</a> section.</p>
     -v $(pwd)/rauthy/data:/app/data \
     -p 8443:8443 \
     --name rauthy \
-    ghcr.io/sebadob/rauthy:0.38.0
+    ghcr.io/sebadob/rauthy:0.38.2
 </code></pre>
 <ul>
 <li><code>-v $(pwd)/rauthy/config.toml:/app/config.toml</code> mounts the config in the correct place</li>
@@ -792,7 +792,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: rauthy
-          image: ghcr.io/sebadob/rauthy:0.38.0
+          image: ghcr.io/sebadob/rauthy:0.38.2
           securityContext:
             capabilities:
               drop:
@@ -1252,7 +1252,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.0
+    image: ghcr.io/sebadob/rauthy:0.38.2
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -1422,7 +1422,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.0
+    image: ghcr.io/sebadob/rauthy:0.38.2
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -3580,9 +3580,14 @@ the backup file somewhere safe.</li>
 cluster as long as the other nodes are reachable.</p>
 <blockquote class="blockquote-tag blockquote-tag-caution">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M4.47.22A.749.749 0 0 1 5 0h6c.199 0 .389.079.53.22l4.25 4.25c.141.14.22.331.22.53v6a.749.749 0 0 1-.22.53l-4.25 4.25A.749.749 0 0 1 11 16H5a.749.749 0 0 1-.53-.22L.22 11.53A.749.749 0 0 1 0 11V5c0-.199.079-.389.22-.53Zm.84 1.28L1.5 5.31v5.38l3.81 3.81h5.38l3.81-3.81V5.31L10.69 1.5ZM8 4a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 4Zm0 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path></svg>Caution</p>
-<p>Never start node 1 with an empty data directory while the other nodes are down. It does not find
-an existing cluster, initializes a new one, and bootstraps a second, independent instance with
-its own keys and admin account. Start the other nodes first.</p>
+<p>Never start node 1 with an empty data directory while the other nodes are down. If it cannot reach
+any other node for 10 seconds, it initializes a new cluster and bootstraps a second, independent
+instance with its own keys and admin account. Start the other nodes first. As soon as one of them
+answers that it holds the cluster, node 1 joins it instead.</p>
+<p>Set <code>init_require_peers = true</code> in the <code>[cluster]</code> section (or <code>HQL_INIT_REQUIRE_PEERS=true</code>) to
+rule this out completely: node 1 then never forms a cluster without the other nodes answering. All
+nodes must then be started together (e.g. <code>podManagementPolicy: Parallel</code>), and a recovery that
+starts node 1 alone needs it unset for that start.</p>
 </blockquote>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="bootstrapping"><a class="header" href="#bootstrapping">Bootstrapping</a></h1>
@@ -5449,6 +5454,8 @@ once, one for each algorithm Rauthy supports signing tokens with, which are</p>
 <li>RS384</li>
 <li>RS512</li>
 <li>EdDSA</li>
+<li>ML-DSA-44</li>
+<li>ML-DSA-65</li>
 </ul>
 <p>The <strong>RSA</strong> algorithms exist for compatibility. The <code>RS256</code> is the only mandatory algorithm by the OIDC RFC and
 the <code>RS384</code>and <code>RS512</code> basically come for free, when you implement <code>RS256</code>. However, these algorithms, produce
@@ -5461,6 +5468,66 @@ to be as fast as possible (without sacrificing security of course).</p>
 generate and produces the smallest signatures and therefore total token size. These are the default when you create
 a new client, but some applications do not support them. If you have trouble logging in because of a problem with the
 signature, try to change it to <code>RS256</code>.</p>
+<h2 id="ml-dsa-fips-204"><a class="header" href="#ml-dsa-fips-204">ML-DSA (FIPS 204)</a></h2>
+<p><code>ML-DSA</code> is the post-quantum signature algorithm from <strong>FIPS 204</strong>, and Rauthy serializes its keys exactly like
+<strong>RFC 9964</strong>: on <code>GET /oidc/certs</code> they are published with the <code>kty</code> <strong><code>AKP</code></strong> and their public key in the <code>pub</code>
+member. <code>ML-DSA-44</code> and <code>ML-DSA-65</code> can be picked as a client’s signing algorithm, <code>ML-DSA-87</code> is accepted for
+validation only and is never generated or signed with.</p>
+<p>Key generation is disabled by default and is switched on with:</p>
+<pre><code class="language-toml">[access]
+# Generates `ML-DSA-44` and `ML-DSA-65` keys at bootstrap and on rotation, and makes
+# them selectable as a client's token signing algorithm.
+#
+# default: false
+# overwritten by: PQC_SIGNATURES_ENABLED
+pqc_signatures_enabled = false
+</code></pre>
+<p>Flipping it to <code>true</code> on a running deployment is the supported way in: the next key rotation, which the
+<code>JWKs</code> page of the Admin UI triggers immediately, adds the <code>ML-DSA-44</code> and <code>ML-DSA-65</code> keys and makes
+them selectable. With it <code>false</code> no <code>ML-DSA</code> row is ever written, which is what makes an upgrade from
+an older release change nothing.</p>
+<p>Releases up to <code>v0.38.0</code> cannot read an <code>ML-DSA</code> row in the <code>jwks</code> table and answer <code>/oidc/certs</code> with a <code>500</code>.
+Rauthy normally guarantees a downgrade to any earlier release, and enabling the switch is the one case that
+breaks it: in <code>[[cluster]]</code> mode the switch is flipped only when every node of the cluster runs a newer release
+than <code>v0.38.0</code>, never during a rolling upgrade. Once the keys exist, disabling the switch does not undo that,
+because the cleanup keeps the newest key of every algorithm and at least one <code>ML-DSA</code> row stays in the table; a
+downgrade to <code>v0.38.0</code> or older needs those rows deleted in the DB. A deployment that never enables the switch
+can always downgrade.</p>
+<p>A client that was set to <code>ML-DSA</code> while the switch was on keeps signing with the key set that is already in the
+table when the switch is off again, because the newest key of every algorithm is never cleaned up. Rauthy stops
+rotating that set, rejects the algorithm for every other client, and names each of these clients in its startup
+log.</p>
+<p>These signatures are big: <code>ML-DSA-65</code> signs 3.309 bytes, which is ~4.4k characters base64url, so a Bearer token
+signed with it is ~4.9k characters on its own. This is what the default <code>access.token_len_limit</code> of 8192 accounts
+for, also for an ML-DSA-87 token from another issuer, and <code>ML-DSA-44</code> (2.420 bytes) is the better choice for an
+<code>id_token_alg</code>, which travels through the browser.
+The public key of an <code>AKP</code> key is 1.312 / 1.952 bytes, which makes the whole <code>/oidc/certs</code> response multiple
+kilobytes bigger than an <code>Ed25519</code> only set. Because of that, the endpoint sends an <code>ETag</code> with
+<code>Cache-Control: public, max-age=0, must-revalidate</code> and answers a matching <code>If-None-Match</code> with an
+empty <code>304</code>. Its body is cached pre-compressed for <code>Accept-Encoding: gzip</code> and <code>br</code>, built once with
+the static compression level at the first request after a startup, a rotation, or a cache invalidation,
+and served from the cache as it is. Every response names what it was served with in <code>Content-Encoding</code>
+and varies on <code>Vary: Accept-Encoding</code>, which is the request header a shared cache has to key these
+variants on. A client which asks for <code>identity</code>, or names no <code>Accept-Encoding</code> at all,
+gets the JSON as it is, and the best compression a client accepts wins, because these bodies are
+rebuilt once per rotation. Every request shape is cached on its own: each combination of <code>skip_okp</code>,
+<code>skip_akp</code> and <code>rfc_9864</code> has its own pre-compressed entry, and the key of every entry carries the
+Rauthy release, so a rolling upgrade never reads a set another release serialized. All of them are
+invalidated with a key rotation, and with the cleanup of expired keys.</p>
+<p>While <code>access.pqc_signatures_enabled</code> is on, <code>ML-DSA-44</code> and <code>ML-DSA-65</code> are also advertised in the <code>.well-known</code> document
+for <code>id_token_signing_alg_values_supported</code>, <code>token_endpoint_auth_signing_alg_values_supported</code> and
+<code>dpop_signing_alg_values_supported</code>.</p>
+<p>Signing and validation are fast, a <code>ML-DSA-65</code> signature is created in ~0.3 ms and validated in ~0.06 ms, which is
+faster than <code>RS256</code>.</p>
+<p>Clients with strict JWKS parsers, which fail on a key type they do not know, can skip the <code>AKP</code> keys per request,
+the same way <code>skip_okp=true</code> skips <code>OKP</code>:</p>
+<pre><code class="language-text">GET /oidc/certs?skip_akp=true
+</code></pre>
+<p><code>skip_akp</code> defaults to the inverse of <code>access.pqc_signatures_enabled</code>: a deployment that does not generate
+post-quantum keys does not serve them either, and one that does publishes its <code>AKP</code> keys until a client asks
+for the reduced set. All three switches shape the collection response only, a single key is always served by
+<code>GET /oidc/certs/{kid}</code>.</p>
+<p>The <code>rauthy-client</code> library validates <code>AKP</code> keys only with its opt-in <code>ml-dsa</code> feature.</p>
 <h2 id="key-rotation-1"><a class="header" href="#key-rotation-1">Key Rotation</a></h2>
 <p>As long as your private key’s do not leak, you technically do not need to rotate keys and generate new ones.
 However, it is good practice to do this regularly. Usually, you don’t need to care about this. Rauthy rotates its JWKS
@@ -6736,10 +6803,18 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 #danger_disable_introspect_auth = false
 
 # By default, `refresh_token`s will have an `nbf` claim, making them
-# valid at `access_token_lifetime - 60 seconds`. Any usage before
-# this time will result in invalidation of not only the token itself,
-# but also all other linked sessions and tokens for this user to
-# prevent damage in case a client leaked the token by accident.
+# valid at the earlier of both `access_token.exp -
+# lifetimes.refresh_nbf_skew_duration` and `iat +
+# lifetimes.refresh_nbf_skew_percent` of the `access_token`'s lifetime.
+# Any usage before this time will result in invalidation of the token
+# itself, the `access_token` issued with it, and the session it belongs
+# to, and nothing else, to prevent damage in case a client leaked the
+# token by accident.
+# The duration covers clients that refresh a fixed time before expiry,
+# the percentage clients that refresh at a fraction of the window. Both
+# defaults are wide enough for the common ones: the JS clients that
+# refresh 120 s early, and the Angular OAuth client that refreshes at
+# 75 % of the window.
 # However, there are bad / lazy client implementations that do not
 # respect either `nbf` in the `refresh_token`, or the `exp` claim in
 # `access_token` and will refresh early while the current
@@ -6863,18 +6938,59 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 #client_credentials_map_sub = false
 
 # Sets the limit in characters for the maximum JWT token length that
-# will be accepted when validating it. The default of 4096 is high
-# enough that you should never worry about this value. A typical
-# `id_token` with quite a few additional custom attributes and scopes,
-# signed with RS512, will usually be below 2000 characters.
+# will be accepted when validating it. A typical `id_token` with quite
+# a few additional custom attributes and scopes, signed with RS512,
+# will usually be below 2000 characters, so the default is high
+# enough that you should never worry about this value.
 #
 # Only if you create very big tokens and you get errors on the
 # `/userinfo` for instance, you might want to increase this value.
 # Otherwise, don't worry about it.
 #
-# default: 4096
+# The default covers ML-DSA signing: a Bearer token signed with
+# ML-DSA-65 is ~4900 characters, because its signature alone is 4412,
+# and an ML-DSA-87 token from another issuer is ~6600. A reverse proxy
+# must keep up too: nginx `large_client_header_buffers` defaults to 8k,
+# and the `Authorization` header of such a token is close to that.
+#
+# default: 8192
 # overwritten by: TOKEN_LEN_LIMIT
-#token_len_limit = 4096
+#token_len_limit = 8192
+
+# Generates ML-DSA (FIPS 204) signing keys during bootstrap and key
+# rotation, and publishes them on the `/oidc/certs` endpoint as `AKP`
+# keys with the `ML-DSA-44` and `ML-DSA-65` algorithms.
+#
+# The default is `false`, because strict JWKS parsers of existing
+# clients may reject the new `kty`, and the tokens are considerably
+# bigger. This will become `true` with a future major release.
+#
+# With `false` no `ML-DSA` key is ever written, which is what makes an
+# upgrade from an older release change nothing. A running deployment
+# enables it by setting this to `true` and rotating its keys, which the
+# `JWKs` page of the Admin UI does immediately.
+#
+# Rauthy usually guarantees a downgrade to any earlier release, and
+# this is the one case that breaks it: releases up to `v0.38.0` cannot
+# read an `ML-DSA` row in the `jwks` table and answer `/oidc/certs`
+# with a `500`. With `[[cluster]]` that means: enable it only when
+# every node runs a newer release than `v0.38.0`, never during a
+# rolling upgrade. And once the keys exist, a downgrade is not
+# possible by disabling this again: the key cleanup always keeps the
+# newest key of every algorithm, so at least one `ML-DSA` row stays in
+# the table, and an older release needs those rows deleted in the DB.
+#
+# Clients that were set to `ML-DSA` while it was on keep signing with
+# the key set in the `jwks` table after it is disabled again. Rauthy
+# stops rotating that set and names every such client in its startup
+# log.
+#
+# Clients that cannot handle `AKP` keys can skip them per request with
+# `GET /oidc/certs?skip_akp=true`.
+#
+# default: false
+# overwritten by: PQC_SIGNATURES_ENABLED
+#pqc_signatures_enabled = false
 
 # Revoke JWT access + refresh tokens if a user does a dedicated logout
 # from the account dashboard via the logout button, or when a
@@ -7243,6 +7359,20 @@ node_id = 1
 # default: ["1 localhost:8100 localhost:8200"]
 # overwritten by: HQL_NODES
 nodes = ["1 localhost:8100 localhost:8200"]
+
+# A node 1 without any Raft state asks the other nodes before it forms
+# a new cluster. If none of them is reachable for 10 seconds, it forms
+# the cluster alone, because that is how a fresh cluster started one
+# node after the other looks. A node 1 that lost its data during a full
+# outage looks the same, and forming a new cluster then splits it off
+# from the data the other nodes still hold. Set this to never form a
+# cluster without peers: all nodes must then be started together
+# (e.g. `podManagementPolicy: Parallel`), and recovering from node 1
+# alone needs it unset for that start.
+#
+# default: false
+# overwritten by: HQL_INIT_REQUIRE_PEERS
+#init_require_peers = false
 
 # You can set the listen addresses for both the API and Raft servers.
 # These need to somewhat match the definition for the `nodes` above,
@@ -9008,11 +9138,37 @@ filter_lang_admin = [
 #scopes = ['chat.read']
 # The signing algorithm of the ID-JAG. RS256 is the only one
 # every Resource Authorization Server must support.
-# Possible values: RS256, RS384, RS512, EdDSA, Ed25519
+# Possible values: RS256, RS384, RS512, EdDSA, Ed25519, ML-DSA-44,
+# ML-DSA-65. The ML-DSA values need `access.pqc_signatures_enabled`.
 # default: 'RS256'
 #alg = 'RS256'
 
 [lifetimes]
+# How far before the linked `access_token`'s `exp` the `refresh_token`
+# becomes valid. This is the rule for clients that refresh a fixed time
+# before expiry, and 150 s accepts the common JS clients that refresh
+# 120 s early. Below an `access_token_lifetime` of 500 s this is the
+# rule that wins, and below 150 s the `nbf` ends up before the token's
+# own `iat`, which makes the `refresh_token` valid at issuance.
+#
+# type: duration
+# default: '150s'
+# overwritten by: REFRESH_NBF_SKEW_DURATION
+#refresh_nbf_skew_duration = '150s'
+
+# How much of the linked `access_token`'s lifetime must have passed,
+# counted from its `iat`, before the `refresh_token` becomes valid.
+# This is the rule for clients that refresh at a fraction of the
+# window, like the Angular OAuth client at 75 %. It is the one that
+# wins from a client's `access_token_lifetime` of 500 s on, and it has
+# to stay above 0: an `nbf` at the token's own `iat` would make the
+# `refresh_token` valid at issuance and drop the early usage detection
+# completely.
+#
+# default: 70
+# overwritten by: REFRESH_NBF_SKEW_PERCENT
+#refresh_nbf_skew_percent = 70
+
 # Set the grace time duration for how long in seconds the refresh
 # token should still be valid after usage. Keep this value small,
 # but do not set it to 0 with an HA deployment to not get issues with

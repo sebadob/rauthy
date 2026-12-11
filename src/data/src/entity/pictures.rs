@@ -8,7 +8,7 @@ use actix_web::http::header::{
 };
 use actix_web::{HttpResponse, HttpResponseBuilder, web};
 use futures_util::StreamExt;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use image::ImageFormat;
 use image::imageops::FilterType;
 use rauthy_common::is_hiqlite;
@@ -93,7 +93,7 @@ impl PictureStorage {
     }
 }
 
-#[derive(Debug, Deserialize, FromPgRow)]
+#[derive(Debug, Deserialize, FromRow, FromPgRow)]
 pub struct UserPicture {
     pub id: String,
     pub content_type: String,
@@ -110,9 +110,11 @@ impl UserPicture {
         data: Option<Vec<u8>>,
     ) -> Result<String, ErrorResponse> {
         let id = new_store_id();
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO pictures (id, content_type, storage, data)
-VALUES ($1, $2, $3, $4)";
+VALUES ($1, $2, $3, $4)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -127,7 +129,7 @@ VALUES ($1, $2, $3, $4)";
 
     /// Deletes the UserPicture in the DB - does NOT delete the file on the storage.
     async fn delete(id: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM pictures WHERE id = $1";
+        let sql = sql!("DELETE FROM pictures WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
         } else {
@@ -138,9 +140,9 @@ VALUES ($1, $2, $3, $4)";
     }
 
     async fn find(id: String) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM pictures WHERE id = $1";
+        let sql = sql_map!(UserPicture, "SELECT * FROM pictures WHERE id = $1");
         let slf = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
@@ -177,74 +179,77 @@ impl UserPicture {
         user_id: String,
         mut payload: actix_multipart::Multipart,
     ) -> Result<HttpResponse, ErrorResponse> {
-        // make sure to always create a new picture with a new id for more efficient caching
         let mut user = User::find(user_id).await?;
-        if let Some(picture_id) = user.picture_id.take() {
-            Self::remove(picture_id, user.id.clone()).await?;
-        }
 
         // read image data into memory (actix web limits max body size)
-        let mut content_type = "";
+        let mut field = match payload.next().await {
+            Some(part) => part?,
+            None => {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "picture payload is missing",
+                ));
+            }
+        };
         let mut is_img = false;
-        let mut buf: Vec<u8> = Vec::with_capacity(32 * 1024);
-        if let Some(part) = payload.next().await {
-            let mut field = part?;
-
-            match field.content_type() {
-                Some(mime) => {
-                    debug!(content_type = ?mime);
-                    let s = mime.as_ref();
-                    match s {
-                        "image/svg+xml" => {
-                            content_type = "image/svg+xml";
-                        }
-                        "image/jpeg" | "image/png" | "image/webp" => {
-                            is_img = true;
-                            // all non-webp images will be converted to webp in the following lines
-                            content_type = "image/webp";
-                        }
-                        _ => {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
-                                "invalid content_type, expected one of: image/svg+xml, \
-                                image/jpeg, image/png, image/webp",
-                            ));
-                        }
+        let content_type = match field.content_type() {
+            Some(mime) => {
+                debug!(content_type = ?mime);
+                let s = mime.as_ref();
+                match s {
+                    "image/svg+xml" => "image/svg+xml",
+                    "image/jpeg" | "image/png" | "image/webp" => {
+                        is_img = true;
+                        // all non-webp images will be converted to webp in the following lines
+                        "image/webp"
+                    }
+                    _ => {
+                        return Err(ErrorResponse::new(
+                            ErrorResponseType::BadRequest,
+                            "invalid content_type, expected one of: image/svg+xml, \
+                            image/jpeg, image/png, image/webp",
+                        ));
                     }
                 }
-                None => {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        "content_type is missing",
-                    ));
-                }
             }
+            None => {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "content_type is missing",
+                ));
+            }
+        };
 
-            while let Some(chunk) = field.next().await {
-                let bytes = chunk?;
-                buf.extend(bytes);
-            }
+        let mut buf: Vec<u8> = Vec::with_capacity(32 * 1024);
+        while let Some(chunk) = field.next().await {
+            let bytes = chunk?;
+            buf.extend(bytes);
+        }
+        if buf.is_empty() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "picture payload is empty",
+            ));
         }
 
         // make sure to parse, reduce in size, and convert image
-        let bytes = if is_img {
-            // if we have a "real" image: parse, reduce size, convert to webp
-            let mut img = image::load_from_memory(&buf)?;
-            web::block(move || async move {
+        let bytes = web::block(move || {
+            if is_img {
+                // if we have a "real" image: parse, reduce size, convert to webp
+                let mut img = image::load_from_memory(&buf)?;
                 if img.width() > PICTURE_SIZE_PX || img.height() > PICTURE_SIZE_PX {
                     img =
                         img.resize_to_fill(PICTURE_SIZE_PX, PICTURE_SIZE_PX, FilterType::Lanczos3);
                 }
                 // most of these pictures end up somewhere between 25 and 35kB
-                let mut buf = Cursor::new(Vec::with_capacity(32 * 1024));
-                img.write_to(&mut buf, ImageFormat::WebP)?;
-                Ok::<_, ErrorResponse>(buf.into_inner())
-            })
-            .await?
-            .await?
-        } else {
-            Logo::sanitize_svg(&mut buf)?
-        };
+                let mut out = Cursor::new(Vec::with_capacity(32 * 1024));
+                img.write_to(&mut out, ImageFormat::WebP)?;
+                Ok::<_, ErrorResponse>(out.into_inner())
+            } else {
+                Logo::sanitize_svg(&mut buf)
+            }
+        })
+        .await??;
 
         // save img to db + storage
         let new_id = match *PICTURE_STORAGE_TYPE {
@@ -278,7 +283,14 @@ impl UserPicture {
             }
         };
 
+        let old_picture_id = user.picture_id.clone();
+
         user.set_picture_id(Some(&new_id)).await?;
+        if let Some(old_id) = old_picture_id
+            && let Err(err) = Self::delete_with_data(old_id).await
+        {
+            error!(?err, "Error cleaning up previous user picture");
+        }
 
         Ok(HttpResponse::Ok().body(new_id))
     }
@@ -389,7 +401,17 @@ impl UserPicture {
                     .await?;
                 Ok(resp.streaming(res.bytes_stream()))
             }
-            PictureStorage::Disabled => unreachable!(),
+            PictureStorage::Disabled => {
+                error!(
+                    picture_id = slf.id,
+                    storage = slf.storage,
+                    "Unknown or disabled storage for user picture"
+                );
+                Err(ErrorResponse::new(
+                    ErrorResponseType::Internal,
+                    "invalid storage type",
+                ))
+            }
         }
     }
 

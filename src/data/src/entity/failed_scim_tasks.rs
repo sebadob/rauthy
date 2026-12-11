@@ -1,5 +1,5 @@
 use crate::database::DB;
-use hiqlite::macros::{FromRow, params};
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;
@@ -75,11 +75,13 @@ pub struct FailedScimTask {
 
 impl FailedScimTask {
     pub async fn upsert(action: &ScimAction, client_id: &str) -> Result<(), ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO failed_scim_tasks (client_id, action, retry_count)
 VALUES ($1, $2, 0)
 ON CONFLICT (client_id, action)
-DO UPDATE SET retry_count = retry_count + 1";
+DO UPDATE SET retry_count = retry_count + 1"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -93,7 +95,7 @@ DO UPDATE SET retry_count = retry_count + 1";
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM failed_scim_tasks";
+        let sql = sql_map!(FailedScimTask, "SELECT * FROM failed_scim_tasks");
 
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -105,7 +107,7 @@ DO UPDATE SET retry_count = retry_count + 1";
     }
 
     pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM failed_scim_tasks WHERE client_id = $1 AND action = $2";
+        let sql = sql!("DELETE FROM failed_scim_tasks WHERE client_id = $1 AND action = $2");
         let action = self.action.to_string();
 
         if is_hiqlite() {

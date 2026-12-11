@@ -86,6 +86,8 @@ export const I18nFr: I18n = {
         deviceName: 'Nom',
         devices: 'Appareils',
         devicesDesc: 'Appareils liés à ce compte',
+        emailManagedByProvider:
+            "L'adresse e-mail est gérée par le fournisseur d'authentification externe et ne peut pas être modifiée.",
         emailUpdateConfirm: `Votre adresse e-mail n'a pas encore été mise à jour.
             Un message a été envoyé à votre nouvelle adresse.
             Vous devez cliquer sur le lien de confirmation qu'il contient.

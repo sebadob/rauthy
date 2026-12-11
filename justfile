@@ -6,6 +6,11 @@ export TODAY := `date +%Y%m%d`
 export DEV_HOST := `echo ${PUB_URL:-localhost:8080} | cut -d':' -f1`
 export USER := `echo "$(id -u):$(id -g)"`
 
+# The sql!(), sql_map!() and sql_batch!() macros check their statements against these workspace
+# migrations at compile time. The path is relative to each crate Cargo.toml, they all live in
+# src/<crate>/.
+export HQL_MIGRATIONS := '../../migrations/hiqlite/'
+
 arch := if arch() == "x86_64" { "amd64" } else { "arm64" }
 is_mac_container := `if test -f /usr/local/bin/container; then echo true; else echo false; fi`
 docker := `which docker || which podman || which container || echo 'no-container-runtime-found'`
@@ -168,7 +173,7 @@ clippy:
     #!/usr/bin/env bash
     set -euxo pipefail
     clear
-    cargo clippy --all-targets --all-features
+    cargo +nightly clippy --all-targets --all-features
 
 # fetch the FIDO MDS dataset from the live metadata service into the embedded asset
 fido-mds-prep source="https://mds.fidoalliance.org/" out="assets/fido_mds/dataset.bin":
@@ -315,17 +320,22 @@ test-hiqlite *test: test-backend-stop delete-hiqlite
       exit 1
     fi
 
-# runs the full set of tests with postgres
-test-postgres test="": test-backend-stop postgres-stop postgres-rm delete-hiqlite postgres-start
+# runs the full set of tests against an already running postgres instance (e.g. in CI)
+test-postgres-ci *test: delete-hiqlite
     #!/usr/bin/env bash
-    clear
+    [ -t 1 ] && clear
 
     cargo build
     # the Hiqlite tests are disk-backed, lets check postgres in-memory to cover this as well
     {{ test_env_vars }} {{ postgres }} HQL_CACHE_STORAGE_DISK=false ./target/debug/rauthy serve -c config-test.toml --test &
-    echo $! > {{ file_test_pid }}
+    PID=$!
+    echo "$PID" > {{ file_test_pid }}
 
     while ! curl -s localhost:8081/auth/v1/ping; do
+      if ! kill -0 "$PID" 2>/dev/null; then
+        echo ">>> test-backend exited before becoming ready"
+        exit 1
+      fi
       sleep 1
       echo '>>> Waiting for test-backend to be up and running'
     done
@@ -338,6 +348,11 @@ test-postgres test="": test-backend-stop postgres-stop postgres-rm delete-hiqlit
       just test-backend-stop
       exit 1
     fi
+
+# runs the full set of tests with postgres
+test-postgres *test: test-backend-stop postgres-stop postgres-rm postgres-start
+    #!/usr/bin/env bash
+    just test-postgres-ci "$@"
 
 # builds the frontend and exports to static html, the option `container` will build it inside a container
 build-ui where="local":
@@ -518,7 +533,7 @@ is-clean:
     npm run check
     cd ..
 
-    cargo clippy --all-targets --all-features
+    cargo +nightly clippy --all-targets --all-features
     cargo +nightly fmt --check
 
     # make sure everything has been committed

@@ -83,6 +83,8 @@ export const I18nIt: I18n = {
         devices: 'Dispositivi',
         devicesDesc: 'Dispositivi collegati a questo account',
         devicesEmpty: 'Nessun dispositivo collegato.',
+        emailManagedByProvider:
+            "L'indirizzo e-mail è gestito dal provider di autenticazione esterno e non può essere modificato.",
         emailUpdateConfirm:
             "L'indirizzo email verrà aggiornato dopo la conferma. Apri il link che abbiamo inviato al nuovo indirizzo.",
         emailVerified: 'Email verificata',

@@ -236,6 +236,12 @@ implements a cheap `Clone` by wrapping its state in `Arc<Inner>` internally.
 - **Named fields over tuples**, except single-field newtypes and very local code.
 - **`Option` for absence, never sentinels** such as `-1` or `""`. **Data-carrying enums**
   instead of "field X is only meaningful when Y is set".
+- **Enums are always exhaustive. Never use `#[non_exhaustive]`.** An exhaustive `match` is what
+  tells every caller about a new variant, and a new variant is a breaking change you name in the
+  changelog. `#[non_exhaustive]` moves that break into the user's next compile and forces a
+  `_ =>` arm on code that has no unknown case. Untrusted input gets a real catch-all variant
+  instead of the attribute: `#[serde(other)]` on a unit variant of a string enum deserializes
+  anything unknown into it, and it needs no `#[non_exhaustive]`.
 - **Use the strongest std type:** `PathBuf` / `&Path` for paths, `Duration` for spans,
   `NonZeroU32` internally only (keep plain integers at API boundaries).
 - **Two or three primitives stay primitives** in application code (`Option<i64>` ids,
@@ -328,6 +334,11 @@ for private functions and in a standalone app.
   inlined — never mix inline and positional inside one call. Inline only while the line
   stays under 100 characters; when inlining would push it over, drop the inlining and use
   positional args — readability wins over cleverness.
+- **Never hand-craft JSON.** `serde_json::json!` and every other macro or hand-built
+  `serde_json::Map` that assembles an ad-hoc JSON value is forbidden. Model the payload as a
+  `Serialize` struct and let serde produce the bytes. Hand-rolled JSON is untyped, so a renamed
+  field, a typo, or wrong nesting only fails at runtime, far from the cause. The only exception
+  is tests and dev-only fixtures that build throwaway payloads.
 - **Fail fast at the top.** Check the precondition, `return Err(..)` right there, and let
   the happy path run the rest of the function at one level of indentation. Guard clauses
   beat a pyramid of `if let Some(..) { .. }` blocks, and in a `match` the `None` / error
@@ -418,6 +429,10 @@ document it like the library it may become.
   public API cannot reach the case. This is the exception to the mockability rule below. The
   existing fake-DB and `RAUTHY_TEST_PG_URL` unit tests are legacy: not a template, and to be
   removed in the long run.
+- SQL queries need no unit tests of their own. The `sql!()` and `sql_map!()` macros validate every
+  statement against the schema at compile time, so typos, wrong columns, and renamed fields fail
+  the build instead of hiding in a test that only restates the query. This keeps entity modules
+  free of test bloat.
 - Test observable behavior and properties (monotonic, round-trips, idempotent), not
   restated constants or mirrored branches.
 - **New tests go inside the integration binary, never next to it.** A new area is one module file

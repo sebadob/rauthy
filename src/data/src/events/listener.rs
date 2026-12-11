@@ -2,7 +2,7 @@ use crate::database::DB;
 use crate::events::event::{Event, EventLevel};
 use crate::events::notifier::EventNotifier;
 use crate::rauthy_config::RauthyConfig;
-use actix_web_lab::sse;
+use actix_sse as sse;
 use rauthy_common::constants::EVENTS_LATEST_LIMIT;
 use rauthy_error::ErrorResponse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

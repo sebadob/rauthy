@@ -24,8 +24,9 @@ pub enum ErrorResponseType {
     Forbidden,
     Internal,
     /// RFC 6749 §5.2: the provided grant is invalid, expired, revoked, or was issued to
-    /// another client. Serialized as the RFC error code `invalid_grant`. Used by the RFC 8693
-    /// token exchange for a `subject_token` / `actor_token` that cannot be accepted.
+    /// another client. Serialized as the RFC error code `invalid_grant`. Used by the refresh
+    /// token grant for a token that is invalid, expired, or revoked, and by the RFC 8693 token
+    /// exchange for a `subject_token` / `actor_token` that cannot be accepted.
     #[serde(rename = "invalid_grant")]
     InvalidGrant,
     /// RFC 7591 §3.2.2: the value of one or more client metadata fields is invalid or not
@@ -79,6 +80,10 @@ pub enum ErrorResponseType {
     /// A bounded outbound fetcher has no free slot, to be retried after the contained unix
     /// timestamp. Unlike `TooManyRequests`, it says nothing about the caller's own requests.
     ServiceUnavailable(i64),
+    /// RFC 7519 §4.1.5: the token was presented before its `nbf`, at a time it is not valid yet.
+    /// The refresh path keys its early-usage invalidation on this type, so an `nbf` violation is
+    /// told apart from the plain `JwtToken` errors that expiry, issuer, or clock skew produce.
+    JwtTokenNotValidYet,
 }
 
 impl Display for ErrorResponseType {

@@ -5,6 +5,7 @@
 mod common;
 
 mod api_keys;
+mod atproto;
 mod auth_flow;
 mod backchannel_logout;
 mod client_binding;
@@ -12,9 +13,11 @@ mod clients;
 mod clients_dyn;
 mod cust_attrs;
 mod device_refresh;
+mod federated_email;
 mod generic;
 mod group_admin;
 mod groups;
+mod jwks_mldsa;
 mod logout_redirect;
 mod mfa_admin_assurance;
 mod mfa_select;

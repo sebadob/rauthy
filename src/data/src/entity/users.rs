@@ -28,7 +28,7 @@ use argon2::PasswordHash;
 use chrono::Utc;
 use core::str::Split;
 use hiqlite::Params;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::PatchOp;
 use rauthy_api_types::generic::SearchParamsIdx;
 use rauthy_api_types::users::{
@@ -205,7 +205,14 @@ impl From<AccountType> for UserAccountTypeResponse {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, FromPgRow)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[must_use]
+pub(crate) enum SaveOutcome {
+    Saved,
+    EmailAlreadyInUse,
+}
+
+#[derive(Clone, Serialize, Deserialize, FromRow, FromPgRow)]
 pub struct User {
     pub id: String,
     pub email: String,
@@ -299,7 +306,7 @@ impl User {
             return Ok(count);
         }
 
-        let sql = "SELECT COUNT (*) AS count FROM users";
+        let sql = sql!("SELECT COUNT (*) AS count FROM users");
         let count: i64 = if is_hiqlite() {
             client
                 .query_raw(sql, params!())
@@ -492,7 +499,7 @@ impl User {
             // No `Row` may live past this statement: it is not `Send`.
             let (found, picture_id): (bool, Option<String>) = match DB::hql()
                 .query_raw(
-                    "SELECT picture_id FROM users WHERE id = $1",
+                    sql!("SELECT picture_id FROM users WHERE id = $1"),
                     params!(&self.id),
                 )
                 .await?
@@ -506,17 +513,19 @@ impl User {
             let res = DB::hql()
                 .txn([
                     (
-                        r"
+                        sql!(
+                            r"
 UPDATE issued_tokens SET revoked = true
 WHERE user_id = $1
    OR jti IN (
        SELECT access_token_jti FROM refresh_tokens WHERE user_id = $1
        UNION
        SELECT access_token_jti FROM refresh_tokens_devices WHERE user_id = $1
-   )",
+   )"
+                        ),
                         params!(&self.id),
                     ),
-                    ("DELETE FROM users WHERE id = $1", params!(&self.id)),
+                    (sql!("DELETE FROM users WHERE id = $1"), params!(&self.id)),
                 ])
                 .await
                 .map_err(ErrorResponse::from)
@@ -533,7 +542,7 @@ WHERE user_id = $1
                     let gone = found
                         && match DB::hql()
                             .query_consistent(
-                                "SELECT 1 FROM users WHERE id = $1",
+                                sql!("SELECT 1 FROM users WHERE id = $1"),
                                 params!(&self.id),
                                 hiqlite::ReadPolicy::LeaseRead,
                             )
@@ -633,7 +642,7 @@ WHERE user_id = $1
             return Ok(());
         }
 
-        let sql = "SELECT 1 FROM users WHERE id = $1";
+        let sql = sql!("SELECT 1 FROM users WHERE id = $1");
         let user_exists = if is_hiqlite() {
             DB::hql().query_raw(sql, params!(id)).await?.is_empty()
         } else {
@@ -658,9 +667,9 @@ WHERE user_id = $1
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM users WHERE id = $1";
+        let sql = sql_map!(User, "SELECT * FROM users WHERE id = $1");
         let slf: Self = if is_hiqlite() {
-            client.query_as_one(sql, params!(id)).await?
+            client.query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
@@ -679,9 +688,9 @@ WHERE user_id = $1
             return Ok(slf);
         }
 
-        let sql = "SELECT * FROM users WHERE email = $1";
+        let sql = sql_map!(User, "SELECT * FROM users WHERE email = $1");
         let slf = if is_hiqlite() {
-            client.query_as_one(sql, params!(email)).await?
+            client.query_map_one(sql, params!(email)).await?
         } else {
             DB::pg_query_one(sql, &[&email]).await?
         };
@@ -694,10 +703,15 @@ WHERE user_id = $1
         auth_provider_id: &str,
         federation_uid: &str,
     ) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM users WHERE auth_provider_id = $1 AND federation_uid = $2";
+        let sql = sql_map!(
+            User,
+            r"
+SELECT * FROM users WHERE auth_provider_id = $1 AND federation_uid = $2"
+        );
+
         let slf = if is_hiqlite() {
             DB::hql()
-                .query_as_one(sql, params!(auth_provider_id, federation_uid))
+                .query_map_one(sql, params!(auth_provider_id, federation_uid))
                 .await?
         } else {
             DB::pg_query_one(sql, &[&auth_provider_id, &federation_uid]).await?
@@ -707,9 +721,9 @@ WHERE user_id = $1
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM users ORDER BY created_at ASC";
+        let sql = sql_map!(User, "SELECT * FROM users ORDER BY created_at ASC");
         let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             // for big instances, fetching the count from the cache upfront is a speed improvement
             // because we only need a single memory allocation for the internal `Vec<_>`
@@ -721,13 +735,16 @@ WHERE user_id = $1
     }
 
     pub async fn find_all_simple() -> Result<Vec<UserResponseSimple>, ErrorResponse> {
-        let sql = r"
+        let sql = sql_map!(
+            UserResponseSimple,
+            r"
 SELECT id, email, given_name, family_name, created_at, last_login, picture_id
 FROM users
-ORDER BY created_at ASC";
+ORDER BY created_at ASC"
+        );
 
         let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             // for big instances, fetching the count from the cache upfront is a speed improvement
             // because we only need a single memory allocation for the internal `Vec<_>`
@@ -746,7 +763,7 @@ ORDER BY created_at ASC";
         let batch_size = i64::from(batch_size);
         let res = if is_hiqlite() {
             DB::hql()
-                .query_as(
+                .query_map(
                     SQL_FIND_BATCH,
                     params!(from_created_at, after_email, batch_size),
                 )
@@ -766,10 +783,10 @@ ORDER BY created_at ASC";
     /// This is a very expensive query using `LIKE`, use only when necessary.
     pub async fn find_with_group(group_name: &str) -> Result<Vec<Self>, ErrorResponse> {
         let like = format!("%{group_name}%");
-        let sql = "SELECT * FROM users WHERE groups LIKE $1";
+        let sql = sql_map!(User, "SELECT * FROM users WHERE groups LIKE $1");
 
         let mut res: Vec<Self> = if is_hiqlite() {
-            DB::hql().query_as(sql, params!(like)).await?
+            DB::hql().query_map(sql, params!(like)).await?
         } else {
             let count = Self::count().await? as usize;
             DB::pg_query(sql, &[&like], count).await?
@@ -783,10 +800,10 @@ ORDER BY created_at ASC";
     /// This is a very expensive query using `LIKE`, use only when necessary.
     pub async fn find_with_role(role_name: &str) -> Result<Vec<Self>, ErrorResponse> {
         let like = format!("%{role_name}%");
-        let sql = "SELECT * FROM users WHERE roles LIKE $1";
+        let sql = sql_map!(User, "SELECT * FROM users WHERE roles LIKE $1");
 
         let mut res: Vec<Self> = if is_hiqlite() {
-            DB::hql().query_as(sql, params!(like)).await?
+            DB::hql().query_map(sql, params!(like)).await?
         } else {
             let count = Self::count().await? as usize;
             DB::pg_query(sql, &[&like], count).await?
@@ -799,10 +816,10 @@ ORDER BY created_at ASC";
 
     pub async fn find_expired() -> Result<Vec<Self>, ErrorResponse> {
         let now = Utc::now().add(chrono::Duration::seconds(10)).timestamp();
-        let sql = "SELECT * FROM users WHERE user_expires < $1";
+        let sql = sql_map!(User, "SELECT * FROM users WHERE user_expires < $1");
 
         let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!(now)).await?
+            DB::hql().query_map(sql, params!(now)).await?
         } else {
             let count = Self::count().await? as usize;
             DB::pg_query(sql, &[&now], count).await?
@@ -849,17 +866,20 @@ ORDER BY created_at ASC";
             // not unique, so without the `id` tie-breaker, rows with an equal `created_at`
             // would be duplicated or skipped across pages.
             if backwards {
-                let sql = r"
+                let sql = sql_map!(
+                    UserResponseSimple,
+                    r"
 SELECT id, email, given_name, family_name, created_at, last_login, picture_id
 FROM users
 WHERE (created_at, id) < ($1, $2)
 ORDER BY created_at DESC, id DESC
 LIMIT $3
-OFFSET $4";
+OFFSET $4"
+                );
 
                 let mut res: Vec<UserResponseSimple> = if is_hiqlite() {
                     DB::hql()
-                        .query_as(sql, params!(token.ts, token.id, page_size, offset))
+                        .query_map(sql, params!(token.ts, token.id, page_size, offset))
                         .await?
                 } else {
                     DB::pg_query(sql, &[&token.ts, &token.id, &page_size, &offset], size_hint)
@@ -868,17 +888,20 @@ OFFSET $4";
                 res.reverse();
                 res
             } else {
-                let sql = r"
+                let sql = sql_map!(
+                    UserResponseSimple,
+                    r"
 SELECT id, email, given_name, family_name, created_at, last_login, picture_id
 FROM users
 WHERE (created_at, id) > ($1, $2)
 ORDER BY created_at ASC, id ASC
 LIMIT $3
-OFFSET $4";
+OFFSET $4"
+                );
 
                 if is_hiqlite() {
                     DB::hql()
-                        .query_as(sql, params!(token.ts, token.id, page_size, offset))
+                        .query_map(sql, params!(token.ts, token.id, page_size, offset))
                         .await?
                 } else {
                     DB::pg_query(sql, &[&token.ts, &token.id, &page_size, &offset], size_hint)
@@ -888,30 +911,36 @@ OFFSET $4";
         } else if backwards {
             // backwards without any continuation token will simply
             // serve the last elements without any other conditions
-            let sql = r"
+            let sql = sql_map!(
+                UserResponseSimple,
+                r"
 SELECT id, email, given_name, family_name, created_at, last_login, picture_id
 FROM users
 ORDER BY created_at DESC, id DESC
 LIMIT $1
-OFFSET $2";
+OFFSET $2"
+            );
 
             let mut res = if is_hiqlite() {
-                DB::hql().query_as(sql, params!(page_size, offset)).await?
+                DB::hql().query_map(sql, params!(page_size, offset)).await?
             } else {
                 DB::pg_query(sql, &[&page_size, &offset], size_hint).await?
             };
             res.reverse();
             res
         } else {
-            let sql = r"
+            let sql = sql_map!(
+                UserResponseSimple,
+                r"
 SELECT id, email, given_name, family_name, created_at, last_login, picture_id
 FROM users
 ORDER BY created_at ASC, id ASC
 LIMIT $1
-OFFSET $2";
+OFFSET $2"
+            );
 
             if is_hiqlite() {
-                DB::hql().query_as(sql, params!(page_size, offset)).await?
+                DB::hql().query_map(sql, params!(page_size, offset)).await?
             } else {
                 DB::pg_query(sql, &[&page_size, &offset], size_hint).await?
             }
@@ -926,12 +955,14 @@ OFFSET $2";
 
     pub async fn insert(new_user: User) -> Result<Self, ErrorResponse> {
         let lang = new_user.language.as_str();
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO users
 (id, email, given_name, family_name, password, roles, groups, enabled, email_verified,
 password_expires, created_at, last_login, language, user_expires, auth_provider_id,
 federation_uid, picture_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)";
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -1207,8 +1238,28 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
     /// Writes every column of this copy but `id`, `created_at` and `picture_id`, which only
     /// [`Self::set_picture_id`] updates, then drops the cached user, also under `old_email`.
     pub async fn save(&self, old_email: Option<String>) -> Result<(), ErrorResponse> {
+        match self.save_checked(old_email).await? {
+            SaveOutcome::Saved => Ok(()),
+            SaveOutcome::EmailAlreadyInUse => Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "E-Mail is already in use",
+            )),
+        }
+    }
+
+    pub(crate) async fn save_checked(
+        &self,
+        old_email: Option<String>,
+    ) -> Result<SaveOutcome, ErrorResponse> {
         if old_email.is_some() {
-            User::is_email_free(self.email.clone()).await?;
+            match Self::find_by_email(self.email.clone()).await {
+                Ok(existing) if existing.id != self.id => {
+                    return Ok(SaveOutcome::EmailAlreadyInUse);
+                }
+                Ok(_) => {}
+                Err(err) if err.error == ErrorResponseType::NotFound => {}
+                Err(err) => return Err(err),
+            }
         }
 
         let lang = self.language.as_str();
@@ -1273,7 +1324,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
 
         // `self` may be a copy read before a concurrent change of a column this save does not
         // write, like `picture_id`: drop the cached user instead of caching this copy
-        self.invalidate_cache_also(old_email.as_deref()).await
+        self.invalidate_cache_also(old_email.as_deref()).await?;
+
+        Ok(SaveOutcome::Saved)
     }
 
     /// Sets the `picture_id` of this user alone, in the database and in this copy, then drops
@@ -1281,7 +1334,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
     /// update changed it. A full-row [`Self::save`] never writes `picture_id`: it works on a copy
     /// that may predate a concurrent picture change.
     pub async fn set_picture_id(&mut self, picture_id: Option<&str>) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE users SET picture_id = $1 WHERE id = $2 RETURNING email";
+        let sql = sql!("UPDATE users SET picture_id = $1 WHERE id = $2 RETURNING email");
 
         let stored_email: Option<String> = if is_hiqlite() {
             DB::hql()
@@ -1314,10 +1367,12 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
         self.last_failed_login = None;
         self.failed_login_attempts = None;
 
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE users SET last_login = $1, last_failed_login = NULL, failed_login_attempts = NULL
 WHERE id = $2
-RETURNING email";
+RETURNING email"
+        );
 
         let stored_email: Option<String> = if is_hiqlite() {
             DB::hql()
@@ -1351,11 +1406,13 @@ RETURNING email";
         self.failed_login_attempts = None;
 
         // SQLite numbers `$n` in the order of first appearance, so they appear in order
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE users SET last_login = $1, last_failed_login = NULL, failed_login_attempts = NULL,
 password = CASE WHEN password = $2 THEN $3 ELSE password END
 WHERE id = $4
-RETURNING email";
+RETURNING email"
+        );
 
         let stored_email: Option<String> = if is_hiqlite() {
             DB::hql()
@@ -1390,11 +1447,13 @@ RETURNING email";
     pub async fn save_login_failure(&mut self) -> Result<(), ErrorResponse> {
         self.last_failed_login = Some(Utc::now().timestamp());
 
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE users SET last_failed_login = $1,
 failed_login_attempts = COALESCE(failed_login_attempts, 0) + 1
 WHERE id = $2
-RETURNING email, failed_login_attempts";
+RETURNING email, failed_login_attempts"
+        );
 
         let stored: Option<(String, i64)> = if is_hiqlite() {
             DB::hql()
@@ -1439,11 +1498,13 @@ RETURNING email, failed_login_attempts";
 
         // the reset proves the email it was sent to, `$3`: `email_verified` is set only while
         // the stored email is still that one
-        let sql = r"
+        let sql = sql!(
+            r"
 UPDATE users SET password = $1, password_expires = $2,
 email_verified = CASE WHEN email = $3 THEN true ELSE email_verified END
 WHERE id = $4
-RETURNING email, email_verified, enabled";
+RETURNING email, email_verified, enabled"
+        );
 
         let stored: Option<StoredReset> = if is_hiqlite() {
             DB::hql()
@@ -1533,7 +1594,7 @@ LIMIT $2"
                 );
 
                 if is_hiqlite() {
-                    DB::hql().query_as(sql, params!(q, limit)).await?
+                    DB::hql().query_map(sql, params!(q, limit)).await?
                 } else {
                     DB::pg_query(&sql, &[&q, &limit], size_hint).await?
                 }
@@ -1549,7 +1610,7 @@ LIMIT $2"
                 );
 
                 if is_hiqlite() {
-                    DB::hql().query_as(sql, params!(q, limit)).await?
+                    DB::hql().query_map(sql, params!(q, limit)).await?
                 } else {
                     DB::pg_query(&sql, &[&q, &limit], size_hint).await?
                 }
@@ -1565,7 +1626,7 @@ LIMIT $2"
                 );
 
                 if is_hiqlite() {
-                    DB::hql().query_as(sql, params!(q, limit)).await?
+                    DB::hql().query_map(sql, params!(q, limit)).await?
                 } else {
                     DB::pg_query(&sql, &[&q, &limit], size_hint).await?
                 }
@@ -1583,7 +1644,7 @@ LIMIT $2"
                 );
 
                 if is_hiqlite() {
-                    DB::hql().query_as(sql, params!(q, limit)).await?
+                    DB::hql().query_map(sql, params!(q, limit)).await?
                 } else {
                     DB::pg_query(&sql, &[&q, &limit], size_hint).await?
                 }
@@ -1605,7 +1666,7 @@ LIMIT $2"
         user_id: String,
         email_verified: bool,
     ) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE users SET email_verified = $1 WHERE id = $2 RETURNING email";
+        let sql = sql!("UPDATE users SET email_verified = $1 WHERE id = $2 RETURNING email");
         let email: Option<String> = if is_hiqlite() {
             DB::hql()
                 .execute_returning(sql, params!(email_verified, &user_id))
@@ -1813,6 +1874,17 @@ LIMIT $2"
             None
         };
 
+        // The email of a federated user is owned by its auth provider and synced from the
+        // upstream claim on every login, so any local change would be silently reverted by
+        // the next login and can lock the account out of both logins.
+        if user.federation_uid.is_some() && old_email.is_some() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "Cannot change the E-Mail address of a federated user, it is managed by the \
+                 auth provider",
+            ));
+        }
+
         user.email = upd_user.email;
         user.given_name = upd_user.given_name.unwrap_or_default();
         user.family_name = upd_user.family_name;
@@ -1891,7 +1963,7 @@ LIMIT $2"
 
     pub async fn update_language(&self) -> Result<(), ErrorResponse> {
         let lang = self.language.as_str();
-        let sql = "UPDATE users SET language = $1 WHERE id = $2";
+        let sql = sql!("UPDATE users SET language = $1 WHERE id = $2");
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(lang, &self.id)).await?;
@@ -1914,6 +1986,16 @@ LIMIT $2"
             // if the email should be updated, we do not do it directly -> send out confirmation
             // email to old AND new address
             if email != user.email {
+                // the request-side gate of the federated email lock in `User::update`, so no
+                // useless confirmation mail is sent out for an account the provider owns
+                if user.federation_uid.is_some() {
+                    return Err(ErrorResponse::new(
+                        ErrorResponseType::BadRequest,
+                        "Cannot change the E-Mail address of a federated user, it is managed \
+                         by the auth provider",
+                    ));
+                }
+
                 // the gate for a self-service change, and `confirm_email_address` refuses to apply
                 // such a link, so a config change mid-flight stays without effect
                 if RauthyConfig::get()
@@ -2045,7 +2127,7 @@ LIMIT $2"
     }
 
     pub async fn validate_email_free(email: String) -> Result<(), ErrorResponse> {
-        let sql = "SELECT 1 FROM users WHERE email = $1";
+        let sql = sql!("SELECT 1 FROM users WHERE email = $1");
 
         // emails are stored lowercased (see from_new_user_req / create_from_reg), so the
         // pre-check must compare against the normalized form as well
@@ -2279,6 +2361,16 @@ impl User {
         vars.user_registration.validate_email_name(&new_email)?;
 
         let mut user = Self::find(user_id).await?;
+
+        // A link created while the account was still local, or before the lock existed, must
+        // not overwrite the address the auth provider owns and syncs on every login.
+        if user.federation_uid.is_some() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "Cannot change the E-Mail address of a federated user, it is managed by the \
+                 auth provider",
+            ));
+        }
 
         // save data
         let old_email = user.email;
@@ -2523,16 +2615,6 @@ impl User {
     #[must_use]
     pub fn is_admin(&self) -> bool {
         self.roles_iter().any(|r| r == RAUTHY_ADMIN_ROLE)
-    }
-
-    async fn is_email_free(email: String) -> Result<(), ErrorResponse> {
-        match User::find_by_email(email).await {
-            Ok(_) => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "E-Mail is already in use",
-            )),
-            Err(_) => Ok(()),
-        }
     }
 
     /// Returns `true` if the passwords match and `false` if they don't.

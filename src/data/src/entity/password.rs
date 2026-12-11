@@ -1,7 +1,7 @@
 use crate::database::{Cache, DB};
 use actix_web::web;
 use argon2::{Algorithm, Argon2, PasswordHasher, Version};
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::generic::{
     PasswordHashTimesRequest, PasswordPolicyRequest, PasswordPolicyResponse,
 };
@@ -128,7 +128,7 @@ impl PasswordPolicy {
             return Ok(slf);
         }
 
-        let sql = "SELECT data FROM config WHERE id = 'password_policy'";
+        let sql = sql!("SELECT data FROM config WHERE id = 'password_policy'");
         let bytes: Vec<u8> = if is_hiqlite() {
             DB::hql().query_raw_one(sql, params!()).await?.get("data")
         } else {
@@ -146,7 +146,7 @@ impl PasswordPolicy {
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let data = serialize(&self)?;
 
-        let sql = "UPDATE config SET data = $1 WHERE id = 'password_policy'";
+        let sql = sql!("UPDATE config SET data = $1 WHERE id = 'password_policy'");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(data)).await?;
         } else {
@@ -189,7 +189,7 @@ impl From<PasswordPolicy> for PasswordPolicyResponse {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromPgRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow, FromPgRow)]
 pub struct RecentPasswordsEntity {
     pub user_id: String,
     // password hashes separated by \n
@@ -198,7 +198,7 @@ pub struct RecentPasswordsEntity {
 
 impl RecentPasswordsEntity {
     pub async fn create(user_id: &str, passwords: String) -> Result<(), ErrorResponse> {
-        let sql = "INSERT INTO recent_passwords (user_id, passwords) VALUES ($1, $2)";
+        let sql = sql!("INSERT INTO recent_passwords (user_id, passwords) VALUES ($1, $2)");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id, passwords)).await?;
         } else {
@@ -209,9 +209,12 @@ impl RecentPasswordsEntity {
     }
 
     pub async fn find(user_id: &str) -> Result<Self, ErrorResponse> {
-        let sql = "SELECT * FROM recent_passwords WHERE user_id = $1";
+        let sql = sql_map!(
+            RecentPasswordsEntity,
+            "SELECT * FROM recent_passwords WHERE user_id = $1"
+        );
         let res = if is_hiqlite() {
-            DB::hql().query_as_one(sql, params!(user_id)).await?
+            DB::hql().query_map_one(sql, params!(user_id)).await?
         } else {
             DB::pg_query_one(sql, &[&user_id]).await?
         };
@@ -219,7 +222,7 @@ impl RecentPasswordsEntity {
     }
 
     pub async fn save(self) -> Result<(), ErrorResponse> {
-        let sql = "UPDATE recent_passwords SET passwords = $1 WHERE user_id = $2";
+        let sql = sql!("UPDATE recent_passwords SET passwords = $1 WHERE user_id = $2");
         if is_hiqlite() {
             DB::hql()
                 .execute(sql, params!(self.passwords, self.user_id))

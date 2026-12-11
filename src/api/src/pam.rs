@@ -132,8 +132,13 @@ pub async fn post_getent(
         }
 
         Getent::Groups => {
-            let mut groups = PamGroup::find_all()
-                .await?
+            let (all_groups, all_users, links) = tokio::try_join!(
+                PamGroup::find_all(),
+                PamUser::find_all(),
+                PamGroupUserLink::find_all(),
+            )?;
+
+            let mut groups = all_groups
                 .into_iter()
                 .filter_map(|g| match g.typ {
                     PamGroupType::Immutable | PamGroupType::Host => None,
@@ -149,24 +154,32 @@ pub async fn post_getent(
                 })
                 .collect::<BTreeMap<u32, PamGroupMembersResponse>>();
 
-            let users = PamUser::find_all()
-                .await?
+            let users = all_users
                 .into_iter()
-                .map(|u| (u.id, u))
-                .collect::<BTreeMap<u32, PamUser>>();
+                .map(|u| (u.id, u.name))
+                .collect::<BTreeMap<u32, String>>();
 
-            let links = PamGroupUserLink::find_all().await?;
+            let mut wheel_members = Vec::new();
 
             for link in links {
-                if let Some(group) = groups.get_mut(&link.gid)
-                    && let Some(user) = users.get(&link.uid)
-                {
-                    group.members.push(user.name.clone());
+                if let Some(username) = users.get(&link.uid) {
+                    if link.gid == host.gid && link.wheel {
+                        wheel_members.push(username.clone());
+                    }
+                    if let Some(group) = groups.get_mut(&link.gid) {
+                        group.members.push(username.clone());
+                    }
                 }
             }
 
-            let mut res = groups.into_values().collect::<Vec<_>>();
-            res.push(host.build_wheel_group_response().await?);
+            let mut res = Vec::with_capacity(groups.len() + 1);
+            res.extend(groups.into_values());
+            res.push(PamGroupMembersResponse {
+                id: PAM_WHEEL_ID,
+                name: PAM_WHEEL_NAME.to_string(),
+                typ: PamGroupType::Immutable.into(),
+                members: wheel_members,
+            });
 
             PamGetentResponse::Groups(res)
         }
@@ -1079,26 +1092,32 @@ pub async fn get_pam_user(
 ) -> Result<HttpResponse, ErrorResponse> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Read)?;
 
-    let pam_user = PamUser::find_by_id(uid.into_inner()).await?;
+    let uid = uid.into_inner();
+    let authorized_keys_fut = async {
+        if validate_authorized_keys_enabled().is_ok() {
+            AuthorizedKey::find_by_uid(uid).await.map(Some)
+        } else {
+            Ok(None)
+        }
+    };
+
+    let (pam_user, group_links, authorized_keys) = tokio::try_join!(
+        PamUser::find_by_id(uid),
+        PamGroupUserLink::find_for_user(uid),
+        authorized_keys_fut,
+    )?;
 
     let home_dir = pam_user.home_dir();
-    let groups = PamGroupUserLink::find_for_user(pam_user.id)
-        .await?
+    let groups = group_links
         .into_iter()
         .map(rauthy_api_types::pam::PamGroupUserLink::from)
         .collect::<Vec<_>>();
 
-    let authorized_keys = if validate_authorized_keys_enabled().is_ok() {
-        Some(
-            AuthorizedKey::find_by_uid(pam_user.id)
-                .await?
-                .into_iter()
-                .map(PamSshAuthKeyResponse::from)
-                .collect::<Vec<_>>(),
-        )
-    } else {
-        None
-    };
+    let authorized_keys = authorized_keys.map(|keys| {
+        keys.into_iter()
+            .map(PamSshAuthKeyResponse::from)
+            .collect::<Vec<_>>()
+    });
 
     let resp = PamUserDetailsResponse {
         id: pam_user.id,

@@ -41,6 +41,9 @@ pub struct AccessToken {
     #[serde(flatten)]
     pub common: CommonClaims,
 
+    pub auth_time: Option<i64>,
+    pub amr: Option<Vec<String>>,
+
     // pub scope: &'a str,
     pub allowed_origins: Option<Vec<String>>,
     // user part
@@ -113,7 +116,9 @@ impl IdToken {
         JwtToken::validate_claims_into(token, Some(TokenType::Id), buf).await?;
         let slf = serde_json::from_slice::<Self>(buf)?;
 
-        if OidcProvider::config()?.email_verified && slf.email_verified != Some(true) {
+        // Only reject an explicitly unverified email. A missing claim means the `email`
+        // scope was not requested, which stays valid for clients that do not need email.
+        if OidcProvider::config()?.email_verified && slf.email_verified == Some(false) {
             return Err(RauthyError::InvalidClaims("'email_verified' is false"));
         }
         // we want to validate the nonce manually each time for more efficiency

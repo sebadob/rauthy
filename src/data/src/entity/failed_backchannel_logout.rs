@@ -1,11 +1,11 @@
 use crate::database::DB;
-use hiqlite::macros::params;
+use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;
 use serde::Deserialize;
 
-#[derive(Debug, Deserialize, FromPgRow)]
+#[derive(Debug, Deserialize, FromRow, FromPgRow)]
 pub struct FailedBackchannelLogout {
     pub client_id: String,
     // both `sub` and `sid` may be empty but cannot be NULL because Postgres requires
@@ -24,11 +24,13 @@ impl FailedBackchannelLogout {
         let sub = sub.unwrap_or_default();
         let sid = sid.unwrap_or_default();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 INSERT INTO failed_backchannel_logouts AS f (client_id, sub, sid, retry_count)
 VALUES ($1, $2, $3, 0)
 ON CONFLICT (client_id, sub, sid)
-DO UPDATE SET retry_count = f.retry_count + 1";
+DO UPDATE SET retry_count = f.retry_count + 1"
+        );
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(client_id, sub, sid)).await?;
@@ -40,9 +42,12 @@ DO UPDATE SET retry_count = f.retry_count + 1";
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = "SELECT * FROM failed_backchannel_logouts";
+        let sql = sql_map!(
+            FailedBackchannelLogout,
+            "SELECT * FROM failed_backchannel_logouts"
+        );
         let res = if is_hiqlite() {
-            DB::hql().query_as(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 0).await?
         };
@@ -51,9 +56,11 @@ DO UPDATE SET retry_count = f.retry_count + 1";
     }
 
     pub async fn delete(self) -> Result<(), ErrorResponse> {
-        let sql = r"
+        let sql = sql!(
+            r"
 DELETE FROM failed_backchannel_logouts
-WHERE client_id = $1 AND sub = $2 AND sid = $3";
+WHERE client_id = $1 AND sub = $2 AND sid = $3"
+        );
 
         if is_hiqlite() {
             DB::hql()
@@ -74,9 +81,11 @@ WHERE client_id = $1 AND sub = $2 AND sid = $3";
         let sub = sub.unwrap_or_default();
         let sid = sid.unwrap_or_default();
 
-        let sql = r"
+        let sql = sql!(
+            r"
 DELETE FROM failed_backchannel_logouts
-WHERE client_id = $1 AND sub = $2 AND sid = $3";
+WHERE client_id = $1 AND sub = $2 AND sid = $3"
+        );
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(client_id, sub, sid)).await?;
@@ -88,7 +97,7 @@ WHERE client_id = $1 AND sub = $2 AND sid = $3";
     }
 
     pub async fn delete_all_by_client(client_id: String) -> Result<(), ErrorResponse> {
-        let sql = "DELETE FROM failed_backchannel_logouts WHERE client_id = $1";
+        let sql = sql!("DELETE FROM failed_backchannel_logouts WHERE client_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(client_id)).await?;
         } else {
