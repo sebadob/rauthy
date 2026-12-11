@@ -169,6 +169,8 @@ more secure) and how many concurrent logins at the exact same time you need to s
 
 - [x] Fully working OIDC / OAuth 2 provider
 - [x] PAM logins via custom PAM + NSS modules
+- [x] Self-service SSH public keys for PAM users via `AuthorizedKeysCommand`
+- [x] Read-only LDAP backend (for logins only, incomplete on purpose)
 - [x] [Hiqlite](https://github.com/sebadob/hiqlite) or Postgres as database
 - [x] Fast and efficient with low footprint
 - [x] Secure default values
@@ -177,15 +179,21 @@ more secure) and how many concurrent logins at the exact same time you need to s
 - [x] True passwordless accounts with E-Mail + Magic Link + Passkey
 - [x] Passkeys as Security Keys (don't consume storage slot) or Discoverable Credentials
 - [x] FIDO Device Attestation
+- [x] Optional OTP per E-Mail
 - [x] Dedicated Admin UI
+- [x] Delegated Group-Admins that can manage specific user groups
 - [x] Account dashboard UI for each user with self-service
 - [x] OpenID Connect Dynamic Client Registration
 - [x] OpenID Connect RP Initiated Logout
 - [x] OpenID Connect Backchannel Logout
 - [x] OAuth 2 Device Authorization Grant flow
+- [x] Token Exchange flow
+- [x] RFC 8707 resource indicators with per-client `allowed_resources` and `default_aud`
 - [x] Upstream Authentication Providers (Login with ...)
+- [x] Automatic upstream provider claims mapping to local roles and groups
 - [x] DPoP tokens for decentralized login flows
 - [x] Ephemeral (CIMD), dynamic clients for decentralized login flows
+- [x] Authorization server for MCP custom connectors via CIMD and RFC 8414 discovery
 - [x] SCIM v2 for downstream clients
 - [x] All End-User facing sites support i18n server-side translation with the possibility to add
       more languages
@@ -203,6 +211,7 @@ more secure) and how many concurrent logins at the exact same time you need to s
 - [x] Dedicated `forward_auth` endpoint, in addition to the existing userinfo, with support for
       configurable trusted auth headers
 - [x] Optional event notifications via: E-Mail, Matrix, Slack
+- [x] Custom E-Mail broadcast to filtered user groups, with optional scheduling
 - [x] Optional Force MFA for the Admin UI
 - [x] Optional Force MFA for each client
 - [x] Restrict logins to clients via group prefix
@@ -226,6 +235,8 @@ more secure) and how many concurrent logins at the exact same time you need to s
 - [x] Account conversions between traditional password and Passkey only
 - [x] Optional open user registration
 - [x] Optional user registration domain restriction
+- [x] Optional user consent with Admin visibility and optional remote consent documents
+- [x] Terms of Service (ToS) acceptance with immutable versions and optional transition time
 - [x] App version update checker
 - [x] SwaggerUI documentation
 - [x] Configurable E-Mail templates for NewPassword + ResetPassword events
@@ -233,7 +244,10 @@ more secure) and how many concurrent logins at the exact same time you need to s
 - [x] No-Setup migrations between different databases (Yes, even
       between [Hiqlite](https://github.com/sebadob/hiqlite)
       and Postgres)
+- [x] Declarative bootstrap from JSON files (users, groups, roles, scopes, clients, API keys)
+      with optional reconcile on every start
 - [x] Hot-Reload TLS certificates without restart
+- [x] PQC TLS KEX
 - [x] Can serve a basic `webid` document
 - [x] Experimental FedCM support
 
