@@ -1,4 +1,3 @@
-use crate::ListenScheme;
 use crate::email::mailer::{EMail, SmtpConnMode};
 use crate::email::mailer_callback::EMailCallback;
 use crate::entity::clients::Client;
@@ -10,6 +9,7 @@ use crate::fido_mds::masks::{AttachmentHintMask, KeyProtectionMask, MdsCertLevel
 use crate::migration::bootstrap::generated_secrets;
 use crate::secrets::RauthySecrets;
 use crate::vault_config::VaultConfig;
+use crate::{ListenScheme, UdsPermissions};
 use chrono::{DateTime, Utc};
 use cryptr::EncKeys;
 use hiqlite::NodeConfig;
@@ -744,6 +744,7 @@ impl Default for Vars {
                 port_http: 8080,
                 port_https: 8443,
                 scheme: "http_https".into(),
+                uds_permissions: UdsPermissions::default(),
                 pub_url: String::default(),
                 http_workers: 0,
                 proxy_mode: false,
@@ -3992,6 +3993,12 @@ impl Vars {
         if let Some(v) = t_str(&mut table, "server", "scheme", "LISTEN_SCHEME") {
             self.server.scheme = v.into();
         }
+        if let Some(v) = t_str(&mut table, "server", "uds_permissions", "UDS_PERMISSIONS") {
+            let Ok(perms) = UdsPermissions::from_str(&v) else {
+                panic!("Invalid value for `server.uds_permissions`: '{v}'");
+            };
+            self.server.uds_permissions = perms;
+        }
         if let Some(v) = t_str(&mut table, "server", "pub_url", "PUB_URL") {
             self.server.pub_url = v;
         }
@@ -5716,6 +5723,7 @@ pub struct VarsServer {
     pub port_http: u16,
     pub port_https: u16,
     pub scheme: Cow<'static, str>,
+    pub uds_permissions: UdsPermissions,
     pub pub_url: String,
     pub http_workers: u16,
     pub proxy_mode: bool,
@@ -7444,5 +7452,15 @@ clients = ['rauthy']
 alg = 'ML-DSA-65'
 ",
         );
+    }
+
+    #[test]
+    fn uds_permissions_default_and_parse() {
+        let mut vars = Vars::default();
+        assert_eq!(vars.server.uds_permissions, UdsPermissions::Public);
+
+        let mut table: toml::Table = toml::from_str("[server]\nuds_permissions = 'owner'").unwrap();
+        vars.parse_server(&mut table);
+        assert_eq!(vars.server.uds_permissions, UdsPermissions::Owner);
     }
 }

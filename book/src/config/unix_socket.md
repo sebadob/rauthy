@@ -22,6 +22,16 @@ listen_address = "0.0.0.0"
 # overwritten by: LISTEN_SCHEME
 scheme = "unix_https"
 
+# Permissions for the UNIX domain socket, only used when 'scheme' is
+# 'unix_http' or 'unix_https'. Valid values:
+# owner | owner_group | public
+# Sets the mode of the socket file and its parent directory. Check out
+# the 'Socket Permissions' section below for details.
+#
+# default: public
+# overwritten by: UDS_PERMISSIONS
+uds_permissions = "public"
+
 # When rauthy is running behind a reverse proxy, set to true
 #
 # default: false
@@ -46,8 +56,30 @@ headers (for example, `X-Forwarded-For`), and set `PROXY_MODE` to let Rauthy rea
 everything is set, check the `/auth/v1/whoami` endpoint to see if your IP address is shown
 correctly.
 
-It is also recommended to use POSIX ACLs to limit access to Rauthy socket to your reverse proxy, so
-other UNIX users won't be able to connect to the socket directly and bypass the reverse proxy.
+## Socket Permissions
+
+`uds_permissions` controls who may connect to the socket, and protects the socket path from being
+replaced by another process while Rauthy is down. It only applies when `scheme` is set to
+`unix_http` or `unix_https`.
+
+| Value         | Socket file | Parent directory | Who can connect      |
+| ------------- | ----------- | ---------------- | -------------------- |
+| `owner`       | `0o600`     | `0o700`          | owner only           |
+| `owner_group` | `0o660`     | `0o750`          | owner and group      |
+| `public`      | `0o666`     | `0o755`          | everyone (default)   |
+
+Rauthy creates the parent directory if it is missing, and applies both modes on every startup. Only
+the owner of the directory gets write permission on it, because write permission on a directory
+allows replacing its entries. Without that restriction, any process that can write the directory
+could unlink the socket and bind a fake one at the same path while Rauthy is down, and clients
+would connect to it instead of Rauthy.
+
+Applying the modes requires ownership of the directory or root privileges. A directory owned by
+another user makes the startup fail with a permission error.
+
+The default `public` keeps the socket reachable for everyone, which suits a reverse proxy running
+as a different user. Use `owner` or `owner_group` when the proxy runs as the same user or in the
+same group as Rauthy. POSIX ACLs remain an option for access rules beyond owner and group.
 
 > [!TIP]
 > If you want to listen on a socket that you mount inside a container, you most probably will have 
