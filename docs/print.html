@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-0cdbe99d.js";
+            window.path_to_searchindex_js = "searchindex-d4059a70.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a3da8eef.js"></script>
@@ -409,7 +409,7 @@ the <a href="#minimal-production-config">Minimal Production Config</a>.</p>
 <p>For getting a first look at Rauthy, you can start it with docker (or any other container runtime) on
 your localhost. The image contains a basic default config which is sufficient for local testing
 (don’t use it in production, it contains hardcoded secrets).</p>
-<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.2
+<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.3
 </code></pre>
 <blockquote class="blockquote-tag blockquote-tag-warning">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Warning</p>
@@ -443,7 +443,7 @@ a minimal setup that is able to send E-Mails. The easiest way (works on localhos
       - "1080:1080"
 
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.38.2
+    image: ghcr.io/sebadob/rauthy:0.38.3
     environment:
       - LOCAL_TEST=true
       - SMTP_URL=mailcrab
@@ -550,7 +550,7 @@ the <a href="#production-config">Production Config</a> section.</p>
     -v $(pwd)/rauthy/data:/app/data \
     -p 8443:8443 \
     --name rauthy \
-    ghcr.io/sebadob/rauthy:0.38.2
+    ghcr.io/sebadob/rauthy:0.38.3
 </code></pre>
 <ul>
 <li><code>-v $(pwd)/rauthy/config.toml:/app/config.toml</code> mounts the config in the correct place</li>
@@ -792,7 +792,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: rauthy
-          image: ghcr.io/sebadob/rauthy:0.38.2
+          image: ghcr.io/sebadob/rauthy:0.38.3
           securityContext:
             capabilities:
               drop:
@@ -1252,7 +1252,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.2
+    image: ghcr.io/sebadob/rauthy:0.38.3
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -1422,7 +1422,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.2
+    image: ghcr.io/sebadob/rauthy:0.38.3
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -3162,11 +3162,11 @@ they are using. For instance, when you deploy Rauthy at your company for all int
 you may only want users to register with their work E-Mail:</p>
 <pre><code class="language-toml">[user_registration]
 # Can be used when 'open_user_reg = true' to restrict the domains for
-# a registration. For instance, set it to
-# 'user_reg_domain_restriction = gmail.com' to allow only
-# registrations with 'user@gmail.com'.
+# a registration. Accepts a single String or an Array of Strings. For
+# instance, set it to 'user_reg_domain_restriction = gmail.com' to allow
+# only registrations with 'user@gmail.com'.
 #
-# overwritten by: USER_REG_DOMAIN_RESTRICTION
+# overwritten by: USER_REG_DOMAIN_RESTRICTION - single String or \n separated values
 domain_restriction = 'my-domain.com'
 </code></pre>
 <p>The restriction is not limited to the registration form itself. It applies to every address a user
@@ -3178,9 +3178,13 @@ The same applies to the <code>domain_blacklist</code>, the <code>reserved_names<
 <p>Both domain rules are compared against the exact domain part of the address, everything after the
 last <code>@</code>, and they are case-insensitive. With <code>domain_restriction = 'my-domain.com'</code>, the address
 <code>me@my-domain.com</code> is allowed, while <code>me@MY-DOMAIN.com</code> is allowed as well, and
-<code>me@sub.my-domain.com</code>, <code>me@evil-my-domain.com</code> and <code>me@my-domain.com.evil.tld</code> are not. A
-restriction covers exactly one mail server, the way a <code>reserved_names</code> entry covers exactly one
-mailbox.</p>
+<code>me@sub.my-domain.com</code>, <code>me@evil-my-domain.com</code> and <code>me@my-domain.com.evil.tld</code> are not. Every
+entry of the restriction covers exactly one mail server, the way a <code>reserved_names</code> entry covers
+exactly one mailbox.</p>
+<p>The value accepts a single String or an Array of Strings. The registration form lists all allowed
+domains comma-separated, and registrations only work with an address of one of them. With a single
+domain, the form displays that fixed domain exactly as before. The env override
+<code>USER_REG_DOMAIN_RESTRICTION</code> accepts newline-separated values as well.</p>
 <h2 id="domain-blacklisting"><a class="header" href="#domain-blacklisting">Domain Blacklisting</a></h2>
 <p>If you have opened your registration to anyone, you will get into the situation at some point, where
 evil people will create accounts only for checking out your security and trying to break in, execute
@@ -3202,11 +3206,11 @@ these domains. They just cannot be used for self-registration anymore.</p>
 <p>You have the following config option:</p>
 <pre><code class="language-toml">[user_registration]
 # Can be used when 'open_user_reg = true' to restrict the domains for
-# a registration. For instance, set it to
-# 'user_reg_domain_restriction = gmail.com' to allow only
-# registrations with 'user@gmail.com'.
+# a registration. Accepts a single String or an Array of Strings. For
+# instance, set it to 'user_reg_domain_restriction = gmail.com' to allow
+# only registrations with 'user@gmail.com'.
 #
-# overwritten by: USER_REG_DOMAIN_RESTRICTION
+# overwritten by: USER_REG_DOMAIN_RESTRICTION - single String or \n separated values
 #domain_restriction = 'my-domain.com'
 
 # If `open_user_reg = true`, you can blacklist certain domains on
@@ -4023,6 +4027,16 @@ listen_address = "0.0.0.0"
 # overwritten by: LISTEN_SCHEME
 scheme = "unix_https"
 
+# Permissions for the UNIX domain socket, only used when 'scheme' is
+# 'unix_http' or 'unix_https'. Valid values:
+# owner | owner_group | public
+# Sets the mode of the socket file and its parent directory. Check out
+# the 'Socket Permissions' section below for details.
+#
+# default: public
+# overwritten by: UDS_PERMISSIONS
+uds_permissions = "public"
+
 # When rauthy is running behind a reverse proxy, set to true
 #
 # default: false
@@ -4043,8 +4057,32 @@ Rate-limits and IP blacklists will apply on all visitors at the same time.</p>
 headers (for example, <code>X-Forwarded-For</code>), and set <code>PROXY_MODE</code> to let Rauthy read the IP. Once
 everything is set, check the <code>/auth/v1/whoami</code> endpoint to see if your IP address is shown
 correctly.</p>
-<p>It is also recommended to use POSIX ACLs to limit access to Rauthy socket to your reverse proxy, so
-other UNIX users won’t be able to connect to the socket directly and bypass the reverse proxy.</p>
+<h2 id="socket-permissions"><a class="header" href="#socket-permissions">Socket Permissions</a></h2>
+<p><code>uds_permissions</code> controls who may connect to the socket, and protects the socket path from being
+replaced by another process while Rauthy is down. It only applies when <code>scheme</code> is set to
+<code>unix_http</code> or <code>unix_https</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Value</th><th>Socket file</th><th>Parent directory</th><th>Who can connect</th></tr>
+</thead>
+<tbody>
+<tr><td><code>owner</code></td><td><code>0o600</code></td><td><code>0o700</code></td><td>owner only</td></tr>
+<tr><td><code>owner_group</code></td><td><code>0o660</code></td><td><code>0o750</code></td><td>owner and group</td></tr>
+<tr><td><code>public</code></td><td><code>0o666</code></td><td><code>0o755</code></td><td>everyone (default)</td></tr>
+</tbody>
+</table>
+</div>
+<p>Rauthy creates the parent directory if it is missing, and applies both modes on every startup. Only
+the owner of the directory gets write permission on it, because write permission on a directory
+allows replacing its entries. Without that restriction, any process that can write the directory
+could unlink the socket and bind a fake one at the same path while Rauthy is down, and clients
+would connect to it instead of Rauthy.</p>
+<p>Applying the modes requires ownership of the directory or root privileges. A directory owned by
+another user makes the startup fail with a permission error.</p>
+<p>The default <code>public</code> keeps the socket reachable for everyone, which suits a reverse proxy running
+as a different user. Use <code>owner</code> or <code>owner_group</code> when the proxy runs as the same user or in the
+same group as Rauthy. POSIX ACLs remain an option for access rules beyond owner and group.</p>
 <blockquote class="blockquote-tag blockquote-tag-tip">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"></path></svg>Tip</p>
 <p>If you want to listen on a socket that you mount inside a container, you most probably will have
@@ -7078,6 +7116,19 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 # default: false
 # overwritten by: ATPROTO_ENABLE
 #enable = false
+# If `true`, a new account is created on the first ATProto login. Mimics
+# the `auto_onboarding` option of the other auth providers.
+#
+# default: false
+# overwritten by: ATPROTO_AUTO_ONBOARDING
+#auto_onboarding = false
+# If `true`, an existing account with a matching E-Mail is linked to the
+# upstream ATProto identity without the explicit link flow. Mimics the
+# `auto_link` option of the other auth providers.
+#
+# default: false
+# overwritten by: ATPROTO_AUTO_LINK
+#auto_link = false
 
 [auth_headers]
 # You can enable authn/authz headers which would be added to the
@@ -9659,6 +9710,19 @@ port_https = 8443
 # default: http_https
 # overwritten by: LISTEN_SCHEME
 scheme = 'http_https'
+
+# Permissions for the UNIX domain socket, only used when 'scheme' is
+# 'unix_http' or 'unix_https'. Valid values:
+# owner | owner_group | public
+# Sets the mode of the socket file and its parent directory. The default
+# keeps the socket reachable for everyone, while locking write permission
+# on the parent directory to its owner, so no other process can replace
+# the socket. Check out the UNIX domain socket documentation page for
+# details.
+#
+# default: public
+# overwritten by: UDS_PERMISSIONS
+#uds_permissions = 'public'
 
 # The Public URL of the whole deployment
 # The LISTEN_SCHEME + PUB_URL must match the HTTP ORIGIN HEADER

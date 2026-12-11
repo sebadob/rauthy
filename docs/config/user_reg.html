@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-0cdbe99d.js";
+            window.path_to_searchindex_js = "../searchindex-d4059a70.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a3da8eef.js"></script>
@@ -228,11 +228,11 @@ they are using. For instance, when you deploy Rauthy at your company for all int
 you may only want users to register with their work E-Mail:</p>
 <pre><code class="language-toml">[user_registration]
 # Can be used when 'open_user_reg = true' to restrict the domains for
-# a registration. For instance, set it to
-# 'user_reg_domain_restriction = gmail.com' to allow only
-# registrations with 'user@gmail.com'.
+# a registration. Accepts a single String or an Array of Strings. For
+# instance, set it to 'user_reg_domain_restriction = gmail.com' to allow
+# only registrations with 'user@gmail.com'.
 #
-# overwritten by: USER_REG_DOMAIN_RESTRICTION
+# overwritten by: USER_REG_DOMAIN_RESTRICTION - single String or \n separated values
 domain_restriction = 'my-domain.com'
 </code></pre>
 <p>The restriction is not limited to the registration form itself. It applies to every address a user
@@ -244,9 +244,13 @@ The same applies to the <code>domain_blacklist</code>, the <code>reserved_names<
 <p>Both domain rules are compared against the exact domain part of the address, everything after the
 last <code>@</code>, and they are case-insensitive. With <code>domain_restriction = 'my-domain.com'</code>, the address
 <code>me@my-domain.com</code> is allowed, while <code>me@MY-DOMAIN.com</code> is allowed as well, and
-<code>me@sub.my-domain.com</code>, <code>me@evil-my-domain.com</code> and <code>me@my-domain.com.evil.tld</code> are not. A
-restriction covers exactly one mail server, the way a <code>reserved_names</code> entry covers exactly one
-mailbox.</p>
+<code>me@sub.my-domain.com</code>, <code>me@evil-my-domain.com</code> and <code>me@my-domain.com.evil.tld</code> are not. Every
+entry of the restriction covers exactly one mail server, the way a <code>reserved_names</code> entry covers
+exactly one mailbox.</p>
+<p>The value accepts a single String or an Array of Strings. The registration form lists all allowed
+domains comma-separated, and registrations only work with an address of one of them. With a single
+domain, the form displays that fixed domain exactly as before. The env override
+<code>USER_REG_DOMAIN_RESTRICTION</code> accepts newline-separated values as well.</p>
 <h2 id="domain-blacklisting"><a class="header" href="#domain-blacklisting">Domain Blacklisting</a></h2>
 <p>If you have opened your registration to anyone, you will get into the situation at some point, where
 evil people will create accounts only for checking out your security and trying to break in, execute
@@ -268,11 +272,11 @@ these domains. They just cannot be used for self-registration anymore.</p>
 <p>You have the following config option:</p>
 <pre><code class="language-toml">[user_registration]
 # Can be used when 'open_user_reg = true' to restrict the domains for
-# a registration. For instance, set it to
-# 'user_reg_domain_restriction = gmail.com' to allow only
-# registrations with 'user@gmail.com'.
+# a registration. Accepts a single String or an Array of Strings. For
+# instance, set it to 'user_reg_domain_restriction = gmail.com' to allow
+# only registrations with 'user@gmail.com'.
 #
-# overwritten by: USER_REG_DOMAIN_RESTRICTION
+# overwritten by: USER_REG_DOMAIN_RESTRICTION - single String or \n separated values
 #domain_restriction = 'my-domain.com'
 
 # If `open_user_reg = true`, you can blacklist certain domains on

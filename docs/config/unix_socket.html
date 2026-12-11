@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-0cdbe99d.js";
+            window.path_to_searchindex_js = "../searchindex-d4059a70.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a3da8eef.js"></script>
@@ -195,6 +195,16 @@ listen_address = "0.0.0.0"
 # overwritten by: LISTEN_SCHEME
 scheme = "unix_https"
 
+# Permissions for the UNIX domain socket, only used when 'scheme' is
+# 'unix_http' or 'unix_https'. Valid values:
+# owner | owner_group | public
+# Sets the mode of the socket file and its parent directory. Check out
+# the 'Socket Permissions' section below for details.
+#
+# default: public
+# overwritten by: UDS_PERMISSIONS
+uds_permissions = "public"
+
 # When rauthy is running behind a reverse proxy, set to true
 #
 # default: false
@@ -215,8 +225,32 @@ Rate-limits and IP blacklists will apply on all visitors at the same time.</p>
 headers (for example, <code>X-Forwarded-For</code>), and set <code>PROXY_MODE</code> to let Rauthy read the IP. Once
 everything is set, check the <code>/auth/v1/whoami</code> endpoint to see if your IP address is shown
 correctly.</p>
-<p>It is also recommended to use POSIX ACLs to limit access to Rauthy socket to your reverse proxy, so
-other UNIX users won’t be able to connect to the socket directly and bypass the reverse proxy.</p>
+<h2 id="socket-permissions"><a class="header" href="#socket-permissions">Socket Permissions</a></h2>
+<p><code>uds_permissions</code> controls who may connect to the socket, and protects the socket path from being
+replaced by another process while Rauthy is down. It only applies when <code>scheme</code> is set to
+<code>unix_http</code> or <code>unix_https</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Value</th><th>Socket file</th><th>Parent directory</th><th>Who can connect</th></tr>
+</thead>
+<tbody>
+<tr><td><code>owner</code></td><td><code>0o600</code></td><td><code>0o700</code></td><td>owner only</td></tr>
+<tr><td><code>owner_group</code></td><td><code>0o660</code></td><td><code>0o750</code></td><td>owner and group</td></tr>
+<tr><td><code>public</code></td><td><code>0o666</code></td><td><code>0o755</code></td><td>everyone (default)</td></tr>
+</tbody>
+</table>
+</div>
+<p>Rauthy creates the parent directory if it is missing, and applies both modes on every startup. Only
+the owner of the directory gets write permission on it, because write permission on a directory
+allows replacing its entries. Without that restriction, any process that can write the directory
+could unlink the socket and bind a fake one at the same path while Rauthy is down, and clients
+would connect to it instead of Rauthy.</p>
+<p>Applying the modes requires ownership of the directory or root privileges. A directory owned by
+another user makes the startup fail with a permission error.</p>
+<p>The default <code>public</code> keeps the socket reachable for everyone, which suits a reverse proxy running
+as a different user. Use <code>owner</code> or <code>owner_group</code> when the proxy runs as the same user or in the
+same group as Rauthy. POSIX ACLs remain an option for access rules beyond owner and group.</p>
 <blockquote class="blockquote-tag blockquote-tag-tip">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"></path></svg>Tip</p>
 <p>If you want to listen on a socket that you mount inside a container, you most probably will have
