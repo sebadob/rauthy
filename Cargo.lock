@@ -5164,7 +5164,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-i18n"
-version = "0.38.1-20261201"
+version = "0.38.2"
 dependencies = [
  "phf 0.14.0",
  "pretty_assertions",
@@ -5176,7 +5176,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-i18n-prep"
-version = "0.38.1-20261201"
+version = "0.38.2"
 dependencies = [
  "async-compression",
  "blake2",
