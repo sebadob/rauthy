@@ -3,8 +3,10 @@
 use crate::entity::sessions::Session;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use rauthy_api_types::users::ActiveOtp;
+use rauthy_error::{ErrorResponse, ErrorResponseType};
 use std::fmt::{Display, Formatter};
 use std::ops::BitOrAssign;
+use std::str::FromStr;
 
 pub mod api_cookie;
 pub mod database;
@@ -148,6 +150,101 @@ impl Display for ListenScheme {
             ListenScheme::UnixHttp => write!(f, "unix+http"),
             #[cfg(not(target_os = "windows"))]
             ListenScheme::UnixHttps => write!(f, "unix+https"),
+        }
+    }
+}
+
+/// Permission presets for a UNIX domain socket and its parent directory.
+///
+/// Write permission on a directory controls creating and deleting its entries, so only the owner
+/// ever gets it on the socket directory. That is what stops another process from unlinking a stale
+/// socket and binding a fake one at the same path while Rauthy is down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UdsPermissions {
+    Owner,
+    OwnerGroup,
+    #[default]
+    Public,
+}
+
+impl UdsPermissions {
+    #[must_use]
+    pub fn socket_mode(&self) -> u32 {
+        match self {
+            Self::Owner => 0o600,
+            Self::OwnerGroup => 0o660,
+            Self::Public => 0o666,
+        }
+    }
+
+    #[must_use]
+    pub fn dir_mode(&self) -> u32 {
+        match self {
+            Self::Owner => 0o700,
+            Self::OwnerGroup => 0o750,
+            Self::Public => 0o755,
+        }
+    }
+}
+
+impl Display for UdsPermissions {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Owner => write!(f, "owner"),
+            Self::OwnerGroup => write!(f, "owner_group"),
+            Self::Public => write!(f, "public"),
+        }
+    }
+}
+
+impl FromStr for UdsPermissions {
+    type Err = ErrorResponse;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "owner" => Ok(Self::Owner),
+            "owner_group" => Ok(Self::OwnerGroup),
+            "public" => Ok(Self::Public),
+            _ => Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "Cannot parse UdsPermissions",
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod uds_permissions_tests {
+    use super::UdsPermissions;
+    use std::str::FromStr;
+
+    #[test]
+    fn from_str_round_trips_through_display() {
+        for value in ["owner", "owner_group", "public"] {
+            let perms = UdsPermissions::from_str(value).unwrap();
+            assert_eq!(perms.to_string(), value);
+        }
+    }
+
+    #[test]
+    fn invalid_value_is_rejected() {
+        assert!(UdsPermissions::from_str("root").is_err());
+    }
+
+    #[test]
+    fn dir_mode_never_grants_write_to_group_or_other() {
+        // Write permission on a directory lets its entries be replaced, so only the owner may
+        // ever have it. That is what prevents socket mocking while Rauthy is down.
+        for perms in [
+            UdsPermissions::Owner,
+            UdsPermissions::OwnerGroup,
+            UdsPermissions::Public,
+        ] {
+            assert_eq!(
+                perms.dir_mode() & 0o022,
+                0,
+                "preset {perms} leaks dir write bits"
+            );
         }
     }
 }

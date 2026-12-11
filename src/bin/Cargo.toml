@@ -123,3 +123,8 @@ missing_panics_doc = "allow"
 struct_excessive_bools = "allow"
 struct_field_names = "allow"
 wildcard_imports = "allow"
+
+# jemalloc is compiled out when `profiling` is enabled (see main.rs), so the dependency is
+# legitimately unused in that feature combination.
+[lints.cargo]
+unused_dependencies = "allow"

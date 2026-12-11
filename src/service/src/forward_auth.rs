@@ -446,6 +446,14 @@ fn get_header_alt<'a>(
 
 #[inline]
 fn validate_proxy(req: &HttpRequest) -> Result<(), ErrorResponse> {
+    // the proxy can always be trusted when listening on UDS
+    if matches!(
+        RauthyConfig::get().vars.server.scheme.as_ref(),
+        "unix_http" | "unix_https"
+    ) {
+        return Ok(());
+    }
+
     let mut is_match = false;
 
     let proxy_ip = match req.connection_info().peer_addr() {
