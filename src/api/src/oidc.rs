@@ -344,20 +344,23 @@ fn build_authorize_resp(
     origin_header: Option<(HeaderName, HeaderValue)>,
     browser_id: &BrowserId,
 ) -> HttpResponse {
-    let (body, encoding) = if accept_encoding.contains(&"gzip".parse().unwrap()) {
-        // for dynamic, fast compression, gzip wins over brotli
-        (compress_gzip_dyn(body), "gzip")
-    } else if accept_encoding.contains(&"br".parse().unwrap()) {
-        (compress_br_dyn(body), "br")
-    } else {
-        (BoxBody::new(body), "none")
-    };
+    let (body, encoding): (BoxBody, Option<&'static str>) =
+        if accept_encoding.contains(&"gzip".parse().unwrap()) {
+            // for dynamic, fast compression, gzip wins over brotli
+            (compress_gzip_dyn(body), Some("gzip"))
+        } else if accept_encoding.contains(&"br".parse().unwrap()) {
+            (compress_br_dyn(body), Some("br"))
+        } else {
+            (BoxBody::new(body), None)
+        };
 
     let mut builder = HttpResponse::Ok();
     builder
         .insert_header(HEADER_HTML)
-        .insert_header((CONTENT_ENCODING, encoding))
         .insert_header((VARY, VARY_ENCODING));
+    if let Some(encoding) = encoding {
+        builder.insert_header((CONTENT_ENCODING, encoding));
+    }
 
     if browser_id.needs_set_new() == BrowserIdSetNew::Yes {
         builder.cookie(BrowserId::new_cookie());

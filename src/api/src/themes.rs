@@ -47,16 +47,19 @@ pub async fn get_theme(
         AcceptEncoding::None => BoxBody::new(ThemeCssFull::plain(client_id).await?),
     };
 
-    Ok(HttpResponse::build(StatusCode::OK)
+    let mut builder = HttpResponse::build(StatusCode::OK);
+    builder
         .insert_header((CONTENT_TYPE, HeaderValue::from_static("text/css")))
-        .insert_header((CONTENT_ENCODING, enc.value()))
         .insert_header((VARY, VARY_ENCODING))
         .insert_header((
             CACHE_CONTROL,
             HeaderValue::from_static("max-age=31104000, public"),
-        ))
-        // .insert_header((ETAG, etag))
-        .body(body))
+        ));
+    // .insert_header((ETAG, etag))
+    if let Some(encoding) = enc.value() {
+        builder.insert_header((CONTENT_ENCODING, encoding));
+    }
+    Ok(builder.body(body))
 }
 
 /// Get the theme as a JSON object for the Admin UI for the given `client_id`.

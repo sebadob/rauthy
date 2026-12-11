@@ -30,20 +30,25 @@ pub async fn get_i18n_common(
     let lang = Language::from_str(&lang.into_inner())?;
     let accept_encoding = accept_encoding.into_inner();
 
-    let (body, encoding) = if accept_encoding.contains(&"br".parse().unwrap()) {
-        (Cow::Borrowed(I18nCommon::get_br(lang)), "br")
-    } else if accept_encoding.contains(&"gzip".parse().unwrap()) {
-        (Cow::Borrowed(I18nCommon::get_gz(lang)), "gzip")
-    } else {
-        (Cow::Owned(I18nCommon::get_plain(lang).into_bytes()), "none")
-    };
+    let (body, encoding): (Cow<'_, [u8]>, Option<&'static str>) =
+        if accept_encoding.contains(&"br".parse().unwrap()) {
+            (Cow::Borrowed(I18nCommon::get_br(lang)), Some("br"))
+        } else if accept_encoding.contains(&"gzip".parse().unwrap()) {
+            (Cow::Borrowed(I18nCommon::get_gz(lang)), Some("gzip"))
+        } else {
+            // No coding applied, so the header is omitted. Absence means identity per RFC 9110.
+            (Cow::Owned(I18nCommon::get_plain(lang).into_bytes()), None)
+        };
 
-    Ok(HttpResponse::Ok()
+    let mut response = HttpResponse::Ok();
+    response
         .insert_header((CACHE_CONTROL, MAX_AGE_SIX_MONTHS))
-        .insert_header((CONTENT_ENCODING, encoding))
         .insert_header((VARY, VARY_ENCODING))
-        .content_type(APPLICATION_JSON)
-        .body(body))
+        .content_type(APPLICATION_JSON);
+    if let Some(encoding) = encoding {
+        response.insert_header((CONTENT_ENCODING, encoding));
+    }
+    Ok(response.body(body))
 }
 
 /// GET the pre-computed admin UI translations for a single language.
@@ -70,18 +75,23 @@ pub async fn get_i18n_admin(
     };
     let accept_encoding = accept_encoding.into_inner();
 
-    let (body, encoding) = if accept_encoding.contains(&"br".parse().unwrap()) {
-        (Cow::Borrowed(I18nAdmin::get_br(lang)), "br")
-    } else if accept_encoding.contains(&"gzip".parse().unwrap()) {
-        (Cow::Borrowed(I18nAdmin::get_gz(lang)), "gzip")
-    } else {
-        (Cow::Owned(I18nAdmin::get_plain(lang).into_bytes()), "none")
-    };
+    let (body, encoding): (Cow<'_, [u8]>, Option<&'static str>) =
+        if accept_encoding.contains(&"br".parse().unwrap()) {
+            (Cow::Borrowed(I18nAdmin::get_br(lang)), Some("br"))
+        } else if accept_encoding.contains(&"gzip".parse().unwrap()) {
+            (Cow::Borrowed(I18nAdmin::get_gz(lang)), Some("gzip"))
+        } else {
+            // No coding applied, so the header is omitted. Absence means identity per RFC 9110.
+            (Cow::Owned(I18nAdmin::get_plain(lang).into_bytes()), None)
+        };
 
-    Ok(HttpResponse::Ok()
+    let mut response = HttpResponse::Ok();
+    response
         .insert_header((CACHE_CONTROL, MAX_AGE_SIX_MONTHS))
-        .insert_header((CONTENT_ENCODING, encoding))
         .insert_header((VARY, VARY_ENCODING))
-        .content_type(APPLICATION_JSON)
-        .body(body))
+        .content_type(APPLICATION_JSON);
+    if let Some(encoding) = encoding {
+        response.insert_header((CONTENT_ENCODING, encoding));
+    }
+    Ok(response.body(body))
 }

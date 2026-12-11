@@ -21,27 +21,31 @@ pub async fn get_static_assets(
     let accept_encoding = accept_encoding.into_inner();
 
     let mime = mime_guess::from_path(&path);
-    let (p, encoding) =
+    let (p, encoding): (Cow<str>, Option<&'static str>) =
         if path.ends_with(".png") || path.ends_with(".webp") || path.ends_with(".jpg") {
-            (Cow::Borrowed(path.as_str()), "none")
+            // Images are never pre-compressed and no accepted coding means identity.
+            (Cow::Borrowed(path.as_str()), None)
         } else if accept_encoding.contains(&"br".parse().unwrap()) {
-            (Cow::Owned(format!("{path}.br")), "br")
+            (Cow::Owned(format!("{path}.br")), Some("br"))
         } else if accept_encoding.contains(&"gzip".parse().unwrap()) {
-            (Cow::Owned(format!("{path}.gz")), "gzip")
+            (Cow::Owned(format!("{path}.gz")), Some("gzip"))
         } else {
-            (Cow::Borrowed(path.as_str()), "none")
+            (Cow::Borrowed(path.as_str()), None)
         };
 
     if let Some(content) = Assets::get(p.as_ref()) {
-        HttpResponse::Ok()
+        let mut builder = HttpResponse::Ok();
+        builder
             .insert_header((
                 CACHE_CONTROL,
                 HeaderValue::from_static("max-age=15552000, public"),
             ))
-            .insert_header((CONTENT_ENCODING, encoding))
             .insert_header((VARY, VARY_ENCODING))
-            .content_type(mime.first_or_octet_stream().as_ref())
-            .body(content.data.into_owned())
+            .content_type(mime.first_or_octet_stream().as_ref());
+        if let Some(encoding) = encoding {
+            builder.insert_header((CONTENT_ENCODING, encoding));
+        }
+        builder.body(content.data.into_owned())
     } else {
         if path.starts_with("admin/") && path.ends_with('/') {
             let new_path = format!("/auth/v1/{}", &path[..path.len() - 1]);

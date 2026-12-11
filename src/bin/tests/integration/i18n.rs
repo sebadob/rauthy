@@ -6,7 +6,8 @@ use serde_json::Value;
 use std::error::Error;
 
 /// Every language must get its own common bundle. A request accepting no encoding gets the plain
-/// JSON, and the bundle declares a language code parsing back to the requested language.
+/// JSON without a `Content-Encoding` header, and the bundle declares a language code parsing back
+/// to the requested language.
 #[tokio::test]
 async fn test_i18n_common_serves_every_language() -> Result<(), Box<dyn Error>> {
     use std::str::FromStr;
@@ -20,13 +21,9 @@ async fn test_i18n_common_serves_every_language() -> Result<(), Box<dyn Error>> 
         let url = format!("{}/i18n/common/{lang}", get_backend_url());
         let res = http.get(&url).send().await?;
         let headers = res.headers();
-        assert_eq!(
-            headers
-                .get(CONTENT_ENCODING)
-                .expect("a `Content-Encoding`")
-                .to_str()?,
-            "none",
-            "GET {url} serves the plain body when no encoding is accepted"
+        assert!(
+            headers.get(CONTENT_ENCODING).is_none(),
+            "GET {url} omits `Content-Encoding` when no encoding is accepted"
         );
         let value = expect_status_json!(res, 200, Value, &format!("GET {url}"));
         let declared = value["lang"]
