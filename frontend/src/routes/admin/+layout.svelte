@@ -12,9 +12,9 @@
         children: Snippet;
     } = $props();
 
-    initI18nAdmin();
+    // Nothing may render before the admin translations arrived - the gate below blocks on it.
+    const i18nReady = initI18nAdmin();
 
-    let ta = useI18nAdmin();
     let session = useSession('admin');
     let isAdmin = $state(false);
     let needsAdminRole = $state(false);
@@ -48,29 +48,37 @@
     <title>Rauthy Admin</title>
 </svelte:head>
 
-{#if mfaReqErr}
-    <div class="noAdmin">
-        <div>
-            <div class="text">
-                {@html ta.error.noAdmin}
+{#await i18nReady}
+    <!-- Blocked until the admin i18n bundle arrived, see initI18nAdmin(). -->
+{:then}
+    {@const ta = useI18nAdmin()}
+
+    {#if mfaReqErr}
+        <div class="noAdmin">
+            <div>
+                <div class="text">
+                    {@html ta.error.noAdmin}
+                </div>
+                <Button onclick={() => (window.location.href = '/auth/v1/account')}
+                    >{ta.common.account}</Button
+                >
             </div>
-            <Button onclick={() => (window.location.href = '/auth/v1/account')}
-                >{ta.common.account}</Button
-            >
         </div>
-    </div>
-{:else if needsAdminRole}
-    <div class="noAdmin">
-        <div>
-            <div class="text">
-                {@html ta.error.needsAdminRole}
+    {:else if needsAdminRole}
+        <div class="noAdmin">
+            <div>
+                <div class="text">
+                    {@html ta.error.needsAdminRole}
+                </div>
+                <Button onclick={() => (window.location.href = '/auth/v1/')}
+                    >{ta.common.back}</Button
+                >
             </div>
-            <Button onclick={() => (window.location.href = '/auth/v1/')}>{ta.common.back}</Button>
         </div>
-    </div>
-{:else if isAdmin}
-    <AdminShell {children} />
-{/if}
+    {:else if isAdmin}
+        <AdminShell {children} />
+    {/if}
+{/await}
 
 <style>
     .noAdmin {

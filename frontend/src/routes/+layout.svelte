@@ -6,7 +6,8 @@
     import '../css/global.css';
 
     initLang();
-    initI18n();
+    // Nothing may render before the translations arrived - the gate below blocks on it.
+    const i18nReady = initI18n();
 
     let {
         children,
@@ -30,22 +31,27 @@
     <h2>You need to enable JavaScript</h2>
 </noscript>
 
-{#if !isSecureContext}
-    <div class="err">
-        <h1>Not a secure browser context</h1>
-        <p>
-            You are either not in a secure browser context, or <code>window.crypto.subtle.</code>
-            is not available.
-        </p>
-    </div>
-{:else if cookiesEnabled}
-    {@render children()}
-{:else}
-    <div>
-        <h1>Cookies disabled</h1>
-        <p>
-            You need to enable Cookies.<br />
-            Without them, a safe interaction with Rauthy is not possible.
-        </p>
-    </div>
-{/if}
+{#await i18nReady}
+    <!-- Blocked until the i18n bundle arrived, see initI18n(). -->
+{:then}
+    {#if !isSecureContext}
+        <div class="err">
+            <h1>Not a secure browser context</h1>
+            <p>
+                You are either not in a secure browser context, or <code>window.crypto.subtle.</code
+                >
+                is not available.
+            </p>
+        </div>
+    {:else if cookiesEnabled}
+        {@render children()}
+    {:else}
+        <div>
+            <h1>Cookies disabled</h1>
+            <p>
+                You need to enable Cookies.<br />
+                Without them, a safe interaction with Rauthy is not possible.
+            </p>
+        </div>
+    {/if}
+{/await}

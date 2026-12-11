@@ -591,6 +591,8 @@ export let I18nAdminPt: I18nAdmin = {
         tos: 'Termos',
     },
     users: {
+        searchName: 'Nome',
+        searchUsername: 'Nome de usuário',
         antiLockout: {
             rule: 'Regra anti-bloqueio',
             delete: 'não pode ser eliminado',

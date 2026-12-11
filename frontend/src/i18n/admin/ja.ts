@@ -519,6 +519,8 @@ export let I18nAdminJa: I18nAdmin = {
         tos: '利用規約',
     },
     users: {
+        searchName: '名前',
+        searchUsername: 'ユーザー名',
         antiLockout: {
             rule: '締め出し防止ルール',
             delete: '削除できません',

@@ -583,6 +583,8 @@ export let I18nAdminRu: I18nAdmin = {
         tos: 'Условия',
     },
     users: {
+        searchName: 'Имя',
+        searchUsername: 'Имя пользователя',
         antiLockout: {
             rule: 'Правило защиты от блокировки',
             delete: 'нельзя удалить',

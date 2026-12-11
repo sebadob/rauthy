@@ -593,6 +593,8 @@ export let I18nAdminNl: I18nAdmin = {
         tos: 'Gebruiksvoorwaarden',
     },
     users: {
+        searchName: 'Naam',
+        searchUsername: 'Gebruikersnaam',
         antiLockout: {
             rule: 'Anti-vergrendelregel',
             delete: 'kan niet worden verwijderd',

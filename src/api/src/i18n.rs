@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::str::FromStr;
 
 /// Six months in seconds for the `max-age` cache directive. Translations only change through a
-/// new content hash in the `v` query, which turns every update into a new URL, so a cached
+/// new content hash in the `h` query, which turns every update into a new URL, so a cached
 /// response stays valid until it gets replaced by a newer one.
 const MAX_AGE_SIX_MONTHS: HeaderValue = HeaderValue::from_static("max-age=15552000, public");
 

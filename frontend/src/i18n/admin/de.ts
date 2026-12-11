@@ -605,6 +605,8 @@ export let I18nAdminDe: I18nAdmin = {
         tos: 'AGB',
     },
     users: {
+        searchName: 'Name',
+        searchUsername: 'Benutzername',
         antiLockout: {
             rule: 'Anti-Lockout Regel',
             delete: 'kann nicht gelöscht werden',

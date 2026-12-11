@@ -558,6 +558,8 @@ export let I18nAdminNb: I18nAdmin = {
         tos: 'ToS',
     },
     users: {
+        searchName: 'Navn',
+        searchUsername: 'Brukernavn',
         antiLockout: {
             rule: 'Anti-lockout-regel',
             delete: 'kan ikke slettes',

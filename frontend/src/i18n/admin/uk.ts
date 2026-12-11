@@ -585,6 +585,8 @@ export let I18nAdminUk: I18nAdmin = {
         tos: 'Умови',
     },
     users: {
+        searchName: 'Ім’я',
+        searchUsername: 'Ім’я користувача',
         antiLockout: {
             rule: 'Правило проти блокування',
             delete: 'не можна видалити',

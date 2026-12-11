@@ -7,6 +7,13 @@
         <title>Rauthy</title>
         <link rel="icon" href="%sveltekit.assets%/assets/rauthy_light.svg" />
         <link rel="stylesheet" href="/auth/v1/theme/{{client_id}}/{{theme_ts}}" />
+        {{ i18n_admin_link|safe }}
+        <link
+            rel="preload"
+            as="fetch"
+            type="application/json"
+            href="/auth/v1/i18n/common/{{ i18n_lang }}?h={{ i18n_common_hash }}"
+        />
         %sveltekit.head%
     </head>
     <body>

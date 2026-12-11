@@ -3,7 +3,6 @@
     import MfaCredential from '#lib/MfaCredential.svelte';
     import { useI18n } from '#state/i18n.svelte.ts';
     import type { OtpResponse } from '#api/types/otp.ts';
-    import { I18nEn } from '../i18n/common/en';
 
     let {
         otp,
@@ -32,9 +31,7 @@
     >
         {#snippet badges()}
             <span class="status" class:active={otp.is_active}>
-                {otp.is_active
-                    ? (t.mfa.otp.active ?? I18nEn.mfa.otp.active)
-                    : (t.mfa.otp.inactive ?? I18nEn.mfa.otp.inactive)}
+                {otp.is_active ? t.mfa.otp.active : t.mfa.otp.inactive}
             </span>
         {/snippet}
     </MfaCredential>

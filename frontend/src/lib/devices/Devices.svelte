@@ -6,7 +6,6 @@
     import Loading from '#lib/Loading.svelte';
     import Button from '#lib/button/Button.svelte';
     import IconArrowPathSquare from '#icons/IconArrowPathSquare.svelte';
-    import { I18nEn } from '../../i18n/common/en';
 
     let {
         userId,
@@ -50,7 +49,7 @@
     {:else if !devices}
         <Loading />
     {:else if devices.length === 0}
-        <p>{t.account.devicesEmpty ?? I18nEn.account.devicesEmpty}</p>
+        <p>{t.account.devicesEmpty}</p>
     {:else}
         {#each devices as device, i (device.id)}
             <Device bind:device={devices[i]} {userId} />

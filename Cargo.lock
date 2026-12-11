@@ -5002,6 +5002,7 @@ dependencies = [
  "rauthy-common",
  "rauthy-derive",
  "rauthy-error",
+ "rauthy-i18n",
  "rauthy-notify",
  "rcgen",
  "refinery",

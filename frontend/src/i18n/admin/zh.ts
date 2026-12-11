@@ -555,6 +555,8 @@ export let I18nAdminZh: I18nAdmin = {
         tos: '服务条款',
     },
     users: {
+        searchName: '名字',
+        searchUsername: '用户名',
         antiLockout: {
             rule: '防锁定规则',
             delete: '无法删除',

@@ -566,6 +566,8 @@ export let I18nAdminKo: I18nAdmin = {
         tos: 'ToS',
     },
     users: {
+        searchName: '이름',
+        searchUsername: '사용자 이름',
         antiLockout: {
             rule: 'Anti-Lockout Rule',
             delete: 'cannot be deleted',

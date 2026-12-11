@@ -609,6 +609,8 @@ export let I18nAdminFr: I18nAdmin = {
         tos: 'CGU',
     },
     users: {
+        searchName: 'Nom',
+        searchUsername: "Nom d'utilisateur",
         antiLockout: {
             rule: 'Règle anti-blocage',
             delete: 'ne peut pas être supprimée',

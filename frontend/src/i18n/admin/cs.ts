@@ -575,6 +575,8 @@ export let I18nAdminCs: I18nAdmin = {
         tos: 'Podmínky',
     },
     users: {
+        searchName: 'Jméno',
+        searchUsername: 'Uživatelské jméno',
         antiLockout: {
             rule: 'Ochrana proti zablokování',
             delete: 'nelze smazat',
