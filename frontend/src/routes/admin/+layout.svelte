@@ -78,6 +78,16 @@
     {:else if isAdmin}
         <AdminShell {children} />
     {/if}
+{:catch}
+    <div class="noAdmin">
+        <div class="text">
+            <h1>Translations unavailable</h1>
+            <p>
+                The translations could not be loaded from the server.<br />
+                Reload the page to try again.
+            </p>
+        </div>
+    </div>
 {/await}
 
 <style>

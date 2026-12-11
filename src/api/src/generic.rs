@@ -48,7 +48,7 @@ pub static I18N_CONFIG: LazyLock<String> = LazyLock::new(|| {
             v.parse::<Language>().unwrap_or_else(|_| {
                 panic!(
                     "Invalid config for `i18n.filter_lang_common`.\nAllowed values: {:?}\nfound: {v}",
-                    Language::as_iter().collect::<Vec<_>>(),
+                    Language::as_iter().map(|l| l.as_str()).collect::<Vec<_>>(),
                 )
             })
         })
@@ -67,6 +67,7 @@ pub static I18N_CONFIG: LazyLock<String> = LazyLock::new(|| {
                     "Invalid config for `i18n.filter_lang_admin`\nAllowed values: {:?}\nfound: {v}",
                     Language::as_iter()
                         .filter(|l| *l != Language::Pl)
+                        .map(|l| l.as_str())
                         .collect::<Vec<_>>(),
                 ),
             }

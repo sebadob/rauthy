@@ -36,7 +36,7 @@ default:
     @just --list
 
 # Execute after a fresh clone of the repo. It will fully set up your dev env.
-setup:
+setup: i18n-prep
     #!/usr/bin/env bash
     set -euxo pipefail
     clear
