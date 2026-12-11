@@ -1,7 +1,7 @@
 use crate::common::get_backend_url;
 use crate::{expect_status, expect_status_json};
 use rauthy_common::language::Language;
-use reqwest::header::{ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, VARY};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, VARY};
 use serde_json::Value;
 use std::error::Error;
 
@@ -39,8 +39,8 @@ async fn test_i18n_common_serves_every_language() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
-/// The endpoints negotiate the pre-compressed body from `Accept-Encoding` and mark responses
-/// cacheable long-term, keyed on the request encoding instead of the response one.
+/// The endpoints negotiate the pre-compressed body from `Accept-Encoding` and set `Vary`, so any
+/// cache keys the response on the request encoding that selected this body.
 #[tokio::test]
 async fn test_i18n_negotiates_content_encoding() -> Result<(), Box<dyn Error>> {
     let http = reqwest::Client::builder()
@@ -73,14 +73,6 @@ async fn test_i18n_negotiates_content_encoding() -> Result<(), Box<dyn Error>> {
             headers.get(VARY).expect("a `Vary`").to_str()?,
             "Accept-Encoding",
             "the cache has to key on the request header that selected this body"
-        );
-        assert_eq!(
-            headers
-                .get(CACHE_CONTROL)
-                .expect("a `Cache-Control`")
-                .to_str()?,
-            "max-age=15552000, public",
-            "translations change through a new content hash in the URL, so they cache long-term"
         );
         let res = expect_status!(res, 200, &format!("GET {url}"));
         assert!(

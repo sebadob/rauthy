@@ -139,7 +139,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             select_entry: "Eintrag auswählen",
             select_entry_hint: "Wähle einen Eintrag aus der Liste, um seine Details anzuzeigen und zu bearbeiten.",
             account: "Account",
-            add_new: "Neu Hinzufügen",
+            add_new: "Hinzufügen",
             back: "Zurück",
             caution: "ACHTUNG",
             contact: "Kontakt",

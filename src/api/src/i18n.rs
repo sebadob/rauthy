@@ -1,4 +1,6 @@
-use actix_web::http::header::{self, CACHE_CONTROL, CONTENT_ENCODING, HeaderValue, VARY};
+use actix_web::http::header::{self, CONTENT_ENCODING, VARY};
+#[cfg(not(debug_assertions))]
+use actix_web::http::header::{CACHE_CONTROL, HeaderValue};
 use actix_web::{HttpResponse, get, web};
 use rauthy_common::constants::{APPLICATION_JSON, VARY_ENCODING};
 use rauthy_common::language::Language;
@@ -10,6 +12,7 @@ use std::str::FromStr;
 /// Six months in seconds for the `max-age` cache directive. Translations only change through a
 /// new content hash in the `h` query, which turns every update into a new URL, so a cached
 /// response stays valid until it gets replaced by a newer one.
+#[cfg(not(debug_assertions))]
 const MAX_AGE_SIX_MONTHS: HeaderValue = HeaderValue::from_static("max-age=15552000, public");
 
 /// GET the pre-computed common UI translations for a single language.
@@ -41,8 +44,9 @@ pub async fn get_i18n_common(
         };
 
     let mut response = HttpResponse::Ok();
+    #[cfg(not(debug_assertions))]
+    response.insert_header((CACHE_CONTROL, MAX_AGE_SIX_MONTHS));
     response
-        .insert_header((CACHE_CONTROL, MAX_AGE_SIX_MONTHS))
         .insert_header((VARY, VARY_ENCODING))
         .content_type(APPLICATION_JSON);
     if let Some(encoding) = encoding {
@@ -86,8 +90,9 @@ pub async fn get_i18n_admin(
         };
 
     let mut response = HttpResponse::Ok();
+    #[cfg(not(debug_assertions))]
+    response.insert_header((CACHE_CONTROL, MAX_AGE_SIX_MONTHS));
     response
-        .insert_header((CACHE_CONTROL, MAX_AGE_SIX_MONTHS))
         .insert_header((VARY, VARY_ENCODING))
         .content_type(APPLICATION_JSON);
     if let Some(encoding) = encoding {
