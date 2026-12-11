@@ -9,6 +9,7 @@ license.workspace = true
 rauthy-api-types = { path = "../api_types" }
 rauthy-common = { path = "../common" }
 rauthy-error = { path = "../error" }
+rauthy-i18n = { path = "../i18n" }
 rauthy-jwt = { path = "../jwt" }
 rauthy-data = { path = "../data" }
 rauthy-service = { path = "../service" }

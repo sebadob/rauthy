@@ -173,7 +173,7 @@ clippy:
     #!/usr/bin/env bash
     set -euxo pipefail
     clear
-    cargo +nightly clippy --all-targets --all-features
+    cargo +nightly clippy --all-targets
 
 # fetch the FIDO MDS dataset from the live metadata service into the embedded asset
 fido-mds-prep source="https://mds.fidoalliance.org/" out="assets/fido_mds/dataset.bin":
@@ -184,8 +184,10 @@ fido-mds-prep source="https://mds.fidoalliance.org/" out="assets/fido_mds/datase
 
 
 # Prepares the i18n files. Must be run before being able to compile the main applcation.
+# The feature flag lets rauthy-i18n compile without the generated static files, which
+# do not exist yet on a fresh clone.
 i18n-prep:
-    cargo run -p rauthy-i18n-prep
+    cargo run -p rauthy-i18n-prep --features rauthy-i18n/__i18n-prep
 
 # delete the local hiqlite database
 delete-hiqlite:
@@ -533,7 +535,7 @@ is-clean:
     npm run check
     cd ..
 
-    cargo +nightly clippy --all-targets --all-features
+    cargo +nightly clippy --all-targets
     cargo +nightly fmt --check
 
     # make sure everything has been committed

@@ -121,8 +121,8 @@ mod tests {
         assert!(!build_all_common().is_empty());
 
         #[cfg(not(feature = "__i18n-prep"))]
-        I18nCommon::get_hash(Language::De.as_str()).unwrap();
+        assert!(!I18nCommon::get_br(Language::De).is_empty());
         #[cfg(not(feature = "__i18n-prep"))]
-        I18nAdmin::get_hash(Language::De.as_str()).unwrap();
+        assert!(!I18nAdmin::get_br(Language::De).is_empty());
     }
 }

@@ -6,7 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-rauthy-i18n = { path = "../i18n", features = ["__i18n-prep"] }
+rauthy-i18n = { path = "../i18n" }
 
 async-compression = { workspace = true }
 blake2 = { workspace = true }

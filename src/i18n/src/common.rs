@@ -479,10 +479,48 @@ impl I18nCommon<'_> {
         content_hash(serde_json::to_string(self).unwrap())
     }
 
+    /// The brotli payload of this language's common translation.
+    ///
+    /// # Panics
+    /// If no embedded translation data exists for this language, which means `just i18n-prep` did
+    /// not run or its generated maps went stale.
     #[cfg(not(feature = "__i18n-prep"))]
     #[must_use]
-    pub fn get_hash(key: &str) -> Option<&'static str> {
-        crate::maps::HASHES_COMMON.get(key).cloned()
+    pub fn get_br(lang: rauthy_common::language::Language) -> &'static [u8] {
+        let hash = crate::maps::HASHES_COMMON
+            .get(lang.as_str())
+            .expect("translation exists");
+        crate::maps::I18N_COMMON_BR
+            .get(hash)
+            .expect("brotli payload exists")
+    }
+
+    /// The gzip payload of this language's common translation.
+    ///
+    /// # Panics
+    /// If no embedded translation data exists for this language, which means `just i18n-prep` did
+    /// not run or its generated maps went stale.
+    #[cfg(not(feature = "__i18n-prep"))]
+    #[must_use]
+    pub fn get_gz(lang: rauthy_common::language::Language) -> &'static [u8] {
+        let hash = crate::maps::HASHES_COMMON
+            .get(lang.as_str())
+            .expect("translation exists");
+        crate::maps::I18N_COMMON_GZ
+            .get(hash)
+            .expect("gzip payload exists")
+    }
+
+    /// The uncompressed JSON of this language's common translation, serialized at runtime as a
+    /// fallback for clients that accept no compression.
+    ///
+    /// # Panics
+    /// If serializing the static translation strings fails, which cannot happen.
+    #[cfg(not(feature = "__i18n-prep"))]
+    #[must_use]
+    pub fn get_plain(lang: rauthy_common::language::Language) -> String {
+        serde_json::to_string(&I18nCommon::from(&lang))
+            .expect("serializing static strings cannot fail")
     }
 }
 

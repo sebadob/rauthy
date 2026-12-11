@@ -5145,6 +5145,7 @@ dependencies = [
  "rauthy-common",
  "rauthy-data",
  "rauthy-error",
+ "rauthy-i18n",
  "rauthy-jwt",
  "rauthy-service",
  "rust-embed",

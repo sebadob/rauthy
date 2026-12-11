@@ -455,7 +455,7 @@ pub async fn get_timezones(accept_encoding: web::Header<header::AcceptEncoding>)
             // caches for 30 days - Timezones are almost never updated
             .insert_header((
                 CACHE_CONTROL,
-                HeaderValue::from_static("max-age=2592000; public"),
+                HeaderValue::from_static("max-age=2592000, public"),
             ))
             .insert_header((CONTENT_ENCODING, HeaderValue::from_static("br")))
             .insert_header((VARY, VARY_ENCODING))
@@ -468,7 +468,7 @@ pub async fn get_timezones(accept_encoding: web::Header<header::AcceptEncoding>)
             .collect::<Vec<_>>();
 
         HttpResponse::Ok()
-            .insert_header(("cache-control", "max-age=2592000; public"))
+            .insert_header(("cache-control", "max-age=2592000, public"))
             .json(zones)
     }
 }
