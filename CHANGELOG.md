@@ -4,6 +4,12 @@
 
 ### Security
 
+#### JSON Deserialization
+
+Rauthy relies on `serde_json` for JSON deserialization. A vulnerability was found in the parser that
+could be abused for DoS. This patch ships the latest version of it with the fix. JSON
+deserialization is reachable for any unauthenticated user, so a timely upgrade is strongly advised.
+
 #### ATProto
 
 Rauthy was relying on 3 different 3rd party dependencies for ATProto logins. I had issues with
@@ -105,6 +111,17 @@ behind a proxy, you want pooled connections, and keep them warm. It makes no sen
 and re-connect all the time only because you might not have constant traffic every few seconds.
 
 [#2090](https://github.com/sebadob/rauthy/pull/2090)
+
+### Bugfix
+
+- Forward auth validates the proxy IP, that it's a trusted proxy by config. However, when you are
+  serving Rauthy via UDS, there are no client IPs, which always made the validation fail and Rauthy
+  reject the request. UDS is always considered safe now.
+  [#2090](https://github.com/sebadob/rauthy/pull/2090)
+- When listening on UDS with `proxy_mode = true`, the config validation required an IP inside
+  `trusted_proxies`. This made no sense, since there are no IPs via UDS. The validation has been
+  relaxed in that case.
+  [#2087](https://github.com/sebadob/rauthy/pull/2087)
 
 ## v0.38.2
 
