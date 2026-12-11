@@ -1,9 +1,8 @@
 use crate::ReqPrincipal;
 use actix_web::http::header::AUTHORIZATION;
 use actix_web::mime::TEXT_PLAIN;
-use actix_web::web::Path;
+use actix_web::web::{Json, Path};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put};
-use actix_web_lab::extract::Json;
 use chrono::Utc;
 use rauthy_api_types::pam::{
     Getent, PamGetentRequest, PamGetentResponse, PamGroupCreateRequest, PamGroupHostsCountResponse,

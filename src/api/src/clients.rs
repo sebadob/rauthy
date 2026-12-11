@@ -6,7 +6,7 @@ use actix_web::http::header::{
 };
 use actix_web::web::{Json, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put, web};
-use actix_web_lab::__reexports::futures_util::StreamExt;
+use futures::StreamExt;
 use rauthy_api_types::clients::{
     ClientResponse, ClientSecretRequest, ClientSecretResponse, ClientValidateRedirectUriRequest,
     DynamicClientRequest, DynamicClientResponse, NewClientRequest, UpdateClientRequest,

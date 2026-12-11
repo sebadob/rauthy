@@ -16,7 +16,6 @@ rauthy-service = { path = "../service" }
 actix-multipart = { workspace = true }
 actix-sse = { workspace = true }
 actix-web = { workspace = true }
-actix-web-lab = { workspace = true }
 # Required by `rauthy_common::sha256!`, which expands to `aws_lc_rs` paths at call sites
 aws-lc-rs = { workspace = true }
 bytes = { workspace = true }

@@ -13,6 +13,7 @@ rauthy.log.*
 .DS_store
 .env
 .hiqlite-sql/
+.idea/
 .test_pid
 .tmp
 /data
