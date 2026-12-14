@@ -2400,6 +2400,15 @@ impl Client {
         }
     }
 
+    /// RFC 7591 has no field for the algorithm a client's tokens are signed with, so most dynamic
+    /// clients request none and get `dynamic_clients.default_token_alg`.
+    fn dyn_token_alg(
+        requested: Option<&rauthy_api_types::oidc::JwkKeyPairAlg>,
+        default: JwkKeyPairAlg,
+    ) -> String {
+        requested.map_or_else(|| default.to_string(), ToString::to_string)
+    }
+
     fn try_from_dyn_reg(
         req: DynamicClientRequest,
         origin_header: Option<String>,
@@ -2427,14 +2436,11 @@ impl Client {
             (None, None, None)
         };
 
-        let access_token_alg = req
-            .token_endpoint_auth_signing_alg
-            .unwrap_or_default()
-            .to_string();
-        let id_token_alg = req
-            .id_token_signed_response_alg
-            .unwrap_or_default()
-            .to_string();
+        let default_alg = RauthyConfig::get().vars.dynamic_clients.default_token_alg;
+        let access_token_alg =
+            Self::dyn_token_alg(req.token_endpoint_auth_signing_alg.as_ref(), default_alg);
+        let id_token_alg =
+            Self::dyn_token_alg(req.id_token_signed_response_alg.as_ref(), default_alg);
         let allowed_origins = origin_header.and_then(|_| {
             let origins = req
                 .redirect_uris
@@ -3340,6 +3346,21 @@ VALUES ('j_c1', 'u1', 2), ('j_legacy', 'u1', 2), ('j_c2', 'u1', 2),
 
     fn strs(v: &[&str]) -> Vec<String> {
         v.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn test_dyn_token_alg() {
+        use rauthy_api_types::oidc::JwkKeyPairAlg as ApiAlg;
+
+        assert_eq!(Client::dyn_token_alg(None, JwkKeyPairAlg::RS256), "RS256");
+        assert_eq!(
+            Client::dyn_token_alg(Some(&ApiAlg::EdDSA), JwkKeyPairAlg::RS256),
+            "EdDSA"
+        );
+        assert_eq!(
+            Client::dyn_token_alg(Some(&ApiAlg::MlDsa65), JwkKeyPairAlg::EdDSA),
+            "ML-DSA-65"
+        );
     }
 
     #[test]
