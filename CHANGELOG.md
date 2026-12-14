@@ -29,6 +29,30 @@ Admin strings are only fetched by the Admin UI, and the savings are the same for
 
 [#1841](https://github.com/sebadob/rauthy/pull/1841)
 
+#### Server-Side `idp_hint`
+
+An `/oidc/authorize` request with an `idp_hint` rendered the login page, which then forwarded to
+the upstream provider, so users saw the login page flash by. With the new opt-in
+`auth_providers.server_side_hint`, the backend answers such a request with a tiny page that sends
+the browser straight on to the upstream provider. The callback is handled by the usual callback
+page, so MFA, ToS updates and account linking work as before. When a consent must be asked for, the
+login page is still rendered first.
+
+**Read the security note for this setting before you enable it.** It removes Rauthy's login CSRF
+protection for these logins and relies on every upstream provider having its own.
+
+An `idp_hint` that is not alphanumeric is now rejected by `/oidc/authorize` with a `400`, also
+without this setting. Provider ids are always alphanumeric, so such a hint could never match.
+
+```toml
+[auth_providers]
+# default: false
+# overwritten by: AUTH_PROVIDERS_SERVER_SIDE_HINT
+server_side_hint = true
+```
+
+[#1617](https://github.com/sebadob/rauthy/issues/1617)
+
 ## v0.38.3
 
 ### Security

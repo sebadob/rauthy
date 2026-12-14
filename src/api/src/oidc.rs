@@ -3,7 +3,8 @@ use actix_web::body::BoxBody;
 use actix_web::cookie::time::OffsetDateTime;
 use actix_web::http::header::{
     ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
-    CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, EntityTag, HeaderName, HeaderValue, VARY,
+    CACHE_CONTROL, CONTENT_ENCODING, CONTENT_SECURITY_POLICY, CONTENT_TYPE, EntityTag, HeaderName,
+    HeaderValue, VARY,
 };
 use actix_web::http::{StatusCode, header};
 use actix_web::web::{Form, Json, Query};
@@ -23,7 +24,8 @@ use rauthy_common::constants::{
     VARY_ENCODING, VARY_LOCALE,
 };
 use rauthy_common::language::Language;
-use rauthy_common::utils::real_ip_from_req;
+use rauthy_common::sha256;
+use rauthy_common::utils::{base64_encode, real_ip_from_req};
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::auth_codes::authorization_redirect;
@@ -49,6 +51,9 @@ use rauthy_data::html::templates::{
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::forward_auth::auth_header;
+use rauthy_service::oidc::auth_providers::login_start::{
+    IdpHintLoginStart, login_start_idp_hint, resolve_idp_hint,
+};
 use rauthy_service::oidc::consent_grant::{ConsentAsk, ConsentRequest, consent_to_ask};
 use rauthy_service::oidc::{authorize, logout, token_info, token_revocation, userinfo, validation};
 use rauthy_service::token_set::TokenSet;
@@ -57,6 +62,7 @@ use spow::pow::Pow;
 use std::borrow::Cow;
 use std::mem;
 use std::ops::Add;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 use validator::Validate;
@@ -308,6 +314,30 @@ pub async fn get_authorize(
             return Ok(ErrorHtml::response(body, status));
         }
 
+        // A hint that cannot be used is an error, also when a consent to ask for leaves the login
+        // to the login page, which then continues with the `idp_hint` itself.
+        if RauthyConfig::get().vars.auth_providers.server_side_hint
+            && let Some(idp_hint) = params.idp_hint.as_deref()
+        {
+            let start = match resolve_idp_hint(idp_hint).await {
+                Ok(provider) if consent.is_none() => {
+                    login_start_idp_hint(&params, provider, lang).await
+                }
+                Ok(_) => Ok(None),
+                Err(err) => Err(err),
+            };
+            match start {
+                Ok(Some(start)) => return Ok(idp_hint_bridge_resp(start, &session, &browser_id)),
+                Ok(None) => {}
+                Err(err) => {
+                    error!("Cannot start the upstream login of the `idp_hint`: {err}");
+                    let status = err.status_code();
+                    let body = Error1Html::build(&lang, theme_ts, status, err.message);
+                    return Ok(ErrorHtml::response(body, status));
+                }
+            }
+        }
+
         if let Some(consent) = consent {
             templates.push(HtmlTemplate::ConsentContent(consent));
         }
@@ -323,6 +353,74 @@ pub async fn get_authorize(
             &browser_id,
         ))
     }
+}
+
+/// Stores the upstream PKCE verifier, the xsrf token and the session CSRF token where the login
+/// page would have put them, and
+/// forwards the browser to the upstream provider. The callback page then finishes the login as
+/// usual.
+const IDP_HINT_BRIDGE_JS: &str = "const d=JSON.parse(document.getElementById('d').textContent);\
+localStorage.setItem('pkce_verifier_upstream',d.v);\
+localStorage.setItem('provider_token',d.x);\
+localStorage.setItem('sct',d.c);\
+sessionStorage.setItem('provider_login_page',window.location.href);\
+window.location.replace(d.l);";
+
+static IDP_HINT_BRIDGE_CSP: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "default-src 'none'; script-src 'sha256-{}'; base-uri 'none'; form-action 'none'; \
+        frame-ancestors 'none';",
+        base64_encode(sha256!(IDP_HINT_BRIDGE_JS.as_bytes()))
+    )
+});
+
+fn idp_hint_bridge_resp(
+    start: IdpHintLoginStart<'_>,
+    session: &Session,
+    browser_id: &BrowserId,
+) -> HttpResponse {
+    let body = idp_hint_bridge_body(
+        &start.pkce_verifier,
+        &start.xsrf_token,
+        &session.csrf_token,
+        start.location.to_str().unwrap_or_default(),
+    );
+
+    let mut builder = HttpResponse::Ok();
+    builder
+        .insert_header(HEADER_HTML)
+        .insert_header((CONTENT_SECURITY_POLICY, IDP_HINT_BRIDGE_CSP.as_str()))
+        .cookie(start.cookie)
+        .cookie(session.client_cookie());
+    if RauthyConfig::get().vars.fedcm.experimental_enable {
+        builder.cookie(session.client_cookie_fed_cm());
+    }
+    if browser_id.needs_set_new() == BrowserIdSetNew::Yes {
+        builder.cookie(BrowserId::new_cookie());
+    }
+    builder.body(body)
+}
+
+fn idp_hint_bridge_body(
+    pkce_verifier: &str,
+    xsrf_token: &str,
+    csrf_token: &str,
+    location: &str,
+) -> String {
+    // escaped for the `<script>` element it is embedded in
+    let data = serde_json::json!({
+        "v": pkce_verifier,
+        "x": xsrf_token,
+        "c": csrf_token,
+        "l": location,
+    })
+    .to_string()
+    .replace('<', "\\u003c")
+    .replace('>', "\\u003e")
+    .replace('&', "\\u0026");
+    format!(
+        r#"<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><script id="d" type="application/json">{data}</script><script>{IDP_HINT_BRIDGE_JS}</script></head><body></body></html>"#
+    )
 }
 
 /// The `error` of the authorization redirect when the consent to ask for cannot be resolved:
@@ -1591,6 +1689,59 @@ pub async fn get_well_known_oauth_rfc8414_trailing() -> Result<HttpResponse, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_idp_hint_bridge_body() {
+        let body = idp_hint_bridge_body(
+            "verifier",
+            "xsrf",
+            "csrf",
+            "https://idp.example.com/authorize?a=1&b=</script><script>alert(1)",
+        );
+
+        // nothing in the data can end its `<script>` element
+        assert_eq!(body.matches("</script>").count(), 2);
+        assert!(body.contains(r"a=1\u0026b=\u003c/script\u003e"));
+
+        // the CSP allows exactly the script that is served
+        let script = body
+            .split("<script>")
+            .nth(1)
+            .and_then(|s| s.split("</script>").next())
+            .unwrap();
+        assert_eq!(script, IDP_HINT_BRIDGE_JS);
+        let hash = format!("'sha256-{}'", base64_encode(sha256!(script.as_bytes())));
+        assert!(IDP_HINT_BRIDGE_CSP.contains(&hash));
+
+        let data = body
+            .split(r#"<script id="d" type="application/json">"#)
+            .nth(1)
+            .and_then(|s| s.split("</script>").next())
+            .unwrap();
+        let data: serde_json::Value = serde_json::from_str(data).unwrap();
+        assert_eq!(
+            data["l"],
+            "https://idp.example.com/authorize?a=1&b=</script><script>alert(1)"
+        );
+    }
+
+    /// The bridge writes the values where the callback page reads them.
+    #[test]
+    fn test_idp_hint_bridge_storage_keys() {
+        let constants = include_str!("../../../frontend/src/utils/constants.ts");
+        for (name, key) in [
+            ("PKCE_VERIFIER_UPSTREAM", "pkce_verifier_upstream"),
+            ("PROVIDER_TOKEN", "provider_token"),
+            ("PROVIDER_LOGIN_PAGE", "provider_login_page"),
+            ("CSRF_TOKEN", "sct"),
+        ] {
+            assert!(
+                constants.contains(&format!("export const {name} = '{key}';")),
+                "{name}"
+            );
+            assert!(IDP_HINT_BRIDGE_JS.contains(&format!("'{key}'")), "{key}");
+        }
+    }
 
     #[test]
     fn test_consent_error_code() {

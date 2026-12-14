@@ -3,10 +3,14 @@ use actix_web::cookie::Cookie;
 use actix_web::http::header::HeaderValue;
 use cryptr::utils::secure_random_alnum;
 use rauthy_api_types::auth_providers::ProviderLoginRequest;
+use rauthy_api_types::oidc::AuthRequest;
 use rauthy_common::constants::{
     COOKIE_UPSTREAM_CALLBACK, PROVIDER_ATPROTO, UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS,
 };
 use rauthy_common::language::Language;
+use rauthy_common::regex::RE_URI;
+use rauthy_common::sha256;
+use rauthy_common::utils::base64_url_encode;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::atproto;
 use rauthy_data::entity::auth_providers::{AuthProvider, AuthProviderCallback};
@@ -156,6 +160,82 @@ pub async fn login_start<'a>(
         slf.xsrf_token,
         HeaderValue::from_str(&location).expect("Location HeaderValue to be correct"),
     ))
+}
+
+/// An upstream login started by the backend for an `idp_hint`, see [`login_start_idp_hint`].
+pub struct IdpHintLoginStart<'a> {
+    pub cookie: Cookie<'a>,
+    pub xsrf_token: String,
+    pub location: HeaderValue,
+    /// The upstream PKCE verifier, which the login page would have generated itself.
+    pub pkce_verifier: String,
+}
+
+/// The enabled provider an `idp_hint` names.
+///
+/// # Errors
+///
+/// An unknown or disabled provider.
+pub async fn resolve_idp_hint(idp_hint: &str) -> Result<AuthProvider, ErrorResponse> {
+    let provider = AuthProvider::find(idp_hint).await?;
+    provider.validate_enabled()?;
+    Ok(provider)
+}
+
+/// Starts the upstream login of `auth_providers.server_side_hint` from the authorization request,
+/// with the PKCE pair the login page would have generated.
+///
+/// `Ok(None)` for an ATProto provider, which needs the handle the login page asks for.
+///
+/// # Errors
+///
+/// The errors of [`login_start`].
+pub async fn login_start_idp_hint<'a>(
+    params: &AuthRequest,
+    provider: AuthProvider,
+    lang: Language,
+) -> Result<Option<IdpHintLoginStart<'a>>, ErrorResponse> {
+    if provider.issuer == PROVIDER_ATPROTO {
+        return Ok(None);
+    }
+
+    // `AuthRequest` leaves the `nonce` to the login page, which sends it with this validation.
+    if let Some(nonce) = &params.nonce
+        && !RE_URI.is_match(nonce)
+    {
+        return Err(ErrorResponse::new(
+            ErrorResponseType::BadRequest,
+            "invalid `nonce`",
+        ));
+    }
+
+    let pkce_verifier = secure_random_alnum(64);
+    let payload = ProviderLoginRequest {
+        email: None,
+        client_id: params.client_id.clone(),
+        redirect_uri: params.redirect_uri.clone(),
+        scopes: Some(params.scope.split_whitespace().map(String::from).collect()),
+        state: params.state.clone(),
+        nonce: params.nonce.clone(),
+        code_challenge: params.code_challenge.clone(),
+        code_challenge_method: params.code_challenge_method.clone(),
+        resource: params.resource.clone(),
+        pow: String::default(),
+        provider_id: provider.id,
+        pkce_challenge: base64_url_encode(sha256!(pkce_verifier.as_bytes())),
+        handle: None,
+        fwda: (params.fwda.as_deref() == Some("true")).then_some(true),
+        consent: None,
+    };
+    let (cookie, xsrf_token, location) =
+        login_start(payload, ProviderLoginStart::Login(lang)).await?;
+
+    Ok(Some(IdpHintLoginStart {
+        cookie,
+        xsrf_token,
+        location,
+        pkce_verifier,
+    }))
 }
 
 /// Rejects literal internal hosts in atproto identifiers.
