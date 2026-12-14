@@ -15,9 +15,21 @@ pub const RESERVED_REDIRECT_QUERY_KEYS: [&str; 6] = [
     "iss",
 ];
 
-/// Validates a redirect URI. Makes sure it is absolute and can be parsed successfully. Also
-/// rejects any `#` or `,` in the URL, as well as reserved auth query params if
-/// `validate_reserved_params`.
+/// Schemes that must never be accepted as redirect URIs, even when authority-bearing
+/// (e.g. `javascript://example.com/%0aalert(1)`).
+const FORBIDDEN_REDIRECT_SCHEMES: [&str; 7] = [
+    "javascript",
+    "data",
+    "vbscript",
+    "file",
+    "blob",
+    "about",
+    "mailto",
+];
+
+/// Validates a redirect URI. Makes sure it is absolute and can be parsed successfully, does not
+/// use a forbidden scheme, and has a host. Also rejects any `#` or `,` in the URL, as well as
+/// reserved auth query params if `validate_reserved_params`.
 pub fn validate_redirect_uri(
     uri: &str,
     allow_wildcard: bool,
@@ -32,6 +44,9 @@ pub fn validate_redirect_uri(
     let Ok(url) = Url::parse(uri) else {
         return bad_request("cannot parse `redirect_uri`");
     };
+    if FORBIDDEN_REDIRECT_SCHEMES.contains(&url.scheme()) {
+        return bad_request("`redirect_uri` scheme not allowed");
+    }
     if url.host().is_none() {
         return bad_request("invalid `redirect_uri` - missing origin");
     }
@@ -331,6 +346,37 @@ mod tests {
 
         for uri in good {
             assert!(validate_redirect_uri(uri, false, true).is_err());
+        }
+    }
+
+    #[test]
+    fn test_redirect_uri_forbidden_schemes() {
+        let forbidden = [
+            "javascript://example.com/%0aalert(1)",
+            "JavaScript://example.com/x",
+            "JAVASCRIPT://example.com/*",
+            "data://example.com/x",
+            "DATA://example.com/x",
+            "vbscript://example.com/x",
+            "VBScript://example.com/x",
+            "file://evil.example/etc/passwd",
+            "FILE://evil.example/etc/passwd",
+            "blob://example.com/x",
+            "BLOB://example.com/x",
+            "about://blank",
+            "ABOUT://blank",
+            "mailto://example.com/x",
+            "MailTo://example.com/x",
+        ];
+        for uri in forbidden {
+            let err = validate_redirect_uri(uri, true, false).unwrap_err();
+            assert_eq!(err.error, ErrorResponseType::BadRequest, "{uri}");
+            assert!(err.message.contains("scheme"), "{uri}: {}", err.message);
+        }
+
+        let allowed = ["HTTPS://app.example.com/cb", "oc://android.opencloud.eu"];
+        for uri in allowed {
+            validate_redirect_uri(uri, false, true).unwrap();
         }
     }
 }
