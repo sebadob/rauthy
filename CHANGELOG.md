@@ -29,6 +29,12 @@ Admin strings are only fetched by the Admin UI, and the savings are the same for
 
 [#1841](https://github.com/sebadob/rauthy/pull/1841)
 
+### Bugfix
+
+- Dynamic client registration rejected a request without `grant_types`. RFC 7591 makes the field
+  optional with a default of `authorization_code`, which is now applied.
+  [#2096](https://github.com/sebadob/rauthy/issues/2096)
+
 ## v0.38.3
 
 ### Security
