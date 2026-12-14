@@ -29,6 +29,13 @@ Admin strings are only fetched by the Admin UI, and the savings are the same for
 
 [#1841](https://github.com/sebadob/rauthy/pull/1841)
 
+### Bugfix
+
+- A database migration from Hiqlite to Postgres via `MIGRATE_DB_FROM` panicked on the
+  `fido_mds_entries` table, because its integer columns could not be deserialized into their
+  bitmask and certification level types.
+  [#2093](https://github.com/sebadob/rauthy/issues/2093)
+
 ## v0.38.3
 
 ### Security

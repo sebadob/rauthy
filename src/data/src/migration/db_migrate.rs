@@ -76,6 +76,27 @@ where
         .collect::<Vec<_>>())
 }
 
+/// The masks and the cert level are stored as integers, which `serde_rusqlite` cannot hand to
+/// their serde impls, so the row is mapped by hand like the `FromRow` derive does.
+fn sqlite_fido_mds_entries(
+    conn: &hiqlite::rusqlite::Connection,
+) -> Result<Vec<MdsEntrySimple>, ErrorResponse> {
+    let mut stmt = conn.prepare("SELECT * FROM fido_mds_entries")?;
+    let entries = stmt
+        .query_map([], |row| {
+            Ok(MdsEntrySimple {
+                aaguid: row.get("aaguid")?,
+                description: row.get("description")?,
+                key_protection: row.get::<_, i64>("key_protection")?.into(),
+                attachment_hint: row.get::<_, i64>("attachment_hint")?.into(),
+                attestation_types: row.get::<_, i64>("attestation_types")?.into(),
+                cert_level: row.get::<_, i64>("cert_level")?.into(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(entries)
+}
+
 /// Migrates `MIGRATE_DB_FROM` to current database
 ///
 /// Note: This uses `rusqlite` blocking calls, but we don't really care, since this function
@@ -621,7 +642,7 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
 
     // FIDO MDS ENTRIES
     debug!("Migrating table: fido_mds_entries");
-    let before = query_sqlite::<MdsEntrySimple>(&conn, "SELECT * FROM fido_mds_entries")?;
+    let before = sqlite_fido_mds_entries(&conn)?;
     inserts::fido_mds_entries(before).await?;
 
     // FIDO MDS ENTRY CERTS
@@ -1038,5 +1059,42 @@ fn check_feature_version_migrate(version: &semver::Version) {
             "MIGRATE_DB_FROM can only be used within the same major and minor version. \
             Only a difference in patch level is allowed"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fido_mds::masks::{AttachmentHint, KeyProtection, MdsCertLevel};
+
+    /// #2093: a `hiqlite` to Postgres migration panicked on the first `fido_mds_entries` row.
+    #[test]
+    fn test_sqlite_fido_mds_entries() {
+        let ddl = include_str!("../../../../migrations/hiqlite/35_fido_mds.sql")
+            .split(';')
+            .find(|stmt| {
+                stmt.trim_start()
+                    .starts_with("CREATE TABLE fido_mds_entries")
+            })
+            .unwrap();
+        let conn = hiqlite::rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(ddl).unwrap();
+        conn.execute(
+            "INSERT INTO fido_mds_entries VALUES (?1, 'Test Key', 20, 2, 1, 4)",
+            [vec![7u8; 16]],
+        )
+        .unwrap();
+
+        let entries = sqlite_fido_mds_entries(&conn).unwrap();
+
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry.aaguid, vec![7u8; 16]);
+        assert_eq!(entry.description, "Test Key");
+        assert!(entry.key_protection.contains(KeyProtection::Hardware));
+        assert!(entry.key_protection.contains(KeyProtection::SecureElement));
+        assert!(!entry.key_protection.contains(KeyProtection::Software));
+        assert!(entry.attachment_hint.contains(AttachmentHint::Internal));
+        assert_eq!(entry.cert_level, MdsCertLevel::L2);
     }
 }
