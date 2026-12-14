@@ -248,7 +248,7 @@ pub async fn run(
         server_without_metrics().await?;
     }
 
-    DB::hql().shutdown().await?;
+    shutdown::run().await;
 
     Ok(())
 }

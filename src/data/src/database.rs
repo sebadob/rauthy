@@ -43,6 +43,9 @@ impl DB {
         if HIQLITE_CLIENT.get().is_some() {
             panic!("DB::init() must only be called once at startup");
         }
+        // From here on, a fatal error must go through `shutdown::fatal()` or be returned to
+        // `main()`, so whatever has been started is shut down cleanly before the process exits.
+        shutdown::init();
 
         // Note: At the time of writing, I have not included the option to not start the DB
         // layer when the feature is enabled, as this would mean many adoptions and additional
@@ -50,9 +53,8 @@ impl DB {
         // This means, even if Postgres is configured, this will still create and start the Hiqlite
         // DB, but it simply won't do anything else than heartbeats between the nodes.
         let client = hiqlite::start_node_with_cache::<Cache>(config).await?;
-        // From here on, a fatal error must go through `shutdown::fatal()` or be returned to
-        // `main()`, so the node is shut down cleanly before the process exits.
-        shutdown::init(client.clone());
+        let node = client.clone();
+        shutdown::register("Hiqlite", move || async move { Ok(node.shutdown().await?) });
 
         if is_postgres() {
             Self::init_connect_postgres().await?;
