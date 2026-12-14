@@ -153,6 +153,37 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
     let before = query_sqlite::<User>(&conn, "SELECT * FROM users")?;
     inserts::users(before).await?;
 
+    // The FIDO MDS tables go before the passkeys: the target was already seeded with the
+    // embedded dataset, and deleting its entries afterwards would null every migrated
+    // `passkeys.aaguid` through `ON DELETE SET NULL`.
+    // FIDO MDS METADATA
+    debug!("Migrating table: fido_mds_metadata");
+    let before = query_sqlite::<MdsMetadata>(&conn, "SELECT * FROM fido_mds_metadata")?;
+    inserts::fido_mds_metadata(before).await?;
+
+    // FIDO MDS CERTS
+    debug!("Migrating table: fido_mds_certs");
+    let mut stmt = conn.prepare("SELECT hash, cert_der FROM fido_mds_certs")?;
+    let before: Vec<(Vec<u8>, Vec<u8>)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .map(|r| r.unwrap())
+        .collect_vec();
+    inserts::fido_mds_certs(before).await?;
+
+    // FIDO MDS ENTRIES
+    debug!("Migrating table: fido_mds_entries");
+    let before = sqlite_fido_mds_entries(&conn)?;
+    inserts::fido_mds_entries(before).await?;
+
+    // FIDO MDS ENTRY CERTS
+    debug!("Migrating table: fido_mds_entry_certs");
+    let mut stmt = conn.prepare("SELECT aaguid, cert_hash FROM fido_mds_entry_certs")?;
+    let before: Vec<(Vec<u8>, Vec<u8>)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .map(|r| r.unwrap())
+        .collect_vec();
+    inserts::fido_mds_entry_certs(before).await?;
+
     // PASSKEYS
     debug!("Migrating table: passkeys");
     let before = query_sqlite::<PasskeyEntity>(&conn, "SELECT * FROM passkeys")?;
@@ -626,34 +657,6 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
     let before = query_sqlite::<PasswordExpMail>(&conn, "SELECT * FROM pwd_exp_mails")?;
     inserts::pwd_exp_mails(before).await?;
 
-    // FIDO MDS METADATA
-    debug!("Migrating table: fido_mds_metadata");
-    let before = query_sqlite::<MdsMetadata>(&conn, "SELECT * FROM fido_mds_metadata")?;
-    inserts::fido_mds_metadata(before).await?;
-
-    // FIDO MDS CERTS
-    debug!("Migrating table: fido_mds_certs");
-    let mut stmt = conn.prepare("SELECT hash, cert_der FROM fido_mds_certs")?;
-    let before: Vec<(Vec<u8>, Vec<u8>)> = stmt
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .map(|r| r.unwrap())
-        .collect_vec();
-    inserts::fido_mds_certs(before).await?;
-
-    // FIDO MDS ENTRIES
-    debug!("Migrating table: fido_mds_entries");
-    let before = sqlite_fido_mds_entries(&conn)?;
-    inserts::fido_mds_entries(before).await?;
-
-    // FIDO MDS ENTRY CERTS
-    debug!("Migrating table: fido_mds_entry_certs");
-    let mut stmt = conn.prepare("SELECT aaguid, cert_hash FROM fido_mds_entry_certs")?;
-    let before: Vec<(Vec<u8>, Vec<u8>)> = stmt
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .map(|r| r.unwrap())
-        .collect_vec();
-    inserts::fido_mds_entry_certs(before).await?;
-
     // USER CONSENTS
     debug!("Migrating table: user_consents");
     let before = query_sqlite::<UserConsent>(&conn, "SELECT * FROM user_consents")?;
@@ -728,6 +731,50 @@ pub async fn migrate_from_postgres() -> Result<(), ErrorResponse> {
     debug!("Migrating table: users");
     let before = DB::pg_query_map_with(&cl, "SELECT * FROM users", &[], 2).await?;
     inserts::users(before).await?;
+
+    // The FIDO MDS tables go before the passkeys: the target was already seeded with the
+    // embedded dataset, and deleting its entries afterwards would null every migrated
+    // `passkeys.aaguid` through `ON DELETE SET NULL`.
+    // FIDO MDS METADATA
+    debug!("Migrating table: fido_mds_metadata");
+    let before = DB::pg_query_map_with(&cl, "SELECT * FROM fido_mds_metadata", &[], 0).await?;
+    inserts::fido_mds_metadata(before).await?;
+
+    // FIDO MDS CERTS
+    debug!("Migrating table: fido_mds_certs");
+    let before = DB::pg_query_rows_with(&cl, "SELECT hash, cert_der FROM fido_mds_certs", &[], 0)
+        .await?
+        .into_iter()
+        .map(|row| {
+            let hash: Vec<u8> = row.get("hash");
+            let cert_der: Vec<u8> = row.get("cert_der");
+            (hash, cert_der)
+        })
+        .collect::<Vec<_>>();
+    inserts::fido_mds_certs(before).await?;
+
+    // FIDO MDS ENTRIES
+    debug!("Migrating table: fido_mds_entries");
+    let before = DB::pg_query_map_with(&cl, "SELECT * FROM fido_mds_entries", &[], 0).await?;
+    inserts::fido_mds_entries(before).await?;
+
+    // FIDO MDS ENTRY CERTS
+    debug!("Migrating table: fido_mds_entry_certs");
+    let before = DB::pg_query_rows_with(
+        &cl,
+        "SELECT aaguid, cert_hash FROM fido_mds_entry_certs",
+        &[],
+        0,
+    )
+    .await?
+    .into_iter()
+    .map(|row| {
+        let aaguid: Vec<u8> = row.get("aaguid");
+        let cert_hash: Vec<u8> = row.get("cert_hash");
+        (aaguid, cert_hash)
+    })
+    .collect::<Vec<_>>();
+    inserts::fido_mds_entry_certs(before).await?;
 
     // PASSKEYS
     debug!("Migrating table: passkeys");
@@ -999,47 +1046,6 @@ pub async fn migrate_from_postgres() -> Result<(), ErrorResponse> {
     debug!("Migrating table: pwd_exp_mails");
     let before = DB::pg_query_map_with(&cl, "SELECT * FROM pwd_exp_mails", &[], 0).await?;
     inserts::pwd_exp_mails(before).await?;
-
-    // FIDO MDS METADATA
-    debug!("Migrating table: fido_mds_metadata");
-    let before = DB::pg_query_map_with(&cl, "SELECT * FROM fido_mds_metadata", &[], 0).await?;
-    inserts::fido_mds_metadata(before).await?;
-
-    // FIDO MDS CERTS
-    debug!("Migrating table: fido_mds_certs");
-    let before = DB::pg_query_rows_with(&cl, "SELECT hash, cert_der FROM fido_mds_certs", &[], 0)
-        .await?
-        .into_iter()
-        .map(|row| {
-            let hash: Vec<u8> = row.get("hash");
-            let cert_der: Vec<u8> = row.get("cert_der");
-            (hash, cert_der)
-        })
-        .collect::<Vec<_>>();
-    inserts::fido_mds_certs(before).await?;
-
-    // FIDO MDS ENTRIES
-    debug!("Migrating table: fido_mds_entries");
-    let before = DB::pg_query_map_with(&cl, "SELECT * FROM fido_mds_entries", &[], 0).await?;
-    inserts::fido_mds_entries(before).await?;
-
-    // FIDO MDS ENTRY CERTS
-    debug!("Migrating table: fido_mds_entry_certs");
-    let before = DB::pg_query_rows_with(
-        &cl,
-        "SELECT aaguid, cert_hash FROM fido_mds_entry_certs",
-        &[],
-        0,
-    )
-    .await?
-    .into_iter()
-    .map(|row| {
-        let aaguid: Vec<u8> = row.get("aaguid");
-        let cert_hash: Vec<u8> = row.get("cert_hash");
-        (aaguid, cert_hash)
-    })
-    .collect::<Vec<_>>();
-    inserts::fido_mds_entry_certs(before).await?;
 
     // USER CONSENTS
     debug!("Migrating table: user_consents");
