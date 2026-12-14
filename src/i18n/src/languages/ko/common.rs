@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "The Passkey does not match the required security standards.",
                 typ: "Passkey Type",
                 types: vec!["Default", "Resident Key"],
-                rk_warning: "주의: Resident Key는 이메일 주소를 입력하지 않고 바로 로그인할 수 있지만, 애플리케이션마다 추가 저장 공간이 필요합니다. 남은 공간이 충분한지 확인하세요. 기존 Passkey를 Resident Key로 바꾸려면 먼저 삭제한 후 다시 추가하세요.".into(),
+                rk_warning: "Resident Key는 저장되는 기기에서 저장 공간을 하나씩 차지합니다. 비밀번호 관리자나 휴대폰·컴퓨터에 내장된 Passkey는 공간이 충분하지만, 하드웨어 보안 키는 저장할 수 있는 개수가 제한되어 있습니다. 기존 Passkey를 Resident Key로 바꾸려면 먼저 삭제한 후 다시 추가하세요.".into(),
                 types_desc: vec!["이 Passkey로 로그인하려면 먼저 이메일을 입력해야 합니다.", "이메일을 입력하지 않고 로그인 페이지의 Passkey 버튼으로 사용할 수 있습니다."],
             },
             password_confirm: "비밀번호 확인",

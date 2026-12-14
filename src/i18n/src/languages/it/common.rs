@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "La passkey non soddisfa i requisiti di sicurezza.",
                 typ: "Tipo di passkey",
                 types: vec!["Predefinita", "Chiave residente"],
-                rk_warning: "Una chiave residente permette l'accesso diretto senza inserire l'email. Richiede uno spazio di archiviazione per ogni applicazione. Per convertire una passkey esistente, eliminala e aggiungila di nuovo.".into(),
+                rk_warning: "Ogni chiave residente occupa uno spazio di archiviazione sul dispositivo che la contiene. I gestori di password e le passkey integrate nel telefono o nel computer hanno spazio a sufficienza, ma una chiave di sicurezza hardware può contenerne solo un numero limitato. Per convertire una passkey esistente, eliminala e aggiungila di nuovo.".into(),
                 types_desc: vec!["Devi inserire l'email prima di accedere con questa passkey.", "Usa il pulsante Passkey nella pagina di accesso per entrare senza inserire l'email."],
             },
             password_confirm: "Conferma password",

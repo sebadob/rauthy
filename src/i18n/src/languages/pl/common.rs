@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "Klucz dostępu nie spełnia wymaganych standardów bezpieczeństwa.",
                 typ: "Typ klucza dostępu",
                 types: vec!["Domyślny", "Klucz rezydentny"],
-                rk_warning: "UWAGA: Klucz rezydentny można wykorzystać do bezpośredniego logowania bez podawania adresu e-mail, ale każda aplikacja zajmuje w nim dodatkowe miejsce. Upewnij się, że miejsca wystarczy. Aby zmienić istniejący klucz dostępu w klucz rezydentny, najpierw go usuń, a potem dodaj ponownie.".into(),
+                rk_warning: "Każdy klucz rezydentny zajmuje jedno miejsce w urządzeniu, w którym jest zapisany. Menedżery haseł i klucze dostępu wbudowane w telefon lub komputer mają go pod dostatkiem, ale sprzętowy klucz bezpieczeństwa pomieści tylko ograniczoną liczbę. Aby zmienić istniejący klucz dostępu w klucz rezydentny, najpierw go usuń, a potem dodaj ponownie.".into(),
                 types_desc: vec!["Przed zalogowaniem tym kluczem dostępu musisz wpisać swój adres e-mail.", "Działa z przyciskiem klucza dostępu na stronie logowania, bez wpisywania adresu e-mail."],
             },
             password_confirm: "Potwierdź hasło",

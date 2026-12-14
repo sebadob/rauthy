@@ -44,7 +44,7 @@
     {:else}
         {selected}
     {/if}
-    <div class="desc" class:rk={residentKey}>
+    <div class="desc">
         <p>{t.account.passkeys.typesDesc[residentKey ? 1 : 0]}</p>
         {#if residentKey}
             <p class="rkWarn">{t.account.passkeys.rkWarning}</p>
@@ -62,18 +62,13 @@
         background: hsla(var(--accent) / 0.1);
     }
 
-    .desc.rk {
-        border-left-color: hsl(var(--error));
-        background: hsla(var(--error) / 0.1);
-    }
-
     .desc p {
         margin: 0;
     }
 
     .rkWarn {
         margin-top: 0.5rem !important;
-        color: hsl(var(--error));
         font-size: 0.9rem;
+        opacity: 0.85;
     }
 </style>

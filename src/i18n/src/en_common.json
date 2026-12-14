@@ -121,7 +121,7 @@
                 "Default",
                 "Resident Key"
             ],
-            "rkWarning": "CAUTION: Even though a Resident Key can be used for a direct login without the need to provide the E-Mail address, an additional storage slot is necessary for each application. You need to make sure there is enough space left. To make an existing Passkey a Resident Key, delete it first, then add it again.",
+            "rkWarning": "Each Resident Key takes up one storage slot on the device that holds it. Password managers and the passkeys built into your phone or computer have plenty of room, but a hardware security key can only hold a limited number. To make an existing Passkey a Resident Key, delete it first, then add it again.",
             "typesDesc": [
                 "You need to enter your E-Mail before you can log in with this Passkey.",
                 "Works with the Passkey button on the login page, without entering your E-Mail."

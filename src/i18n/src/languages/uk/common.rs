@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "The Passkey does not match the required security standards.",
                 typ: "Passkey Type",
                 types: vec!["Default", "Resident Key"],
-                rk_warning: "УВАГА: Resident Key дозволяє входити напряму, без введення адреси E-Mail, але для кожного застосунку потрібен додатковий слот пам'яті. Переконайтеся, що вільного місця достатньо. Щоб зробити наявний Passkey ключем Resident Key, спершу видаліть його, а потім додайте знову.".into(),
+                rk_warning: "Кожен Resident Key займає один слот пам'яті на пристрої, де він зберігається. Менеджери паролів і вбудовані в телефон чи комп'ютер ключі доступу мають достатньо місця, але апаратний ключ безпеки може зберігати лише обмежену кількість. Щоб зробити наявний Passkey ключем Resident Key, спершу видаліть його, а потім додайте знову.".into(),
                 types_desc: vec!["Перед входом з цим Passkey потрібно ввести адресу E-Mail.", "Працює з кнопкою Passkey на сторінці входу, без введення адреси E-Mail."],
             },
             password_confirm: "Підтвердіть пароль",
