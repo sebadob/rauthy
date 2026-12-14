@@ -1,5 +1,5 @@
 use rauthy_common::utils::get_rand_between;
-use rauthy_data::database::DB;
+use rauthy_data::cache::Cache;
 use rauthy_data::entity::issued_tokens::IssuedToken;
 use std::time::Duration;
 use tokio::time;
@@ -11,7 +11,7 @@ pub async fn cleanup_issued_tokens() {
     loop {
         interval.tick().await;
 
-        if !DB::hql().is_leader_cache() {
+        if !Cache::is_leader() {
             debug!(
                 "Running HA mode without being the leader - skipping cleanup_issued_tokens scheduler"
             );

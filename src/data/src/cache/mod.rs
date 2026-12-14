@@ -202,6 +202,13 @@ impl Cache {
         DB::hql().listen().map_err(ErrorResponse::from)
     }
 
+    /// `true` if this node is the current leader, which runs the leader-only scheduled jobs.
+    #[inline]
+    #[must_use]
+    pub fn is_leader() -> bool {
+        DB::hql().is_leader_cache()
+    }
+
     /// Waits until this node is in sync with the cluster.
     pub fn wait_for_cluster_sync_timeout(
         timeout: Duration,

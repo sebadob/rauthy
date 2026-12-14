@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use rauthy_data::database::DB;
+use rauthy_data::cache::Cache;
 use rauthy_data::fido_mds::authenticator::MdsAuthenticator;
 use rauthy_data::fido_mds::dataset::MdsDataset;
 use rauthy_data::fido_mds::metadata::MdsMetadata;
@@ -35,7 +35,7 @@ pub async fn fido_mds_updater() {
             info!("Found outdated MDS metadata. Next update was available: {next}");
         }
 
-        if !DB::hql().is_leader_cache() {
+        if !Cache::is_leader() {
             debug!(
                 "Running HA mode without being the leader - skipping fido_mds_updater scheduler"
             );
