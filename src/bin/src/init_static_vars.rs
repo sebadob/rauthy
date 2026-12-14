@@ -103,6 +103,7 @@ pub async fn trigger() {
     }
     let _ = *RE_CLIENT_ID_STRICT;
     let _ = *RE_CLIENT_NAME;
+    let _ = *RE_CLIENT_REDIRECT_URI;
     let _ = *RE_CLIENT_URI;
     let _ = *RE_CODE_CHALLENGE;
     let _ = *RE_CODE_VERIFIER;

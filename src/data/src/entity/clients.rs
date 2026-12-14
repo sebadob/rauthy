@@ -1582,12 +1582,7 @@ impl Client {
         rfc_8252_enable: bool,
     ) -> Result<(), ErrorResponse> {
         let req_url = validate_redirect_uri(redirect_uri, true, true)?;
-        let Some(req_host) = req_url.host_str() else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "invalid redirect_uri - must contain an origin",
-            ));
-        };
+        let req_host = req_url.host_str();
         let req_path_query = if let Some(q) = req_url.query() {
             format!("{}?{}", req_url.path(), q)
         } else {
@@ -1595,10 +1590,7 @@ impl Client {
         };
 
         let is_loopback = rfc_8252_enable
-            && (req_host == "localhost"
-                || req_host == "127.0.0.1"
-                || req_host == "[::1]"
-                || req_host == "::1");
+            && matches!(req_host, Some("localhost" | "127.0.0.1" | "[::1]" | "::1"));
 
         let mut path_query = String::with_capacity(32);
 
@@ -1620,8 +1612,10 @@ impl Client {
             if url.scheme() != req_url.scheme() {
                 continue;
             }
-            let host = url.host_str().unwrap_or_default();
-            if host != req_host {
+            // Compare both `has_authority()` and `host_str()` so empty authority (`scheme:///path`,
+            // where `url::Url::host_str()` is `None` in `url` 2.5) and absent authority
+            // (`scheme:/path`) never cross-match each other.
+            if url.has_authority() != req_url.has_authority() || url.host_str() != req_host {
                 continue;
             }
             if !is_loopback && url.port() != req_url.port() {
@@ -1658,13 +1652,7 @@ impl Client {
         post_logout_redirect_uri: &str,
     ) -> Result<(), ErrorResponse> {
         let req_url = validate_redirect_uri(post_logout_redirect_uri, true, true)?;
-
-        let Some(req_host) = req_url.host_str() else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "invalid post_logout_redirect_uri - must contain an origin",
-            ));
-        };
+        let req_host = req_url.host_str();
 
         for uri in self.get_post_logout_uris().iter().flatten() {
             // TODO in a future version, we should have a temp migration that actually deletes
@@ -1684,7 +1672,7 @@ impl Client {
             if url.scheme() != req_url.scheme() || url.port() != req_url.port() {
                 continue;
             }
-            if url.host_str().unwrap_or_default() != req_host {
+            if url.has_authority() != req_url.has_authority() || url.host_str() != req_host {
                 continue;
             }
 
@@ -2643,9 +2631,12 @@ pub(crate) mod tests {
         // wildcards rejected
         assert!(validate_dyn_client_redirect_uri("https://*").is_err());
         assert!(validate_dyn_client_redirect_uri("https://app.example.com/*").is_err());
-        // non-https and non-loopback http rejected
+        // non-https and non-loopback http rejected (including RFC 8252 custom schemes for
+        // unauthenticated DCR)
         assert!(validate_dyn_client_redirect_uri("http://app.example.com/cb").is_err());
         assert!(validate_dyn_client_redirect_uri("ftp://app.example.com/cb").is_err());
+        assert!(validate_dyn_client_redirect_uri("app.immich:///oauth-callback").is_err());
+        assert!(validate_dyn_client_redirect_uri("com.example.app:/oauth2redirect").is_err());
         // not a URI at all
         assert!(validate_dyn_client_redirect_uri("not a uri").is_err());
         assert!(validate_dyn_client_redirect_uri("").is_err());
@@ -3630,6 +3621,161 @@ VALUES ('j_c1', 'u1', 2), ('j_legacy', 'u1', 2), ('j_c2', 'u1', 2),
             .validate_redirect_uri_with("https://other.example.com/cb", false)
             .unwrap_err();
         assert_eq!(err.message, "Invalid redirect uri");
+    }
+
+    #[test]
+    fn test_validate_redirect_uri_rfc8252_custom_scheme() {
+        let mut client = redirect_test_client(
+            "immich",
+            "app.immich:///oauth-callback,com.example.app:/oauth2redirect",
+        );
+        client.post_logout_redirect_uris =
+            Some("app.immich:///logout,com.example.app:/bye*".to_string());
+
+        // Exact matches work regardless of `rfc_8252_enable` (which only controls loopback ports)
+        for uri in [
+            "app.immich:///oauth-callback",
+            "APP.IMMICH:///oauth-callback",
+            "com.example.app:/oauth2redirect",
+        ] {
+            assert!(
+                client.validate_redirect_uri_with(uri, false).is_ok(),
+                "{uri}"
+            );
+            assert!(
+                client.validate_redirect_uri_with(uri, true).is_ok(),
+                "{uri}"
+            );
+        }
+
+        // Empty authority (`:///`) vs absent authority (`:/`) vs non-empty host (`//host`) must
+        // never cross-match each other.
+        for uri in [
+            "app.immich:/oauth-callback",
+            "app.immich://oauth-callback",
+            "com.example.app:///oauth2redirect",
+            "com.example.app://oauth2redirect",
+        ] {
+            assert_eq!(
+                client
+                    .validate_redirect_uri_with(uri, true)
+                    .unwrap_err()
+                    .message,
+                "Invalid redirect uri",
+                "{uri}"
+            );
+        }
+
+        // Wildcard matching, boundary checks, and shape enforcement on custom schemes
+        let wc = redirect_test_client("native-wc", "app.immich:///*,com.example.app:/oauth*");
+        for uri in [
+            "app.immich:///oauth-callback",
+            "app.immich:///",
+            "com.example.app:/oauth/cb",
+            "com.example.app:/oauth?x=1",
+        ] {
+            assert!(wc.validate_redirect_uri_with(uri, false).is_ok(), "{uri}");
+        }
+        for uri in ["com.example.app:/oauth2", "com.example.app:///oauth/cb"] {
+            assert_eq!(
+                wc.validate_redirect_uri_with(uri, false)
+                    .unwrap_err()
+                    .message,
+                "Invalid redirect uri",
+                "{uri}"
+            );
+        }
+        for uri in [
+            "app.immich:///cb?iss=https://evil.example",
+            "com.example.app:/oauth/cb#frag",
+        ] {
+            let err = wc.validate_redirect_uri_with(uri, false).unwrap_err();
+            assert_eq!(err.error, ErrorResponseType::BadRequest, "{uri}");
+            assert_ne!(err.message, "Invalid redirect uri", "{uri}");
+        }
+
+        // Post-logout matching, cross-authority rejection, and wildcard boundary
+        for uri in ["app.immich:///logout", "com.example.app:/bye/done?foo=bar"] {
+            assert!(
+                client.validate_post_logout_redirect_uri(uri).is_ok(),
+                "{uri}"
+            );
+        }
+        for uri in [
+            "app.immich:/logout",
+            "com.example.app:///bye",
+            "com.example.app:/bye2",
+        ] {
+            assert_eq!(
+                client
+                    .validate_post_logout_redirect_uri(uri)
+                    .unwrap_err()
+                    .message,
+                "Invalid post_logout_redirect_uri",
+                "{uri}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_client_try_from_and_ephemeral_rfc8252_custom_scheme() {
+        let new_req = NewClientRequest {
+            id: "immich_mobile".to_string(),
+            secret: None,
+            name: None,
+            confidential: false,
+            redirect_uris: vec![
+                "app.immich:///oauth-callback".to_string(),
+                "com.example.app:/oauth2redirect".to_string(),
+            ],
+            post_logout_redirect_uris: Some(vec!["app.immich:///logout".to_string()]),
+            consent: None,
+        };
+        new_req.validate().unwrap();
+        let client = Client::try_from(new_req).unwrap();
+        assert!(
+            client
+                .validate_redirect_uri_with("app.immich:///oauth-callback", false)
+                .is_ok()
+        );
+        assert!(
+            client
+                .validate_post_logout_redirect_uri("app.immich:///logout")
+                .is_ok()
+        );
+
+        let eph_req = |redirect_uris: &[&str]| EphemeralClientRequest {
+            client_id: "https://app.example.com/client".to_string(),
+            client_name: None,
+            client_uri: None,
+            contacts: None,
+            redirect_uris: redirect_uris.iter().copied().map(str::to_string).collect(),
+            post_logout_redirect_uris: Some(vec!["com.example.app:/logout".to_string()]),
+            grant_types: None,
+            default_max_age: None,
+            scope: None,
+            require_auth_time: None,
+            access_token_signed_response_alg: None,
+            id_token_signed_response_alg: None,
+            allowed_resources: None,
+        };
+
+        let valid_eph = eph_req(&[
+            "app.immich:///oauth-callback",
+            "com.example.app:/oauth2redirect",
+        ]);
+        valid_eph.validate().unwrap();
+        assert!(
+            Client::try_from_ephemeral(valid_eph, &ephemeral_vars(&["openid"], &["openid"]))
+                .is_ok()
+        );
+        assert!(
+            Client::try_from_ephemeral(
+                eph_req(&["app.immich:///*"]),
+                &ephemeral_vars(&["openid"], &["openid"])
+            )
+            .is_err()
+        );
     }
 
     #[test]

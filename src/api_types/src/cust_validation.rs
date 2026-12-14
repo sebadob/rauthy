@@ -1,8 +1,8 @@
 use crate::oidc::GrantType;
 use rauthy_common::constants::CLIENT_CLAIMS_MAX_LEN;
 use rauthy_common::regex::{
-    RE_ATTR, RE_CLIENT_URI, RE_CODE_CHALLENGE_METHOD, RE_CONTACT, RE_GROUPS, RE_LINUX_HOSTNAME,
-    RE_ORIGIN, RE_RESOURCE, RE_ROLES_SCOPES,
+    RE_ATTR, RE_CLIENT_REDIRECT_URI, RE_CODE_CHALLENGE_METHOD, RE_CONTACT, RE_GROUPS,
+    RE_LINUX_HOSTNAME, RE_ORIGIN, RE_RESOURCE, RE_ROLES_SCOPES,
 };
 use std::borrow::Cow;
 use std::str::FromStr;
@@ -94,14 +94,14 @@ pub fn validate_vec_origin(value: &[String]) -> Result<(), ValidationError> {
 
 #[inline]
 pub fn validate_vec_uri(value: &[String]) -> Result<(), ValidationError> {
-    for v in value {
-        if !RE_CLIENT_URI.is_match(v) {
-            return Err(ValidationError::new(
-                "valid URI with a non-empty host part, without # or ,",
-            ));
-        }
+    if value.iter().all(|v| RE_CLIENT_REDIRECT_URI.is_match(v)) {
+        Ok(())
+    } else {
+        Err(ValidationError::new(
+            "valid URI with a non-empty host or RFC 8252 private-use custom scheme, \
+             without # or ,",
+        ))
     }
-    Ok(())
 }
 
 /// RFC 8707 resource indicators (client `allowed_resources` / `default_aud`). Same as a URI

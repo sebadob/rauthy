@@ -39,6 +39,8 @@ test('valid redirect URIs are accepted', () => {
         'https://app.example.com/cb?foo=bar&x=y',
         'https://app.example.com/*',
         'http://localhost:*/cb?foo=bar',
+        'app.immich:///oauth-callback',
+        'com.example.app:/oauth2redirect?foo=bar',
         // keys only, not values or substrings
         'https://app.example.com/cb?foo=iss&issuer=x&code_x=1',
         'https://app.example.com/cb?x=1;issuer=y',
@@ -63,6 +65,8 @@ test('reserved query keys are rejected', () => {
             `https://app.example.com/cb?foo=bar&${key}=x`,
             `https://app.example.com/*?${key}=x`,
             `http://localhost:*/cb?${key}=x`,
+            `app.immich:///oauth-callback?${key}=x`,
+            `com.example.app:/oauth2redirect?${key}=x`,
         ]) {
             assert.deepEqual(validateRedirectUriShape(uri), { kind: 'reservedKey', key }, uri);
         }
@@ -149,6 +153,7 @@ test('fragments are rejected', () => {
         'https://app.example.com/cb#/callback?iss=https%3A%2F%2Fattacker.example%2F',
         'https://app.example.com/#/*',
         'http://localhost:*/cb#x',
+        'app.immich:///oauth-callback#frag',
     ]) {
         assert.deepEqual(validateRedirectUriShape(uri), { kind: 'fragment' }, uri);
     }
@@ -161,6 +166,7 @@ test('commas are rejected', () => {
         'https://app.example.com/cb,https://app.example.com/cb?iss=x',
         'https://app.example.com/*,https://evil.example/*',
         'http://localhost:*/cb?x=a,b',
+        'com.example.app:/oauth2redirect?x=a,b',
     ]) {
         assert.deepEqual(validateRedirectUriShape(uri), { kind: 'comma' }, uri);
     }
