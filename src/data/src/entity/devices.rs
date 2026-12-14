@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::clients::Client;
 use crate::rauthy_config::RauthyConfig;
 use chrono::{DateTime, Utc};
@@ -332,14 +333,13 @@ impl DeviceAuthCode {
             resource,
         };
 
-        DB::hql()
-            .put(
-                Cache::DeviceCode,
-                slf.user_code().to_string(),
-                &slf,
-                Some(ttl.as_secs() as i64),
-            )
-            .await?;
+        Cache::put(
+            Cache::DeviceCode,
+            slf.user_code().to_string(),
+            &slf,
+            Some(ttl.as_secs() as i64),
+        )
+        .await?;
 
         Ok(slf)
     }
@@ -353,12 +353,12 @@ impl DeviceAuthCode {
     }
 
     pub async fn find(user_code: String) -> Result<Option<Self>, ErrorResponse> {
-        let slf = DB::hql().get_remove(Cache::DeviceCode, user_code).await?;
+        let slf = Cache::get_remove(Cache::DeviceCode, user_code).await?;
         Self::validate_expiry(slf).await
     }
 
     pub async fn find_pending(user_code: String) -> Result<Option<Self>, ErrorResponse> {
-        let slf = DB::hql().get(Cache::DeviceCode, user_code).await?;
+        let slf = Cache::get(Cache::DeviceCode, user_code).await?;
         Self::validate_expiry(slf).await
     }
 
@@ -377,9 +377,7 @@ impl DeviceAuthCode {
     }
 
     pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .delete(Cache::DeviceCode, self.user_code().to_string())
-            .await?;
+        Cache::delete(Cache::DeviceCode, self.user_code().to_string()).await?;
         Ok(())
     }
 
@@ -389,14 +387,13 @@ impl DeviceAuthCode {
             .device_grant
             .code_lifetime
             .as_secs() as i64;
-        DB::hql()
-            .put(
-                Cache::DeviceCode,
-                self.user_code().to_string(),
-                self,
-                Some(ttl),
-            )
-            .await?;
+        Cache::put(
+            Cache::DeviceCode,
+            self.user_code().to_string(),
+            self,
+            Some(ttl),
+        )
+        .await?;
         Ok(())
     }
 }

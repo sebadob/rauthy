@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::auth_providers::AuthProviderTemplate;
 use crate::entity::clients::Client;
 use crate::entity::logos::{Logo, LogoType};
@@ -125,9 +125,8 @@ impl HtmlCached {
         let lang = Language::try_from(&req).unwrap_or_default();
         debug!(language = ?lang);
         let cache_key = if with_cache {
-            if let Some(bytes) = DB::hql()
-                .get_bytes(Cache::Html, self.cache_key(lang, encoding))
-                .await?
+            if let Some(bytes) =
+                Cache::get_bytes(Cache::Html, self.cache_key(lang, encoding)).await?
             {
                 return Ok(HttpResponse::Ok()
                     .insert_header((CONTENT_ENCODING, encoding))
@@ -207,9 +206,7 @@ impl HtmlCached {
                 _ => html.as_bytes().to_vec(),
             };
 
-            DB::hql()
-                .put_bytes(Cache::Html, cache_key, bytes.clone(), None)
-                .await?;
+            Cache::put_bytes(Cache::Html, cache_key, bytes.clone(), None).await?;
 
             Ok(HttpResponse::Ok()
                 .insert_header((CONTENT_ENCODING, encoding))

@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::users::{UserValuesRequest, UserValuesResponse};
 use rauthy_common::constants::{CACHE_TTL_USER, IDX_USERS_VALUES};
@@ -101,37 +102,33 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
 
     pub async fn find(user_id: &str) -> Result<Option<Self>, ErrorResponse> {
         let idx = Self::cache_idx(user_id);
-        let client = DB::hql();
-
-        let opt: Option<Option<Self>> = client.get(Cache::User, &idx).await?;
+        let opt: Option<Option<Self>> = Cache::get(Cache::User, &idx).await?;
         if let Some(slf) = opt {
             return Ok(slf);
         }
 
         let sql = sql_map!(UserValues, "SELECT * FROM users_values WHERE id = $1");
         let slf = if is_hiqlite() {
-            client.query_map_optional(sql, params!(user_id)).await?
+            DB::hql().query_map_optional(sql, params!(user_id)).await?
         } else {
             DB::pg_query_opt(sql, &[&user_id]).await?
         };
 
-        client.put(Cache::User, idx, &slf, CACHE_TTL_USER).await?;
+        Cache::put(Cache::User, idx, &slf, CACHE_TTL_USER).await?;
 
         Ok(slf)
     }
 
     pub async fn find_preferred_username(user_id: &str) -> Result<Option<String>, ErrorResponse> {
         let idx = Self::cache_idx(user_id);
-        let client = DB::hql();
-
-        let opt: Option<Option<Self>> = client.get(Cache::User, &idx).await?;
+        let opt: Option<Option<Self>> = Cache::get(Cache::User, &idx).await?;
         if let Some(slf) = opt {
             return Ok(slf.and_then(|s| s.preferred_username));
         }
 
         let sql = sql!("SELECT preferred_username FROM users_values WHERE id = $1");
         let slf = if is_hiqlite() {
-            let mut rows = client.query_raw(sql, params!(user_id)).await?;
+            let mut rows = DB::hql().query_raw(sql, params!(user_id)).await?;
             if rows.is_empty() {
                 None
             } else {
@@ -200,9 +197,7 @@ RETURNING *"
         };
 
         let slf = Some(values);
-        DB::hql()
-            .put(Cache::User, idx, &slf, CACHE_TTL_USER)
-            .await?;
+        Cache::put(Cache::User, idx, &slf, CACHE_TTL_USER).await?;
 
         Ok(slf)
     }
@@ -253,9 +248,7 @@ RETURNING *"
         };
 
         let slf = Some(values);
-        DB::hql()
-            .put(Cache::User, idx, &slf, CACHE_TTL_USER)
-            .await?;
+        Cache::put(Cache::User, idx, &slf, CACHE_TTL_USER).await?;
 
         Ok(slf)
     }
@@ -270,7 +263,7 @@ RETURNING *"
             DB::pg_execute(sql, &[&user_id]).await?;
         }
 
-        DB::cache_delete_delayed([(Cache::User, Some(cache_idx))]).await?;
+        Cache::delete_delayed([(Cache::User, Some(cache_idx))]).await?;
 
         Ok(())
     }
@@ -293,9 +286,7 @@ RETURNING *"
             DB::pg_query_one(sql, &[&user_id]).await?
         };
 
-        DB::hql()
-            .put(Cache::User, idx, &Some(values), CACHE_TTL_USER)
-            .await?;
+        Cache::put(Cache::User, idx, &Some(values), CACHE_TTL_USER).await?;
 
         Ok(())
     }

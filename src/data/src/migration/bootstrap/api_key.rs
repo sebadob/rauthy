@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::api_keys::ApiKeyEntity;
 use crate::migration::bootstrap::bootstrap_data;
 use crate::migration::bootstrap::generated_secrets::{GeneratedSecretEntry, GeneratedSecretKey};
@@ -168,9 +169,7 @@ async fn set_api_key_secret(name: &str, secret_plain: &str) -> Result<(), ErrorR
         DB::pg_execute(sql, &[&secret_enc, &name]).await?;
     }
 
-    DB::hql()
-        .delete(Cache::App, ApiKeyEntity::cache_idx(name))
-        .await?;
+    Cache::delete(Cache::App, ApiKeyEntity::cache_idx(name)).await?;
 
     Ok(())
 }

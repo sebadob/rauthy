@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::rauthy_config::RauthyConfig;
 use chrono::{DateTime, Utc};
 use rauthy_error::ErrorResponse;
@@ -23,20 +23,19 @@ impl DeviceIpRateLimit {
             .rate_limit
             .unwrap_or(Duration::from_secs(1));
         let limit = Utc::now().add(limit_secs);
-        DB::hql()
-            .put(
-                Cache::IpRateLimit,
-                ip,
-                &limit,
-                Some(limit_secs.as_secs() as i64),
-            )
-            .await?;
+        Cache::put(
+            Cache::IpRateLimit,
+            ip,
+            &limit,
+            Some(limit_secs.as_secs() as i64),
+        )
+        .await?;
 
         Ok(())
     }
 
     pub async fn is_limited(ip: String) -> Result<Option<DateTime<Utc>>, ErrorResponse> {
-        let dt = DB::hql().get(Cache::IpRateLimit, ip).await?;
+        let dt = Cache::get(Cache::IpRateLimit, ip).await?;
         Ok(dt)
     }
 }

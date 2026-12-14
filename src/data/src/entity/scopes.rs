@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::clients::Client;
 use crate::entity::user_attr::UserAttrConfigEntity;
 use crate::entity::well_known::WellKnown;
@@ -34,7 +35,7 @@ pub struct Scope {
 // CRUD
 impl Scope {
     pub async fn clear_cache() -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::App, Some(Cow::from(IDX_SCOPES)))]).await?;
+        Cache::delete_delayed([(Cache::App, Some(Cow::from(IDX_SCOPES)))]).await?;
         Ok(())
     }
 
@@ -110,9 +111,7 @@ VALUES ($1, $2, $3, $4, $5)"
         }
 
         scopes.push(new_scope.clone());
-        DB::hql()
-            .put(Cache::App, IDX_SCOPES, &scopes, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_SCOPES, &scopes, CACHE_TTL_APP).await?;
 
         WellKnown::rebuild().await?;
 
@@ -176,13 +175,11 @@ VALUES ($1, $2, $3, $4, $5)"
             .into_iter()
             .chain(clients_idx)
             .chain(client_keys.into_iter().map(|key| (Cache::App, Some(key))));
-        DB::cache_delete_delayed(cache_entries).await?;
+        Cache::delete_delayed(cache_entries).await?;
 
         // The write-through refill after the delay is what makes the fresh list win over any
         // fill that raced with this delete.
-        DB::hql()
-            .put(Cache::App, IDX_SCOPES, &scopes, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_SCOPES, &scopes, CACHE_TTL_APP).await?;
 
         WellKnown::rebuild().await?;
 
@@ -201,8 +198,7 @@ VALUES ($1, $2, $3, $4, $5)"
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::App, IDX_SCOPES).await? {
+        if let Some(slf) = Cache::get(Cache::App, IDX_SCOPES).await? {
             return Ok(slf);
         }
 
@@ -213,9 +209,7 @@ VALUES ($1, $2, $3, $4, $5)"
             DB::pg_query(sql, &[], 6).await?
         };
 
-        client
-            .put(Cache::App, IDX_SCOPES, &res, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_SCOPES, &res, CACHE_TTL_APP).await?;
 
         Ok(res)
     }
@@ -370,13 +364,11 @@ WHERE id = $5",
             .into_iter()
             .chain(clients_idx)
             .chain(client_keys.into_iter().map(|key| (Cache::App, Some(key))));
-        DB::cache_delete_delayed(cache_entries).await?;
+        Cache::delete_delayed(cache_entries).await?;
 
         // The write-through refill after the delay is what makes the fresh list win over any
         // fill that raced with this update.
-        DB::hql()
-            .put(Cache::App, IDX_SCOPES, &scopes, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_SCOPES, &scopes, CACHE_TTL_APP).await?;
 
         if is_name_update {
             WellKnown::rebuild().await?;

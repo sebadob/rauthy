@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::roles::Role as RoleEntity;
 use crate::migration::bootstrap::types::Role;
 use crate::migration::bootstrap::{bootstrap_data, find_existing_entry};
@@ -55,7 +56,7 @@ pub async fn reconcile(roles: Vec<Role>) -> Result<(), ErrorResponse> {
 
     if created > 0 {
         // `insert()` bypasses the entity and therefore its cache
-        DB::hql().delete(Cache::App, IDX_ROLES).await?;
+        Cache::delete(Cache::App, IDX_ROLES).await?;
     }
     info!("Reconciled roles: {created} created, {updated} updated.");
 

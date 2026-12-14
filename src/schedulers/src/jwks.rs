@@ -3,7 +3,8 @@ use chrono::Utc;
 use hiqlite::macros::params;
 use rauthy_common::constants::{IDX_JWK_KID, IDX_JWKS};
 use rauthy_common::is_hiqlite;
-use rauthy_data::database::{Cache, DB};
+use rauthy_data::cache::Cache;
+use rauthy_data::database::DB;
 use rauthy_data::entity::jwk::{JWKS, Jwk};
 use rauthy_data::rauthy_config::RauthyConfig;
 use std::collections::HashSet;
@@ -130,7 +131,7 @@ pub async fn jwks_cleanup() {
                     .map(|key| (Cache::App, Some(key))),
             );
         }
-        if let Err(err) = DB::cache_delete_delayed(cache_entries).await {
+        if let Err(err) = Cache::delete_delayed(cache_entries).await {
             error!(?err, "deleting JWKs from cache");
         }
         if count > 0 {

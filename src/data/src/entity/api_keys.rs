@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use chrono::Utc;
 use cryptr::{EncKeys, EncValue};
 use hiqlite::macros::{FromRow, params, sql, sql_map};
@@ -314,7 +315,7 @@ impl ApiKeyEntity {
     }
 
     async fn cache_invalidate(name: &str) -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::App, Some(Self::cache_idx(name)))]).await?;
+        Cache::delete_delayed([(Cache::App, Some(Self::cache_idx(name)))]).await?;
         Ok(())
     }
 
@@ -324,9 +325,8 @@ impl ApiKeyEntity {
             ErrorResponse::new(ErrorResponseType::BadRequest, "Malformed API-Key in Cache")
         })?;
 
-        let client = DB::hql();
         let idx = Self::cache_idx(name);
-        let api_key = if let Some(key) = client.get(Cache::App, &idx).await? {
+        let api_key = if let Some(key) = Cache::get(Cache::App, &idx).await? {
             key
         } else {
             let key = Self::find(name).await?.into_api_key().map_err(|_| {
@@ -336,7 +336,7 @@ impl ApiKeyEntity {
                     "Invalid API Key name - no data found",
                 )
             })?;
-            client.put(Cache::App, idx, &key, CACHE_TTL_APP).await?;
+            Cache::put(Cache::App, idx, &key, CACHE_TTL_APP).await?;
             key
         };
 

@@ -9,6 +9,7 @@ use std::ops::BitOrAssign;
 use std::str::FromStr;
 
 pub mod api_cookie;
+pub mod cache;
 pub mod database;
 pub mod email;
 pub mod entity;

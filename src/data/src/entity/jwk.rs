@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::events::event::Event;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::web;
@@ -141,15 +142,13 @@ pub struct JWKS {
 // CRUD
 impl JWKS {
     pub async fn find_pk() -> Result<JWKS, ErrorResponse> {
-        let client = DB::hql();
-
-        if let Some(slf) = client.get(Cache::App, IDX_JWKS).await? {
+        if let Some(slf) = Cache::get(Cache::App, IDX_JWKS).await? {
             return Ok(slf);
         }
 
         let sql = sql_map!(Jwk, "SELECT * FROM jwks");
         let res: Vec<Jwk> = if is_hiqlite() {
-            client.query_map(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 8).await?
         };
@@ -165,9 +164,7 @@ impl JWKS {
             jwks.add_jwk(&kp)?;
         }
 
-        client
-            .put(Cache::App, IDX_JWKS, &jwks, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_JWKS, &jwks, CACHE_TTL_APP).await?;
 
         Ok(jwks)
     }
@@ -183,9 +180,7 @@ impl JWKS {
         shape: CertsShape,
     ) -> Result<JWKSCached, ErrorResponse> {
         let idx = Self::certs_cache_key(encoding, shape);
-        let client = DB::hql();
-
-        if let Some(slf) = client.get(Cache::App, &idx).await? {
+        if let Some(slf) = Cache::get(Cache::App, &idx).await? {
             return Ok(slf);
         }
 
@@ -196,7 +191,7 @@ impl JWKS {
             data: encoding.compress(body.as_bytes()).await?,
         };
 
-        client.put(Cache::App, &idx, &slf, CACHE_TTL_APP).await?;
+        Cache::put(Cache::App, &idx, &slf, CACHE_TTL_APP).await?;
 
         Ok(slf)
     }
@@ -384,7 +379,7 @@ impl JWKS {
                 Some(Cow::Owned(format!("{IDX_JWK_LATEST}{}", alg.as_str()))),
             ));
         }
-        DB::cache_delete_delayed(cache_entries).await?;
+        Cache::delete_delayed(cache_entries).await?;
 
         info!("Finished JWKS rotation");
 
@@ -543,9 +538,8 @@ impl JWKSPublicKey {
     /// cache fetch / deserialization errors as well without making endless requests to invalid
     /// URLs. A JWK will be cached for 1 hour.
     pub async fn fetch_remote(jwks_uri: &str, kid: String) -> Result<Self, ErrorResponse> {
-        if let Some(res) = DB::hql()
-            .get::<_, _, Result<Self, ErrorResponse>>(Cache::JwksRemote, kid.clone())
-            .await?
+        if let Some(res) =
+            Cache::get::<Result<Self, ErrorResponse>>(Cache::JwksRemote, kid.clone()).await?
         {
             return res;
         }
@@ -601,9 +595,7 @@ impl JWKSPublicKey {
             }
         };
 
-        DB::hql()
-            .put(Cache::JwksRemote, kid, &res, Some(3600))
-            .await?;
+        Cache::put(Cache::JwksRemote, kid, &res, Some(3600)).await?;
 
         res
     }
@@ -842,21 +834,19 @@ impl JwkKeyPair {
     // Returns a JWK by a given Key Identifier (kid)
     pub async fn find(kid: String) -> Result<Self, ErrorResponse> {
         let idx = format!("{IDX_JWK_KID}{kid}");
-        let client = DB::hql();
-
-        if let Some(slf) = client.get(Cache::App, &idx).await? {
+        if let Some(slf) = Cache::get(Cache::App, &idx).await? {
             return Ok(slf);
         }
 
         let sql = sql_map!(Jwk, "SELECT * FROM jwks WHERE kid = $1");
         let jwk: Jwk = if is_hiqlite() {
-            client.query_map_one(sql, params!(kid)).await?
+            DB::hql().query_map_one(sql, params!(kid)).await?
         } else {
             DB::pg_query_one(sql, &[&kid]).await?
         };
 
         let kp = JwkKeyPair::decrypt(&jwk, jwk.signature)?;
-        client.put(Cache::App, idx, &kp, CACHE_TTL_APP).await?;
+        Cache::put(Cache::App, idx, &kp, CACHE_TTL_APP).await?;
 
         Ok(kp)
     }
@@ -866,9 +856,7 @@ impl JwkKeyPair {
     // by a given algorithm.
     pub async fn find_latest(key_pair_alg: JwkKeyPairAlg) -> Result<Self, ErrorResponse> {
         let idx = format!("{}{}", IDX_JWK_LATEST, key_pair_alg.as_str());
-        let client = DB::hql();
-
-        if let Some(slf) = client.get(Cache::App, &idx).await? {
+        if let Some(slf) = Cache::get(Cache::App, &idx).await? {
             return Ok(slf);
         }
 
@@ -891,13 +879,13 @@ LIMIT 1"
         );
 
         let jwk_latest: Jwk = if is_hiqlite() {
-            client.query_map_one(sql, params!(signature)).await?
+            DB::hql().query_map_one(sql, params!(signature)).await?
         } else {
             DB::pg_query_one(sql, &[&signature]).await?
         };
 
         let jwk = JwkKeyPair::decrypt(&jwk_latest, key_pair_alg)?;
-        client.put(Cache::App, idx, &jwk, CACHE_TTL_APP).await?;
+        Cache::put(Cache::App, idx, &jwk, CACHE_TTL_APP).await?;
 
         Ok(jwk)
     }

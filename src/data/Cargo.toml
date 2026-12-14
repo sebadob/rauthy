@@ -27,6 +27,7 @@ argon2 = { workspace = true }
 askama = { workspace = true }
 async-trait = { workspace = true }
 bincode-next = { workspace = true }
+bytes = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 cidr = { workspace = true }

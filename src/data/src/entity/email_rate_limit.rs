@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};
 
@@ -9,16 +9,13 @@ pub enum EmailRateLimit {
 
 impl EmailRateLimit {
     pub async fn limit(&self) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .put(Cache::EmailRateLimit, self.key(), &(), Some(3600))
-            .await?;
+        Cache::put(Cache::EmailRateLimit, self.key(), &(), Some(3600)).await?;
 
         Ok(())
     }
 
     pub async fn is_limited(&self) -> Result<bool, ErrorResponse> {
-        if DB::hql()
-            .get::<_, _, ()>(Cache::EmailRateLimit, self.key())
+        if Cache::get::<()>(Cache::EmailRateLimit, self.key())
             .await?
             .is_some()
         {

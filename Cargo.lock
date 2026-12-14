@@ -4960,6 +4960,7 @@ dependencies = [
  "async-trait",
  "aws-lc-rs",
  "bincode-next",
+ "bytes",
  "chrono",
  "chrono-tz",
  "cidr",

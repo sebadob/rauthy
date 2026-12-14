@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::browser_id::BrowserId;
 use crate::entity::sessions::Session;
 use chrono::Utc;
@@ -35,14 +35,13 @@ impl ResidentKeyToken {
             browser_id: browser_id.as_str().unwrap_or_default().to_string(),
         };
 
-        DB::hql()
-            .put(
-                Cache::Webauthn,
-                Self::cache_idx(&slf.code),
-                &slf,
-                Some(Self::TTL_SECS),
-            )
-            .await?;
+        Cache::put(
+            Cache::Webauthn,
+            Self::cache_idx(&slf.code),
+            &slf,
+            Some(Self::TTL_SECS),
+        )
+        .await?;
 
         Ok(slf)
     }
@@ -59,9 +58,7 @@ impl ResidentKeyToken {
             ));
         }
 
-        let Some(slf) = DB::hql()
-            .get_remove::<_, _, Self>(Cache::Webauthn, Self::cache_idx(code))
-            .await?
+        let Some(slf) = Cache::get_remove::<Self>(Cache::Webauthn, Self::cache_idx(code)).await?
         else {
             return Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,

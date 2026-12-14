@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::scopes::Scope;
 use crate::language::Language;
 use crate::rauthy_config::RauthyConfig;
@@ -63,8 +63,7 @@ static IDX: &str = concat!(".well-known-", env!("CARGO_PKG_VERSION"));
 
 impl WellKnown {
     pub async fn json() -> Result<String, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::App, IDX).await? {
+        if let Some(slf) = Cache::get(Cache::App, IDX).await? {
             return Ok(slf);
         }
 
@@ -76,7 +75,7 @@ impl WellKnown {
         let slf = Self::new(scopes);
         let json = serde_json::to_string(&slf)?;
 
-        client.put(Cache::App, IDX, &json, CACHE_TTL_APP).await?;
+        Cache::put(Cache::App, IDX, &json, CACHE_TTL_APP).await?;
 
         Ok(json)
     }
@@ -92,7 +91,7 @@ impl WellKnown {
         let slf = Self::new(scopes);
         let json = serde_json::to_string(&slf)?;
 
-        DB::hql().put(Cache::App, IDX, &json, CACHE_TTL_APP).await?;
+        Cache::put(Cache::App, IDX, &json, CACHE_TTL_APP).await?;
 
         Ok(())
     }

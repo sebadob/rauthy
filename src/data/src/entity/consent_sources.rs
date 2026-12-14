@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::clients::Client;
 use crate::entity::user_consents::UserConsent;
 use crate::http_client::{GuardedFetcher, consent_fetcher};
@@ -553,7 +553,7 @@ struct HqlConsentCache;
 
 impl ConsentCache for HqlConsentCache {
     async fn get(&self, idx: &str) -> Result<Option<Option<RemoteConsent>>, ErrorResponse> {
-        Ok(DB::hql().get(Cache::ConsentContent, idx).await?)
+        Cache::get(Cache::ConsentContent, idx).await
     }
 
     async fn put(
@@ -562,15 +562,14 @@ impl ConsentCache for HqlConsentCache {
         value: Option<&RemoteConsent>,
         ttl: Duration,
     ) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .put(
-                Cache::ConsentContent,
-                idx.to_string(),
-                &value,
-                // `t_duration` guarantees a safe downcast
-                Some(ttl.as_secs() as i64),
-            )
-            .await?;
+        Cache::put(
+            Cache::ConsentContent,
+            idx.to_string(),
+            &value,
+            // `t_duration` guarantees a safe downcast
+            Some(ttl.as_secs() as i64),
+        )
+        .await?;
         Ok(())
     }
 }

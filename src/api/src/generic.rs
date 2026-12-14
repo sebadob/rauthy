@@ -18,7 +18,7 @@ use rauthy_common::constants::{
     PWD_CSRF_HEADER, RAUTHY_VERSION, VARY_ENCODING,
 };
 use rauthy_common::utils::real_ip_from_req;
-use rauthy_data::database::{Cache, DB};
+use rauthy_data::cache::Cache;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::app_version::LatestAppVersion;
 use rauthy_data::entity::ip_blacklist::IpBlacklist;
@@ -245,8 +245,7 @@ pub async fn get_i18n_config() -> Result<HttpResponse, ErrorResponse> {
 pub async fn get_login_time(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
     principal.validate_api_key_or_admin_session(AccessGroup::Generic, AccessRights::Read)?;
 
-    let login_time: i64 = DB::hql()
-        .get(Cache::App, IDX_LOGIN_TIME)
+    let login_time: i64 = Cache::get(Cache::App, IDX_LOGIN_TIME)
         .await?
         .unwrap_or(2000);
 
@@ -348,7 +347,7 @@ pub async fn put_password_policy(
         .user_registration
         .danger_reg_acc_init_immediate
     {
-        DB::hql().clear_cache(Cache::Html).await?;
+        Cache::clear_cache(Cache::Html).await?;
     }
 
     Ok(HttpResponse::Ok().json(PasswordPolicyResponse::from(rules)))
@@ -520,7 +519,7 @@ pub async fn get_health() -> impl Responder {
         })
     } else {
         let db_healthy = is_db_alive().await;
-        let cache_healthy = DB::hql().is_healthy_cache().await.is_ok();
+        let cache_healthy = Cache::is_healthy_cache().await.is_ok();
 
         let body = HealthResponse {
             db_healthy,

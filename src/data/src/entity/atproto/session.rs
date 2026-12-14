@@ -1,6 +1,6 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::atproto::dpop;
 use crate::entity::atproto::resolver::Did;
 use rauthy_api_types::atproto::TokenSet;
@@ -30,9 +30,7 @@ pub struct SessionData {
 ///
 /// For a failed cache write.
 pub async fn store_session(did: &Did, session: &Session) -> Result<(), ErrorResponse> {
-    DB::hql()
-        .put(Cache::Atproto, did.as_ref(), session, CACHE_TTL_SESSION)
-        .await?;
+    Cache::put(Cache::Atproto, did.as_ref(), session, CACHE_TTL_SESSION).await?;
     Ok(())
 }
 
@@ -42,7 +40,7 @@ pub async fn store_session(did: &Did, session: &Session) -> Result<(), ErrorResp
 ///
 /// For a missing session or a failed cache read.
 pub async fn find_session(did: &Did) -> Result<Session, ErrorResponse> {
-    let Some(session) = DB::hql().get(Cache::Atproto, did.as_ref()).await? else {
+    let Some(session) = Cache::get(Cache::Atproto, did.as_ref()).await? else {
         return Err(ErrorResponse::new(
             ErrorResponseType::BadRequest,
             "no ATProto session found",

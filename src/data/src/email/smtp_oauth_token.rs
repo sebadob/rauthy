@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::rauthy_config::RauthyConfig;
 use rauthy_common::HTTP_CLIENT;
 use rauthy_common::constants::IDX_SMTP_OAUTH_TOKEN;
@@ -32,7 +32,7 @@ pub struct SmtpOauthToken {
 
 impl SmtpOauthToken {
     pub async fn get() -> Result<Self, ErrorResponse> {
-        if let Some(slf) = DB::hql().get(Cache::App, IDX_SMTP_OAUTH_TOKEN).await? {
+        if let Some(slf) = Cache::get(Cache::App, IDX_SMTP_OAUTH_TOKEN).await? {
             return Ok(slf);
         }
 
@@ -42,14 +42,13 @@ impl SmtpOauthToken {
         };
 
         if token.expires_in > 30 {
-            DB::hql()
-                .put(
-                    Cache::App,
-                    IDX_SMTP_OAUTH_TOKEN,
-                    &slf,
-                    Some(token.expires_in - 30),
-                )
-                .await?;
+            Cache::put(
+                Cache::App,
+                IDX_SMTP_OAUTH_TOKEN,
+                &slf,
+                Some(token.expires_in - 30),
+            )
+            .await?;
         }
 
         Ok(slf)

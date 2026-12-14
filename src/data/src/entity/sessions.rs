@@ -8,7 +8,8 @@
 //! Lifetime and state rules live in [`Session::is_valid`] and [`Session::set_authenticated`].
 
 use crate::api_cookie::ApiCookie;
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::continuation_token::ContinuationToken;
 use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
@@ -166,7 +167,7 @@ impl Session {
             DB::pg_execute(sql, &[&self.id]).await?;
         }
 
-        DB::cache_delete_delayed([(Cache::Session, Some(self.id))]).await?;
+        Cache::delete_delayed([(Cache::Session, Some(self.id))]).await?;
 
         Ok(())
     }
@@ -190,28 +191,24 @@ impl Session {
             ids
         };
 
-        DB::cache_delete_delayed(sids.into_iter().map(|id| (Cache::Session, Some(id)))).await?;
+        Cache::delete_delayed(sids.into_iter().map(|id| (Cache::Session, Some(id)))).await?;
 
         Ok(())
     }
 
     pub async fn find(id: String) -> Result<Self, ErrorResponse> {
-        let client = DB::hql();
-
-        if let Some(slf) = client.get(Cache::Session, id.clone()).await? {
+        if let Some(slf) = Cache::get(Cache::Session, id.clone()).await? {
             return Ok(slf);
         }
 
         let sql = sql_map!(Session, "SELECT * FROM sessions WHERE id = $1");
         let slf: Self = if is_hiqlite() {
-            client.query_map_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
 
-        client
-            .put(Cache::Session, slf.id.clone(), &slf, CACHE_TTL_SESSION)
-            .await?;
+        Cache::put(Cache::Session, slf.id.clone(), &slf, CACHE_TTL_SESSION).await?;
 
         Ok(slf)
     }
@@ -382,7 +379,7 @@ OFFSET $3"
         // at least the session used to invalidate all will always exist
         debug_assert!(rows_affected > 0);
 
-        DB::cache_delete_delayed([(Cache::Session, None::<String>)]).await?;
+        Cache::delete_delayed([(Cache::Session, None::<String>)]).await?;
 
         Ok(())
     }
@@ -411,7 +408,7 @@ OFFSET $3"
         for sid in &sids {
             cache_keys.push(sid.clone());
         }
-        DB::cache_delete_delayed(
+        Cache::delete_delayed(
             cache_keys
                 .into_iter()
                 .map(|key| (Cache::Session, Some(key))),
@@ -488,9 +485,7 @@ WHERE sessions.exp > $11"
             ));
         }
 
-        DB::hql()
-            .put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION)
-            .await?;
+        Cache::put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION).await?;
 
         Ok(())
     }
@@ -508,9 +503,7 @@ WHERE sessions.exp > $11"
 
         if rows_affected == 1 {
             self.last_seen = now;
-            DB::hql()
-                .put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION)
-                .await?;
+            Cache::put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION).await?;
         }
 
         Ok(())
@@ -639,9 +632,7 @@ WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
             ));
         }
 
-        DB::hql()
-            .put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION)
-            .await?;
+        Cache::put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION).await?;
 
         Ok(())
     }
@@ -774,7 +765,7 @@ impl Session {
             DB::pg_execute(sql, &[&now, &state, &self.id]).await?;
         }
 
-        DB::cache_delete_delayed([(Cache::Session, Some(self.id))]).await?;
+        Cache::delete_delayed([(Cache::Session, Some(self.id))]).await?;
 
         Ok(())
     }

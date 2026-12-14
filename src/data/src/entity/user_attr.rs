@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::scopes::Scope;
 use crate::entity::users::User;
 use deadpool_postgres::GenericClient;
@@ -86,7 +87,7 @@ VALUES ($1, $2, $3, $4, $5)"#,
             .await?;
         }
 
-        DB::cache_delete_delayed([(Cache::App, Some(Cow::from(IDX_USER_ATTR_CONFIG)))]).await?;
+        Cache::delete_delayed([(Cache::App, Some(Cow::from(IDX_USER_ATTR_CONFIG)))]).await?;
 
         Ok(Self {
             name: new_attr.name,
@@ -137,7 +138,6 @@ VALUES ($1, $2, $3, $4, $5)"#,
             }
         }
 
-        let client = DB::hql();
         let user_attr_cache_cleanup_keys;
 
         if is_hiqlite() {
@@ -161,7 +161,7 @@ VALUES ($1, $2, $3, $4, $5)"#,
                 params!(name),
             ));
 
-            client.txn(txn).await?;
+            DB::hql().txn(txn).await?;
         } else {
             let mut cl = DB::pg().await?;
             let txn = cl.transaction().await?;
@@ -195,14 +195,13 @@ VALUES ($1, $2, $3, $4, $5)"#,
         ]
         .into_iter()
         .chain(user_value_keys);
-        DB::cache_delete_delayed(cache_entries).await?;
+        Cache::delete_delayed(cache_entries).await?;
 
         Ok(())
     }
 
     pub async fn find(name: String) -> Result<Self, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::App, Self::cache_idx(&name)).await? {
+        if let Some(slf) = Cache::get(Cache::App, Self::cache_idx(&name)).await? {
             return Ok(slf);
         }
 
@@ -211,34 +210,29 @@ VALUES ($1, $2, $3, $4, $5)"#,
             "SELECT * FROM user_attr_config WHERE name = $1"
         );
         let slf: Self = if is_hiqlite() {
-            client.query_map_one(sql, params!(name)).await?
+            DB::hql().query_map_one(sql, params!(name)).await?
         } else {
             DB::pg_query_one(sql, &[&name]).await?
         };
 
-        client
-            .put(Cache::App, Self::cache_idx(&slf.name), &slf, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, Self::cache_idx(&slf.name), &slf, CACHE_TTL_APP).await?;
 
         Ok(slf)
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::App, IDX_USER_ATTR_CONFIG).await? {
+        if let Some(slf) = Cache::get(Cache::App, IDX_USER_ATTR_CONFIG).await? {
             return Ok(slf);
         }
 
         let sql = sql_map!(UserAttrConfigEntity, "SELECT * FROM user_attr_config");
         let res = if is_hiqlite() {
-            client.query_map(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 0).await?
         };
 
-        client
-            .put(Cache::App, IDX_USER_ATTR_CONFIG, &res, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_USER_ATTR_CONFIG, &res, CACHE_TTL_APP).await?;
 
         Ok(res)
     }
@@ -419,7 +413,7 @@ WHERE name = $6"#,
             txn.commit().await?;
         }
 
-        DB::cache_delete_delayed(cache_entries).await?;
+        Cache::delete_delayed(cache_entries).await?;
 
         Ok(slf)
     }
@@ -472,12 +466,12 @@ pub struct UserAttrValueEntity {
 
 impl UserAttrValueEntity {
     pub async fn clear_cache(cache_idx: String) -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::User, Some(Cow::from(cache_idx)))]).await?;
+        Cache::delete_delayed([(Cache::User, Some(Cow::from(cache_idx)))]).await?;
         Ok(())
     }
 
     /// You MUST invalidate the returned cache keys with
-    /// `DB::cache_delete_delayed` after a successful txn commit!
+    /// `Cache::delete_delayed` after a successful txn commit!
     pub async fn delete_all_by_key(
         key: &str,
         txn: &deadpool_postgres::Transaction<'_>,
@@ -501,7 +495,7 @@ impl UserAttrValueEntity {
     }
 
     /// You MUST invalidate the returned cache keys with
-    /// `DB::cache_delete_delayed` after a successful txn commit!
+    /// `Cache::delete_delayed` after a successful txn commit!
     pub async fn delete_all_by_key_append(
         key: &str,
         txn: &mut Vec<(&str, Params)>,
@@ -526,9 +520,7 @@ impl UserAttrValueEntity {
 
     pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, ErrorResponse> {
         let idx = Self::cache_idx(user_id);
-        let client = DB::hql();
-
-        if let Some(slf) = client.get(Cache::User, &idx).await? {
+        if let Some(slf) = Cache::get(Cache::User, &idx).await? {
             return Ok(slf);
         }
 
@@ -539,12 +531,12 @@ SELECT * FROM user_attr_values WHERE user_id = $1"
         );
 
         let res = if is_hiqlite() {
-            client.query_map(sql, params!(user_id)).await?
+            DB::hql().query_map(sql, params!(user_id)).await?
         } else {
             DB::pg_query(sql, &[&user_id], 0).await?
         };
 
-        client.put(Cache::User, idx, &res, CACHE_TTL_USER).await?;
+        Cache::put(Cache::User, idx, &res, CACHE_TTL_USER).await?;
 
         Ok(res)
     }
@@ -713,7 +705,7 @@ SELECT * FROM user_attr_values WHERE user_id = $1"
         };
 
         let idx = Self::cache_idx(user_id);
-        client.put(Cache::User, idx, &res, CACHE_TTL_USER).await?;
+        Cache::put(Cache::User, idx, &res, CACHE_TTL_USER).await?;
 
         Ok(res)
     }

@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::webauthn::{force_mds_attestation, verify_mds_attestation};
 use crate::fido_mds::mds_entry::MdsEntrySimple;
 use crate::rauthy_config::RauthyConfig;
@@ -23,7 +24,7 @@ pub struct MdsAuthenticator {
 
 impl MdsAuthenticator {
     pub async fn clear_cache() -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::App, Some(IDX_WEBAUTHN_MDS_CA_LIST))]).await?;
+        Cache::delete_delayed([(Cache::App, Some(IDX_WEBAUTHN_MDS_CA_LIST))]).await?;
         Ok(())
     }
 
@@ -57,9 +58,8 @@ impl MdsAuthenticator {
     }
 
     pub async fn get_ca_list() -> Result<Option<AttestationCaList>, ErrorResponse> {
-        if let Some(json) = DB::hql()
-            .get::<_, _, Option<String>>(Cache::App, IDX_WEBAUTHN_MDS_CA_LIST)
-            .await?
+        if let Some(json) =
+            Cache::get::<Option<String>>(Cache::App, IDX_WEBAUTHN_MDS_CA_LIST).await?
         {
             return Ok(json.map(|j| serde_json::from_str(&j).unwrap()));
         }
@@ -71,9 +71,7 @@ impl MdsAuthenticator {
             .map(|list| serde_json::to_string(list).unwrap());
 
         // App cache on purpose. It's being cleared on startup so that config changes are reflected.
-        DB::hql()
-            .put(Cache::App, IDX_WEBAUTHN_MDS_CA_LIST, &json, Some(12 * 3600))
-            .await?;
+        Cache::put(Cache::App, IDX_WEBAUTHN_MDS_CA_LIST, &json, Some(12 * 3600)).await?;
 
         Ok(ca_list)
     }
