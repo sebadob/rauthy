@@ -50,11 +50,11 @@ cn=<group>,ou=groups,cn=<client_id>,ou=clients,<base_dn>   groups
   restriction (`restrict_group_prefix`). A user bind can only search its own entry, the whole
   directory is only visible to the service bind.
 
-Like the `password` grant, a confidential client needs its secret for user logins as well. For a
-confidential client, a user bind only succeeds on a connection that already did a successful
-service bind for the same client. Apps like the Jellyfin LDAP plugin do exactly this: they bind as
-the service, search the user, and then bind as the user on the same connection. A public client
-accepts user binds right away.
+Unlike the `password` grant, a user bind needs no client secret and works on any connection: it
+only proves the user's own password, and the session it creates can only ever read that user's own
+entry. The client secret stays the gate for the service bind, and with it for reading the whole
+directory. Apps like the Jellyfin LDAP plugin open a new connection for the user bind, so no proof
+from an earlier connection is required.
 
 Each successful user bind creates an `LdapLogin` event, with `events.level_ldap_login` as its level.
 At most `ldap.max_connections` (default 1000) connections are open at the same time, further ones
