@@ -15,9 +15,35 @@ pub const RESERVED_REDIRECT_QUERY_KEYS: [&str; 6] = [
     "iss",
 ];
 
-/// Validates a redirect URI. Makes sure it is absolute and can be parsed successfully. Also
-/// rejects any `#` or `,` in the URL, as well as reserved auth query params if
-/// `validate_reserved_params`.
+/// WHATWG "special" schemes that require an explicit `//host` authority. `url::Url::parse` silently
+/// normalizes `http:///foo`, `http:/foo`, or `http://\foo` into `http://foo/`, so we verify the raw
+/// `scheme://host` structure directly for these.
+const SPECIAL_REDIRECT_SCHEMES: [&str; 5] = ["http", "https", "ws", "wss", "ftp"];
+
+/// Returns `true` if `scheme` is a valid RFC 8252 §7.1 reverse-DNS private-use URI scheme: at least
+/// two dot-separated non-empty labels where the first starts with an ASCII letter and each
+/// subsequent label starts with an ASCII alphanumeric character.
+#[inline]
+fn is_rfc8252_private_use_scheme(scheme: &str) -> bool {
+    let is_label = |label: &str, valid_first: fn(&u8) -> bool| {
+        label.as_bytes().first().is_some_and(valid_first)
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-'))
+    };
+
+    scheme.split_once('.').is_some_and(|(first, rest)| {
+        is_label(first, u8::is_ascii_alphabetic)
+            && rest
+                .split('.')
+                .all(|part| is_label(part, u8::is_ascii_alphanumeric))
+    })
+}
+
+/// Validates a redirect URI. Makes sure it is absolute and can be parsed successfully, has a
+/// non-empty host (or uses an RFC 8252 §7.1 reverse-DNS private-use custom scheme with an empty or
+/// absent authority and a hierarchical path), has no userinfo, and contains no `#`, `,`,
+/// whitespace, control characters, or reserved auth query params if `validate_reserved_params`.
 pub fn validate_redirect_uri(
     uri: &str,
     allow_wildcard: bool,
@@ -29,11 +55,67 @@ pub fn validate_redirect_uri(
     if uri.contains(['#', ',']) {
         return bad_request("`redirect_uri` must not contain any of: # ,");
     }
+    if uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return bad_request("`redirect_uri` must not contain whitespace or control characters");
+    }
     let Ok(url) = Url::parse(uri) else {
         return bad_request("cannot parse `redirect_uri`");
     };
-    if url.host().is_none() {
-        return bad_request("invalid `redirect_uri` - missing origin");
+
+    let scheme = url.scheme();
+
+    // Extract the raw suffix after `<scheme>:` so WHATWG slash normalization cannot disguise
+    // malformed authorities such as `http:///foo`, `http:/foo`, or `app.immich://@evil`.
+    let Some(after_scheme) = uri
+        .split_once(':')
+        .filter(|(s, _)| s.eq_ignore_ascii_case(scheme))
+        .map(|(_, rest)| rest)
+    else {
+        return bad_request("cannot parse `redirect_uri`");
+    };
+
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || after_scheme.strip_prefix("//").is_some_and(|rest| {
+            rest.split(['/', '?'])
+                .next()
+                .is_some_and(|authority| authority.contains('@'))
+        })
+    {
+        return bad_request("`redirect_uri` must not contain userinfo");
+    }
+
+    let has_host = url.host_str().is_some_and(|h| !h.is_empty());
+
+    if SPECIAL_REDIRECT_SCHEMES.contains(&scheme) {
+        // Special schemes always require an explicit `//` authority followed by a non-empty host.
+        if !has_host
+            || !after_scheme
+                .strip_prefix("//")
+                .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['/', '\\']))
+        {
+            return bad_request("invalid `redirect_uri` - missing origin");
+        }
+    } else if !has_host {
+        // RFC 8252 §7.1 private-use URI schemes with empty authority (`scheme:///path`) or no
+        // authority (`scheme:/path`). Single-label schemes without a host, opaque URIs
+        // (`com.example.app:callback`), bare `scheme://`, ports without a host, and double-slash or
+        // backslash paths (`scheme:////foo`, `scheme:/\evil`) are rejected.
+        let valid_empty_host_prefix = after_scheme
+            .strip_prefix("///")
+            .or_else(|| after_scheme.strip_prefix('/'))
+            .is_some_and(|rest| !rest.starts_with(['/', '\\']));
+
+        // `cannot_be_a_base()` and `path().starts_with('/')` are checked alongside
+        // `valid_empty_host_prefix` as defense-in-depth against parser edge cases.
+        if !is_rfc8252_private_use_scheme(scheme)
+            || url.cannot_be_a_base()
+            || !url.path().starts_with('/')
+            || url.port().is_some()
+            || !valid_empty_host_prefix
+        {
+            return bad_request("invalid `redirect_uri` - missing origin");
+        }
     }
 
     for pair in url.query().unwrap_or_default().split(['&', ';']) {
@@ -332,5 +414,119 @@ mod tests {
         for uri in good {
             assert!(validate_redirect_uri(uri, false, true).is_err());
         }
+    }
+
+    #[test]
+    fn test_redirect_uri_rfc8252_custom_schemes() {
+        for uri in [
+            "app.immich:///oauth-callback",
+            "app.immich:///",
+            "app.immich:///a/b?foo=bar",
+            "app.immich:///?foo=bar",
+            "com.example.app:/oauth2redirect",
+            "com.example.app:/oauth2redirect/example-provider",
+            "com.example.app:/",
+            "com.example.app:/?foo=bar",
+            "com.googleusercontent.apps.123456-abc:/oauth2redirect",
+            "APP.IMMICH:///oauth-callback",
+            "oc://android.opencloud.eu",
+            "tauri://my.app",
+        ] {
+            validate_redirect_uri(uri, false, true).unwrap_or_else(|err| {
+                panic!("expected `{uri}` to be accepted, got: {}", err.message)
+            });
+        }
+
+        // Wildcards allowed only when `allow_wildcard == true`
+        for uri in [
+            "app.immich:///*",
+            "com.example.app:/*",
+            "com.example.app:/oauth*",
+        ] {
+            validate_redirect_uri(uri, true, true).unwrap_or_else(|err| {
+                panic!(
+                    "expected `{uri}` to be accepted with wildcards, got: {}",
+                    err.message
+                )
+            });
+            assert!(validate_redirect_uri(uri, false, true).is_err(), "{uri}");
+        }
+
+        // Special schemes with empty/malformed host, empty/absent-host dangerous or single-label
+        // schemes, malformed reverse-DNS schemes, degenerate authorities/paths, and shape
+        // violations on custom schemes must all be rejected.
+        let invalid = [
+            // special schemes with empty/malformed host
+            "http://",
+            "https://",
+            "http:///foo",
+            "https:///foo",
+            "http:/foo",
+            "https:/foo",
+            "http://\\foo",
+            "https://\\foo",
+            "ws:///foo",
+            "wss:///foo",
+            "ftp:///foo",
+            // dangerous / single-label schemes without a host
+            "javascript:alert(1)",
+            "javascript:///alert(1)",
+            "data:text/html,hi",
+            "data:///foo",
+            "file:///etc/passwd",
+            "vbscript:msgbox(1)",
+            "blob:https://example.com/uuid",
+            "about:blank",
+            "mailto:x@y",
+            "myapp:///cb",
+            "myapp:/cb",
+            "tauri:///cb",
+            // malformed reverse-DNS schemes
+            ".app.immich:///cb",
+            "app.immich.:///cb",
+            "app..immich:///cb",
+            "1.immich:///cb",
+            "app.-immich:///cb",
+            // degenerate authorities, userinfo, whitespace, and paths
+            "app.immich://",
+            "app.immich://?foo=bar",
+            "app.immich://@evil",
+            "app.immich://@/",
+            "app.immich://user@/cb",
+            "app.immich://user:pass@host/cb",
+            "app.immich://:8080/cb",
+            "app.immich:////foo",
+            "app.immich:///\\evil",
+            "com.example.app:/\\evil",
+            "com.example.app:oauth2redirect",
+            " app.immich:///oauth-callback",
+            "app.immich:///oauth-callback ",
+            "https://app.example.com/cb ",
+            "app.immich:///oauth callback",
+            "app.immich:///oauth\ncallback",
+            // fragments, commas, control chars, and reserved query keys on custom schemes
+            "app.immich:///oauth-callback#frag",
+            "com.example.app:/oauth2redirect#frag",
+            "app.immich:///oauth-callback,evil",
+            "com.example.app:/oauth2redirect,evil",
+            "app.immich:///cb?%09iss=x",
+            "com.example.app:/cb?iss%00=x",
+            "app.immich:///cb?code=1",
+            "app.immich:///cb?state=1",
+            "app.immich:///cb?iss=https://evil.example",
+            "com.example.app:/cb?ISS=https://evil.example",
+            "com.example.app:/cb?code%5B%5D=1",
+            "com.example.app:/cb?error.description=1",
+            "com.example.app:/cb?x=1;iss=https://evil.example",
+        ];
+        assert!(
+            invalid
+                .iter()
+                .all(|uri| validate_redirect_uri(uri, true, true).is_err()),
+            "unexpectedly accepted invalid URI: {:?}",
+            invalid
+                .iter()
+                .find(|uri| validate_redirect_uri(uri, true, true).is_ok())
+        );
     }
 }

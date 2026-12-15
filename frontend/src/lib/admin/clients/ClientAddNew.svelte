@@ -5,7 +5,7 @@
     import {
         PATTERN_CLIENT_ID_NEW,
         PATTERN_CLIENT_NAME,
-        PATTERN_CLIENT_URI,
+        PATTERN_CLIENT_REDIRECT_URI,
     } from '#utils/patterns.ts';
     import Form from '#lib/form/Form.svelte';
     import { fetchPost } from '#api/fetch.ts';
@@ -107,7 +107,7 @@
             bind:values={redirectURIs}
             label="Redirect URIs"
             errMsg={ta.validation.uri}
-            pattern={PATTERN_CLIENT_URI}
+            pattern={PATTERN_CLIENT_REDIRECT_URI}
             validate={uri => redirectUriShapeErrorMsg(uri, ta.validation.redirectUri)}
         />
         <InputTags
@@ -115,7 +115,7 @@
             bind:values={postLogoutRedirectURIs}
             label="Post Logout Redirect URIs"
             errMsg={ta.validation.uri}
-            pattern={PATTERN_CLIENT_URI}
+            pattern={PATTERN_CLIENT_REDIRECT_URI}
             validate={uri => postLogoutRedirectUriShapeErrorMsg(uri, ta.validation.redirectUri)}
         />
 

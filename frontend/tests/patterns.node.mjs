@@ -84,3 +84,42 @@ test('claim mapping paths and values match the backend rules', () => {
     assert.ok(!roleTarget.test('My Role'), 'the role rule has no space class');
     assert.ok(!groupTarget.test('dev.read'), 'the group rule has no `.` class');
 });
+
+test('PATTERN_CLIENT_URI stays host-only while PATTERN_CLIENT_REDIRECT_URI allows RFC 8252 schemes', () => {
+    const clientUri = asBrowser(/** @type {string} */ (patterns.PATTERN_CLIENT_URI));
+    for (const ok of ['https://app.example.com/cb', 'tauri://my.app']) {
+        assert.ok(clientUri.test(ok), ok);
+    }
+    for (const bad of ['https://', 'app.immich:///oauth-callback', 'com.example.app:/home']) {
+        assert.ok(!clientUri.test(bad), bad);
+    }
+
+    const redirectUri = asBrowser(/** @type {string} */ (patterns.PATTERN_CLIENT_REDIRECT_URI));
+    for (const ok of [
+        'https://app.example.com/cb?x=1&y=2',
+        'http://127.0.0.1/*',
+        'tauri://my.app',
+        'app.immich:///oauth-callback',
+        'app.immich:///*',
+        'com.example.app:/oauth2redirect',
+        'com.googleusercontent.apps.123456-abc:/oauth2redirect',
+    ]) {
+        assert.ok(redirectUri.test(ok), ok);
+    }
+    for (const bad of [
+        'https:///foo',
+        'http:/foo',
+        'javascript:alert(1)',
+        'file:///etc/passwd',
+        'myapp:///cb',
+        'app..immich:///cb',
+        'app.immich://',
+        'app.immich://@evil',
+        'app.immich:////foo',
+        'com.example.app:oauth2redirect',
+        'app.immich:///oauth-callback#frag',
+        'com.example.app:/oauth2redirect,evil',
+    ]) {
+        assert.ok(!redirectUri.test(bad), bad);
+    }
+});
