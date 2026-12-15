@@ -1,6 +1,6 @@
 use crate::common::{
-    accept_all, consent_required, cookie_csrf_headers_from_res_direct, delete_user,
-    get_auth_headers, get_backend_url, get_solved_pow,
+    USER_PASSWORD, accept_all, consent_required, cookie_csrf_headers_from_res_direct,
+    create_login_user, delete_user, get_auth_headers, get_backend_url, get_solved_pow,
 };
 use crate::{expect_status, expect_status_json};
 use rauthy_api_types::auth_providers::{ProviderCallbackRequest, ProviderLoginRequest};
@@ -17,11 +17,22 @@ const PKCE_VERIFIER: &str = "Vt8qLm2xRd7kZw3nYb5jHs9fGc4tPa6eUq1oIy0rNx8dKe2wMz7
 /// at the canonical paths, `localhost:8081` is the port the test recipe pins.
 const DID: &str = "did:web:localhost%3A8081";
 
+/// The ATProto integration scenarios as one test: the ones around the mocked `getSession`
+/// account must never run beside each other, so the module runs as a single test.
+#[tokio::test]
+async fn test_atproto() -> Result<(), Box<dyn Error>> {
+    atproto_login_flow().await?;
+    atproto_never_auto_links().await?;
+    atproto_token_exchange_failure().await?;
+    atproto_callback_state_binding().await?;
+    atproto_dpop_nonce_is_per_login().await?;
+    Ok(())
+}
+
 /// The full ATProto login flow against the backend's own mock ATProto server: the identifier
 /// resolves via the dev-handler documents, the pushed request and the token exchange hit the
 /// mocked endpoints, and the user is created from the mocked `getSession` email.
-#[tokio::test]
-async fn test_atproto_login_flow() -> Result<(), Box<dyn Error>> {
+async fn atproto_login_flow() -> Result<(), Box<dyn Error>> {
     let auth_headers = get_auth_headers().await?;
     let backend_url = get_backend_url();
     let http = reqwest::Client::new();
@@ -64,8 +75,7 @@ async fn test_atproto_login_flow() -> Result<(), Box<dyn Error>> {
 
 /// A failing token exchange must yield a clean error instead of a panic: the mocked token
 /// endpoint refuses the marker code with a 500.
-#[tokio::test]
-async fn test_atproto_token_exchange_failure() -> Result<(), Box<dyn Error>> {
+async fn atproto_token_exchange_failure() -> Result<(), Box<dyn Error>> {
     let backend_url = get_backend_url();
     let http = reqwest::Client::new();
 
@@ -102,8 +112,7 @@ async fn test_atproto_token_exchange_failure() -> Result<(), Box<dyn Error>> {
 /// A callback state must belong to the session completing the callback: the state pushed for one
 /// login, submitted in the callback of another session, is rejected by the client before the
 /// state is consumed.
-#[tokio::test]
-async fn test_atproto_callback_state_binding() -> Result<(), Box<dyn Error>> {
+async fn atproto_callback_state_binding() -> Result<(), Box<dyn Error>> {
     let backend_url = get_backend_url();
     let http = reqwest::Client::new();
 
@@ -142,8 +151,7 @@ async fn test_atproto_callback_state_binding() -> Result<(), Box<dyn Error>> {
 /// login, and the mocked server binds every issued nonce to the flow that requested it and
 /// rejects proofs presenting any other nonce. If the nonce were cached per server instead of
 /// per login, the second login would present the nonce of the first one and be rejected.
-#[tokio::test]
-async fn test_atproto_dpop_nonce_is_per_login() -> Result<(), Box<dyn Error>> {
+async fn atproto_dpop_nonce_is_per_login() -> Result<(), Box<dyn Error>> {
     let backend_url = get_backend_url();
     let http = reqwest::Client::new();
 
@@ -288,4 +296,46 @@ async fn user_exists(
     Ok(users
         .iter()
         .any(|user| user["email"].as_str() == Some(email)))
+}
+
+/// An ATProto login must never auto-link: the mocked `getSession` email matches an existing,
+/// unlinked local account, and the login is rejected instead of linking it. The upstream email
+/// comes from a user-hosted document and can never be verified, so auto-linking would hand the
+/// account to anyone who adds the victim's email to their own ATProto identity.
+async fn atproto_never_auto_links() -> Result<(), Box<dyn Error>> {
+    let auth_headers = get_auth_headers().await?;
+    let http = reqwest::Client::new();
+
+    // an existing local account with the mocked email, linked to no provider
+    create_login_user(&http, &auth_headers, MOCK_EMAIL, "ATProto", USER_PASSWORD).await?;
+
+    let (session_headers, authorize_url, xsrf_token) =
+        atproto_login_start(&http, &get_backend_url()).await?;
+    let (code, state, iss) = mock_authorize_callback(&authorize_url).await?;
+
+    let res = http
+        .post(format!("{}/providers/callback", get_backend_url()))
+        .headers(session_headers.clone())
+        .json(&ProviderCallbackRequest {
+            code,
+            state,
+            xsrf_token,
+            pkce_verifier: PKCE_VERIFIER.to_string(),
+            iss_atproto: Some(iss),
+        })
+        .send()
+        .await?;
+    let res = expect_status!(res, 403);
+    let err = res.json::<ErrorResponse>().await?;
+    assert_eq!(err.error, ErrorResponseType::Forbidden);
+    assert!(
+        err.message.contains("already exists"),
+        "the rejection names the existing account: {}",
+        err.message
+    );
+
+    // the account is untouched and gets cleaned up with the test
+    delete_user(&auth_headers, MOCK_EMAIL).await?;
+
+    Ok(())
 }
