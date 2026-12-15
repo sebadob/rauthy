@@ -444,7 +444,7 @@ build-wasm:
 
 # Build the final container image.
 #build image="ghcr.io/sebadob/rauthy" push="push": build-wasm build-ui fido-mds-prep
-build image="ghcr.io/sebadob/rauthy" push="push": build-wasm build-ui
+build image="ghcr.io/sebadob/rauthy" push="push": i18n-prep build-wasm build-ui
     #!/usr/bin/env bash
     set -euxo pipefail
 
@@ -563,7 +563,7 @@ release:
     git push origin "v$TAG"
 
 # publishes the application images - full pipeline incl clippy and testing you can provide a custom image name as variable
-publish: build-docs fmt test-hiqlite test-postgres build archive-ui
+publish: build-docs fmt i18n-prep test-hiqlite test-postgres build archive-ui
 
 # publishes the application images - full pipeline incl clippy and testing
 publish-latest:
