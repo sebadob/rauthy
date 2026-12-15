@@ -1604,7 +1604,10 @@ impl AuthProviderIdClaims<'_> {
                     user.federation_uid = Some(claims_user_id.clone());
 
                     (Some(user), NewFederatedUserCreated::No)
+                // ATProto can never auto-link: its email comes from a user-hosted document and
+                // cannot be verified, so linking a matching account would be an account takeover.
                 } else if provider.auto_link
+                    && provider.issuer != PROVIDER_ATPROTO
                     && user.federation_uid.is_none()
                     && user.auth_provider_id.is_none()
                 {

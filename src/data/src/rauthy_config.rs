@@ -1651,7 +1651,6 @@ Your account has not been compromised and no data was leaked.".into()),
             atproto: VarsAtproto {
                 enable: false,
                 auto_onboarding: false,
-                auto_link: false,
             },
             auth_providers: VarsAuthProviders {
                 server_side_hint: false,
@@ -1829,9 +1828,6 @@ impl Vars {
             "ATPROTO_AUTO_ONBOARDING",
         ) {
             self.atproto.auto_onboarding = v;
-        }
-        if let Some(v) = t_bool(&mut table, "atproto", "auto_link", "ATPROTO_AUTO_LINK") {
-            self.atproto.auto_link = v;
         }
 
         check_table_empty(&table, "atproto");
@@ -6076,7 +6072,6 @@ impl FromStr for PasskeyRegType {
 pub struct VarsAtproto {
     pub enable: bool,
     pub auto_onboarding: bool,
-    pub auto_link: bool,
 }
 
 #[derive(Debug)]

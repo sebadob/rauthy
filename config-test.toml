@@ -143,14 +143,6 @@ enable = true
 # overwritten by: ATPROTO_AUTO_ONBOARDING
 auto_onboarding = true
 
-# If `true`, an existing account with a matching E-Mail is linked to the
-# upstream ATProto identity without the explicit link flow. Mimics the
-# `auto_link` option of the other auth providers.
-#
-# default: false
-# overwritten by: ATPROTO_AUTO_LINK
-#auto_link = false
-
 # debug builds only: everything from here on is cut by `just test-backend-heaptrack`, because a
 # release build accepts no `http://localhost` consent source.
 # the custom consent document of the dev server itself

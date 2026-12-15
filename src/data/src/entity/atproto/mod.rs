@@ -98,7 +98,9 @@ impl Client {
             client_secret_basic: false,
             client_secret_post: false,
             auto_onboarding: config.vars.atproto.auto_onboarding,
-            auto_link: config.vars.atproto.auto_link,
+            // The ATProto email comes from a user-hosted document, so it can never be trusted
+            // for auto-linking an existing account.
+            auto_link: false,
             hide_login: false,
             client_id: "rauthy".to_owned(),
             client_secret: None,
@@ -115,13 +117,14 @@ impl Client {
                 AuthProvider::delete(&provider.id).await?;
             }
             Ok(mut provider) if config.vars.atproto.enable => {
-                // The two options come from the config, so an existing row has to follow config
-                // changes on restart instead of keeping whatever it was created with.
+                // `auto_onboarding` comes from the config, so an existing row has to follow config
+                // changes on restart instead of keeping whatever it was created with. `auto_link`
+                // is always denied for ATProto, also on rows an older config created with it on.
                 if provider.auto_onboarding != config.vars.atproto.auto_onboarding
-                    || provider.auto_link != config.vars.atproto.auto_link
+                    || provider.auto_link
                 {
                     provider.auto_onboarding = config.vars.atproto.auto_onboarding;
-                    provider.auto_link = config.vars.atproto.auto_link;
+                    provider.auto_link = false;
                     provider.save().await?;
                 }
             }
