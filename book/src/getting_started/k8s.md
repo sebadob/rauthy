@@ -294,7 +294,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: rauthy
-          image: ghcr.io/sebadob/rauthy:0.38.3
+          image: ghcr.io/sebadob/rauthy:0.38.4
           securityContext:
             capabilities:
               drop:
