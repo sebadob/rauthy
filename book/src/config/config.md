@@ -323,6 +323,25 @@ order matches their location in the reference config below.
 # overwritten by: REDIRECT_ROOT_TO_ACCOUNT
 #redirect_root_to_account = false
 
+[auth_providers]
+# With an `idp_hint=<provider id>` in an `/oidc/authorize` request, the backend
+# sends the browser straight on to that upstream provider, instead of rendering
+# the login page first, which then forwards to it. This saves the flash of the
+# login page. When a consent must be asked for first, the login page is still
+# rendered, and an `idp_hint` naming an unknown or disabled provider is an error.
+#
+# CAUTION: this removes Rauthy's protection against login CSRF for these logins.
+# Without it, a crafted link can make the browser of a victim finish a login at
+# the upstream provider as an identity the attacker controls, which logs the
+# victim into the client as the attacker. Only enable this if EVERY configured
+# upstream provider has its own login CSRF protection. A single one without it
+# is enough, and the failure is silent. It also skips the Proof-of-Work that
+# limits how cheaply the public upstream login can be started.
+#
+# default: false
+# overwritten by: AUTH_PROVIDERS_SERVER_SIDE_HINT
+#server_side_hint = false
+
 [atproto]
 # Set to `true` to enable the ATProto provider. If the public URL is
 # 'localhost' it should be changed to '127.0.0.1', if `dev_mode = true`

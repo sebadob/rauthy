@@ -128,6 +128,9 @@ key_path = 'tls/key.pem'
 rp_id = 'localhost'
 rp_origin = 'http://localhost:8081'
 
+[auth_providers]
+server_side_hint = true
+
 [atproto]
 # Enable the ATProto provider, so the integration tests can run the full flow against the
 # backend's own mock ATProto server, which the dev handlers serve in dev mode.

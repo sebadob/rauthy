@@ -319,6 +319,7 @@ pub struct Vars {
     pub access: VarsAccess,
     pub auth_headers: VarsAuthHeaders,
     pub atproto: VarsAtproto,
+    pub auth_providers: VarsAuthProviders,
     pub backchannel_logout: VarsBackchannelLogout,
     pub bootstrap: VarsBootstrap,
     pub consent: VarsConsent,
@@ -1652,6 +1653,9 @@ Your account has not been compromised and no data was leaked.".into()),
                 auto_onboarding: false,
                 auto_link: false,
             },
+            auth_providers: VarsAuthProviders {
+                server_side_hint: false,
+            },
         }
     }
 }
@@ -1711,6 +1715,7 @@ impl Vars {
 
         slf.parse_dev(&mut table);
         slf.parse_atproto(&mut table);
+        slf.parse_auth_providers(&mut table);
         slf.parse_access(&mut table);
         slf.parse_auth_headers(&mut table);
         slf.parse_backchannel_logout(&mut table);
@@ -1794,6 +1799,21 @@ impl Vars {
         }
 
         check_table_empty(&table, "dev");
+    }
+
+    fn parse_auth_providers(&mut self, table: &mut toml::Table) {
+        let mut table = t_table(table, "auth_providers");
+
+        if let Some(v) = t_bool(
+            &mut table,
+            "auth_providers",
+            "server_side_hint",
+            "AUTH_PROVIDERS_SERVER_SIDE_HINT",
+        ) {
+            self.auth_providers.server_side_hint = v;
+        }
+
+        check_table_empty(&table, "auth_providers");
     }
 
     fn parse_atproto(&mut self, table: &mut toml::Table) {
@@ -6057,6 +6077,12 @@ pub struct VarsAtproto {
     pub enable: bool,
     pub auto_onboarding: bool,
     pub auto_link: bool,
+}
+
+#[derive(Debug)]
+pub struct VarsAuthProviders {
+    /// Answers an `/oidc/authorize` with an `idp_hint` from the backend, without the login page.
+    pub server_side_hint: bool,
 }
 
 pub fn check_table_empty(table: &toml::Table, tbl_name: &str) {

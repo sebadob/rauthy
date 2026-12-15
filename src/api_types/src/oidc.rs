@@ -222,6 +222,17 @@ pub struct AuthRequest {
     /// Validation: `[a-zA-Z0-9,.:/_-&?=~!$'()*+%@]+$` (no `#`; RFC 8707 forbids a fragment)
     #[validate(regex(path = "*RE_RESOURCE", code = "[a-zA-Z0-9,.:/_-&?=~!$'()*+%@]+$"))]
     pub resource: Option<String>,
+    /// Only read for a server-side `idp_hint` login, where it is validated as part of the
+    /// upstream login request. The login page reads it from the URL itself.
+    pub nonce: Option<String>,
+    /// The id of the upstream auth provider to log in with.
+    ///
+    /// Validation: `[a-zA-Z0-9]`
+    #[validate(regex(path = "*RE_ALNUM", code = "[a-zA-Z0-9]"))]
+    pub idp_hint: Option<String>,
+    /// `true` for a login triggered via Forward Auth, set by Rauthy internally. A `String`, like
+    /// the login page reads it, so that any other value does not reject the request.
+    pub fwda: Option<String>,
 }
 
 #[inline]
