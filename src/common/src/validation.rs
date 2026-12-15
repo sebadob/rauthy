@@ -20,9 +20,21 @@ pub const RESERVED_REDIRECT_QUERY_KEYS: [&str; 6] = [
 /// `scheme://host` structure directly for these.
 const SPECIAL_REDIRECT_SCHEMES: [&str; 5] = ["http", "https", "ws", "wss", "ftp"];
 
+/// Schemes that must never be accepted as redirect URIs, even when authority-bearing
+/// (e.g. `javascript://example.com/%0aalert(1)`).
+const FORBIDDEN_REDIRECT_SCHEMES: [&str; 7] = [
+    "javascript",
+    "data",
+    "vbscript",
+    "file",
+    "blob",
+    "about",
+    "mailto",
+];
 /// Returns `true` if `scheme` is a valid RFC 8252 §7.1 reverse-DNS private-use URI scheme: at least
 /// two dot-separated non-empty labels where the first starts with an ASCII letter and each
 /// subsequent label starts with an ASCII alphanumeric character.
+
 #[inline]
 fn is_rfc8252_private_use_scheme(scheme: &str) -> bool {
     let is_label = |label: &str, valid_first: fn(&u8) -> bool| {
@@ -31,7 +43,6 @@ fn is_rfc8252_private_use_scheme(scheme: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-'))
     };
-
     scheme.split_once('.').is_some_and(|(first, rest)| {
         is_label(first, u8::is_ascii_alphabetic)
             && rest
@@ -61,9 +72,11 @@ pub fn validate_redirect_uri(
     let Ok(url) = Url::parse(uri) else {
         return bad_request("cannot parse `redirect_uri`");
     };
-
+    
     let scheme = url.scheme();
-
+    if FORBIDDEN_REDIRECT_SCHEMES.contains(&scheme) {
+        return bad_request("`redirect_uri` scheme not allowed");
+    }
     // Extract the raw suffix after `<scheme>:` so WHATWG slash normalization cannot disguise
     // malformed authorities such as `http:///foo`, `http:/foo`, or `app.immich://@evil`.
     let Some(after_scheme) = uri
@@ -73,7 +86,6 @@ pub fn validate_redirect_uri(
     else {
         return bad_request("cannot parse `redirect_uri`");
     };
-
     if !url.username().is_empty()
         || url.password().is_some()
         || after_scheme.strip_prefix("//").is_some_and(|rest| {
@@ -84,9 +96,7 @@ pub fn validate_redirect_uri(
     {
         return bad_request("`redirect_uri` must not contain userinfo");
     }
-
     let has_host = url.host_str().is_some_and(|h| !h.is_empty());
-
     if SPECIAL_REDIRECT_SCHEMES.contains(&scheme) {
         // Special schemes always require an explicit `//` authority followed by a non-empty host.
         if !has_host
@@ -105,7 +115,6 @@ pub fn validate_redirect_uri(
             .strip_prefix("///")
             .or_else(|| after_scheme.strip_prefix('/'))
             .is_some_and(|rest| !rest.starts_with(['/', '\\']));
-
         // `cannot_be_a_base()` and `path().starts_with('/')` are checked alongside
         // `valid_empty_host_prefix` as defense-in-depth against parser edge cases.
         if !is_rfc8252_private_use_scheme(scheme)
@@ -417,6 +426,36 @@ mod tests {
     }
 
     #[test]
+    fn test_redirect_uri_forbidden_schemes() {
+        let forbidden = [
+            "javascript://example.com/%0aalert(1)",
+            "JavaScript://example.com/x",
+            "JAVASCRIPT://example.com/*",
+            "data://example.com/x",
+            "DATA://example.com/x",
+            "vbscript://example.com/x",
+            "VBScript://example.com/x",
+            "file://evil.example/etc/passwd",
+            "FILE://evil.example/etc/passwd",
+            "blob://example.com/x",
+            "BLOB://example.com/x",
+            "about://blank",
+            "ABOUT://blank",
+            "mailto://example.com/x",
+            "MailTo://example.com/x",
+        ];
+        for uri in forbidden {
+            let err = validate_redirect_uri(uri, true, false).unwrap_err();
+            assert_eq!(err.error, ErrorResponseType::BadRequest, "{uri}");
+            assert!(err.message.contains("scheme"), "{uri}: {}", err.message);
+        }
+        let allowed = ["HTTPS://app.example.com/cb", "oc://android.opencloud.eu"];
+        for uri in allowed {
+            validate_redirect_uri(uri, false, true).unwrap();
+        }
+    }
+  
+    #[test]
     fn test_redirect_uri_rfc8252_custom_schemes() {
         for uri in [
             "app.immich:///oauth-callback",
@@ -436,7 +475,6 @@ mod tests {
                 panic!("expected `{uri}` to be accepted, got: {}", err.message)
             });
         }
-
         // Wildcards allowed only when `allow_wildcard == true`
         for uri in [
             "app.immich:///*",
@@ -451,7 +489,6 @@ mod tests {
             });
             assert!(validate_redirect_uri(uri, false, true).is_err(), "{uri}");
         }
-
         // Special schemes with empty/malformed host, empty/absent-host dangerous or single-label
         // schemes, malformed reverse-DNS schemes, degenerate authorities/paths, and shape
         // violations on custom schemes must all be rejected.
