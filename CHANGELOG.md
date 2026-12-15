@@ -46,6 +46,15 @@ default_token_alg = 'RS256'
 
 [#2094](https://github.com/sebadob/rauthy/issues/2094)
 
+### Bugfix
+
+- A database migration from Hiqlite to Postgres via `MIGRATE_DB_FROM` panicked on the
+  `fido_mds_entries` table, because its integer columns could not be deserialized into their
+  bitmask and certification level types. The FIDO MDS tables are now also migrated before the
+  passkeys in both directions. The target is seeded with the embedded dataset at startup, and
+  replacing its entries after the passkeys would have nulled every migrated `passkeys.aaguid`.
+  [#2093](https://github.com/sebadob/rauthy/issues/2093)
+
 ## v0.38.3
 
 ### Security
