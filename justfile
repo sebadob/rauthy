@@ -563,7 +563,7 @@ release:
     git push origin "v$TAG"
 
 # publishes the application images - full pipeline incl clippy and testing you can provide a custom image name as variable
-publish: build-docs fmt i18n-prep test-hiqlite test-postgres build archive-ui
+publish: build-docs i18n-prep fmt test-hiqlite test-postgres build archive-ui
 
 # publishes the application images - full pipeline incl clippy and testing
 publish-latest:
