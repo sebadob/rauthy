@@ -2,6 +2,26 @@
 
 ## UNRELEASED
 
+### Security
+
+#### ATProto Auto-Link Removed
+
+The `atproto.auto_link` option is removed.
+
+This feature was added with the last patch release when we dropped all external atproto
+dependencies to match other upstream providers and let users have the choice to enbale it. However,
+even allowing it was a bad idea. For normal auth providers, the UI even shows a warning when you
+enabled auto-link, since it must never be done if you cannot fully trust the providers email
+verification. For atproto, this setting should never have been added in the first place, since you
+can never trust any upstream provider. Users host their own documents, which means everything is
+untrusted input.
+
+Enabling auto-link for atproto logins leads to easy account takeover for all accounts that are not
+linked yet to any upstream. For this reason, the config switch was fully removed again, and atproto
+logins are always-deny in regards to auto-linkin.
+
+[#2108](https://github.com/sebadob/rauthy/pull/2108)
+
 ### Changes
 
 #### Reworked I18n Setup
