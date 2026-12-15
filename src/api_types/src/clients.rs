@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use validator::Validate;
 
+fn default_dyn_grant_types() -> Vec<GrantType> {
+    vec![GrantType::AuthorizationCode]
+}
+
 // https://openid.net/specs/openid-connect-registration-1_0.html#ClientMetadata
 #[derive(Validate, Deserialize, ToSchema)]
 #[cfg_attr(debug_assertions, derive(Serialize))]
@@ -15,8 +19,11 @@ pub struct DynamicClientRequest {
     /// Validation: `Vec<Valid URI with a non-empty host part, without '#' or ','>`
     #[validate(custom(function = "validate_vec_uri"))]
     pub redirect_uris: Vec<String>,
+    /// Defaults to `["authorization_code"]` when omitted (RFC 7591 section 2).
+    ///
     /// Validation: cannot be empty
     #[validate(length(min = 1))]
+    #[serde(default = "default_dyn_grant_types")]
     pub grant_types: Vec<GrantType>,
     /// Validation: `[\p{L}\p{M}\p{N}\p{Zs}()._-]{2,128}`
     #[validate(regex(
@@ -423,6 +430,24 @@ mod tests {
     /// userinfo credentials, into the 400 body and the debug log. `consent` is validated in
     /// `Client::validate_consent` instead.
     const CONSENT_WITH_SECRET: &str = "https://user:secret@consent.example.com/x";
+
+    #[test]
+    fn dyn_client_grant_types_default_to_authorization_code() {
+        let req = serde_json::from_value::<DynamicClientRequest>(json!({
+            "redirect_uris": ["https://client.example.com/cb"],
+            "token_endpoint_auth_method": "none",
+        }))
+        .unwrap();
+        assert_eq!(req.grant_types, vec![GrantType::AuthorizationCode]);
+        req.validate().unwrap();
+
+        let req = serde_json::from_value::<DynamicClientRequest>(json!({
+            "redirect_uris": ["https://client.example.com/cb"],
+            "grant_types": [],
+        }))
+        .unwrap();
+        assert!(req.validate().is_err());
+    }
 
     #[test]
     fn new_client_validation_skips_the_consent() {

@@ -54,6 +54,9 @@ default_token_alg = 'RS256'
   passkeys in both directions. The target is seeded with the embedded dataset at startup, and
   replacing its entries after the passkeys would have nulled every migrated `passkeys.aaguid`.
   [#2093](https://github.com/sebadob/rauthy/issues/2093)
+- Dynamic client registration rejected a request without `grant_types`. RFC 7591 makes the field
+  optional with a default of `authorization_code`, which is now applied.
+  [#2096](https://github.com/sebadob/rauthy/issues/2096)
 
 ## v0.38.3
 
