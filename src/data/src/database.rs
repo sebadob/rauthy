@@ -15,7 +15,7 @@ use rustls::pki_types::pem::PemObject;
 use semver::Version;
 use std::env;
 use std::ops::DerefMut;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 use tokio::pin;
 use tokio::time::sleep;
@@ -27,6 +27,8 @@ pub type PgClient = deadpool_postgres::Object;
 
 static HIQLITE_CLIENT: OnceLock<hiqlite::Client> = OnceLock::new();
 static PG_POOL: OnceLock<deadpool_postgres::Pool> = OnceLock::new();
+static TLS_PROVIDER: LazyLock<Arc<rustls::crypto::CryptoProvider>> =
+    LazyLock::new(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
 
 mod migrations_postgres {
     refinery::embed_migrations!("../../migrations/postgres");
@@ -190,7 +192,9 @@ impl DB {
             deadpool_postgres::Manager::new(config, NoTls)
         } else {
             let tls_config = if vars.pg_tls_no_verify {
-                rustls::ClientConfig::builder()
+                rustls::ClientConfig::builder_with_provider(TLS_PROVIDER.clone())
+                    .with_safe_default_protocol_versions()
+                    .expect("aws-lc-rs supports the safe default protocol versions")
                     .dangerous()
                     .with_custom_certificate_verifier(Arc::new(NoTlsVerifier {}))
                     .with_no_client_auth()
@@ -216,14 +220,18 @@ impl DB {
                     }
                 }
 
-                rustls::ClientConfig::builder()
+                rustls::ClientConfig::builder_with_provider(TLS_PROVIDER.clone())
+                    .with_safe_default_protocol_versions()
+                    .expect("aws-lc-rs supports the safe default protocol versions")
                     .with_root_certificates(root_store)
                     .with_no_client_auth()
             } else {
                 let root_store = rustls::RootCertStore {
                     roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
                 };
-                rustls::ClientConfig::builder()
+                rustls::ClientConfig::builder_with_provider(TLS_PROVIDER.clone())
+                    .with_safe_default_protocol_versions()
+                    .expect("aws-lc-rs supports the safe default protocol versions")
                     .with_root_certificates(root_store)
                     .with_no_client_auth()
             };
