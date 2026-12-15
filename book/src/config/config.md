@@ -1369,6 +1369,17 @@ pg_password = '123SuperSafe'
 # overwritten by: DYN_CLIENT_ALLOWED_RESOURCES - single String, \n separated values
 #allowed_resources = []
 
+# The algorithm the access and id tokens of a dynamic client are signed with,
+# when its registration requests none. RFC 7591 has no field for the access token
+# algorithm, so most dynamic clients, MCP clients among them, request none and get
+# this value. Set it to what your resource servers accept, e.g. 'RS256'.
+# One of: RS256, RS384, RS512, EdDSA, Ed25519, ML-DSA-44, ML-DSA-65
+# (ML-DSA needs `access.pqc_signatures_enabled = true`).
+#
+# default: 'EdDSA'
+# overwritten by: DYN_CLIENT_DEFAULT_TOKEN_ALG
+#default_token_alg = 'EdDSA'
+
 # If specified, this secret token will be expected during
 # dynamic client registrations to be given as a
 # `Bearer <DYN_CLIENT_REG_TOKEN>` token. Needs to be communicated

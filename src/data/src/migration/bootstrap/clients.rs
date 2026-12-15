@@ -403,6 +403,7 @@ fn opt_vec_to_csv(input: Option<&[String]>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use validator::Validate;
 
     fn client(id: &str, redirect_uri: &str) -> Client {
         serde_json::from_value(serde_json::json!({
@@ -484,6 +485,15 @@ mod tests {
         let valid = || client("valid", "https://localhost/other?foo=bar");
         assert!(validate_client_uris(&[valid()]).is_ok());
 
+        for uri in [
+            "app.immich:///oauth-callback",
+            "com.example.app:/oauth2redirect",
+        ] {
+            let c = client("native", uri);
+            c.validate().unwrap_or_else(|e| panic!("{uri}: {e}"));
+            assert!(validate_client_uris(&[c]).is_ok(), "{uri}");
+        }
+
         // an invalid client anywhere in the list fails the whole set before any write
         for uri in [
             "https://localhost/#/cb",
@@ -491,6 +501,7 @@ mod tests {
             // would be split into `https://localhost/cb?a=` and `iss=x` once stored
             "https://localhost/cb?a=,iss=x",
             "https://localhost/cb,https://localhost/cb?iss=x",
+            "myapp:///cb",
         ] {
             let clients = [valid(), client("invalid", uri)];
             let err = validate_client_uris(&clients).unwrap_err();
@@ -511,12 +522,19 @@ mod tests {
         let valid = || with_post_logout("valid", "https://localhost/bye?foo=bar");
         assert!(validate_client_uris(&[valid()]).is_ok());
 
+        for uri in ["app.immich:///logout", "com.example.app:/logout"] {
+            let c = with_post_logout("native", uri);
+            c.validate().unwrap_or_else(|e| panic!("{uri}: {e}"));
+            assert!(validate_client_uris(&[c]).is_ok(), "{uri}");
+        }
+
         for uri in [
             "https://localhost/#/bye",
             "https://localhost/bye?state=x",
             "https://localhost/bye?STATE%5B%5D=x",
             // would be split into `https://localhost/bye?a=` and `state=x` once stored
             "https://localhost/bye?a=,state=x",
+            "com.example.app:/logout?state=x",
         ] {
             let clients = [valid(), with_post_logout("invalid", uri)];
             let err = validate_client_uris(&clients).unwrap_err();

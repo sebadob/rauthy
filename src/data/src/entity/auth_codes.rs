@@ -535,4 +535,45 @@ mod tests {
         assert!(!code.is_for_client(&client("client_1", None)));
         assert!(!code.is_for_client(&client("client_2", Some(1))));
     }
+
+    #[test]
+    fn test_rfc8252_custom_scheme_redirects_and_exact_match() {
+        for (uri, cross_authority) in [
+            ("app.immich:///oauth-callback", "app.immich:/oauth-callback"),
+            (
+                "com.example.app:/oauth2redirect",
+                "com.example.app:///oauth2redirect",
+            ),
+        ] {
+            let loc = authorization_redirect(uri, &[("code", "c0de")], Some("st4te"), ISSUER);
+            assert_eq!(loc, format!("{uri}?code=c0de&state=st4te&iss={ISSUER_ENC}"));
+            assert_eq!(
+                post_logout_redirect(uri, Some("st4te")),
+                format!("{uri}?state=st4te")
+            );
+
+            let client = crate::entity::clients::tests::redirect_test_client("native", uri);
+            let code = AuthCode::new(
+                "user".to_string(),
+                client.id.clone(),
+                client.created_micros,
+                uri.to_string(),
+                None,
+                None,
+                None,
+                None,
+                vec!["openid".to_string()],
+                None,
+                None,
+                Duration::from_secs(60),
+            );
+            code.validate_redirect_uri_exact(&client, uri, false)
+                .unwrap();
+            assert!(
+                code.validate_redirect_uri_exact(&client, cross_authority, false)
+                    .is_err(),
+                "{uri} vs {cross_authority}"
+            );
+        }
+    }
 }

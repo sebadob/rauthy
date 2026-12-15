@@ -90,17 +90,30 @@ pub static RE_CLAIM_VALUE: LazyLock<Regex> =
 pub static RE_ROLE_GROUP_TARGET: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9-_/:*.\s]{2,64}$").unwrap());
 // A URI with a non-empty host part: optional scheme, then a host (optionally with a port), and
-// only after that any `/` or `?` separator. Used for the client home URL (`client_uri`), redirect
-// URIs and post-logout redirect URIs: unlike `RE_URI`, degenerate values such as `https://`, `/`
-// or `javascript:alert(1)` cannot be stored, which would otherwise let arbitrary hosts pass the
-// `redirect_uri` prefix validation (open redirect).
+// only after that any `/` or `?` separator. Used for the client home URL (`client_uri`), the
+// registration/password-reset URI check, and SCIM `base_uri`: unlike `RE_URI`, degenerate values
+// such as `https://`, `/` or `javascript:alert(1)` cannot be stored, which would otherwise let
+// arbitrary hosts pass the `redirect_uri` prefix validation (open redirect).
 //
-// `#` and `,` are rejected as well: a redirect URI must not contain a fragment (RFC 6749 §3.1.2),
-// and (post-logout) redirect URIs are stored comma-joined, so a `,` would split one URI into
-// several. `validate_redirect_uri_shape()` checks both again for redirect URIs.
+// `#` and `,` are rejected as well. For OAuth/OIDC redirect and post-logout redirect URIs (which
+// additionally allow RFC 8252 §7.1 empty/absent-authority custom schemes), use
+// `RE_CLIENT_REDIRECT_URI`.
 pub static RE_CLIENT_URI: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^(?:[a-zA-Z][a-zA-Z0-9+.\-]*://)?[a-zA-Z0-9](?:[a-zA-Z0-9._\-]{0,253}[a-zA-Z0-9])?(?::[0-9]{1,5})?(?:[/?][a-zA-Z0-9.:/_\-&?=~!$'()*+%@]*)?$",
+    )
+    .unwrap()
+});
+// Like `RE_CLIENT_URI`, plus an RFC 8252 §7.1 reverse-DNS private-use custom-scheme branch with an
+// empty authority (`scheme:///path`) or no authority (`scheme:/path`). Used only for redirect URIs
+// and post-logout redirect URIs so `client_uri` / SCIM `base_uri` still require a host.
+//
+// In the custom-scheme branch, the first character after `:///` or `:/` excludes `/` so bare
+// `scheme://`, `scheme://@evil`, and `scheme:////foo` are rejected. `#` and `,` are rejected as
+// well: fragments are forbidden (RFC 6749 §3.1.2) and redirect URIs are stored comma-joined.
+pub static RE_CLIENT_REDIRECT_URI: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:(?:[a-zA-Z][a-zA-Z0-9+.\-]*://)?[a-zA-Z0-9](?:[a-zA-Z0-9._\-]{0,253}[a-zA-Z0-9])?(?::[0-9]{1,5})?(?:[/?][a-zA-Z0-9.:/_\-&?=~!$'()*+%@]*)?|[a-zA-Z][a-zA-Z0-9+\-]*(?:\.[a-zA-Z0-9][a-zA-Z0-9+\-]*)+:(?:///|/)(?:[a-zA-Z0-9.:_\-&?=~!$'()*+%@][a-zA-Z0-9.:/_\-&?=~!$'()*+%@]*)?)$",
     )
     .unwrap()
 });
@@ -197,8 +210,13 @@ mod tests {
         assert!(RE_CLIENT_URI.is_match("app.example.com"));
         assert!(RE_CLIENT_URI.is_match("localhost:8081/callback"));
         assert!(RE_CLIENT_URI.is_match("127.0.0.1:8081"));
-        // Deep-link / custom-scheme URIs (e.g. Tauri desktop apps) must be accepted as client_uri.
+        // Deep-link / custom-scheme URIs with a host (e.g. Tauri desktop apps) must be accepted as
+        // `client_uri`, while empty/absent-authority RFC 8252 schemes stay rejected here.
         assert!(RE_CLIENT_URI.is_match("tauri://my.app"));
+        assert!(RE_CLIENT_URI.is_match("oc://android.opencloud.eu"));
+        assert!(!RE_CLIENT_URI.is_match("app.immich:///oauth-callback"));
+        assert!(!RE_CLIENT_URI.is_match("com.example.app:/oauth2redirect"));
+        assert!(!RE_CLIENT_URI.is_match("com.example.app:/home"));
 
         // Degenerate values that would let arbitrary hosts pass the `redirect_uri` prefix
         // validation (open redirect), or that could be executed as a URL scheme (XSS).
@@ -219,6 +237,93 @@ mod tests {
         assert!(!RE_CLIENT_URI.is_match("https://app.example.com/#/cb"));
         assert!(!RE_CLIENT_URI.is_match("https://app.example.com/cb?x=,https://evil.example"));
         assert!(!RE_CLIENT_URI.is_match("https://app.example.com/a,b"));
+    }
+
+    #[test]
+    fn test_re_client_redirect_uri() {
+        let valid = [
+            "https://app.example.com",
+            "https://app.example.com/cb?x=1&y=2",
+            "http://127.0.0.1/*",
+            "tauri://my.app",
+            "oc://android.opencloud.eu",
+            "app.immich:///oauth-callback",
+            "app.immich:///",
+            "app.immich:///a/b?foo=bar",
+            "app.immich:///*",
+            "app.immich:///?foo=bar",
+            "com.example.app:/oauth2redirect",
+            "com.example.app:/oauth2redirect/example-provider",
+            "com.example.app:/",
+            "com.example.app:/?foo=bar",
+            "com.googleusercontent.apps.123456-abc:/oauth2redirect",
+            "APP.IMMICH:///oauth-callback",
+        ];
+        assert!(
+            valid.iter().all(|uri| RE_CLIENT_REDIRECT_URI.is_match(uri)),
+            "failed valid URI: {:?}",
+            valid
+                .iter()
+                .find(|uri| !RE_CLIENT_REDIRECT_URI.is_match(uri))
+        );
+
+        let invalid = [
+            "https://",
+            "http://",
+            "https:///foo",
+            "http:///foo",
+            "https:/foo",
+            "http:/foo",
+            "ws:///foo",
+            "wss:///foo",
+            "ftp:///foo",
+            "/",
+            "//",
+            "?x=1",
+            "#f",
+            "javascript:alert(1)",
+            "javascript:alert(1)/",
+            "javascript:///alert(1)",
+            "data:text/html,hi",
+            "data:///foo",
+            "file:///etc/passwd",
+            "vbscript:msgbox(1)",
+            "blob:https://example.com/uuid",
+            "about:blank",
+            "mailto:x@y",
+            // Single-label schemes without a host, malformed reverse-DNS schemes, and degenerate
+            // custom-scheme authorities/paths.
+            "myapp:///cb",
+            "myapp:/cb",
+            "tauri:///cb",
+            ".app.immich:///cb",
+            "app.immich.:///cb",
+            "app..immich:///cb",
+            "1.immich:///cb",
+            "app.-immich:///cb",
+            "app.immich://",
+            "app.immich://@evil",
+            "app.immich://user@/cb",
+            "app.immich://:8080/cb",
+            "app.immich:////foo",
+            "com.example.app:oauth2redirect",
+            // Fragments and commas
+            "https://app.example.com/cb?x=1#f",
+            "https://app.example.com/cb?x=,https://evil.example",
+            "app.immich:///oauth-callback#frag",
+            "app.immich:///oauth-callback,evil",
+            "com.example.app:/oauth2redirect#frag",
+            "com.example.app:/oauth2redirect,evil",
+        ];
+        assert!(
+            invalid
+                .iter()
+                .all(|uri| !RE_CLIENT_REDIRECT_URI.is_match(uri)),
+            "unexpectedly matched invalid URI: {:?}",
+            invalid
+                .iter()
+                .find(|uri| RE_CLIENT_REDIRECT_URI.is_match(uri))
+        );
     }
 
     #[test]

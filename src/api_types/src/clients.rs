@@ -1,22 +1,30 @@
 use crate::cust_validation::*;
 use crate::oidc::{GrantType, JwkKeyPairAlg};
 use rauthy_common::regex::{
-    RE_CLIENT_ID, RE_CLIENT_ID_STRICT, RE_CLIENT_NAME, RE_CLIENT_URI, RE_GROUPS, RE_SCOPE_SPACE,
-    RE_TOKEN_ENDPOINT_AUTH_METHOD, RE_URI,
+    RE_CLIENT_ID, RE_CLIENT_ID_STRICT, RE_CLIENT_NAME, RE_CLIENT_REDIRECT_URI, RE_CLIENT_URI,
+    RE_GROUPS, RE_SCOPE_SPACE, RE_TOKEN_ENDPOINT_AUTH_METHOD, RE_URI,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use validator::Validate;
 
+fn default_dyn_grant_types() -> Vec<GrantType> {
+    vec![GrantType::AuthorizationCode]
+}
+
 // https://openid.net/specs/openid-connect-registration-1_0.html#ClientMetadata
 #[derive(Validate, Deserialize, ToSchema)]
 #[cfg_attr(debug_assertions, derive(Serialize))]
 pub struct DynamicClientRequest {
-    /// Validation: `Vec<Valid URI with a non-empty host part, without '#' or ','>`
+    /// Validation: `Vec<URI>` with a non-empty host or RFC 8252 private-use custom scheme, without
+    /// `#` or `,`
     #[validate(custom(function = "validate_vec_uri"))]
     pub redirect_uris: Vec<String>,
+    /// Defaults to `["authorization_code"]` when omitted (RFC 7591 section 2).
+    ///
     /// Validation: cannot be empty
     #[validate(length(min = 1))]
+    #[serde(default = "default_dyn_grant_types")]
     pub grant_types: Vec<GrantType>,
     /// Validation: `[\p{L}\p{M}\p{N}\p{Zs}()._-]{2,128}`
     #[validate(regex(
@@ -72,11 +80,12 @@ pub struct DynamicClientRequest {
     // - default_acr_values
     // - initiate_login_uri
     // - request_uris (may come in the future with `request_uri` during login)
-    /// Validation: URI with a non-empty host part, e.g. `https://app.example.com`, without `#`
-    /// or `,` (RE_CLIENT_URI)
+    /// Validation: URI with a non-empty host or RFC 8252 private-use custom scheme, e.g.
+    /// `https://app.example.com` or `app.immich:///oauth-callback`, without `#` or `,`
+    /// (RE_CLIENT_REDIRECT_URI)
     #[validate(regex(
-        path = "*RE_CLIENT_URI",
-        code = "^(?:[a-zA-Z][a-zA-Z0-9+.\\-]*://)?[a-zA-Z0-9](?:[a-zA-Z0-9._\\-]{0,253}[a-zA-Z0-9])?(?::[0-9]{1,5})?(?:[/?][a-zA-Z0-9.:/_\\-&?=~!$'()*+%@]*)?$"
+        path = "*RE_CLIENT_REDIRECT_URI",
+        code = "^(?:(?:[a-zA-Z][a-zA-Z0-9+.\\-]*://)?[a-zA-Z0-9](?:[a-zA-Z0-9._\\-]{0,253}[a-zA-Z0-9])?(?::[0-9]{1,5})?(?:[/?][a-zA-Z0-9.:/_\\-&?=~!$'()*+%@]*)?|[a-zA-Z][a-zA-Z0-9+\\-]*(?:\\.[a-zA-Z0-9][a-zA-Z0-9+\\-]*)+:(?:///|/)(?:[a-zA-Z0-9.:_\\-&?=~!$'()*+%@][a-zA-Z0-9.:/_\\-&?=~!$'()*+%@]*)?)$"
     ))]
     pub post_logout_redirect_uri: Option<String>,
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$"))]
@@ -108,10 +117,12 @@ pub struct EphemeralClientRequest {
     /// Validation: `Vec<^[a-zA-Z0-9\+.@/-]{0,48}$>`
     #[validate(custom(function = "validate_vec_contact"))]
     pub contacts: Option<Vec<String>>,
-    /// Validation: `Vec<Valid URI with a non-empty host part, without '#' or ','>`
+    /// Validation: `Vec<URI>` with a non-empty host or RFC 8252 private-use custom scheme, without
+    /// `#` or `,`
     #[validate(custom(function = "validate_vec_uri"))]
     pub redirect_uris: Vec<String>,
-    /// Validation: `Vec<Valid URI with a non-empty host part, without '#' or ','>`
+    /// Validation: `Vec<URI>` with a non-empty host or RFC 8252 private-use custom scheme, without
+    /// `#` or `,`
     #[validate(custom(function = "validate_vec_uri"))]
     pub post_logout_redirect_uris: Option<Vec<String>>,
     /// Deliberately a `Vec<String>` and not a `Vec<GrantType>`, unlike every other grant-type
@@ -161,10 +172,12 @@ pub struct NewClientRequest {
     pub name: Option<String>,
     /// Validation: bool
     pub confidential: bool,
-    /// Validation: `Vec<Valid URI with a non-empty host part, without '#' or ','>`
+    /// Validation: `Vec<URI>` with a non-empty host or RFC 8252 private-use custom scheme, without
+    /// `#` or `,`
     #[validate(custom(function = "validate_vec_uri"))]
     pub redirect_uris: Vec<String>,
-    /// Validation: `Vec<Valid URI with a non-empty host part, without '#' or ','>`
+    /// Validation: `Vec<URI>` with a non-empty host or RFC 8252 private-use custom scheme, without
+    /// `#` or `,`
     #[validate(custom(function = "validate_vec_uri"))]
     pub post_logout_redirect_uris: Option<Vec<String>>,
     /// Consent source: `local` or an `https://` URL serving the consent content. Only used with
@@ -190,10 +203,12 @@ pub struct UpdateClientRequest {
     ))]
     pub name: Option<String>,
     pub confidential: bool,
-    /// Validation: `Vec<Valid URI with a non-empty host part, without '#' or ','>`
+    /// Validation: `Vec<URI>` with a non-empty host or RFC 8252 private-use custom scheme, without
+    /// `#` or `,`
     #[validate(custom(function = "validate_vec_uri"))]
     pub redirect_uris: Vec<String>,
-    /// Validation: `Vec<Valid URI with a non-empty host part, without '#' or ','>`
+    /// Validation: `Vec<URI>` with a non-empty host or RFC 8252 private-use custom scheme, without
+    /// `#` or `,`
     #[validate(custom(function = "validate_vec_uri"))]
     pub post_logout_redirect_uris: Option<Vec<String>>,
     /// Validation: `Vec<^(http|https)://[a-z0-9.:-]+$>`
@@ -425,6 +440,24 @@ mod tests {
     const CONSENT_WITH_SECRET: &str = "https://user:secret@consent.example.com/x";
 
     #[test]
+    fn dyn_client_grant_types_default_to_authorization_code() {
+        let req = serde_json::from_value::<DynamicClientRequest>(json!({
+            "redirect_uris": ["https://client.example.com/cb"],
+            "token_endpoint_auth_method": "none",
+        }))
+        .unwrap();
+        assert_eq!(req.grant_types, vec![GrantType::AuthorizationCode]);
+        req.validate().unwrap();
+
+        let req = serde_json::from_value::<DynamicClientRequest>(json!({
+            "redirect_uris": ["https://client.example.com/cb"],
+            "grant_types": [],
+        }))
+        .unwrap();
+        assert!(req.validate().is_err());
+    }
+
+    #[test]
     fn new_client_validation_skips_the_consent() {
         let req = serde_json::from_value::<NewClientRequest>(json!({
             "id": "client",
@@ -454,5 +487,56 @@ mod tests {
         }))
         .unwrap();
         req.validate().unwrap();
+    }
+
+    #[test]
+    fn client_uri_requires_host_while_redirect_uris_allow_rfc8252_schemes() {
+        let base = |client_uri: Option<&str>, scim_base_uri: Option<&str>| {
+            let scim = scim_base_uri.map(|base_uri| {
+                json!({
+                    "bearer_token": "secret_token_value",
+                    "base_uri": base_uri,
+                    "sync_groups": false,
+                })
+            });
+            serde_json::from_value::<UpdateClientRequest>(json!({
+                "confidential": false,
+                "redirect_uris": [
+                    "app.immich:///oauth-callback",
+                    "com.example.app:/oauth2redirect"
+                ],
+                "post_logout_redirect_uris": ["com.example.app:/logout"],
+                "enabled": true,
+                "flows_enabled": ["authorization_code"],
+                "access_token_alg": "EdDSA",
+                "id_token_alg": "EdDSA",
+                "auth_code_lifetime": 60,
+                "access_token_lifetime": 1800,
+                "scopes": ["openid"],
+                "default_scopes": ["openid"],
+                "force_mfa": false,
+                "client_uri": client_uri,
+                "scim": scim,
+            }))
+            .unwrap()
+        };
+
+        base(
+            Some("https://app.example.com"),
+            Some("https://scim.example.com"),
+        )
+        .validate()
+        .unwrap();
+
+        for empty_host in ["com.example.app:/home", "app.immich:///home"] {
+            assert!(
+                base(Some(empty_host), None).validate().is_err(),
+                "{empty_host}"
+            );
+            assert!(
+                base(None, Some(empty_host)).validate().is_err(),
+                "{empty_host}"
+            );
+        }
     }
 }
