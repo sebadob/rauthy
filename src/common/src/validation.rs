@@ -31,10 +31,10 @@ const FORBIDDEN_REDIRECT_SCHEMES: [&str; 7] = [
     "about",
     "mailto",
 ];
+
 /// Returns `true` if `scheme` is a valid RFC 8252 §7.1 reverse-DNS private-use URI scheme: at least
 /// two dot-separated non-empty labels where the first starts with an ASCII letter and each
 /// subsequent label starts with an ASCII alphanumeric character.
-
 #[inline]
 fn is_rfc8252_private_use_scheme(scheme: &str) -> bool {
     let is_label = |label: &str, valid_first: fn(&u8) -> bool| {
@@ -72,7 +72,7 @@ pub fn validate_redirect_uri(
     let Ok(url) = Url::parse(uri) else {
         return bad_request("cannot parse `redirect_uri`");
     };
-    
+
     let scheme = url.scheme();
     if FORBIDDEN_REDIRECT_SCHEMES.contains(&scheme) {
         return bad_request("`redirect_uri` scheme not allowed");
@@ -454,7 +454,7 @@ mod tests {
             validate_redirect_uri(uri, false, true).unwrap();
         }
     }
-  
+
     #[test]
     fn test_redirect_uri_rfc8252_custom_schemes() {
         for uri in [

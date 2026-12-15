@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d4059a70.js";
+            window.path_to_searchindex_js = "searchindex-530c8c45.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a3da8eef.js"></script>
@@ -409,7 +409,7 @@ the <a href="#minimal-production-config">Minimal Production Config</a>.</p>
 <p>For getting a first look at Rauthy, you can start it with docker (or any other container runtime) on
 your localhost. The image contains a basic default config which is sufficient for local testing
 (don’t use it in production, it contains hardcoded secrets).</p>
-<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.3
+<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.4
 </code></pre>
 <blockquote class="blockquote-tag blockquote-tag-warning">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Warning</p>
@@ -443,7 +443,7 @@ a minimal setup that is able to send E-Mails. The easiest way (works on localhos
       - "1080:1080"
 
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.38.3
+    image: ghcr.io/sebadob/rauthy:0.38.4
     environment:
       - LOCAL_TEST=true
       - SMTP_URL=mailcrab
@@ -550,7 +550,7 @@ the <a href="#production-config">Production Config</a> section.</p>
     -v $(pwd)/rauthy/data:/app/data \
     -p 8443:8443 \
     --name rauthy \
-    ghcr.io/sebadob/rauthy:0.38.3
+    ghcr.io/sebadob/rauthy:0.38.4
 </code></pre>
 <ul>
 <li><code>-v $(pwd)/rauthy/config.toml:/app/config.toml</code> mounts the config in the correct place</li>
@@ -792,7 +792,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: rauthy
-          image: ghcr.io/sebadob/rauthy:0.38.3
+          image: ghcr.io/sebadob/rauthy:0.38.4
           securityContext:
             capabilities:
               drop:
@@ -1252,7 +1252,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.3
+    image: ghcr.io/sebadob/rauthy:0.38.4
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -1422,7 +1422,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.3
+    image: ghcr.io/sebadob/rauthy:0.38.4
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -6336,11 +6336,11 @@ login delays, credential stuffing detection, enabled / expired users and the cli
 restriction (<code>restrict_group_prefix</code>). A user bind can only search its own entry, the whole
 directory is only visible to the service bind.</li>
 </ul>
-<p>Like the <code>password</code> grant, a confidential client needs its secret for user logins as well. For a
-confidential client, a user bind only succeeds on a connection that already did a successful
-service bind for the same client. Apps like the Jellyfin LDAP plugin do exactly this: they bind as
-the service, search the user, and then bind as the user on the same connection. A public client
-accepts user binds right away.</p>
+<p>Unlike the <code>password</code> grant, a user bind needs no client secret and works on any connection: it
+only proves the user’s own password, and the session it creates can only ever read that user’s own
+entry. The client secret stays the gate for the service bind, and with it for reading the whole
+directory. Apps like the Jellyfin LDAP plugin open a new connection for the user bind, so no proof
+from an earlier connection is required.</p>
 <p>Each successful user bind creates an <code>LdapLogin</code> event, with <code>events.level_ldap_login</code> as its level.
 At most <code>ldap.max_connections</code> (default 1000) connections are open at the same time, further ones
 wait until one is closed.</p>
@@ -7108,6 +7108,25 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 # overwritten by: REDIRECT_ROOT_TO_ACCOUNT
 #redirect_root_to_account = false
 
+[auth_providers]
+# With an `idp_hint=&lt;provider id&gt;` in an `/oidc/authorize` request, the backend
+# sends the browser straight on to that upstream provider, instead of rendering
+# the login page first, which then forwards to it. This saves the flash of the
+# login page. When a consent must be asked for first, the login page is still
+# rendered, and an `idp_hint` naming an unknown or disabled provider is an error.
+#
+# CAUTION: this removes Rauthy's protection against login CSRF for these logins.
+# Without it, a crafted link can make the browser of a victim finish a login at
+# the upstream provider as an identity the attacker controls, which logs the
+# victim into the client as the attacker. Only enable this if EVERY configured
+# upstream provider has its own login CSRF protection. A single one without it
+# is enough, and the failure is silent. It also skips the Proof-of-Work that
+# limits how cheaply the public upstream login can be started.
+#
+# default: false
+# overwritten by: AUTH_PROVIDERS_SERVER_SIDE_HINT
+#server_side_hint = false
+
 [atproto]
 # Set to `true` to enable the ATProto provider. If the public URL is
 # 'localhost' it should be changed to '127.0.0.1', if `dev_mode = true`
@@ -7122,13 +7141,6 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 # default: false
 # overwritten by: ATPROTO_AUTO_ONBOARDING
 #auto_onboarding = false
-# If `true`, an existing account with a matching E-Mail is linked to the
-# upstream ATProto identity without the explicit link flow. Mimics the
-# `auto_link` option of the other auth providers.
-#
-# default: false
-# overwritten by: ATPROTO_AUTO_LINK
-#auto_link = false
 
 [auth_headers]
 # You can enable authn/authz headers which would be added to the
@@ -8134,6 +8146,17 @@ pg_password = '123SuperSafe'
 # default: []
 # overwritten by: DYN_CLIENT_ALLOWED_RESOURCES - single String, \n separated values
 #allowed_resources = []
+
+# The algorithm the access and id tokens of a dynamic client are signed with,
+# when its registration requests none. RFC 7591 has no field for the access token
+# algorithm, so most dynamic clients, MCP clients among them, request none and get
+# this value. Set it to what your resource servers accept, e.g. 'RS256'.
+# One of: RS256, RS384, RS512, EdDSA, Ed25519, ML-DSA-44, ML-DSA-65
+# (ML-DSA needs `access.pqc_signatures_enabled = true`).
+#
+# default: 'EdDSA'
+# overwritten by: DYN_CLIENT_DEFAULT_TOKEN_ALG
+#default_token_alg = 'EdDSA'
 
 # If specified, this secret token will be expected during
 # dynamic client registrations to be given as a

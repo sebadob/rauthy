@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d4059a70.js";
+            window.path_to_searchindex_js = "../searchindex-530c8c45.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a3da8eef.js"></script>
@@ -214,11 +214,11 @@ login delays, credential stuffing detection, enabled / expired users and the cli
 restriction (<code>restrict_group_prefix</code>). A user bind can only search its own entry, the whole
 directory is only visible to the service bind.</li>
 </ul>
-<p>Like the <code>password</code> grant, a confidential client needs its secret for user logins as well. For a
-confidential client, a user bind only succeeds on a connection that already did a successful
-service bind for the same client. Apps like the Jellyfin LDAP plugin do exactly this: they bind as
-the service, search the user, and then bind as the user on the same connection. A public client
-accepts user binds right away.</p>
+<p>Unlike the <code>password</code> grant, a user bind needs no client secret and works on any connection: it
+only proves the user’s own password, and the session it creates can only ever read that user’s own
+entry. The client secret stays the gate for the service bind, and with it for reading the whole
+directory. Apps like the Jellyfin LDAP plugin open a new connection for the user bind, so no proof
+from an earlier connection is required.</p>
 <p>Each successful user bind creates an <code>LdapLogin</code> event, with <code>events.level_ldap_login</code> as its level.
 At most <code>ldap.max_connections</code> (default 1000) connections are open at the same time, further ones
 wait until one is closed.</p>

@@ -15,7 +15,7 @@ use rustls::pki_types::pem::PemObject;
 use semver::Version;
 use std::env;
 use std::ops::DerefMut;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 use tokio::pin;
 use tokio::time::sleep;
@@ -27,6 +27,8 @@ pub type PgClient = deadpool_postgres::Object;
 
 static HIQLITE_CLIENT: OnceLock<hiqlite::Client> = OnceLock::new();
 static PG_POOL: OnceLock<deadpool_postgres::Pool> = OnceLock::new();
+static TLS_PROVIDER: LazyLock<Arc<rustls::crypto::CryptoProvider>> =
+    LazyLock::new(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
 
 /// How often the initial Postgres connection is tried at startup before giving up
 const PG_CONNECT_ATTEMPTS: u32 = 10;
@@ -72,32 +74,6 @@ pub enum Cache {
     CredStuffDetect,
     OneTimePassword,
     ConsentContent,
-}
-
-/// Returns `true` if a migration error is caused by Postgres (or an extension like pgactive)
-/// still starting up, so that retrying a bit later will most likely succeed.
-fn is_transient_migration_err(err: &refinery::Error) -> bool {
-    use std::error::Error;
-    use tokio_postgres::error::SqlState;
-
-    let refinery::error::Kind::Connection(_, source) = err.kind() else {
-        return false;
-    };
-    let Some(pg_err) = source.downcast_ref::<tokio_postgres::Error>() else {
-        return false;
-    };
-    if pg_err.is_closed() {
-        return true;
-    }
-    match pg_err.code() {
-        // pgactive: "no peer nodes or peer node count unknown, cannot acquire global lock"
-        Some(code) if *code == SqlState::OBJECT_NOT_IN_PREREQUISITE_STATE => true,
-        // "the database system is starting up"
-        Some(code) if *code == SqlState::CANNOT_CONNECT_NOW => true,
-        Some(_) => false,
-        // no SQLSTATE at all means an IO / connection level error
-        None => matches!(pg_err.source(), Some(e) if e.is::<std::io::Error>()),
-    }
 }
 
 pub struct DB;
@@ -221,7 +197,9 @@ impl DB {
             deadpool_postgres::Manager::new(config, NoTls)
         } else {
             let tls_config = if vars.pg_tls_no_verify {
-                rustls::ClientConfig::builder()
+                rustls::ClientConfig::builder_with_provider(TLS_PROVIDER.clone())
+                    .with_safe_default_protocol_versions()
+                    .expect("aws-lc-rs supports the safe default protocol versions")
                     .dangerous()
                     .with_custom_certificate_verifier(Arc::new(NoTlsVerifier {}))
                     .with_no_client_auth()
@@ -247,14 +225,18 @@ impl DB {
                     }
                 }
 
-                rustls::ClientConfig::builder()
+                rustls::ClientConfig::builder_with_provider(TLS_PROVIDER.clone())
+                    .with_safe_default_protocol_versions()
+                    .expect("aws-lc-rs supports the safe default protocol versions")
                     .with_root_certificates(root_store)
                     .with_no_client_auth()
             } else {
                 let root_store = rustls::RootCertStore {
                     roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
                 };
-                rustls::ClientConfig::builder()
+                rustls::ClientConfig::builder_with_provider(TLS_PROVIDER.clone())
+                    .with_safe_default_protocol_versions()
+                    .expect("aws-lc-rs supports the safe default protocol versions")
                     .with_root_certificates(root_store)
                     .with_no_client_auth()
             };
@@ -271,29 +253,44 @@ impl DB {
             .build()?;
 
         // check that we have a stable connection, retrying for a while: at startup, Postgres
-        // may not be reachable yet, e.g. when both are started at the same time
-        let mut attempt = 1;
+        // may not be reachable yet, e.g. when both are started at the same time. Permanent
+        // errors, e.g. bad credentials or an unknown database, fail immediately.
         let mut backoff = PG_CONNECT_BACKOFF_START;
-        loop {
-            match Self::pg_check_conn(&pool).await {
+        for attempt in 1..=PG_CONNECT_ATTEMPTS {
+            let res: Result<(), deadpool_postgres::PoolError> = async {
+                let client = pool.get().await?;
+                client.simple_query("SELECT 1").await?;
+                Ok(())
+            }
+            .await;
+
+            match res {
                 Ok(()) => break,
+                // only a backend error carries a SQLSTATE; a pool timeout or a broken pool is
+                // a connection level issue and therefore transient
+                Err(deadpool_postgres::PoolError::Backend(pg_err))
+                    if !is_transient_pg_err(&pg_err) =>
+                {
+                    error!(
+                        "Permanent error connecting to Postgres at {host}:{port}, giving up: {pg_err}"
+                    );
+                    return Err(pg_err.into());
+                }
                 Err(err) if attempt < PG_CONNECT_ATTEMPTS => {
                     warn!(
                         "Cannot connect to Postgres at {host}:{port} (attempt \
-                        {attempt}/{PG_CONNECT_ATTEMPTS}), retrying in {}s: {}",
+                        {attempt}/{PG_CONNECT_ATTEMPTS}), retrying in {}s: {err}",
                         backoff.as_secs(),
-                        err.message
                     );
                     sleep(backoff).await;
                     backoff = (backoff * 2).min(PG_CONNECT_BACKOFF_MAX);
-                    attempt += 1;
                 }
                 Err(err) => {
                     error!(
                         "Cannot connect to Postgres at {host}:{port} after {PG_CONNECT_ATTEMPTS} \
                         attempts, giving up"
                     );
-                    return Err(err);
+                    return Err(err.into());
                 }
             }
         }
@@ -301,12 +298,6 @@ impl DB {
         info!("Database Connection Pool created successfully");
 
         Ok(pool)
-    }
-
-    async fn pg_check_conn(pool: &deadpool_postgres::Pool) -> Result<(), ErrorResponse> {
-        let client = pool.get().await?;
-        client.simple_query("SELECT 1").await?;
-        Ok(())
     }
 
     async fn init_connect_postgres() -> Result<(), ErrorResponse> {
@@ -427,6 +418,39 @@ impl DB {
     }
 }
 
+/// Returns `true` if a Postgres error is caused by Postgres (or an extension like pgactive)
+/// still starting up, so that retrying a bit later will most likely succeed. Any server-side
+/// error with a SQLSTATE that is not known to be transient, e.g. bad credentials or an unknown
+/// database, is permanent.
+fn is_transient_pg_err(err: &tokio_postgres::Error) -> bool {
+    use std::error::Error;
+    use tokio_postgres::error::SqlState;
+
+    if err.is_closed() {
+        return true;
+    }
+    match err.code() {
+        // pgactive: "no peer nodes or peer node count unknown, cannot acquire global lock"
+        Some(code) if *code == SqlState::OBJECT_NOT_IN_PREREQUISITE_STATE => true,
+        // "the database system is starting up"
+        Some(code) if *code == SqlState::CANNOT_CONNECT_NOW => true,
+        Some(_) => false,
+        // no SQLSTATE at all means an IO / connection level error
+        None => matches!(err.source(), Some(e) if e.is::<std::io::Error>()),
+    }
+}
+
+/// Returns `true` if a migration error is caused by Postgres (or an extension like pgactive)
+/// still starting up, so that retrying a bit later will most likely succeed.
+fn is_transient_migration_err(err: &refinery::Error) -> bool {
+    let refinery::error::Kind::Connection(_, source) = err.kind() else {
+        return false;
+    };
+    source
+        .downcast_ref::<tokio_postgres::Error>()
+        .is_some_and(is_transient_pg_err)
+}
+
 // Postgres helpers
 impl DB {
     /// Helper function to reduce boilerplate when doing raw postgres streaming queries.
@@ -479,6 +503,7 @@ impl DB {
     ) -> Result<Option<T>, ErrorResponse> {
         let cl = Self::pg().await?;
         let st = cl.prepare_cached(stmt).await?;
+
         let row = cl.query_opt(&st, params).await?;
         match row {
             None => Ok(None),
