@@ -20,6 +20,8 @@ Enabling auto-link for atproto logins leads to easy account takeover for all acc
 linked yet to any upstream. For this reason, the config switch was fully removed again, and atproto
 logins are always-deny in regards to auto-linkin.
 
+[#2108](https://github.com/sebadob/rauthy/pull/2108)
+
 ### Changes
 
 #### Reworked I18n Setup
