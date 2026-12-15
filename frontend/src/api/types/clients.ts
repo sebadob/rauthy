@@ -18,9 +18,9 @@ export interface NewClientRequest {
     /// Validation: PATTERN_CLIENT_NAME
     name?: string;
     confidential: boolean;
-    /// Validation: PATTERN_CLIENT_URI
+    /// Validation: PATTERN_CLIENT_REDIRECT_URI
     redirect_uris: string[];
-    /// Validation: PATTERN_CLIENT_URI
+    /// Validation: PATTERN_CLIENT_REDIRECT_URI
     post_logout_redirect_uris?: string[];
     /// `local` or an https URL. A `[[consent.sources]]` entry for the requested resource takes
     /// precedence, unset falls back to `local`.
@@ -43,9 +43,9 @@ export interface UpdateClientRequest {
     /// Validation: PATTERN_CLIENT_NAME
     name?: string;
     confidential: boolean;
-    /// Validation: PATTERN_CLIENT_URI
+    /// Validation: PATTERN_CLIENT_REDIRECT_URI
     redirect_uris: string[];
-    /// Validation: PATTERN_CLIENT_URI
+    /// Validation: PATTERN_CLIENT_REDIRECT_URI
     post_logout_redirect_uris?: string[];
     /// Validation: PATTERN_ORIGIN
     allowed_origins?: string[];

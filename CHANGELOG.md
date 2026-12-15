@@ -29,6 +29,35 @@ Admin strings are only fetched by the Admin UI, and the savings are the same for
 
 [#1841](https://github.com/sebadob/rauthy/pull/1841)
 
+#### Default Token Algorithm for Dynamic Clients
+
+A dynamic client that requests no signing algorithm got `EdDSA` tokens, and RFC 7591 has no field
+for the access token algorithm, so most dynamic clients, MCP clients among them, had no way to get
+anything else. A resource server that only accepts `RS256` refused all of their tokens. The new
+`dynamic_clients.default_token_alg` sets the algorithm for their access and id tokens. It is
+checked at startup with the same rules as a client's algorithm. The default stays `EdDSA`.
+
+```toml
+[dynamic_clients]
+# default: 'EdDSA'
+# overwritten by: DYN_CLIENT_DEFAULT_TOKEN_ALG
+default_token_alg = 'RS256'
+```
+
+[#2094](https://github.com/sebadob/rauthy/issues/2094)
+
+### Bugfix
+
+- A database migration from Hiqlite to Postgres via `MIGRATE_DB_FROM` panicked on the
+  `fido_mds_entries` table, because its integer columns could not be deserialized into their
+  bitmask and certification level types. The FIDO MDS tables are now also migrated before the
+  passkeys in both directions. The target is seeded with the embedded dataset at startup, and
+  replacing its entries after the passkeys would have nulled every migrated `passkeys.aaguid`.
+  [#2093](https://github.com/sebadob/rauthy/issues/2093)
+- Dynamic client registration rejected a request without `grant_types`. RFC 7591 makes the field
+  optional with a default of `authorization_code`, which is now applied.
+  [#2096](https://github.com/sebadob/rauthy/issues/2096)
+
 ## v0.38.3
 
 ### Security
