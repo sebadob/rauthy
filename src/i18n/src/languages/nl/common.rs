@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "The Passkey does not match the required security standards.",
                 typ: "Passkey Type",
                 types: vec!["Default", "Resident Key"],
-                rk_warning: "Elke Resident Key neemt één opslagplek in op het apparaat waarop hij staat. Wachtwoordmanagers en de passkeys die in je telefoon of computer zijn ingebouwd hebben ruimte genoeg, maar een hardware-beveiligingssleutel kan er maar een beperkt aantal bewaren. Om van een bestaande Passkey een Resident Key te maken, verwijder je hem eerst en voeg je hem daarna opnieuw toe.".into(),
+                rk_warning: "LET OP: Elke Resident Key neemt één opslagplek in op het apparaat waarop hij staat. Wachtwoordmanagers en de passkeys die in je telefoon of computer zijn ingebouwd hebben ruimte genoeg, maar een hardware-beveiligingssleutel kan er maar een beperkt aantal bewaren. Om van een bestaande Passkey een Resident Key te maken, verwijder je hem eerst en voeg je hem daarna opnieuw toe.".into(),
                 types_desc: vec!["Je moet je e-mailadres invoeren voordat je met deze Passkey kunt inloggen.", "Werkt met de Passkey-knop op de inlogpagina, zonder je e-mailadres in te voeren."],
             },
             password_confirm: "Wachtwoord bevestigen",

@@ -24,6 +24,8 @@
         return idx.length > 0 ? idx : [0, 1];
     });
     let options = $derived(allowed.map(i => t.account.passkeys.types[i]));
+    // With Resident Keys as the only configured type, there is no choice to warn about.
+    let rkOnly = $derived(allowed.length === 1 && allowed[0] === 1);
     let selected = $state(t.account.passkeys.types[0]);
 
     $effect(() => {
@@ -44,7 +46,7 @@
     {:else}
         {selected}
     {/if}
-    <div class="desc">
+    <div class="desc" class:rk={residentKey && !rkOnly}>
         <p>{t.account.passkeys.typesDesc[residentKey ? 1 : 0]}</p>
         {#if residentKey}
             <p class="rkWarn">{t.account.passkeys.rkWarning}</p>
@@ -62,6 +64,11 @@
         background: hsla(var(--accent) / 0.1);
     }
 
+    .desc.rk {
+        border-left-color: hsl(var(--error));
+        background: hsla(var(--error) / 0.1);
+    }
+
     .desc p {
         margin: 0;
     }
@@ -69,6 +76,9 @@
     .rkWarn {
         margin-top: 0.5rem !important;
         font-size: 0.9rem;
-        opacity: 0.85;
+    }
+
+    .desc.rk .rkWarn {
+        color: hsl(var(--error));
     }
 </style>

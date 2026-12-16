@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "The Passkey does not match the required security standards.",
                 typ: "Passkey Type",
                 types: vec!["Default", "Resident Key"],
-                rk_warning: "每个 Resident Key 都会占用其所在设备上的一个存储槽位。密码管理器以及手机或电脑内置的通行密钥空间充足，但硬件安全密钥只能存储有限数量。如需将现有 Passkey 改为 Resident Key，请先将其删除，然后重新添加。".into(),
+                rk_warning: "注意：每个 Resident Key 都会占用其所在设备上的一个存储槽位。密码管理器以及手机或电脑内置的通行密钥空间充足，但硬件安全密钥只能存储有限数量。如需将现有 Passkey 改为 Resident Key，请先将其删除，然后重新添加。".into(),
                 types_desc: vec!["使用此 Passkey 登录前，需要先输入电子邮件地址。", "无需输入电子邮件地址，即可通过登录页面上的 Passkey 按钮使用。"],
             },
             password_confirm: "确认密码",

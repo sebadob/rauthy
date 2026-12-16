@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "Přístupový klíč nesplňuje požadované bezpečnostní standardy.",
                 typ: "Typ přístupového klíče",
                 types: vec!["Výchozí", "Rezidentní klíč"],
-                rk_warning: "Každý rezidentní klíč zabírá jedno místo v zařízení, ve kterém je uložen. Správci hesel a přístupové klíče vestavěné v telefonu nebo počítači mají místa dost, hardwarový bezpečnostní klíč ale pojme jen omezený počet. Chcete-li ze stávajícího přístupového klíče udělat rezidentní, nejdřív ho smažte a pak přidejte znovu.".into(),
+                rk_warning: "POZOR: Každý rezidentní klíč zabírá jedno místo v zařízení, ve kterém je uložen. Správci hesel a přístupové klíče vestavěné v telefonu nebo počítači mají místa dost, hardwarový bezpečnostní klíč ale pojme jen omezený počet. Chcete-li ze stávajícího přístupového klíče udělat rezidentní, nejdřív ho smažte a pak přidejte znovu.".into(),
                 types_desc: vec!["Před přihlášením tímto přístupovým klíčem musíte zadat e-mail.", "Funguje s tlačítkem přístupového klíče na přihlašovací stránce, bez zadání e-mailu."],
             },
             password_confirm: "Heslo znovu",

@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "The Passkey does not match the required security standards.",
                 typ: "Passkey Type",
                 types: vec!["Default", "Resident Key"],
-                rk_warning: "Hver Resident Key tar opp én lagringsplass på enheten den ligger på. Passordbehandlere og passnøklene som er innebygd i telefonen eller datamaskinen har god plass, men en fysisk sikkerhetsnøkkel kan bare lagre et begrenset antall. For å gjøre en eksisterende Passkey om til en Resident Key må du først slette den og deretter legge den til på nytt.".into(),
+                rk_warning: "ADVARSEL: Hver Resident Key tar opp én lagringsplass på enheten den ligger på. Passordbehandlere og passnøklene som er innebygd i telefonen eller datamaskinen har god plass, men en fysisk sikkerhetsnøkkel kan bare lagre et begrenset antall. For å gjøre en eksisterende Passkey om til en Resident Key må du først slette den og deretter legge den til på nytt.".into(),
                 types_desc: vec!["Du må skrive inn e-postadressen din før du kan logge inn med denne Passkey-en.", "Fungerer med Passkey-knappen på innloggingssiden, uten at du skriver inn\n                    e-postadressen din."],
             },
             password_confirm: "Bekreft passord",

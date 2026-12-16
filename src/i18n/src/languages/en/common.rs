@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "The Passkey does not match the required security standards.",
                 typ: "Passkey Type",
                 types: vec!["Default", "Resident Key"],
-                rk_warning: "Each Resident Key takes up one storage slot on the device that holds it. Password managers and the passkeys built into your phone or computer have plenty of room, but a hardware security key can only hold a limited number. To make an existing Passkey a Resident Key, delete it first, then add it again.".into(),
+                rk_warning: "CAUTION: Each Resident Key takes up one storage slot on the device that holds it. Password managers and the passkeys built into your phone or computer have plenty of room, but a hardware security key can only hold a limited number. To make an existing Passkey a Resident Key, delete it first, then add it again.".into(),
                 types_desc: vec!["You need to enter your E-Mail before you can log in with this Passkey.", "Works with the Passkey button on the login page, without entering your E-Mail."],
             },
             password_confirm: "Confirm Password",
