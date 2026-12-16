@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "La clé d'accès ne respecte pas les normes de sécurité requises.",
                 typ: "Type de clé d'accès",
                 types: vec!["Par défaut", "Resident Key"],
-                rk_warning: "ATTENTION : même si une Resident Key permet une connexion directe sans saisir l'adresse e-mail, elle occupe un emplacement de stockage supplémentaire pour chaque application. Assurez-vous qu'il reste assez d'espace. Pour transformer une clé d'accès existante en Resident Key, supprimez-la d'abord, puis ajoutez-la à nouveau.".into(),
+                rk_warning: "ATTENTION : Chaque Resident Key occupe un emplacement de stockage sur l'appareil qui la contient. Les gestionnaires de mots de passe et les clés d'accès intégrées à votre téléphone ou ordinateur ont largement la place, mais une clé de sécurité matérielle ne peut en contenir qu'un nombre limité. Pour transformer une clé d'accès existante en Resident Key, supprimez-la d'abord, puis ajoutez-la à nouveau.".into(),
                 types_desc: vec!["Vous devez saisir votre adresse e-mail avant de vous connecter avec cette clé d'accès.", "Fonctionne avec le bouton « Clé d'accès » de la page de connexion, sans saisir votre                    adresse e-mail."],
             },
             password_confirm: "Confirmer le mot de passe",

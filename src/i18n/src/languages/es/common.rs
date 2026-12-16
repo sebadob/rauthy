@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "La Passkey no cumple los estándares de seguridad requeridos.",
                 typ: "Tipo de Passkey",
                 types: vec!["Predeterminada", "Resident Key"],
-                rk_warning: "ATENCIÓN: Aunque una Resident Key permite iniciar sesión directamente sin indicar la dirección de correo electrónico, se necesita un espacio de almacenamiento adicional para cada aplicación. Asegúrese de que queda espacio suficiente. Para convertir una Passkey existente en Resident Key, elimínela primero y vuelva a añadirla.".into(),
+                rk_warning: "ATENCIÓN: Cada Resident Key ocupa un espacio de almacenamiento en el dispositivo que la guarda. Los gestores de contraseñas y las passkeys integradas en su teléfono u ordenador tienen espacio de sobra, pero una llave de seguridad física solo puede guardar un número limitado. Para convertir una Passkey existente en Resident Key, elimínela primero y vuelva a añadirla.".into(),
                 types_desc: vec!["Debe introducir su correo electrónico antes de poder iniciar sesión con esta Passkey.", "Funciona con el botón Passkey de la página de inicio de sesión, sin introducir su\n                    correo electrónico."],
             },
             password_confirm: "Confirmar contraseña",

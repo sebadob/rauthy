@@ -100,7 +100,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
                 missing_attestation: "Der Passkey entspricht nicht den geforderten Sicherheitsstandards.",
                 typ: "Passkey Typ",
                 types: vec!["Normal", "Verknüpft"],
-                rk_warning: "ACHTUNG: Ein verknüpfter Passkey (Resident Key) kann zwar zum direkten Login ohne die Eingabe der E-Mail Adresse genutzt werden, aber es wird auch ein zusätzlicher Speicherplatz für jede Anwendung gebraucht. Es muss dafür gesorgt werden, dass genug Speicher vorhanden ist. Um einen bestehenden Passkey zu einem verknüpften zu machen, muss er zuerst gelöscht und dann neu hinzugefügt werden.".into(),
+                rk_warning: "ACHTUNG: Jeder verknüpfte Passkey (Resident Key) belegt einen Speicherplatz auf dem Gerät, auf dem er liegt. Passwort-Manager und die in Smartphone oder Computer eingebauten Passkeys haben dafür genug Platz, ein Hardware-Sicherheitsschlüssel kann aber nur eine begrenzte Anzahl speichern. Um einen bestehenden Passkey zu einem verknüpften zu machen, muss er zuerst gelöscht und dann neu hinzugefügt werden.".into(),
                 types_desc: vec!["Vor dem Login mit diesem Passkey muss die E-Mail Adresse eingegeben werden.", "Funktioniert mit dem Passkey Button auf der Login Seite, ohne Eingabe der\n                    E-Mail Adresse."],
             },
             password_confirm: "Passwort bestätigen",
