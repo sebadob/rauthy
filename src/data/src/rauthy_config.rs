@@ -311,6 +311,10 @@ impl RauthyConfig {
     pub fn get() -> &'static Self {
         CONFIG.get().unwrap()
     }
+
+    pub fn try_get() -> Option<&'static Self> {
+        CONFIG.get()
+    }
 }
 
 #[derive(Debug)]

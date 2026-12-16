@@ -24,6 +24,12 @@ logins are always-deny in regards to auto-linkin.
 
 ### Changes
 
+#### Group and Role Events
+
+`/events/stream` now reports group and role creation, updates and deletion, changes to user
+memberships, and user deletion at the `info` level.
+[#1749](https://github.com/sebadob/rauthy/issues/1749)
+
 #### Reworked I18n Setup
 
 Since Rauthy got more and more translations, the i18n setup for the UI needed a rework. The old

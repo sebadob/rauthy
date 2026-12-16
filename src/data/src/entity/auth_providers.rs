@@ -1753,6 +1753,8 @@ impl AuthProviderIdClaims<'_> {
                 user.family_name = family_name.map(String::from);
             }
 
+            let old_roles = user.roles.clone();
+            let old_groups = user.groups.clone();
             // Empty entries are dropped: `"".split(',')` yields one empty string.
             let roles: BTreeSet<&str> = user.roles_iter().filter(|r| !r.is_empty()).collect();
             user.roles = reconcile(&roles, &roles_managed, &roles_add);
@@ -1779,6 +1781,8 @@ impl AuthProviderIdClaims<'_> {
                     ));
                 }
             }
+            user.emit_membership_changes(&old_roles, old_groups.as_deref())
+                .await;
             user
         } else {
             // Create a new federated user
