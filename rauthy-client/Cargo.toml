@@ -61,7 +61,7 @@ tokio = { version = "1.34", features = ["macros"] }
 tracing = "0.1.40"
 
 # actix-web
-actix-web = { version = "4.4", optional = true, features = [] }
+actix-web = { version = "4.4", default-features = false, optional = true, features = ["cookies"] }
 
 # axum
 axum = { version = "0.8", optional = true, features = [] }
