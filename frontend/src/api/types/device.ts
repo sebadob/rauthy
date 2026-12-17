@@ -20,6 +20,9 @@ export interface DeviceVerifyRequest {
 
 export interface DeviceVerifyResponse {
     scopes?: string;
+    client_id: string;
+    client_name?: string;
+    user_email: string;
 }
 
 export interface DeviceResponse {

@@ -103,6 +103,22 @@ async fn device_login(
     let device_code = auth["device_code"].as_str().unwrap().to_string();
     let user_code = auth["user_code"].as_str().unwrap().to_string();
 
+    // Before accepting, the page shows which client the device logs in to, and as whom.
+    let res = http
+        .post(format!("{}/oidc/device/verify", get_backend_url()))
+        .headers(user.headers.clone())
+        .json(&serde_json::json!({
+            "user_code": user_code,
+            "pow": get_solved_pow().await,
+            "device_accepted": "pending",
+        }))
+        .send()
+        .await?;
+    let pending = expect_status_json!(res, 200, serde_json::Value);
+    assert_eq!(pending["client_id"], client.id.as_str(), "{pending}");
+    assert_eq!(pending["client_name"], "Device Refresh Test", "{pending}");
+    assert_eq!(pending["user_email"], user.email.as_str(), "{pending}");
+
     let res = http
         .post(format!("{}/oidc/device/verify", get_backend_url()))
         .headers(user.headers.clone())

@@ -604,6 +604,12 @@ pub struct DeviceCodeResponse<'a> {
 pub struct DeviceVerifyResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scopes: Option<String>,
+    /// The client the device logs in to.
+    pub client_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_name: Option<String>,
+    /// The E-Mail of the logged-in user, who would accept the request.
+    pub user_email: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
