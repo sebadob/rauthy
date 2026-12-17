@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::users::User;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
@@ -57,7 +58,7 @@ impl Role {
             DB::pg_execute(sql, &[&new_role.id, &new_role.name, &new_role.meta]).await?;
         }
 
-        DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
+        Cache::delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
 
         Ok(new_role)
     }
@@ -103,7 +104,7 @@ impl Role {
             txn.commit().await?;
         }
 
-        DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
+        Cache::delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
         Ok(())
     }
@@ -120,8 +121,7 @@ impl Role {
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::App, IDX_ROLES).await? {
+        if let Some(slf) = Cache::get(Cache::App, IDX_ROLES).await? {
             return Ok(slf);
         }
 
@@ -132,9 +132,7 @@ impl Role {
             DB::pg_query(sql, &[], 3).await?
         };
 
-        client
-            .put(Cache::App, IDX_ROLES, &res, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_ROLES, &res, CACHE_TTL_APP).await?;
 
         Ok(res)
     }
@@ -166,7 +164,7 @@ impl Role {
                 DB::pg_execute(sql, &[&new_role.meta, &new_role.id]).await?;
             }
 
-            DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
+            Cache::delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
             return Ok(new_role);
         }
 
@@ -205,7 +203,7 @@ impl Role {
             txn.commit().await?;
         }
 
-        DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
+        Cache::delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
         Ok(new_role)
     }

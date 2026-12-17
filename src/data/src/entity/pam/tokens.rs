@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::pam::users::PamUser;
 use crate::entity::users::User;
 use chrono::Utc;
@@ -73,15 +73,13 @@ impl PamToken {
             groups,
         };
 
-        DB::hql()
-            .put(Cache::PAM, slf.id.clone(), &slf, Some(lifetime_secs))
-            .await?;
+        Cache::put(Cache::PAM, slf.id.clone(), &slf, Some(lifetime_secs)).await?;
 
         Ok(slf)
     }
 
     pub async fn find(id: String) -> Result<Self, ErrorResponse> {
-        match DB::hql().get(Cache::PAM, id).await? {
+        match Cache::get(Cache::PAM, id).await? {
             Some(slf) => Ok(slf),
             None => Err(ErrorResponse::new(
                 ErrorResponseType::Unauthorized,
@@ -91,7 +89,7 @@ impl PamToken {
     }
 
     pub async fn delete(self) -> Result<(), ErrorResponse> {
-        DB::hql().delete(Cache::PAM, self.id).await?;
+        Cache::delete(Cache::PAM, self.id).await?;
         Ok(())
     }
 }

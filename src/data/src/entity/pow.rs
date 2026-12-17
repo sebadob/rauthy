@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use spow::pow::Pow;
@@ -20,14 +20,13 @@ impl PowEntity {
             min(cfg.pow.exp.as_secs(), u64::from(u32::MAX)) as u32,
         )?;
 
-        DB::hql()
-            .put(
-                Cache::PoW,
-                pow.challenge.clone(),
-                &pow,
-                Some(cfg.pow.exp.as_secs() as i64),
-            )
-            .await?;
+        Cache::put(
+            Cache::PoW,
+            pow.challenge.clone(),
+            &pow,
+            Some(cfg.pow.exp.as_secs() as i64),
+        )
+        .await?;
 
         Ok(pow)
     }
@@ -36,9 +35,7 @@ impl PowEntity {
     /// consumed atomically: `get_remove` claims it in one raft entry, so two
     /// concurrent requests cannot both consume it.
     pub async fn check_prevent_reuse(challenge: String) -> Result<(), ErrorResponse> {
-        let client = DB::hql();
-
-        let claimed: Option<Pow> = client.get_remove(Cache::PoW, challenge).await?;
+        let claimed: Option<Pow> = Cache::get_remove(Cache::PoW, challenge).await?;
         match claimed {
             Some(_) => Ok(()),
             None => Err(ErrorResponse::new(

@@ -8,7 +8,8 @@
 //! Lifetime and state rules live in [`Session::is_valid`] and [`Session::set_authenticated`].
 
 use crate::api_cookie::ApiCookie;
-use crate::database::{Cache, DB};
+use crate::cache::{Cache, CacheView, Cached};
+use crate::database::DB;
 use crate::entity::continuation_token::ContinuationToken;
 use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
@@ -53,7 +54,37 @@ pub struct Session {
     pub remote_ip: Option<String>,
 }
 
+/// A [`Session`] read in place from the cache ([`Session::find_cached`]): the same fields, the
+/// strings borrowed from the cached bytes. Encoded exactly like a `Session`.
+#[derive(Serialize, Deserialize)]
+pub struct SessionRef<'a> {
+    pub id: &'a str,
+    pub csrf_token: &'a str,
+    #[serde(borrow)]
+    pub user_id: Option<&'a str>,
+    #[serde(borrow)]
+    pub roles: Option<&'a str>,
+    #[serde(borrow)]
+    pub groups: Option<&'a str>,
+    pub is_mfa: bool,
+    pub state: SessionState,
+    pub exp: i64,
+    pub last_seen: i64,
+    #[serde(borrow)]
+    pub remote_ip: Option<&'a str>,
+}
+
+impl CacheView for Session {
+    type Ref<'a> = SessionRef<'a>;
+}
+
 impl Debug for Session {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        self.view().fmt(f)
+    }
+}
+
+impl Debug for SessionRef<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
@@ -166,7 +197,7 @@ impl Session {
             DB::pg_execute(sql, &[&self.id]).await?;
         }
 
-        DB::cache_delete_delayed([(Cache::Session, Some(self.id))]).await?;
+        Cache::delete_delayed([(Cache::Session, Some(self.id))]).await?;
 
         Ok(())
     }
@@ -190,30 +221,50 @@ impl Session {
             ids
         };
 
-        DB::cache_delete_delayed(sids.into_iter().map(|id| (Cache::Session, Some(id)))).await?;
+        Cache::delete_delayed(sids.into_iter().map(|id| (Cache::Session, Some(id)))).await?;
 
         Ok(())
     }
 
     pub async fn find(id: String) -> Result<Self, ErrorResponse> {
-        let client = DB::hql();
-
-        if let Some(slf) = client.get(Cache::Session, id.clone()).await? {
+        if let Some(slf) = Cache::get(Cache::Session, &id).await? {
             return Ok(slf);
         }
 
-        let sql = sql_map!(Session, "SELECT * FROM sessions WHERE id = $1");
-        let slf: Self = if is_hiqlite() {
-            client.query_map_one(sql, params!(id)).await?
-        } else {
-            DB::pg_query_one(sql, &[&id]).await?
-        };
-
-        client
-            .put(Cache::Session, slf.id.clone(), &slf, CACHE_TTL_SESSION)
-            .await?;
+        let slf = Self::find_db(id).await?;
+        Cache::put(Cache::Session, &slf.id, &slf, CACHE_TTL_SESSION).await?;
 
         Ok(slf)
+    }
+
+    /// [`Session::find`], read in place: check the session on [`Cached::view`] before
+    /// [`SessionRef::to_session`] allocates an owned one.
+    pub async fn find_cached(id: String) -> Result<Cached<Self>, ErrorResponse> {
+        if let Some(cached) = Cache::get_cached(Cache::Session, &id).await? {
+            return Ok(cached);
+        }
+
+        let slf = Self::find_db(id).await?;
+        let cached = Cached::encode(&slf)?;
+        Cache::put_bytes(
+            Cache::Session,
+            slf.id,
+            cached.bytes().to_vec(),
+            CACHE_TTL_SESSION,
+        )
+        .await?;
+
+        Ok(cached)
+    }
+
+    /// Takes the id owned: Hiqlite's parameters take it over, an unknown session id costs no copy.
+    async fn find_db(id: String) -> Result<Self, ErrorResponse> {
+        let sql = sql_map!(Session, "SELECT * FROM sessions WHERE id = $1");
+        if is_hiqlite() {
+            Ok(DB::hql().query_map_one(sql, params!(id)).await?)
+        } else {
+            DB::pg_query_one(sql, &[&id]).await
+        }
     }
 
     // not cached -> only used in the admin ui and can get very big
@@ -382,7 +433,7 @@ OFFSET $3"
         // at least the session used to invalidate all will always exist
         debug_assert!(rows_affected > 0);
 
-        DB::cache_delete_delayed([(Cache::Session, None::<String>)]).await?;
+        Cache::delete_delayed([(Cache::Session, None::<String>)]).await?;
 
         Ok(())
     }
@@ -411,7 +462,7 @@ OFFSET $3"
         for sid in &sids {
             cache_keys.push(sid.clone());
         }
-        DB::cache_delete_delayed(
+        Cache::delete_delayed(
             cache_keys
                 .into_iter()
                 .map(|key| (Cache::Session, Some(key))),
@@ -488,9 +539,7 @@ WHERE sessions.exp > $11"
             ));
         }
 
-        DB::hql()
-            .put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION)
-            .await?;
+        Cache::put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION).await?;
 
         Ok(())
     }
@@ -508,9 +557,7 @@ WHERE sessions.exp > $11"
 
         if rows_affected == 1 {
             self.last_seen = now;
-            DB::hql()
-                .put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION)
-                .await?;
+            Cache::put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION).await?;
         }
 
         Ok(())
@@ -639,9 +686,7 @@ WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
             ));
         }
 
-        DB::hql()
-            .put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION)
-            .await?;
+        Cache::put(Cache::Session, self.id.clone(), self, CACHE_TTL_SESSION).await?;
 
         Ok(())
     }
@@ -774,9 +819,62 @@ impl Session {
             DB::pg_execute(sql, &[&now, &state, &self.id]).await?;
         }
 
-        DB::cache_delete_delayed([(Cache::Session, Some(self.id))]).await?;
+        Cache::delete_delayed([(Cache::Session, Some(self.id))]).await?;
 
         Ok(())
+    }
+
+    #[inline(always)]
+    pub fn state(&self) -> Result<SessionState, ErrorResponse> {
+        SessionState::from_str(self.state.as_str())
+            .map_err(|_| ErrorResponse::new(ErrorResponseType::Internal, "invalid SessionState"))
+    }
+
+    /// Checks expiry, timeout, state, and the optional remote IP: see [`SessionRef::is_valid`].
+    #[must_use]
+    pub fn is_valid(
+        &self,
+        session_timeout: i64,
+        remote_ip: Option<IpAddr>,
+        req_path: &str,
+    ) -> bool {
+        self.view().is_valid(session_timeout, remote_ip, req_path)
+    }
+
+    /// The session as a [`SessionRef`], borrowing its strings: no allocation.
+    #[must_use]
+    pub fn view(&self) -> SessionRef<'_> {
+        SessionRef {
+            id: &self.id,
+            csrf_token: &self.csrf_token,
+            user_id: self.user_id.as_deref(),
+            roles: self.roles.as_deref(),
+            groups: self.groups.as_deref(),
+            is_mfa: self.is_mfa,
+            state: self.state.clone(),
+            exp: self.exp,
+            last_seen: self.last_seen,
+            remote_ip: self.remote_ip.as_deref(),
+        }
+    }
+}
+
+impl SessionRef<'_> {
+    /// The owned session: allocates its strings.
+    #[must_use]
+    pub fn to_session(&self) -> Session {
+        Session {
+            id: self.id.to_string(),
+            csrf_token: self.csrf_token.to_string(),
+            user_id: self.user_id.map(str::to_string),
+            roles: self.roles.map(str::to_string),
+            groups: self.groups.map(str::to_string),
+            is_mfa: self.is_mfa,
+            state: self.state.clone(),
+            exp: self.exp,
+            last_seen: self.last_seen,
+            remote_ip: self.remote_ip.map(str::to_string),
+        }
     }
 
     #[inline(always)]
@@ -859,10 +957,7 @@ impl Session {
         };
 
         if let Some(remote_ip) = remote_ip {
-            let session_ip = self
-                .remote_ip
-                .as_ref()
-                .and_then(|ip| IpAddr::from_str(ip).ok());
+            let session_ip = self.remote_ip.and_then(|ip| IpAddr::from_str(ip).ok());
             if Some(remote_ip) != session_ip {
                 warn!(
                     session_id = self.id,
@@ -877,6 +972,27 @@ impl Session {
         init_allowed
     }
 
+    #[inline(always)]
+    pub fn validate_csrf(&self, req: &HttpRequest) -> Result<(), ErrorResponse> {
+        let csrf = get_header_value(req, CSRF_HEADER);
+        if csrf.is_err() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::CSRFTokenError,
+                "CSRF Token not present in HTTP Header",
+            ));
+        }
+        if constant_time_eq::constant_time_eq(self.csrf_token.as_bytes(), csrf?.as_bytes()) {
+            return Ok(());
+        }
+
+        Err(ErrorResponse::new(
+            ErrorResponseType::CSRFTokenError,
+            "CSRF Token is not correct",
+        ))
+    }
+}
+
+impl Session {
     pub fn groups_as_vec(&self) -> Result<Vec<&str>, ErrorResponse> {
         if self.groups.is_none() {
             return Ok(Vec::default());
@@ -922,21 +1038,7 @@ impl Session {
 
     #[inline(always)]
     pub fn validate_csrf(&self, req: &HttpRequest) -> Result<(), ErrorResponse> {
-        let csrf = get_header_value(req, CSRF_HEADER);
-        if csrf.is_err() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::CSRFTokenError,
-                "CSRF Token not present in HTTP Header",
-            ));
-        }
-        if constant_time_eq::constant_time_eq(self.csrf_token.as_bytes(), csrf?.as_bytes()) {
-            return Ok(());
-        }
-
-        Err(ErrorResponse::new(
-            ErrorResponseType::CSRFTokenError,
-            "CSRF Token is not correct",
-        ))
+        self.view().validate_csrf(req)
     }
 
     pub fn validate_user_expiry(&mut self, user: &User) -> Result<(), ErrorResponse> {
@@ -976,6 +1078,39 @@ mod tests {
     use std::net::IpAddr;
     use std::str::FromStr;
     use std::time::Duration;
+
+    /// The cache reads sessions in place as `SessionRef`: both must encode to the same bytes, so
+    /// a session cached by `put` reads as a view and the other way round.
+    #[test]
+    fn session_ref_has_the_session_layout() {
+        use crate::cache::Cached;
+
+        let mut s = Session::new(Duration::from_hours(1), None);
+        s.user_id = Some("user-1".to_string());
+        s.roles = Some("admin,user".to_string());
+        s.remote_ip = Some("10.0.0.1".to_string());
+
+        let cached = Cached::encode(&s).unwrap();
+        let view = cached.view().unwrap();
+        assert_eq!(view.id, s.id);
+        assert_eq!(view.csrf_token, s.csrf_token);
+        assert_eq!(view.user_id, Some("user-1"));
+        assert_eq!(view.groups, None);
+        assert_eq!(view.state, s.state);
+        assert_eq!(view.remote_ip, Some("10.0.0.1"));
+        assert_eq!(
+            Cached::<Session>::encode(&view.to_session())
+                .unwrap()
+                .bytes(),
+            cached.bytes(),
+            "the owned copy encodes to the same bytes"
+        );
+        assert!(
+            cached.bytes().as_ptr_range().contains(&view.id.as_ptr()),
+            "read in place"
+        );
+        assert_eq!(format!("{s:?}"), format!("{view:?}"));
+    }
 
     #[test]
     fn test_validate_csrf() {

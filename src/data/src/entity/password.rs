@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use actix_web::web;
 use argon2::{Algorithm, Argon2, PasswordHasher, Version};
 use hiqlite::macros::{FromRow, params, sql, sql_map};
@@ -123,8 +124,7 @@ pub struct PasswordPolicy {
 // CRUD
 impl PasswordPolicy {
     pub async fn find() -> Result<Self, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::App, IDX_PASSWORD_RULES).await? {
+        if let Some(slf) = Cache::get(Cache::App, IDX_PASSWORD_RULES).await? {
             return Ok(slf);
         }
 
@@ -136,9 +136,7 @@ impl PasswordPolicy {
         };
         let policy = deserialize::<Self>(&bytes)?;
 
-        client
-            .put(Cache::App, IDX_PASSWORD_RULES, &policy, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_PASSWORD_RULES, &policy, CACHE_TTL_APP).await?;
 
         Ok(policy)
     }
@@ -153,9 +151,7 @@ impl PasswordPolicy {
             DB::pg_execute(sql, &[&data]).await?;
         }
 
-        DB::hql()
-            .put(Cache::App, IDX_PASSWORD_RULES, self, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_PASSWORD_RULES, self, CACHE_TTL_APP).await?;
 
         Ok(())
     }

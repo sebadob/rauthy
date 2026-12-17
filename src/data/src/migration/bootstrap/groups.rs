@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::groups::Group as GroupEntity;
 use crate::migration::bootstrap::types::Group;
 use crate::migration::bootstrap::{bootstrap_data, find_existing_entry};
@@ -55,7 +56,7 @@ pub async fn reconcile(groups: Vec<Group>) -> Result<(), ErrorResponse> {
 
     if created > 0 {
         // `insert()` bypasses the entity and therefore its cache
-        DB::hql().delete(Cache::App, IDX_GROUPS).await?;
+        Cache::delete(Cache::App, IDX_GROUPS).await?;
     }
     info!("Reconciled groups: {created} created, {updated} updated.");
 

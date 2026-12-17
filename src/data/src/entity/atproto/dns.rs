@@ -1,6 +1,6 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use hickory_resolver::proto::rr::RData;
 use hickory_resolver::{Resolver, TokioResolver};
 use rauthy_common::constants::CACHE_TTL_ATPROTO;
@@ -19,10 +19,7 @@ static DNS_RESOLVER: LazyLock<TokioResolver> = LazyLock::new(|| {
 /// `_atproto.<handle>` record.
 pub async fn resolve_txt(query: &str) -> Result<Vec<String>, ErrorResponse> {
     let key = format!("dns_txt:{query}");
-    if let Some(cached) = DB::hql()
-        .get::<_, _, Vec<String>>(Cache::Atproto, key.as_str())
-        .await?
-    {
+    if let Some(cached) = Cache::get::<Vec<String>>(Cache::Atproto, key.as_str()).await? {
         return Ok(cached);
     }
 
@@ -41,8 +38,6 @@ pub async fn resolve_txt(query: &str) -> Result<Vec<String>, ErrorResponse> {
         })
         .collect();
 
-    DB::hql()
-        .put(Cache::Atproto, key.as_str(), &records, CACHE_TTL_ATPROTO)
-        .await?;
+    Cache::put(Cache::Atproto, key.as_str(), &records, CACHE_TTL_ATPROTO).await?;
     Ok(records)
 }

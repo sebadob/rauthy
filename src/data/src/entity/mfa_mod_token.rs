@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
 use rauthy_api_types::users::MfaModTokenResponse;
@@ -31,20 +31,19 @@ impl MfaModToken {
             ip,
         };
 
-        DB::hql()
-            .put(
-                Cache::Webauthn,
-                Self::cache_idx(&slf.id),
-                &slf,
-                Some(exp_secs + 1),
-            )
-            .await?;
+        Cache::put(
+            Cache::Webauthn,
+            Self::cache_idx(&slf.id),
+            &slf,
+            Some(exp_secs + 1),
+        )
+        .await?;
 
         Ok(slf)
     }
 
     pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
-        if let Some(slf) = DB::hql().get(Cache::Webauthn, Self::cache_idx(id)).await? {
+        if let Some(slf) = Cache::get(Cache::Webauthn, Self::cache_idx(id)).await? {
             Ok(slf)
         } else {
             Err(ErrorResponse::new(

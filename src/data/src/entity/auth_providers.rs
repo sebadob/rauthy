@@ -1,5 +1,6 @@
 use crate::api_cookie::ApiCookie;
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::groups::Group;
 use crate::entity::logos::{Logo, LogoType};
 use crate::entity::roles::Role;
@@ -400,29 +401,24 @@ $21, $22, $23)"
         Self::invalidate_cache_all(None).await?;
         slf.cache_compiled_mappings()?;
 
-        DB::hql()
-            .put(Cache::App, Self::cache_idx(&slf.id), &slf, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, Self::cache_idx(&slf.id), &slf, CACHE_TTL_APP).await?;
 
         Ok(slf)
     }
 
     pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::App, Self::cache_idx(id)).await? {
+        if let Some(slf) = Cache::get(Cache::App, Self::cache_idx(id)).await? {
             return Ok(slf);
         }
 
         let sql = sql_map!(AuthProvider, "SELECT * FROM auth_providers WHERE id = $1");
         let slf = if is_hiqlite() {
-            client.query_map_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
 
-        client
-            .put(Cache::App, Self::cache_idx(id), &slf, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, Self::cache_idx(id), &slf, CACHE_TTL_APP).await?;
 
         Ok(slf)
     }
@@ -443,14 +439,13 @@ $21, $22, $23)"
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(res) = client.get(Cache::App, Self::cache_idx("all")).await? {
+        if let Some(res) = Cache::get(Cache::App, Self::cache_idx("all")).await? {
             return Ok(res);
         }
 
         let sql = sql_map!(AuthProvider, "SELECT * FROM auth_providers");
         let mut res: Vec<Self> = if is_hiqlite() {
-            client.query_map(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 0).await?
         };
@@ -462,9 +457,7 @@ $21, $22, $23)"
         res.sort_by(|a, b| a.name.cmp(&b.name));
 
         // needed for rendering each single login page -> always cache this
-        client
-            .put(Cache::App, Self::cache_idx("all"), &res, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, Self::cache_idx("all"), &res, CACHE_TTL_APP).await?;
 
         Ok(res)
     }
@@ -586,9 +579,7 @@ WHERE id = $23"
         Self::invalidate_cache_all(None).await?;
         self.cache_compiled_mappings()?;
 
-        DB::hql()
-            .put(Cache::App, Self::cache_idx(&self.id), self, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, Self::cache_idx(&self.id), self, CACHE_TTL_APP).await?;
 
         Ok(())
     }
@@ -888,11 +879,11 @@ impl AuthProvider {
         ]
         .into_iter()
         .chain(affected);
-        DB::cache_delete_delayed(cache_entries).await?;
+        Cache::delete_delayed(cache_entries).await?;
 
         // We don't really need to clean all HTML caches, but rebuilding all of them
         // is a lot easier to maintain and auth providers are not updated often anyway.
-        DB::hql().clear_cache(Cache::Html).await?;
+        Cache::clear_cache(Cache::Html).await?;
 
         // Directly update the template cache preemptively.
         // This is needed all the time anyway.
@@ -1085,9 +1076,7 @@ impl AuthProviderCallback {
     /// Atomically takes the callback out of the cache, so that it can only ever be used once,
     /// even with concurrent requests.
     pub async fn find_remove(callback_id: String) -> Result<Self, ErrorResponse> {
-        let opt: Option<Self> = DB::hql()
-            .get_remove(Cache::AuthProviderCallback, callback_id)
-            .await?;
+        let opt: Option<Self> = Cache::get_remove(Cache::AuthProviderCallback, callback_id).await?;
 
         match opt {
             None => Err(ErrorResponse::new(
@@ -1099,14 +1088,13 @@ impl AuthProviderCallback {
     }
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .put(
-                Cache::AuthProviderCallback,
-                self.callback_id.clone(),
-                self,
-                CACHE_TTL_AUTH_PROVIDER_CALLBACK,
-            )
-            .await?;
+        Cache::put(
+            Cache::AuthProviderCallback,
+            self.callback_id.clone(),
+            self,
+            CACHE_TTL_AUTH_PROVIDER_CALLBACK,
+        )
+        .await?;
 
         Ok(())
     }
@@ -1334,8 +1322,7 @@ pub struct AuthProviderTemplate {
 
 impl AuthProviderTemplate {
     pub async fn get_all_json_template() -> Result<String, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::App, IDX_AUTH_PROVIDER_TEMPLATE).await? {
+        if let Some(slf) = Cache::get(Cache::App, IDX_AUTH_PROVIDER_TEMPLATE).await? {
             return Ok(slf);
         }
 
@@ -1360,16 +1347,13 @@ impl AuthProviderTemplate {
         }
         let json = serde_json::to_string(&slf)?;
 
-        client
-            .put(Cache::App, IDX_AUTH_PROVIDER_TEMPLATE, &json, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_AUTH_PROVIDER_TEMPLATE, &json, CACHE_TTL_APP).await?;
 
         Ok(json)
     }
 
     async fn invalidate_cache() -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::App, Some(Cow::from(IDX_AUTH_PROVIDER_TEMPLATE)))])
-            .await?;
+        Cache::delete_delayed([(Cache::App, Some(Cow::from(IDX_AUTH_PROVIDER_TEMPLATE)))]).await?;
         Ok(())
     }
 

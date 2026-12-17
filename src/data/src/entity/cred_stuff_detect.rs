@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::ip_blacklist::IpBlacklist;
 use crate::events::event::Event;
 use crate::rauthy_config::RauthyConfig;
@@ -31,8 +31,7 @@ impl CredStuffDetect {
         let hash = sha256!(format!("{email}/{password}").as_bytes()).to_vec();
         let ip = ip.to_string();
 
-        let mut hashes = DB::hql()
-            .get::<_, _, BTreeSet<Vec<u8>>>(Cache::CredStuffDetect, ip.clone())
+        let mut hashes = Cache::get::<BTreeSet<Vec<u8>>>(Cache::CredStuffDetect, ip.clone())
             .await?
             .unwrap_or_default();
 
@@ -44,14 +43,13 @@ impl CredStuffDetect {
             IpBlacklist::put(ip.clone(), vars.blacklist_duration).await?;
         }
 
-        DB::hql()
-            .put(
-                Cache::CredStuffDetect,
-                ip,
-                &hashes,
-                Some(vars.scan_window.as_secs() as i64),
-            )
-            .await?;
+        Cache::put(
+            Cache::CredStuffDetect,
+            ip,
+            &hashes,
+            Some(vars.scan_window.as_secs() as i64),
+        )
+        .await?;
 
         Ok(())
     }

@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
@@ -30,15 +30,13 @@ impl PamRemotePassword {
             password: hash,
         };
 
-        DB::hql()
-            .put(Cache::PAM, slf.username.clone(), &slf, Some(ttl_secs))
-            .await?;
+        Cache::put(Cache::PAM, slf.username.clone(), &slf, Some(ttl_secs)).await?;
 
         Ok((slf, password_plain))
     }
 
     pub async fn get(username: String) -> Result<Self, ErrorResponse> {
-        match DB::hql().get::<_, _, Self>(Cache::PAM, username).await? {
+        match Cache::get::<Self>(Cache::PAM, username).await? {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::Unauthorized,
                 "No PAM password exists",

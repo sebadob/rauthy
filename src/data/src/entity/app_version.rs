@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::config::ConfigEntity;
 use chrono::Utc;
 use hiqlite::macros::{params, sql, sql_map};
@@ -21,9 +22,7 @@ pub struct LatestAppVersion {
 
 impl LatestAppVersion {
     pub async fn find() -> Option<Self> {
-        let client = DB::hql();
-
-        if let Ok(Some(slf)) = client.get(Cache::App, IDX_APP_VERSION).await {
+        if let Ok(Some(slf)) = Cache::get(Cache::App, IDX_APP_VERSION).await {
             return Some(slf);
         }
 
@@ -50,9 +49,7 @@ impl LatestAppVersion {
             if let Ok(slf) = deserialize::<Self>(&config.data)
                 .inspect_err(|err| error!(?err, "Deserializing the latest app version failed"))
             {
-                if let Err(err) = client
-                    .put(Cache::App, IDX_APP_VERSION, &slf, CACHE_TTL_APP)
-                    .await
+                if let Err(err) = Cache::put(Cache::App, IDX_APP_VERSION, &slf, CACHE_TTL_APP).await
                 {
                     error!("Inserting LatestAppVersion into cache: {err:?}");
                 }
@@ -62,14 +59,13 @@ impl LatestAppVersion {
                 None
             }
         } else {
-            if let Err(err) = client
-                .put(
-                    Cache::App,
-                    IDX_APP_VERSION,
-                    &None::<Option<Self>>,
-                    CACHE_TTL_APP,
-                )
-                .await
+            if let Err(err) = Cache::put(
+                Cache::App,
+                IDX_APP_VERSION,
+                &None::<Option<Self>>,
+                CACHE_TTL_APP,
+            )
+            .await
             {
                 error!("Inserting LatestAppVersion into cache: {err:?}");
             }
@@ -101,9 +97,7 @@ ON CONFLICT(id) DO UPDATE SET data = $1"
             DB::pg_execute(sql, &[&data]).await?;
         }
 
-        DB::hql()
-            .put(Cache::App, IDX_APP_VERSION, &slf, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_APP_VERSION, &slf, CACHE_TTL_APP).await?;
 
         Ok(())
     }

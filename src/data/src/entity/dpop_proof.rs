@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::jwk::{JWKSPublicKey, JwkKeyPairAlg};
 use crate::rauthy_config::RauthyConfig;
 use actix_web::http::header::{HeaderName, HeaderValue};
@@ -36,34 +36,31 @@ impl DPoPNonce {
             value: get_rand(32),
         };
 
-        let client = DB::hql();
-        client
-            .put(
-                Cache::DPoPNonce,
-                "latest",
-                &slf,
-                Some(nonce_exp.as_secs() as i64),
-            )
-            .await?;
+        Cache::put(
+            Cache::DPoPNonce,
+            "latest",
+            &slf,
+            Some(nonce_exp.as_secs() as i64),
+        )
+        .await?;
 
         // we need by its own value additionally, because the "latest" may be overwritten
         // before its expiration
-        client
-            .put(
-                Cache::DPoPNonce,
-                slf.value.clone(),
-                &slf,
-                Some(nonce_exp.as_secs() as i64),
-            )
-            .await?;
+        Cache::put(
+            Cache::DPoPNonce,
+            slf.value.clone(),
+            &slf,
+            Some(nonce_exp.as_secs() as i64),
+        )
+        .await?;
 
         Ok(slf.value)
     }
 
     /// Checks the validity of the given DPoP nonce value
     pub async fn is_valid(value: String) -> bool {
-        let lookup: Result<Option<Self>, hiqlite::Error> =
-            DB::hql().get(Cache::DPoPNonce, value.as_str()).await;
+        let lookup: Result<Option<Self>, ErrorResponse> =
+            Cache::get(Cache::DPoPNonce, value.as_str()).await;
         Self::accepts(&value, lookup, Utc::now())
     }
 
@@ -77,7 +74,7 @@ impl DPoPNonce {
     /// same cache holds a copy of the current nonce under the fixed key `latest`.
     fn accepts(
         value: &str,
-        lookup: Result<Option<Self>, hiqlite::Error>,
+        lookup: Result<Option<Self>, ErrorResponse>,
         now: DateTime<Utc>,
     ) -> bool {
         match lookup {
@@ -93,7 +90,7 @@ impl DPoPNonce {
     /// Always returns the value of the latest valid DPoP nonce which is valid for at least
     /// 15 more seconds or longer.
     pub async fn get_latest() -> Result<String, ErrorResponse> {
-        let slf: Option<Self> = DB::hql().get(Cache::DPoPNonce, "latest").await?;
+        let slf: Option<Self> = Cache::get(Cache::DPoPNonce, "latest").await?;
         match slf {
             None => Self::new_value().await,
             Some(slf) => {
@@ -507,7 +504,7 @@ mod tests {
     fn test_dpop_nonce_accepts() {
         use crate::entity::dpop_proof::DPoPNonce;
         use chrono::Duration;
-        use std::borrow::Cow;
+        use rauthy_error::{ErrorResponse, ErrorResponseType};
 
         let now = Utc::now();
         let issued = |value: &str, exp| {
@@ -534,7 +531,7 @@ mod tests {
         assert!(!DPoPNonce::expires_soon(now + Duration::seconds(16), now));
 
         // the cache could not be read
-        let err = hiqlite::Error::Cache(Cow::Borrowed("test"));
+        let err = ErrorResponse::new(ErrorResponseType::Database, "test");
         assert!(!DPoPNonce::accepts("n1", Err(err), now));
     }
 }

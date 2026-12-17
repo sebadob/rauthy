@@ -1,4 +1,4 @@
-use crate::database::DB;
+use crate::cache::Cache;
 use crate::entity::is_db_alive;
 use crate::events::event::Event;
 use crate::rauthy_config::RauthyConfig;
@@ -20,7 +20,7 @@ pub async fn watch_health() {
     loop {
         interval.tick().await;
 
-        let cache_healthy = DB::hql().is_healthy_cache().await.is_ok();
+        let cache_healthy = Cache::is_healthy_cache().await.is_ok();
 
         let db_healthy = if !is_db_alive().await {
             // wait for a few seconds and try again before alerting

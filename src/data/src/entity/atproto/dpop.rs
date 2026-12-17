@@ -1,6 +1,6 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use aws_lc_rs::encoding::{AsBigEndian, EcPublicKeyUncompressedBin};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
@@ -54,9 +54,7 @@ pub async fn send(
     // do not share a nonce, and a callback landing on a different cluster node still finds the
     // nonce this login issued. The prefix keeps it separate from the state and session keys.
     let nonce_cache_key = format!("dpop_nonce:{nonce_key}");
-    let nonce: Option<String> = DB::hql()
-        .get(Cache::Atproto, nonce_cache_key.as_str())
-        .await?;
+    let nonce: Option<String> = Cache::get(Cache::Atproto, nonce_cache_key.as_str()).await?;
 
     let proof = build_proof(
         dpop_key,
@@ -85,14 +83,13 @@ pub async fn send(
         && Some(next_nonce) != nonce.as_deref()
     {
         let next_nonce = next_nonce.to_string();
-        DB::hql()
-            .put(
-                Cache::Atproto,
-                nonce_cache_key.as_str(),
-                &next_nonce,
-                CACHE_TTL_AUTH_PROVIDER_CALLBACK,
-            )
-            .await?;
+        Cache::put(
+            Cache::Atproto,
+            nonce_cache_key.as_str(),
+            &next_nonce,
+            CACHE_TTL_AUTH_PROVIDER_CALLBACK,
+        )
+        .await?;
         if is_use_dpop_nonce(status, &headers, &body, auth_server) {
             let proof = build_proof(
                 dpop_key,

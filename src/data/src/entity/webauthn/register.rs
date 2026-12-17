@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::users::User;
 use crate::entity::webauthn::aaguid::attested_aaguid;
 use crate::entity::webauthn::ceremony::{RegistrationState, requires_uv};
@@ -76,14 +76,13 @@ pub async fn reg_start(
                 // the reg_state cannot be serialized with bincode -> missing deserialize from Any
                 reg_state: serde_json::to_string(&reg_state)?,
             };
-            DB::hql()
-                .put(
-                    Cache::Webauthn,
-                    cache_idx,
-                    &reg_data,
-                    Some(cfg.req_exp.as_secs() as i64),
-                )
-                .await?;
+            Cache::put(
+                Cache::Webauthn,
+                cache_idx,
+                &reg_data,
+                Some(cfg.req_exp.as_secs() as i64),
+            )
+            .await?;
 
             Ok(ccr)
         }
@@ -106,10 +105,7 @@ pub async fn reg_finish(
     let mut user = User::find(id).await?;
 
     let idx = format!("reg_{:?}_{}", payload.passkey_name, user.id);
-    let Some(reg_data) = DB::hql()
-        .get_remove::<_, _, WebauthnReg>(Cache::Webauthn, idx)
-        .await?
-    else {
+    let Some(reg_data) = Cache::get_remove::<WebauthnReg>(Cache::Webauthn, idx).await? else {
         return Err(ErrorResponse::new(
             ErrorResponseType::BadRequest,
             "Webauthn Registration Request not found",

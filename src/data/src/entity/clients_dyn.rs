@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
 use cryptr::EncValue;
@@ -22,18 +23,12 @@ impl ClientDyn {
     /// This only deletes a `ClientDyn` from the cache.
     /// The deletion at database level happens via the foreign key cascade.
     pub async fn delete_from_cache(id: &str) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .delete(Cache::App, ClientDyn::get_cache_entry(id))
-            .await?;
+        Cache::delete(Cache::App, ClientDyn::get_cache_entry(id)).await?;
         Ok(())
     }
 
     pub async fn find(id: String) -> Result<Self, ErrorResponse> {
-        let client = DB::hql();
-
-        if let Some(slf) = client
-            .get(Cache::ClientDynamic, ClientDyn::get_cache_entry(&id))
-            .await?
+        if let Some(slf) = Cache::get(Cache::ClientDynamic, ClientDyn::get_cache_entry(&id)).await?
         {
             return Ok(slf);
         }
@@ -50,14 +45,13 @@ impl ClientDyn {
             .dynamic_clients
             .rate_limit_reg
             .as_secs() as i64;
-        client
-            .put(
-                Cache::ClientDynamic,
-                ClientDyn::get_cache_entry(&slf.id),
-                &slf,
-                Some(ttl),
-            )
-            .await?;
+        Cache::put(
+            Cache::ClientDynamic,
+            ClientDyn::get_cache_entry(&slf.id),
+            &slf,
+            Some(ttl),
+        )
+        .await?;
 
         Ok(slf)
     }
@@ -85,14 +79,12 @@ impl ClientDyn {
     /// Returns an Err(_) if the IP is currently existing inside the cache.
     /// If not, the IP will be cached with an Ok(()).
     pub async fn rate_limit_ip(ip: IpAddr) -> Result<(), ErrorResponse> {
-        let client = DB::hql();
-
         let ttl = RauthyConfig::get()
             .vars
             .dynamic_clients
             .rate_limit_reg
             .as_secs() as i64;
-        let ts: Option<i64> = client.get(Cache::IpRateLimit, ip.to_string()).await?;
+        let ts: Option<i64> = Cache::get(Cache::IpRateLimit, ip.to_string()).await?;
 
         if let Some(ts) = ts {
             let retry_at = ts + ttl;
@@ -102,9 +94,7 @@ impl ClientDyn {
             ));
         }
         let now = Utc::now().timestamp();
-        client
-            .put(Cache::IpRateLimit, ip.to_string(), &now, Some(ttl))
-            .await?;
+        Cache::put(Cache::IpRateLimit, ip.to_string(), &now, Some(ttl)).await?;
 
         Ok(())
     }
