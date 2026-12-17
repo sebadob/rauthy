@@ -374,8 +374,26 @@ enum EventType {
   ConsentRevoked,
   LdapLogin,
   ConsentGranted,
+  GroupCreated,
+  GroupUpdated,
+  GroupDeleted,
+  RoleCreated,
+  RoleUpdated,
+  RoleDeleted,
+  UserGroupsChanged,
+  UserRolesChanged,
+  UserDeleted,
 }
 ```
+
+At level `info`, `/events/stream` reports group and role changes in the `text` field. Creation
+and deletion events contain the name. Updates contain `old_name -> new_name`, with identical
+names for metadata-only changes. A rename or deletion applies to all members and produces one
+event for the group or role.
+
+`UserGroupsChanged` and `UserRolesChanged` contain `email: old_csv -> new_csv`. Each list is
+comma-separated, with `none` for an empty list. New users produce an event for each non-empty
+list. `UserDeleted` contains the email address.
 
 > [!NOTE]
 > Keep in mind, that depending on proxies you might have in between, they might kill your connection

@@ -131,6 +131,7 @@ pub async fn post_event_test(
     #[cfg(debug_assertions)]
     if RauthyConfig::get().vars.dev.dev_mode {
         use rauthy_data::entity::failed_scim_tasks::ScimAction;
+        use rauthy_data::events::event::EventType;
         use std::net::IpAddr;
 
         // in debug + dev mode, we want to generate one event of each type
@@ -183,6 +184,20 @@ pub async fn post_event_test(
         .send()
         .await?;
         Event::test(ip).send().await?;
+
+        for (typ, text) in [
+            (EventType::GroupCreated, "group"),
+            (EventType::GroupUpdated, "group -> team"),
+            (EventType::GroupDeleted, "team"),
+            (EventType::RoleCreated, "reader"),
+            (EventType::RoleUpdated, "reader -> editor"),
+            (EventType::RoleDeleted, "editor"),
+            (EventType::UserGroupsChanged, "dummy@example.com: none -> group"),
+            (EventType::UserRolesChanged, "dummy@example.com: none -> reader"),
+            (EventType::UserDeleted, "dummy@example.com"),
+        ] {
+            Event::emit_info(typ, text.to_string()).await;
+        }
 
         let old_email = "old@mail";
         let new_mail = "new@mail";
