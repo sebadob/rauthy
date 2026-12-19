@@ -178,7 +178,9 @@ See [SCIM](scim.md) for the base URI, bearer token and filtering options.
 
 ### Branding
 
-Customize the login page theme, logo and favicon for this client.
+Customize the login page theme, logo and favicon for this client. The branding of the default
+`rauthy` client applies to the whole application: its theme is also used for the Account and Admin
+pages, and its light theme colors style the E-Mails Rauthy sends.
 
 ## Common Setup Pitfalls
 
