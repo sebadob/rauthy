@@ -1066,7 +1066,7 @@ pub async fn post_device_verify(
         }
         DeviceAcceptedRequest::Pending => {
             // Show the user which client the device logs in to, and as whom, before they accept.
-            let client = Client::find(device_code.client_id.clone()).await?;
+            let client = Client::find(device_code.client_id).await?;
             let user = User::find(principal.user_id()?.to_string()).await?;
             Ok(HttpResponse::Ok().json(DeviceVerifyResponse {
                 scopes: device_code.scopes,
