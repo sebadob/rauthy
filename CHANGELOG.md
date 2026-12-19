@@ -1,5 +1,28 @@
 # Changelog
 
+## UNRELEASED
+
+### Changes
+
+#### Delete Removed Bootstrap Entries
+
+With `bootstrap.reconcile`, entries removed from `clients.json`, `groups.json`, `roles.json` or
+`scopes.json` stayed in the database forever. A new, optional `managed.json` inside `bootstrap_dir`
+lists the entries the files own. On every start, a listed entry that is gone from its data file is
+deleted. Anything not listed, like everything created in the Admin UI, is never touched, and
+without the file nothing is ever deleted. Rauthy only reads it, so it works with read-only mounts.
+
+```json
+{
+  "clients": ["my-app", "old-app"],
+  "groups": ["admins"],
+  "roles": ["viewer"],
+  "scopes": ["custom"]
+}
+```
+
+[#1848](https://github.com/sebadob/rauthy/issues/1848)
+
 ## v0.38.4
 
 ### Security
