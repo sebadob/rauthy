@@ -1064,9 +1064,17 @@ pub async fn post_device_verify(
             device_code.delete().await?;
             Ok(HttpResponse::NoContent().finish())
         }
-        DeviceAcceptedRequest::Pending => Ok(HttpResponse::Ok().json(DeviceVerifyResponse {
-            scopes: device_code.scopes,
-        })),
+        DeviceAcceptedRequest::Pending => {
+            // Show the user which client the device logs in to, and as whom, before they accept.
+            let client = Client::find(device_code.client_id).await?;
+            let user = User::find(principal.user_id()?.to_string()).await?;
+            Ok(HttpResponse::Ok().json(DeviceVerifyResponse {
+                scopes: device_code.scopes,
+                client_id: client.id,
+                client_name: client.name,
+                user_email: user.email,
+            }))
+        }
     }
 }
 

@@ -37,10 +37,15 @@ const REFRESH_EXP_TOLERANCE: i64 = 2;
 /// 60 s the duration rule lands it before the issuance.
 struct DeviceClient {
     id: String,
+    name: Option<String>,
 }
 
 impl DeviceClient {
     async fn new() -> Result<Self, Box<dyn Error>> {
+        Self::with_name(Some("Device Refresh Test".to_string())).await
+    }
+
+    async fn with_name(name: Option<String>) -> Result<Self, Box<dyn Error>> {
         let http = device_http()?;
         let admin = get_auth_headers().await?;
         let id = format!("test_{}", new_store_id());
@@ -50,7 +55,7 @@ impl DeviceClient {
             &NewClientRequest {
                 id: id.clone(),
                 secret: None,
-                name: Some("Device Refresh Test".to_string()),
+                name: name.clone(),
                 confidential: false,
                 redirect_uris: vec![format!("http://{id}.test.example/callback")],
                 post_logout_redirect_uris: None,
@@ -66,7 +71,7 @@ impl DeviceClient {
         };
         put_client(&http, &admin, &id, &req).await?;
 
-        Ok(Self { id })
+        Ok(Self { id, name })
     }
 
     async fn delete(&self) -> Result<(), Box<dyn Error>> {
@@ -103,6 +108,8 @@ async fn device_login(
     let device_code = auth["device_code"].as_str().unwrap().to_string();
     let user_code = auth["user_code"].as_str().unwrap().to_string();
 
+    verify_pending(http, client, user, &user_code).await?;
+
     let res = http
         .post(format!("{}/oidc/device/verify", get_backend_url()))
         .headers(user.headers.clone())
@@ -122,6 +129,35 @@ async fn device_login(
         .send()
         .await?;
     Ok(expect_status_json!(res, 200, TokenSet))
+}
+
+/// Before accepting, the page shows which client the device logs in to, and as whom. Without a
+/// `client_name`, the page shows the `client_id` instead.
+async fn verify_pending(
+    http: &reqwest::Client,
+    client: &DeviceClient,
+    user: &DeviceUser,
+    user_code: &str,
+) -> Result<(), Box<dyn Error>> {
+    let res = http
+        .post(format!("{}/oidc/device/verify", get_backend_url()))
+        .headers(user.headers.clone())
+        .json(&serde_json::json!({
+            "user_code": user_code,
+            "pow": get_solved_pow().await,
+            "device_accepted": "pending",
+        }))
+        .send()
+        .await?;
+    let pending = expect_status_json!(res, 200, serde_json::Value);
+    assert_eq!(pending["client_id"], client.id.as_str(), "{pending}");
+    assert_eq!(
+        pending.get("client_name").and_then(|n| n.as_str()),
+        client.name.as_deref(),
+        "{pending}"
+    );
+    assert_eq!(pending["user_email"], user.email.as_str(), "{pending}");
+    Ok(())
 }
 
 /// `POST /oidc/token` with `grant_type=refresh_token`.
@@ -274,6 +310,26 @@ async fn test_device_refresh_keeps_device_binding() -> Result<(), Box<dyn Error>
         device["refresh_exp"].is_null(),
         "the revocation must keep the device's `refresh_exp` reset: {device}"
     );
+
+    client.delete().await?;
+    user.delete().await?;
+
+    Ok(())
+}
+
+/// A client without a `name` leaves `client_name` out of the pending response, so the page falls
+/// back to the `client_id`.
+#[tokio::test]
+async fn test_device_verify_pending_without_client_name() -> Result<(), Box<dyn Error>> {
+    let http = device_http()?;
+    let client = DeviceClient::with_name(None).await?;
+    let user = DeviceUser::new("device-verify-no-name").await?;
+
+    let res = device_auth(&http, &[("client_id", client.id.as_str())]).await?;
+    let auth = expect_status_json!(res, 200, serde_json::Value);
+    let user_code = auth["user_code"].as_str().unwrap();
+
+    verify_pending(&http, &client, &user, user_code).await?;
 
     client.delete().await?;
     user.delete().await?;
