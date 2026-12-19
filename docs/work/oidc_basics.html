@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-f3fde98f.js";
+            window.path_to_searchindex_js = "../searchindex-55794a89.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-bc173cd5.js"></script>
@@ -319,7 +319,8 @@ for 1–24 hours. Confirm the rotation and update the application with the new s
 <p><strong>Allowed Scopes</strong> limits what the client can request during <code>authorization_code</code> login. Rauthy
 always adds <strong>Default Scopes</strong> to tokens, even if the client omits them from its request.</p>
 <ul>
-<li><code>openid</code> requests OIDC login and an ID token.</li>
+<li><code>openid</code> requests OIDC login and an ID token. Clients must always request it, since it is the only
+scope the OIDC spec requires, and Rauthy adds it to every token regardless.</li>
 <li><code>profile</code> covers profile information such as the user’s name.</li>
 <li><code>email</code> covers the email address and its verification status.</li>
 <li><code>groups</code> includes group memberships.</li>

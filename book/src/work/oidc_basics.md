@@ -142,7 +142,8 @@ for 1–24 hours. Confirm the rotation and update the application with the new s
 **Allowed Scopes** limits what the client can request during `authorization_code` login. Rauthy
 always adds **Default Scopes** to tokens, even if the client omits them from its request.
 
-- `openid` requests OIDC login and an ID token.
+- `openid` requests OIDC login and an ID token. Clients must always request it, since it is the only
+  scope the OIDC spec requires, and Rauthy adds it to every token regardless.
 - `profile` covers profile information such as the user's name.
 - `email` covers the email address and its verification status.
 - `groups` includes group memberships.
