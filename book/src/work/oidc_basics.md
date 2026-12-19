@@ -65,8 +65,8 @@ or in the request body (`client_secret_post`).
 ## Creating a New OIDC Client
 
 1. In the Admin UI, open **Clients** → **Add New**.
-2. Choose a **Client ID** matching `^[a-zA-Z0-9._\-]{2,256}$`, e.g. `my-app`. You cannot change it
-   later. Optionally set a **Client Name** for the login page.
+2. Choose a **Client ID**, e.g. `my-app`. You cannot change it later. Optionally set a
+   **Client Name** for the login page.
 3. **Confidential** is checked by default. Uncheck it for a public client.
 4. In **Redirect URIs**, enter the exact callback URL from the application, e.g.
    `https://app.example.com/oidc/callback`. Rauthy supports a trailing `*` wildcard, but prefer
