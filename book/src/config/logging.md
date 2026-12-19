@@ -386,10 +386,11 @@ enum EventType {
 }
 ```
 
-At level `info`, `/events/stream` reports group and role changes in the `text` field. Creation
-and deletion events contain the name. Updates contain `old_name -> new_name`, with identical
-names for metadata-only changes. A rename or deletion applies to all members and produces one
-event for the group or role.
+`/events/stream` reports group and role changes in the `text` field, at `info` by default. Each type
+has its own level in the `[events]` section, from `level_group_created` to `level_user_deleted`.
+Creation and deletion events contain the name. Updates contain `old_name -> new_name`, with
+identical names for metadata-only changes. A rename or deletion applies to all members and produces
+one event for the group or role.
 
 `UserGroupsChanged` and `UserRolesChanged` contain `email: old_csv -> new_csv`. Each list is
 comma-separated, with `none` for an empty list. New users produce an event for each non-empty
@@ -619,6 +620,60 @@ level_token_issued = 'info'
 # default: info
 # overwritten by: EVENT_LEVEL_LDAP_LOGIN
 level_ldap_login = 'info'
+# The level for the generated Event after
+# a group has been created.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_GROUP_CREATED
+level_group_created = 'info'
+# The level for the generated Event after
+# a group has been updated or renamed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_GROUP_UPDATED
+level_group_updated = 'info'
+# The level for the generated Event after
+# a group has been deleted.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_GROUP_DELETED
+level_group_deleted = 'info'
+# The level for the generated Event after
+# a role has been created.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_ROLE_CREATED
+level_role_created = 'info'
+# The level for the generated Event after
+# a role has been updated or renamed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_ROLE_UPDATED
+level_role_updated = 'info'
+# The level for the generated Event after
+# a role has been deleted.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_ROLE_DELETED
+level_role_deleted = 'info'
+# The level for the generated Event after
+# a user's group memberships have changed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_USER_GROUPS_CHANGED
+level_user_groups_changed = 'info'
+# The level for the generated Event after
+# a user's role memberships have changed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_USER_ROLES_CHANGED
+level_user_roles_changed = 'info'
+# The level for the generated Event after
+# a user has been deleted.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_USER_DELETED
+level_user_deleted = 'info'
 
 # The level for the generated Event after certain
 # amounts of false logins from an IP

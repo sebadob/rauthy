@@ -595,6 +595,15 @@ impl Default for Vars {
                 level_new_login_location: EventLevel::Notice,
                 level_token_issued: EventLevel::Info,
                 level_ldap_login: EventLevel::Info,
+                level_group_created: EventLevel::Info,
+                level_group_updated: EventLevel::Info,
+                level_group_deleted: EventLevel::Info,
+                level_role_created: EventLevel::Info,
+                level_role_updated: EventLevel::Info,
+                level_role_deleted: EventLevel::Info,
+                level_user_groups_changed: EventLevel::Info,
+                level_user_roles_changed: EventLevel::Info,
+                level_user_deleted: EventLevel::Info,
                 level_failed_logins_25: EventLevel::Critical,
                 level_failed_logins_20: EventLevel::Critical,
                 level_failed_logins_15: EventLevel::Warning,
@@ -3242,6 +3251,87 @@ impl Vars {
             self.events.level_ldap_login =
                 EventLevel::from_str(&v).expect("Cannot parse EventLevel for level_ldap_login");
         }
+        if let Some(v) = t_str(
+            &mut table,
+            "events",
+            "level_group_created",
+            "EVENT_LEVEL_GROUP_CREATED",
+        ) {
+            self.events.level_group_created =
+                EventLevel::from_str(&v).expect("Cannot parse EventLevel for level_group_created");
+        }
+        if let Some(v) = t_str(
+            &mut table,
+            "events",
+            "level_group_updated",
+            "EVENT_LEVEL_GROUP_UPDATED",
+        ) {
+            self.events.level_group_updated =
+                EventLevel::from_str(&v).expect("Cannot parse EventLevel for level_group_updated");
+        }
+        if let Some(v) = t_str(
+            &mut table,
+            "events",
+            "level_group_deleted",
+            "EVENT_LEVEL_GROUP_DELETED",
+        ) {
+            self.events.level_group_deleted =
+                EventLevel::from_str(&v).expect("Cannot parse EventLevel for level_group_deleted");
+        }
+        if let Some(v) = t_str(
+            &mut table,
+            "events",
+            "level_role_created",
+            "EVENT_LEVEL_ROLE_CREATED",
+        ) {
+            self.events.level_role_created =
+                EventLevel::from_str(&v).expect("Cannot parse EventLevel for level_role_created");
+        }
+        if let Some(v) = t_str(
+            &mut table,
+            "events",
+            "level_role_updated",
+            "EVENT_LEVEL_ROLE_UPDATED",
+        ) {
+            self.events.level_role_updated =
+                EventLevel::from_str(&v).expect("Cannot parse EventLevel for level_role_updated");
+        }
+        if let Some(v) = t_str(
+            &mut table,
+            "events",
+            "level_role_deleted",
+            "EVENT_LEVEL_ROLE_DELETED",
+        ) {
+            self.events.level_role_deleted =
+                EventLevel::from_str(&v).expect("Cannot parse EventLevel for level_role_deleted");
+        }
+        if let Some(v) = t_str(
+            &mut table,
+            "events",
+            "level_user_groups_changed",
+            "EVENT_LEVEL_USER_GROUPS_CHANGED",
+        ) {
+            self.events.level_user_groups_changed = EventLevel::from_str(&v)
+                .expect("Cannot parse EventLevel for level_user_groups_changed");
+        }
+        if let Some(v) = t_str(
+            &mut table,
+            "events",
+            "level_user_roles_changed",
+            "EVENT_LEVEL_USER_ROLES_CHANGED",
+        ) {
+            self.events.level_user_roles_changed = EventLevel::from_str(&v)
+                .expect("Cannot parse EventLevel for level_user_roles_changed");
+        }
+        if let Some(v) = t_str(
+            &mut table,
+            "events",
+            "level_user_deleted",
+            "EVENT_LEVEL_USER_DELETED",
+        ) {
+            self.events.level_user_deleted =
+                EventLevel::from_str(&v).expect("Cannot parse EventLevel for level_user_deleted");
+        }
 
         if let Some(v) = t_str(
             &mut table,
@@ -5561,6 +5651,15 @@ pub struct VarsEvents {
     pub level_new_login_location: EventLevel,
     pub level_token_issued: EventLevel,
     pub level_ldap_login: EventLevel,
+    pub level_group_created: EventLevel,
+    pub level_group_updated: EventLevel,
+    pub level_group_deleted: EventLevel,
+    pub level_role_created: EventLevel,
+    pub level_role_updated: EventLevel,
+    pub level_role_deleted: EventLevel,
+    pub level_user_groups_changed: EventLevel,
+    pub level_user_roles_changed: EventLevel,
+    pub level_user_deleted: EventLevel,
 
     pub level_failed_logins_25: EventLevel,
     pub level_failed_logins_20: EventLevel,
@@ -6775,6 +6874,25 @@ url = 'https://consent.example.com'
         vars.parse_events(&mut table, &mut RauthySecrets::default());
         assert_eq!(vars.events.level_consent_granted, EventLevel::Info);
         assert_eq!(vars.events.level_consent_revoked, EventLevel::Critical);
+    }
+
+    #[test]
+    fn group_and_role_event_levels() {
+        let mut vars = Vars::default();
+        assert_eq!(vars.events.level_group_created, EventLevel::Info);
+        assert_eq!(vars.events.level_user_deleted, EventLevel::Info);
+
+        let mut table: toml::Table = toml::from_str(
+            "[events]\nlevel_group_created = 'notice'\nlevel_role_deleted = 'warning'\n\
+             level_user_roles_changed = 'critical'\nlevel_user_deleted = 'notice'",
+        )
+        .unwrap();
+        vars.parse_events(&mut table, &mut RauthySecrets::default());
+        assert_eq!(vars.events.level_group_created, EventLevel::Notice);
+        assert_eq!(vars.events.level_group_updated, EventLevel::Info);
+        assert_eq!(vars.events.level_role_deleted, EventLevel::Warning);
+        assert_eq!(vars.events.level_user_roles_changed, EventLevel::Critical);
+        assert_eq!(vars.events.level_user_deleted, EventLevel::Notice);
     }
 
     #[test]

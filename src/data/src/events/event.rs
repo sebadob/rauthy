@@ -1262,13 +1262,30 @@ impl Event {
         }
     }
 
-    pub async fn emit_info(typ: EventType, text: String) {
-        if RauthyConfig::try_get().is_none() {
+    /// Sends a group, role, membership or user deletion event at its configured level.
+    pub async fn emit(typ: EventType, text: String) {
+        let Some(config) = RauthyConfig::try_get() else {
             return;
-        }
+        };
+        let events = &config.vars.events;
+        let level = match typ {
+            EventType::GroupCreated => &events.level_group_created,
+            EventType::GroupUpdated => &events.level_group_updated,
+            EventType::GroupDeleted => &events.level_group_deleted,
+            EventType::RoleCreated => &events.level_role_created,
+            EventType::RoleUpdated => &events.level_role_updated,
+            EventType::RoleDeleted => &events.level_role_deleted,
+            EventType::UserGroupsChanged => &events.level_user_groups_changed,
+            EventType::UserRolesChanged => &events.level_user_roles_changed,
+            EventType::UserDeleted => &events.level_user_deleted,
+            typ => {
+                error!("Event::emit() has no configured level for {typ:?}");
+                return;
+            }
+        };
 
         // The mutation has committed. Event::send logs delivery failures.
-        let _ = Self::new(EventLevel::Info, typ, None, None, Some(text))
+        let _ = Self::new(level.clone(), typ, None, None, Some(text))
             .send()
             .await;
     }
@@ -1371,42 +1388,12 @@ mod tests {
                 "ConsentGranted",
                 "User consent granted",
             ),
-            (
-                EventType::GroupCreated,
-                27,
-                "GroupCreated",
-                "Group created",
-            ),
-            (
-                EventType::GroupUpdated,
-                28,
-                "GroupUpdated",
-                "Group updated",
-            ),
-            (
-                EventType::GroupDeleted,
-                29,
-                "GroupDeleted",
-                "Group deleted",
-            ),
-            (
-                EventType::RoleCreated,
-                30,
-                "RoleCreated",
-                "Role created",
-            ),
-            (
-                EventType::RoleUpdated,
-                31,
-                "RoleUpdated",
-                "Role updated",
-            ),
-            (
-                EventType::RoleDeleted,
-                32,
-                "RoleDeleted",
-                "Role deleted",
-            ),
+            (EventType::GroupCreated, 27, "GroupCreated", "Group created"),
+            (EventType::GroupUpdated, 28, "GroupUpdated", "Group updated"),
+            (EventType::GroupDeleted, 29, "GroupDeleted", "Group deleted"),
+            (EventType::RoleCreated, 30, "RoleCreated", "Role created"),
+            (EventType::RoleUpdated, 31, "RoleUpdated", "Role updated"),
+            (EventType::RoleDeleted, 32, "RoleDeleted", "Role deleted"),
             (
                 EventType::UserGroupsChanged,
                 33,
@@ -1419,12 +1406,7 @@ mod tests {
                 "UserRolesChanged",
                 "User roles changed",
             ),
-            (
-                EventType::UserDeleted,
-                35,
-                "UserDeleted",
-                "User deleted",
-            ),
+            (EventType::UserDeleted, 35, "UserDeleted", "User deleted"),
         ] {
             assert_eq!(typ.value(), value);
             assert_eq!(EventType::from(typ.value()), typ);

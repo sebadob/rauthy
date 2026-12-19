@@ -609,7 +609,7 @@ WHERE user_id = $1
             error!(user_id = self.id, ?err, "Error counting a deleted user");
         }
 
-        Event::emit_info(EventType::UserDeleted, self.email.clone()).await;
+        Event::emit(EventType::UserDeleted, self.email.clone()).await;
 
         // Only once the user is gone: a failed delete keeps the user with its picture. The
         // picture is not referenced anymore, so a failure here leaves an orphan, not an error.
@@ -1876,7 +1876,7 @@ LIMIT $2"
             if old != new && members(old) != members(new) {
                 let old = if old.is_empty() { "none" } else { old };
                 let new = if new.is_empty() { "none" } else { new };
-                Event::emit_info(typ, format!("{}: {old} -> {new}", self.email)).await;
+                Event::emit(typ, format!("{}: {old} -> {new}", self.email)).await;
             }
         }
     }

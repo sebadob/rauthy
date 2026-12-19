@@ -96,7 +96,7 @@ RETURNING id, email";
                 );
                 // The rows are gone, but `User::find*()` would keep serving them from the cache.
                 for (id, email) in &deleted {
-                    Event::emit_info(EventType::UserDeleted, email.clone()).await;
+                    Event::emit(EventType::UserDeleted, email.clone()).await;
                     User::invalidate_cache(id, email).await?;
                     User::count_dec().await?;
                 }

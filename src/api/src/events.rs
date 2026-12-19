@@ -192,11 +192,17 @@ pub async fn post_event_test(
             (EventType::RoleCreated, "reader"),
             (EventType::RoleUpdated, "reader -> editor"),
             (EventType::RoleDeleted, "editor"),
-            (EventType::UserGroupsChanged, "dummy@example.com: none -> group"),
-            (EventType::UserRolesChanged, "dummy@example.com: none -> reader"),
+            (
+                EventType::UserGroupsChanged,
+                "dummy@example.com: none -> group",
+            ),
+            (
+                EventType::UserRolesChanged,
+                "dummy@example.com: none -> reader",
+            ),
             (EventType::UserDeleted, "dummy@example.com"),
         ] {
-            Event::emit_info(typ, text.to_string()).await;
+            Event::emit(typ, text.to_string()).await;
         }
 
         let old_email = "old@mail";

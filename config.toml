@@ -2137,6 +2137,60 @@ level_token_issued = 'info'
 # default: info
 # overwritten by: EVENT_LEVEL_LDAP_LOGIN
 level_ldap_login = 'info'
+# The level for the generated Event after
+# a group has been created.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_GROUP_CREATED
+level_group_created = 'info'
+# The level for the generated Event after
+# a group has been updated or renamed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_GROUP_UPDATED
+level_group_updated = 'info'
+# The level for the generated Event after
+# a group has been deleted.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_GROUP_DELETED
+level_group_deleted = 'info'
+# The level for the generated Event after
+# a role has been created.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_ROLE_CREATED
+level_role_created = 'info'
+# The level for the generated Event after
+# a role has been updated or renamed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_ROLE_UPDATED
+level_role_updated = 'info'
+# The level for the generated Event after
+# a role has been deleted.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_ROLE_DELETED
+level_role_deleted = 'info'
+# The level for the generated Event after
+# a user's group memberships have changed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_USER_GROUPS_CHANGED
+level_user_groups_changed = 'info'
+# The level for the generated Event after
+# a user's role memberships have changed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_USER_ROLES_CHANGED
+level_user_roles_changed = 'info'
+# The level for the generated Event after
+# a user has been deleted.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_USER_DELETED
+level_user_deleted = 'info'
 
 # The level for the generated Event after certain
 # amounts of false logins from an IP

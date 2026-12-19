@@ -61,7 +61,7 @@ impl Group {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS))]).await?;
 
-        Event::emit_info(EventType::GroupCreated, new_group.name.clone()).await;
+        Event::emit(EventType::GroupCreated, new_group.name.clone()).await;
         Ok(new_group)
     }
 
@@ -101,7 +101,7 @@ impl Group {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
 
-        Event::emit_info(EventType::GroupDeleted, group.name).await;
+        Event::emit(EventType::GroupDeleted, group.name).await;
         Ok(())
     }
 
@@ -166,7 +166,7 @@ impl Group {
             }
 
             DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS))]).await?;
-            Event::emit_info(
+            Event::emit(
                 EventType::GroupUpdated,
                 format!("{} -> {}", group.name, new_group.name),
             )
@@ -217,7 +217,7 @@ impl Group {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
 
-        Event::emit_info(
+        Event::emit(
             EventType::GroupUpdated,
             format!("{} -> {}", group.name, new_group.name),
         )

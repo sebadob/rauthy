@@ -35,6 +35,7 @@ async fn expect_events(
                     if let Some(index) = pending.iter().position(|(typ, text)| {
                         event["typ"] == *typ && event["text"] == text.as_str()
                     }) {
+                        // `config-test.toml` keeps the default level for these event types.
                         assert_eq!(event["level"], "info");
                         pending.swap_remove(index);
                         if pending.is_empty() {

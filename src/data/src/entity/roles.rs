@@ -60,7 +60,7 @@ impl Role {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
 
-        Event::emit_info(EventType::RoleCreated, new_role.name.clone()).await;
+        Event::emit(EventType::RoleCreated, new_role.name.clone()).await;
         Ok(new_role)
     }
 
@@ -107,7 +107,7 @@ impl Role {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
-        Event::emit_info(EventType::RoleDeleted, role.name).await;
+        Event::emit(EventType::RoleDeleted, role.name).await;
         Ok(())
     }
 
@@ -170,7 +170,7 @@ impl Role {
             }
 
             DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
-            Event::emit_info(
+            Event::emit(
                 EventType::RoleUpdated,
                 format!("{} -> {}", role.name, new_role.name),
             )
@@ -215,7 +215,7 @@ impl Role {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
-        Event::emit_info(
+        Event::emit(
             EventType::RoleUpdated,
             format!("{} -> {}", role.name, new_role.name),
         )
