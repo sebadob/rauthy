@@ -102,7 +102,7 @@ whose name starts with the prefix. For example, `app:` matches both `app:users` 
 | ---- | --- |
 | `authorization_code` | Sign in through a browser and exchange the code for tokens. |
 | `refresh_token` | Renew tokens without another interactive login. |
-| `device_code` | Sign in on another device, e.g. for a TV or CLI. |
+| `device_code` | Sign in on a *headless* device, e.g. a TV or CLI, by approving the login on another device. If a device supports `authorization_code`, always prefer that. |
 | `client_credentials` | Authenticate a service without a user. Confidential clients only. |
 | `password` | Submit the user's credentials directly. Avoid this for new clients. |
 | `token_exchange` | Exchange an existing token for another. Confidential clients only. |

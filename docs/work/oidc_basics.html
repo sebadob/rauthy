@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-06c52e79.js";
+            window.path_to_searchindex_js = "../searchindex-d16b95b8.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-bc173cd5.js"></script>
@@ -280,7 +280,7 @@ whose name starts with the prefix. For example, <code>app:</code> matches both <
 <tbody>
 <tr><td><code>authorization_code</code></td><td>Sign in through a browser and exchange the code for tokens.</td></tr>
 <tr><td><code>refresh_token</code></td><td>Renew tokens without another interactive login.</td></tr>
-<tr><td><code>device_code</code></td><td>Sign in on another device, e.g. for a TV or CLI.</td></tr>
+<tr><td><code>device_code</code></td><td>Sign in on a <em>headless</em> device, e.g. a TV or CLI, by approving the login on another device. If a device supports <code>authorization_code</code>, always prefer that.</td></tr>
 <tr><td><code>client_credentials</code></td><td>Authenticate a service without a user. Confidential clients only.</td></tr>
 <tr><td><code>password</code></td><td>Submit the user’s credentials directly. Avoid this for new clients.</td></tr>
 <tr><td><code>token_exchange</code></td><td>Exchange an existing token for another. Confidential clients only.</td></tr>
