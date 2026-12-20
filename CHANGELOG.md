@@ -23,6 +23,52 @@ without the file nothing is ever deleted. Rauthy only reads it, so it works with
 
 [#1848](https://github.com/sebadob/rauthy/issues/1848)
 
+#### Sign in with Apple
+
+Rauthy can now use Sign in with Apple as an upstream auth provider. The Admin UI has an `Apple`
+preset for it.
+
+Apple does not work like other OIDC providers, and the preset handles the differences:
+
+- Apple has no static client secret. You enter your Team ID, Key ID and the `.p8` key from the Apple
+  developer account, and Rauthy signs a fresh client secret for each login. The key is stored
+  encrypted and is write-only: it is never shown again and never returned by the API.
+- Apple answers with a `form_post` to a dedicated Return URL, which the provider form shows. It is
+  also available via the new `GET /auth/v1/providers/redirect_uris`.
+- Apple has no userinfo endpoint. The user comes from the ID token, which is validated fully:
+  signature, issuer, audience, expiry and nonce.
+- The endpoints of an Apple provider are fixed and cannot be changed.
+
+Apple sends the name of a user only with the very first login, may leave the email out, and lets
+users share a private relay address. Check the
+[Apple provider docs](https://sebadob.github.io/rauthy/auth_providers/apple.html) for the setup
+and for what this means for existing accounts.
+
+[#2119](https://github.com/sebadob/rauthy/issues/2119)
+
+#### Optional Userinfo Endpoint for Auth Providers
+
+The userinfo endpoint of an upstream auth provider is now optional. A provider that puts all
+needed claims into its ID token does not need one, and a discovery document without it no longer
+fails the config lookup. GitHub has no ID token and still requires it.
+
+When a login has neither a usable ID token nor a userinfo endpoint, it fails with a clear error.
+
+### Bugfix
+
+- Linking an existing account to an upstream auth provider could report success without linking
+  anything when the upstream account already belonged to another user, could create a second
+  account when the upstream email differed from the account email, and a link that was started
+  but not finished could turn a login within the next 5 minutes into a link. A link is now bound
+  to the user and session that started it, never creates a user, and is rejected when the upstream
+  account is already linked.
+- A database error while looking up the user of an upstream login was handled like an unknown
+  user, which could create a duplicate account. Only a user that really does not exist is treated
+  as new now.
+- Remote JWKS keys were cached by their `kid` alone, so a key of one upstream provider could be
+  used to validate a token of another one that used the same `kid`. The cache entry now belongs to
+  the JWKS URL it was fetched from.
+
 ## v0.38.4
 
 ### Security

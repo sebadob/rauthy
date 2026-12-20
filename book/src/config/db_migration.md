@@ -25,3 +25,8 @@ The way it works is the following:
 > the target again with
 > the next restart of the application. Remove the config variable immediately after the migration
 > has finished.
+
+> [!NOTE]
+> The source database must already be on the schema of the Rauthy version that does the migration.
+> If the source was last used by an older version, start that database once with the new version
+> first, so its own migrations are applied, and migrate afterwards.
