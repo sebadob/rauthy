@@ -9,6 +9,14 @@ pub static RE_ALNUM_64: LazyLock<Regex> =
 pub static RE_API_KEY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9_/-]{2,24}$").unwrap());
 pub static RE_APP_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9]{12}$").unwrap());
+// The 10 characters Apple issues for a Team ID and for a Key ID
+pub static RE_APPLE_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z0-9]{10}$").unwrap());
+// An Apple Services ID is a reverse-domain identifier of letters, digits, `.` and `-`
+pub static RE_APPLE_SERVICES_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9.\-]{1,128}$").unwrap());
+// The `error` of an upstream authorization response, like `user_cancelled_authorize`
+pub static RE_OAUTH_ERROR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z_]{1,64}$").unwrap());
 pub static RE_ATTR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9-_/]{2,32}$").unwrap());
 pub static RE_ATTR_DESC: LazyLock<Regex> =

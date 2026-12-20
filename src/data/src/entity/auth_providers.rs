@@ -4,6 +4,7 @@ use crate::entity::logos::{Logo, LogoType};
 use crate::entity::roles::Role;
 use crate::entity::users::{SaveOutcome, User};
 use crate::entity::users_values::UserValues;
+use crate::entity::auth_provider_apple::AuthProviderCallbackApple;
 use crate::entity::{atproto, auth_provider_cust_impls};
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
@@ -13,8 +14,9 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use itertools::Itertools;
 use rauthy_api_types::atproto::CallbackParams;
 use rauthy_api_types::auth_providers::{
-    ClaimMapping, ClaimMappingTyp, ProviderCallbackRequest, ProviderLinkedUserResponse,
-    ProviderLookupRequest, ProviderLookupResponse, ProviderRequest, ProviderResponse,
+    ClaimMapping, ClaimMappingTyp, ProviderAppleResponse, ProviderCallbackRequest,
+    ProviderLinkedUserResponse, ProviderLookupRequest, ProviderLookupResponse, ProviderRequest,
+    ProviderResponse,
 };
 use rauthy_api_types::oidc::LoginConsent;
 use rauthy_api_types::users::UserValuesRequest;
@@ -44,6 +46,7 @@ use utoipa::ToSchema;
 #[postgres(rename_all = "lowercase")]
 #[serde(rename_all = "lowercase")]
 pub enum AuthProviderType {
+    Apple,
     Custom,
     GitHub,
     Google,
@@ -54,6 +57,7 @@ impl AuthProviderType {
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
+            Self::Apple => "apple",
             Self::Custom => "custom",
             Self::GitHub => "github",
             Self::Google => "google",
@@ -67,6 +71,7 @@ impl FromStr for AuthProviderType {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let slf = match value {
+            "apple" => Self::Apple,
             "custom" => Self::Custom,
             "github" => Self::GitHub,
             "google" => Self::Google,
@@ -92,6 +97,7 @@ impl From<String> for AuthProviderType {
 impl From<rauthy_api_types::auth_providers::AuthProviderType> for AuthProviderType {
     fn from(value: rauthy_api_types::auth_providers::AuthProviderType) -> Self {
         match value {
+            rauthy_api_types::auth_providers::AuthProviderType::Apple => Self::Apple,
             rauthy_api_types::auth_providers::AuthProviderType::Custom => Self::Custom,
             rauthy_api_types::auth_providers::AuthProviderType::GitHub => Self::GitHub,
             rauthy_api_types::auth_providers::AuthProviderType::Google => Self::Google,
@@ -103,6 +109,7 @@ impl From<rauthy_api_types::auth_providers::AuthProviderType> for AuthProviderTy
 impl From<AuthProviderType> for rauthy_api_types::auth_providers::AuthProviderType {
     fn from(value: AuthProviderType) -> Self {
         match value {
+            AuthProviderType::Apple => Self::Apple,
             AuthProviderType::Custom => Self::Custom,
             AuthProviderType::GitHub => Self::GitHub,
             AuthProviderType::Google => Self::Google,
@@ -281,12 +288,19 @@ pub struct AuthProvider {
     pub auto_onboarding: bool,
     pub auto_link: bool,
     pub hide_login: bool,
+
+    /// Only set for [`AuthProviderType::Apple`]: the Team ID of the developer account and the Key
+    /// ID of the private key, which is the `secret` of such a provider.
+    #[serde(default)]
+    pub apple_team_id: Option<String>,
+    #[serde(default)]
+    pub apple_key_id: Option<String>,
 }
 
 impl AuthProvider {
     pub async fn create(payload: ProviderRequest) -> Result<Self, ErrorResponse> {
         Self::validate_claim_targets(&payload).await?;
-        let slf = Self::try_from_id_req(new_store_id(), payload)?;
+        let slf = Self::try_from_id_req(new_store_id(), payload, None)?;
         let typ = slf.typ.as_str();
 
         let sql = sql!(
@@ -295,10 +309,10 @@ INSERT INTO
 auth_providers (id, name, enabled, typ, issuer, authorization_endpoint, token_endpoint,
 userinfo_endpoint, jwks_endpoint, client_id, secret, scope, admin_claim_path, admin_claim_value,
 mfa_claim_path, mfa_claim_value, claim_mappings, use_pkce, client_secret_basic,
-client_secret_post, auto_onboarding, auto_link, hide_login)
+client_secret_post, auto_onboarding, auto_link, hide_login, apple_team_id, apple_key_id)
 VALUES
 ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-$21, $22, $23)"
+$21, $22, $23, $24, $25)"
         );
 
         if is_hiqlite() {
@@ -328,7 +342,9 @@ $21, $22, $23)"
                         slf.client_secret_post,
                         slf.auto_onboarding,
                         slf.auto_link,
-                        slf.hide_login
+                        slf.hide_login,
+                        &slf.apple_team_id,
+                        &slf.apple_key_id
                     ),
                 )
                 .await?;
@@ -359,6 +375,8 @@ $21, $22, $23)"
                     &slf.auto_onboarding,
                     &slf.auto_link,
                     &slf.hide_login,
+                    &slf.apple_team_id,
+                    &slf.apple_key_id,
                 ],
             )
             .await?;
@@ -470,7 +488,23 @@ SELECT id, email FROM users WHERE auth_provider_id = $1"
 
     pub async fn update(id: String, payload: ProviderRequest) -> Result<(), ErrorResponse> {
         Self::validate_claim_targets(&payload).await?;
-        Self::try_from_id_req(id, payload)?.save().await
+        let current = Self::find(&id).await?;
+        let slf = Self::try_from_id_req(id, payload, Some(&current))?;
+
+        // A user is linked by provider id + upstream user id. The user ids of Apple only mean
+        // something for one Team ID, and nothing at all for another kind of provider, so with
+        // linked users neither may change underneath them.
+        let is_apple = slf.typ == AuthProviderType::Apple;
+        let identity_changed = (current.typ == AuthProviderType::Apple) != is_apple
+            || (is_apple && current.apple_team_id != slf.apple_team_id);
+        if identity_changed && !Self::find_linked_users(&slf.id).await?.is_empty() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "This provider has linked users",
+            ));
+        }
+
+        slf.save().await
     }
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
@@ -483,8 +517,9 @@ SET name = $1, enabled = $2, issuer = $3, typ = $4, authorization_endpoint = $5,
 token_endpoint = $6, userinfo_endpoint = $7, jwks_endpoint = $8, client_id = $9, secret = $10,
 scope = $11, admin_claim_path = $12, admin_claim_value = $13, mfa_claim_path = $14,
 mfa_claim_value = $15, claim_mappings = $16, use_pkce = $17, client_secret_basic = $18,
-client_secret_post = $19, auto_onboarding = $20, auto_link = $21, hide_login = $22
-WHERE id = $23"
+client_secret_post = $19, auto_onboarding = $20, auto_link = $21, hide_login = $22,
+apple_team_id = $23, apple_key_id = $24
+WHERE id = $25"
         );
 
         if is_hiqlite() {
@@ -514,6 +549,8 @@ WHERE id = $23"
                         self.auto_onboarding,
                         self.auto_link,
                         self.hide_login,
+                        self.apple_team_id.clone(),
+                        self.apple_key_id.clone(),
                         self.id.clone()
                     ),
                 )
@@ -544,6 +581,8 @@ WHERE id = $23"
                     &self.auto_onboarding,
                     &self.auto_link,
                     &self.hide_login,
+                    &self.apple_team_id,
+                    &self.apple_key_id,
                     &self.id,
                 ],
             )
@@ -806,7 +845,12 @@ impl AuthProvider {
         )
     }
 
-    fn try_from_id_req(id: String, req: ProviderRequest) -> Result<Self, ErrorResponse> {
+    /// Builds the provider row of an admin request. `current` is the stored row of an update.
+    fn try_from_id_req(
+        id: String,
+        req: ProviderRequest,
+        current: Option<&Self>,
+    ) -> Result<Self, ErrorResponse> {
         let claim_mappings = Self::validate_claim_mappings(&req)?;
 
         let typ = AuthProviderType::from(req.typ);
@@ -817,11 +861,22 @@ impl AuthProvider {
                 "GitHub needs a userinfo endpoint",
             ));
         }
+        // The Apple credentials belong to the Apple type and to nothing else, and an Apple
+        // provider has no static client secret.
+        let is_apple = typ == AuthProviderType::Apple;
+        if is_apple != req.apple.is_some() || (is_apple && req.client_secret.is_some()) {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "Invalid credentials for this provider type",
+            ));
+        }
 
         let scope = Self::cleanup_scope(&req.scope);
+        // The secret only ever comes from the request: a private key of a provider that was an
+        // Apple provider before never carries over into another type.
         let secret = Self::secret_encrypted(req.client_secret.as_deref())?;
 
-        Ok(Self {
+        let mut slf = Self {
             id,
             name: req.name,
             enabled: req.enabled,
@@ -848,7 +903,15 @@ impl AuthProvider {
             auto_onboarding: req.auto_onboarding,
             auto_link: req.auto_link,
             hide_login: req.hide_login,
-        })
+
+            apple_team_id: None,
+            apple_key_id: None,
+        };
+        if let Some(apple) = req.apple {
+            slf.apply_apple(apple, current)?;
+        }
+
+        Ok(slf)
     }
 
     /// Invalidates every auth providers cache, plus the config of `affected_id`, and rebuilds
@@ -965,7 +1028,9 @@ impl AuthProvider {
         })
     }
 
-    fn secret_encrypted(secret: Option<&str>) -> Result<Option<Vec<u8>>, ErrorResponse> {
+    pub(crate) fn secret_encrypted(
+        secret: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, ErrorResponse> {
         if let Some(secret) = secret {
             Ok(Some(
                 EncValue::encrypt(secret.as_bytes())?.into_bytes().to_vec(),
@@ -1002,8 +1067,18 @@ impl TryFrom<AuthProvider> for ProviderResponse {
     type Error = ErrorResponse;
 
     fn try_from(value: AuthProvider) -> Result<Self, Self::Error> {
-        let secret = AuthProvider::secret_cleartext(&value.secret)?;
         let claim_mappings = value.claim_mappings()?;
+        // The private key of an Apple provider is write-only: it is not even decrypted here.
+        let (secret, apple) = if value.typ == AuthProviderType::Apple {
+            debug_assert!(value.apple_team_id.is_some() && value.apple_key_id.is_some());
+            let apple = ProviderAppleResponse {
+                team_id: value.apple_team_id.unwrap_or_default(),
+                key_id: value.apple_key_id.unwrap_or_default(),
+            };
+            (None, Some(apple))
+        } else {
+            (AuthProvider::secret_cleartext(&value.secret)?, None)
+        };
         Ok(Self {
             id: value.id,
             name: value.name,
@@ -1016,6 +1091,7 @@ impl TryFrom<AuthProvider> for ProviderResponse {
             jwks_endpoint: value.jwks_endpoint,
             client_id: value.client_id,
             client_secret: secret,
+            apple,
             scope: value.scope,
             admin_claim_path: value.admin_claim_path,
             admin_claim_value: value.admin_claim_value,
@@ -1065,6 +1141,8 @@ pub struct AuthProviderCallback {
     /// Set when this callback links the upstream account to a logged-in user instead of logging
     /// in. The intent lives here and nowhere else, so it is as single-use as the callback.
     pub link: Option<AuthProviderCallbackLink>,
+    /// Set for a login at an Apple provider.
+    pub apple: Option<AuthProviderCallbackApple>,
 }
 
 // CRUD
@@ -1514,16 +1592,23 @@ impl AuthProviderIdClaims<'_> {
         provider: &AuthProvider,
         link_user: Option<&User>,
     ) -> Result<(User, ProviderMfaLogin, NewFederatedUserCreated), ErrorResponse> {
-        if self.email.is_none() {
+        let is_apple = provider.typ == AuthProviderType::Apple;
+        let no_email = || {
             let err = "No `email` in ID token claims. This is a mandatory claim";
             error!("{err}");
-            return Err(ErrorResponse::new(ErrorResponseType::BadRequest, err));
-        }
+            ErrorResponse::new(ErrorResponseType::BadRequest, err)
+        };
 
         // All local lookups and storage are lowercase-based (`User::find_by_email`,
         // local registration), so normalize the upstream claim once here.
         // Otherwise, mixed-case addresses could break email lookups or create duplicate accounts.
-        let email = self.email.as_ref().unwrap().to_lowercase();
+        let email = self.email.as_deref().map(str::to_lowercase);
+        // Apple may leave the email out for a user it already told us about, so for Apple this
+        // is decided after the lookup. For every other provider the email stays mandatory right
+        // here, before any lookup: a partial id_token must keep falling through to userinfo.
+        if email.is_none() && !is_apple {
+            return Err(no_email());
+        }
 
         let claims_user_id_json = if let Some(sub) = &self.sub {
             sub
@@ -1567,6 +1652,14 @@ impl AuthProviderIdClaims<'_> {
             Err(err) => return Err(err),
         };
 
+        // Only the login of an already linked user gets by without an email. Linking, and
+        // everything that looks a user up by email or creates one, needs it.
+        let email = match email {
+            Some(email) => Some(email),
+            None if federated.is_some() && link_user.is_none() => None,
+            None => return Err(no_email()),
+        };
+
         let (user_opt, new_federated_user) = if let Some(link_user) = link_user {
             // Linking attaches this upstream account to exactly the user that started it. It
             // never logs in as someone else, never onboards, and never moves an account that
@@ -1588,7 +1681,7 @@ impl AuthProviderIdClaims<'_> {
                     "user is already federated",
                 ));
             }
-            if link_user.email != email {
+            if Some(link_user.email.as_str()) != email.as_deref() {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
                     "Invalid E-Mail",
@@ -1603,13 +1696,18 @@ impl AuthProviderIdClaims<'_> {
         } else if let Some(user) = federated {
             (Some(user), NewFederatedUserCreated::No)
         } else {
-            match User::find_by_email(email.clone()).await {
+            let Some(lookup_email) = email.clone() else {
+                return Err(no_email());
+            };
+            match User::find_by_email(lookup_email).await {
                 Ok(mut user) => {
                     // ATProto can never auto-link: its email comes from a user-hosted document
                     // and cannot be verified, so linking a matching account would be an account
-                    // takeover.
+                    // takeover. Apple states whether an address is verified, and only a verified
+                    // one proves that the account belongs to the same person.
                     if provider.auto_link
                         && provider.issuer != PROVIDER_ATPROTO
+                        && (!is_apple || self.email_verified == Some(true))
                         && user.federation_uid.is_none()
                         && user.auth_provider_id.is_none()
                     {
@@ -1747,16 +1845,36 @@ impl AuthProviderIdClaims<'_> {
                 ));
             }
 
-            let old_email = self.apply_provider_email(&mut user, email);
+            // Apple: without an email the stored address and its verification flag stay as
+            // they are, and a different address is only taken over when Apple verified it.
+            let old_email = match email {
+                Some(email)
+                    if !is_apple || user.email == email || self.email_verified == Some(true) =>
+                {
+                    self.apply_provider_email(&mut user, email)
+                }
+                _ => None,
+            };
 
             // check other existing values and possibly update them
-            let given_name = self.given_name();
-            if user.given_name.as_str() != given_name {
-                user.given_name = given_name.to_string();
-            }
-            let family_name = self.family_name();
-            if user.family_name.as_deref() != family_name {
-                user.family_name = family_name.map(String::from);
+            if is_apple {
+                // An Apple name is sent by the browser on the first consent only, and each part
+                // on its own: a part that is absent never erases the stored one.
+                if let Some(given_name) = &self.given_name {
+                    user.given_name = given_name.to_string();
+                }
+                if let Some(family_name) = &self.family_name {
+                    user.family_name = Some(family_name.to_string());
+                }
+            } else {
+                let given_name = self.given_name();
+                if user.given_name.as_str() != given_name {
+                    user.given_name = given_name.to_string();
+                }
+                let family_name = self.family_name();
+                if user.family_name.as_deref() != family_name {
+                    user.family_name = family_name.map(String::from);
+                }
             }
 
             // Empty entries are dropped: `"".split(',')` yields one empty string.
@@ -1788,8 +1906,11 @@ impl AuthProviderIdClaims<'_> {
             user
         } else {
             // Create a new federated user
+            let Some(email) = email else {
+                return Err(no_email());
+            };
             let new_user = User {
-                email: email.clone(),
+                email,
                 given_name: self.given_name().to_string(),
                 family_name: self.family_name().map(String::from),
                 roles: roles_add.iter().join(","),

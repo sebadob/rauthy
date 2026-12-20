@@ -2,8 +2,8 @@ use crate::cust_validation::validate_vec_scopes;
 use crate::oidc::LoginConsent;
 use hiqlite::macros::FromRow;
 use rauthy_common::regex::{
-    RE_ALNUM, RE_ATPROTO_HANDLE, RE_CLAIM_VALUE, RE_CLIENT_ID, RE_CLIENT_NAME, RE_CODE_CHALLENGE,
-    RE_JSON_PATH, RE_RESOURCE, RE_ROLE_GROUP_TARGET, RE_SCOPE_SPACE, RE_URI,
+    RE_ALNUM, RE_APPLE_ID, RE_ATPROTO_HANDLE, RE_CLAIM_VALUE, RE_CLIENT_ID, RE_CLIENT_NAME,
+    RE_CODE_CHALLENGE, RE_JSON_PATH, RE_RESOURCE, RE_ROLE_GROUP_TARGET, RE_SCOPE_SPACE, RE_URI,
 };
 use rauthy_derive::FromPgRow;
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use validator::Validate;
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthProviderType {
+    Apple,
     Custom,
     GitHub,
     Google,
@@ -57,6 +58,30 @@ pub struct ClaimMapping {
     /// already exist; that is checked at config save, naming the missing value.
     #[validate(regex(path = "*RE_ROLE_GROUP_TARGET", code = "[a-zA-Z0-9-_/:*.\\s]{2,64}"))]
     pub target: String,
+}
+
+/// The Sign in with Apple credentials of an Apple provider. Apple has no static client secret:
+/// the secret of each token request is a JWT signed with this key.
+///
+/// No `Debug` on purpose, it would print the private key.
+#[derive(Deserialize, Validate, ToSchema)]
+pub struct ProviderAppleRequest {
+    /// The Team ID of the Apple developer account.
+    ///
+    /// Validation: `^[A-Z0-9]{10}$`
+    #[validate(regex(path = "*RE_APPLE_ID", code = "^[A-Z0-9]{10}$"))]
+    pub team_id: String,
+    /// The Key ID of the Sign in with Apple key.
+    ///
+    /// Validation: `^[A-Z0-9]{10}$`
+    #[validate(regex(path = "*RE_APPLE_ID", code = "^[A-Z0-9]{10}$"))]
+    pub key_id: String,
+    /// The `.p8` key from Apple, a PKCS#8 PEM with a P-256 key, max 1024 bytes. Mandatory when the
+    /// provider is created and when the `key_id` changes. Omit it on an update to keep the stored
+    /// key. It is write-only and never part of a response.
+    ///
+    /// Carries no validation attribute on purpose: a failed validation prints the value.
+    pub private_key: Option<String>,
 }
 
 #[derive(Deserialize, Validate, ToSchema)]
@@ -105,6 +130,9 @@ pub struct ProviderRequest {
     /// Validation: max length is 256
     #[validate(length(max = 256))]
     pub client_secret: Option<String>,
+    /// Mandatory for the `apple` type, where it replaces the `client_secret`, and only valid there.
+    #[validate(nested)]
+    pub apple: Option<ProviderAppleRequest>,
     /// Validation: `[a-zA-Z0-9-_/:\s*]{0,512}`
     #[validate(regex(path = "*RE_SCOPE_SPACE", code = "[a-zA-Z0-9-_/:\\s*]{0,512}"))]
     pub scope: String,
@@ -233,6 +261,19 @@ pub struct ProviderLoginRequest {
     pub consent: Option<LoginConsent>,
 }
 
+/// The `form_post` authorization response of an upstream provider, as the browser posts it.
+///
+/// Checked by hand with fixed messages instead of `validator`, whose errors print the value: the
+/// `code` is a credential and the `user` is personal data. No `Debug` for the same reason.
+#[derive(Deserialize, ToSchema)]
+pub struct ProviderFormPostRequest {
+    pub state: String,
+    pub code: Option<String>,
+    pub error: Option<String>,
+    /// JSON with the name of the user, sent by Apple on the first consent only.
+    pub user: Option<String>,
+}
+
 #[derive(Deserialize, Validate, ToSchema)]
 pub struct ProviderLookupRequest {
     /// Validation: `[a-zA-Z0-9,.:/_\-&?=~#!$'()*+%]`
@@ -241,6 +282,22 @@ pub struct ProviderLookupRequest {
     /// Validation: `[a-zA-Z0-9,.:/_\-&?=~#!$'()*+%]`
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]"))]
     pub metadata_url: Option<String>,
+}
+
+/// The Apple credentials of a provider without its private key, which is never returned.
+#[derive(Serialize, ToSchema)]
+pub struct ProviderAppleResponse {
+    pub team_id: String,
+    pub key_id: String,
+}
+
+/// The redirect URIs to register at an upstream provider.
+#[derive(Serialize, ToSchema)]
+pub struct ProviderRedirectUrisResponse {
+    /// For every provider that answers with a redirect.
+    pub callback: String,
+    /// For a provider that answers with a `form_post`, like Apple: its "Return URL".
+    pub form_post: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -257,7 +314,10 @@ pub struct ProviderResponse {
     pub jwks_endpoint: Option<String>,
 
     pub client_id: String,
+    /// Always `None` for the `apple` type.
     pub client_secret: Option<String>,
+    /// Only set for the `apple` type.
+    pub apple: Option<ProviderAppleResponse>,
     pub scope: String,
 
     pub admin_claim_path: Option<String>,

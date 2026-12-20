@@ -5,7 +5,8 @@ use cryptr::utils::secure_random_alnum;
 use rauthy_api_types::auth_providers::ProviderLoginRequest;
 use rauthy_api_types::oidc::AuthRequest;
 use rauthy_common::constants::{
-    COOKIE_UPSTREAM_CALLBACK, PROVIDER_ATPROTO, UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS,
+    COOKIE_UPSTREAM_CALLBACK, PROVIDER_ATPROTO, UPSTREAM_AUTH_CALLBACK_ID_LEN,
+    UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS,
 };
 use rauthy_common::language::Language;
 use rauthy_common::regex::RE_URI;
@@ -13,8 +14,9 @@ use rauthy_common::sha256;
 use rauthy_common::utils::base64_url_encode;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::atproto;
+use rauthy_data::entity::auth_provider_apple::AuthProviderCallbackApple;
 use rauthy_data::entity::auth_providers::{
-    AuthProvider, AuthProviderCallback, AuthProviderCallbackLink,
+    AuthProvider, AuthProviderCallback, AuthProviderCallbackLink, AuthProviderType,
 };
 use rauthy_data::entity::clients::Client;
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -82,8 +84,34 @@ pub async fn login_start<'a>(
         }
     };
 
+    let callback_id = secure_random_alnum(UPSTREAM_AUTH_CALLBACK_ID_LEN);
+
+    // An Apple login pins what its authorization request is built from, and it carries a nonce
+    // of its own: Apple has no PKCE, so the nonce is what binds the `id_token` to this login.
+    let apple = if provider.typ == AuthProviderType::Apple {
+        provider.validate_apple_endpoints()?;
+        Some(AuthProviderCallbackApple {
+            nonce: secure_random_alnum(32),
+            client_id: provider.client_id.clone(),
+            issuer: provider.issuer.clone(),
+        })
+    } else {
+        None
+    };
+    let apple_location = apple.as_ref().map(|apple| {
+        AppleAuthorizeRequest {
+            authorization_endpoint: &provider.authorization_endpoint,
+            client_id: &provider.client_id,
+            scope: &provider.scope,
+            redirect_uri: &RauthyConfig::get().provider_callback_uri_form_post,
+            state: &callback_id,
+            nonce: &apple.nonce,
+        }
+        .url()
+    });
+
     let slf = AuthProviderCallback {
-        callback_id: secure_random_alnum(32),
+        callback_id,
         xsrf_token: secure_random_alnum(32),
         typ: provider.typ,
 
@@ -103,30 +131,36 @@ pub async fn login_start<'a>(
         is_forward_auth: payload.fwda,
 
         link,
+        apple,
     };
 
-    let mut location = format!(
-        "{}{}client_id={}&redirect_uri={}&response_type=code&scope={}&state={}",
-        provider.authorization_endpoint,
-        // append parameters if there are already some parameters
-        if provider.authorization_endpoint.contains('?') {
-            '&'
-        } else {
-            '?'
-        },
-        provider.client_id,
-        RauthyConfig::get().provider_callback_uri_encoded,
-        provider.scope,
-        slf.callback_id
-    );
-    if provider.use_pkce {
-        write!(
-            location,
-            "&code_challenge={}&code_challenge_method=S256",
-            slf.pkce_challenge
-        )
-        .expect("write to always succeed");
-    }
+    let mut location = if let Some(location) = apple_location {
+        location
+    } else {
+        let mut location = format!(
+            "{}{}client_id={}&redirect_uri={}&response_type=code&scope={}&state={}",
+            provider.authorization_endpoint,
+            // append parameters if there are already some parameters
+            if provider.authorization_endpoint.contains('?') {
+                '&'
+            } else {
+                '?'
+            },
+            provider.client_id,
+            RauthyConfig::get().provider_callback_uri_encoded,
+            provider.scope,
+            slf.callback_id
+        );
+        if provider.use_pkce {
+            write!(
+                location,
+                "&code_challenge={}&code_challenge_method=S256",
+                slf.pkce_challenge
+            )
+            .expect("write to always succeed");
+        }
+        location
+    };
 
     if let Some(input) = payload
         .handle
@@ -162,12 +196,69 @@ pub async fn login_start<'a>(
     );
 
     slf.save().await?;
+    if slf.apple.is_some() {
+        // Opened only once the callback itself is stored, and before the browser learns where to
+        // go: the slot for the response never exists without the callback it belongs to.
+        AuthProviderCallbackApple::insert_post_slot(&slf.callback_id).await?;
+    }
 
     Ok((
         cookie,
         slf.xsrf_token,
         HeaderValue::from_str(&location).expect("Location HeaderValue to be correct"),
     ))
+}
+
+/// What the authorization request of an Apple login is built from.
+struct AppleAuthorizeRequest<'a> {
+    authorization_endpoint: &'a str,
+    client_id: &'a str,
+    /// As stored: the single scopes joined with `+`.
+    scope: &'a str,
+    redirect_uri: &'a str,
+    state: &'a str,
+    nonce: &'a str,
+}
+
+impl AppleAuthorizeRequest<'_> {
+    /// The authorization URL. Apple only sends the name and email of a user with
+    /// `response_mode=form_post`, and wants the scopes separated by a percent-encoded space.
+    fn url(&self) -> String {
+        use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+
+        // everything but the unreserved characters of RFC 3986
+        const VALUE: &AsciiSet = &NON_ALPHANUMERIC
+            .remove(b'-')
+            .remove(b'.')
+            .remove(b'_')
+            .remove(b'~');
+
+        let scope = self.scope.replace('+', " ");
+        let params = [
+            ("client_id", self.client_id),
+            ("redirect_uri", self.redirect_uri),
+            ("response_type", "code"),
+            ("response_mode", "form_post"),
+            ("scope", scope.as_str()),
+            ("state", self.state),
+            ("nonce", self.nonce),
+        ];
+
+        let mut url = String::with_capacity(256);
+        url.push_str(self.authorization_endpoint);
+        // append parameters if there are already some parameters
+        let mut separator = if self.authorization_endpoint.contains('?') {
+            '&'
+        } else {
+            '?'
+        };
+        for (key, value) in params {
+            write!(url, "{separator}{key}={}", utf8_percent_encode(value, VALUE))
+                .expect("write to a String to always succeed");
+            separator = '&';
+        }
+        url
+    }
 }
 
 /// An upstream login started by the backend for an `idp_hint`, see [`login_start_idp_hint`].
@@ -319,6 +410,57 @@ fn validate_atproto_identifier(input: &str) -> Result<(), ErrorResponse> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The authorization URL must carry exactly one of each parameter Apple expects, with the
+    /// values intact after decoding.
+    #[test]
+    fn test_apple_authorize_url() {
+        let request = AppleAuthorizeRequest {
+            authorization_endpoint: "https://appleid.apple.com/auth/authorize",
+            client_id: "com.example.web",
+            scope: "name+email",
+            redirect_uri: "https://id.example.com/auth/v1/providers/form_post",
+            state: "State123",
+            nonce: "Nonce456",
+        };
+        let url = request.url();
+        assert!(
+            url.contains("scope=name%20email"),
+            "Apple wants a percent-encoded space between scopes: {url}"
+        );
+
+        let url = reqwest::Url::parse(&url).unwrap();
+        assert_eq!(url.path(), "/auth/authorize");
+        let pairs = url.query_pairs().collect::<Vec<_>>();
+        let expected = [
+            ("client_id", "com.example.web"),
+            ("redirect_uri", "https://id.example.com/auth/v1/providers/form_post"),
+            ("response_type", "code"),
+            ("response_mode", "form_post"),
+            ("scope", "name email"),
+            ("state", "State123"),
+            ("nonce", "Nonce456"),
+        ];
+        assert_eq!(pairs.len(), expected.len(), "no duplicate and no extra parameter");
+        for (key, value) in expected {
+            let values = pairs
+                .iter()
+                .filter(|(k, _)| k == key)
+                .map(|(_, v)| v.as_ref())
+                .collect::<Vec<_>>();
+            assert_eq!(values, [value], "{key}");
+        }
+
+        // parameters an endpoint already has are kept, the others are appended
+        let request = AppleAuthorizeRequest {
+            authorization_endpoint: "http://127.0.0.1:8081/auth/v1/dev/apple/authorize?mock=first",
+            ..request
+        };
+        let url = reqwest::Url::parse(&request.url()).unwrap();
+        let pairs = url.query_pairs().collect::<Vec<_>>();
+        assert_eq!(pairs.len(), expected.len() + 1);
+        assert_eq!(pairs[0], ("mock".into(), "first".into()));
+    }
 
     #[test]
     fn test_validate_atproto_identifier() {

@@ -79,6 +79,19 @@ pub static COOKIE_MFA: &str = "RauthyMfa";
 pub static COOKIE_LOCALE: &str = "locale";
 pub static COOKIE_UPSTREAM_CALLBACK: &str = "UpstreamAuthCallback";
 pub static PROVIDER_ATPROTO: &str = "atproto";
+
+/// The fixed endpoints of Sign in with Apple. An Apple provider is only ever saved with exactly
+/// these, which is what its `id_token` validation relies on.
+pub static APPLE_ISSUER: &str = "https://appleid.apple.com";
+pub static APPLE_AUTHORIZATION_ENDPOINT: &str = "https://appleid.apple.com/auth/authorize";
+pub static APPLE_TOKEN_ENDPOINT: &str = "https://appleid.apple.com/auth/token";
+pub static APPLE_JWKS_ENDPOINT: &str = "https://appleid.apple.com/auth/keys";
+/// The paths of the dev-only fake Apple below the public URL of this backend. They are only
+/// accepted as the endpoints of an Apple provider in a debug build with dev mode enabled.
+pub static APPLE_MOCK_PATH_ISSUER: &str = "/auth/v1/dev/apple";
+pub static APPLE_MOCK_PATH_AUTHORIZE: &str = "/auth/v1/dev/apple/authorize";
+pub static APPLE_MOCK_PATH_TOKEN: &str = "/auth/v1/dev/apple/token";
+pub static APPLE_MOCK_PATH_KEYS: &str = "/auth/v1/dev/apple/keys";
 pub static PWD_RESET_COOKIE: &str = "rauthy-pwd-reset";
 pub static APP_ID_HEADER: &str = "mfa-app-id";
 pub static CSRF_HEADER: &str = "x-csrf-token";
@@ -108,6 +121,15 @@ pub const PASSWORD_MAX_LEN: u64 = 1024;
 pub const PASSWORD_MAX_LEN_I32: i32 = PASSWORD_MAX_LEN as i32;
 pub static EVENTS_LATEST_LIMIT: u16 = 100;
 pub const UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS: u16 = 300;
+/// Length of the id of an upstream auth callback, which is also the `state` an upstream provider
+/// gets. Random alphanumeric characters, so 32 of them carry about 190 bits.
+pub const UPSTREAM_AUTH_CALLBACK_ID_LEN: usize = 32;
+/// Lifetime in seconds of one signed Apple client secret. Apple accepts up to six months, but
+/// the secret is signed for each token request and only has to outlive that request.
+pub const APPLE_CLIENT_SECRET_LIFETIME_SECS: i64 = 300;
+/// Upper bound in bytes for an Apple `.p8` key as PKCS#8 PEM. A P-256 key is about 240 bytes,
+/// the limit only keeps arbitrary uploads out.
+pub const APPLE_PRIVATE_KEY_MAX_LEN: usize = 1024;
 pub const CACHE_TTL_APP: Option<i64> = Some(43200);
 pub const CACHE_TTL_AUTH_PROVIDER_CALLBACK: Option<i64> =
     Some(UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS as i64);

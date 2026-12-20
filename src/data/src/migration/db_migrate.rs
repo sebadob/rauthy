@@ -1071,6 +1071,7 @@ fn check_feature_version_migrate(version: &semver::Version) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::auth_providers::AuthProviderType;
     use crate::fido_mds::masks::{AttachmentHint, KeyProtection, MdsCertLevel};
 
     /// #2093: a `hiqlite` to Postgres migration panicked on the first `fido_mds_entries` row.
@@ -1102,5 +1103,59 @@ mod tests {
         assert!(!entry.key_protection.contains(KeyProtection::Software));
         assert!(entry.attachment_hint.contains(AttachmentHint::Internal));
         assert_eq!(entry.cert_level, MdsCertLevel::L2);
+    }
+
+    /// `MIGRATE_DB_FROM` reads every provider of a `hiqlite` database by column name, and a row
+    /// it cannot read aborts the whole migration. An Apple provider and a provider without a
+    /// userinfo endpoint (migrations 41 and 42) must both come through.
+    #[test]
+    fn test_sqlite_auth_providers_apple() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations/hiqlite");
+        let mut files = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        files.sort_by_key(|path| {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            name.split('_').next().unwrap().parse::<u32>().unwrap()
+        });
+        let conn = hiqlite::rusqlite::Connection::open_in_memory().unwrap();
+        for file in files {
+            conn.execute_batch(&std::fs::read_to_string(file).unwrap())
+                .unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO auth_providers (id, enabled, name, typ, issuer, authorization_endpoint, \
+            token_endpoint, client_id, secret, scope, use_pkce, apple_team_id, apple_key_id) \
+            VALUES ('apple', 1, 'Apple', 'apple', 'https://appleid.apple.com', \
+            'https://appleid.apple.com/auth/authorize', 'https://appleid.apple.com/auth/token', \
+            'com.example.web', x'0102', 'name+email', 0, 'TEAMID0001', 'KEYID00001'); \
+            INSERT INTO auth_providers (id, enabled, name, typ, issuer, authorization_endpoint, \
+            token_endpoint, client_id, scope, use_pkce, userinfo_endpoint) \
+            VALUES ('oidc', 1, 'OIDC', 'oidc', 'https://idp.example', \
+            'https://idp.example/authorize', 'https://idp.example/token', 'rauthy', 'openid', 1, \
+            'https://idp.example/userinfo');",
+        )
+        .unwrap();
+
+        let mut providers =
+            query_sqlite::<AuthProvider>(&conn, "SELECT * FROM auth_providers").unwrap();
+        providers.sort_by(|a, b| a.id.cmp(&b.id));
+
+        assert_eq!(providers.len(), 2);
+        let apple = &providers[0];
+        assert_eq!(apple.typ, AuthProviderType::Apple);
+        assert_eq!(apple.apple_team_id.as_deref(), Some("TEAMID0001"));
+        assert_eq!(apple.apple_key_id.as_deref(), Some("KEYID00001"));
+        assert_eq!(apple.secret.as_deref(), Some([1u8, 2].as_slice()));
+        assert_eq!(apple.userinfo_endpoint, None);
+        let oidc = &providers[1];
+        assert_eq!(oidc.typ, AuthProviderType::OIDC);
+        assert_eq!(
+            oidc.userinfo_endpoint.as_deref(),
+            Some("https://idp.example/userinfo")
+        );
+        assert_eq!(oidc.apple_team_id, None);
+        assert_eq!(oidc.apple_key_id, None);
     }
 }

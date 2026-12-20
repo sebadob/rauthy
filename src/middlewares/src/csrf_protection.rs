@@ -141,6 +141,9 @@ fn is_path_csrf_exception(path: &str) -> bool {
                 // make it possible to fetch public keys from browsers / SPAs
                 || path.starts_with("/oidc/certs")
                 || path == "/atproto/client_metadata"
+                // The cross-site `form_post` of an upstream auth provider. It comes without a
+                // session and only hands a response over to the login that is waiting for it.
+                || path == "/providers/form_post"
                 // FedCM has its own validation mechanisms
                 || path.starts_with("/fed_cm/")
                 // Client Logos
@@ -163,6 +166,7 @@ mod tests {
         assert!(is_path_csrf_exception("/auth/v1/oidc/token"));
         assert!(is_path_csrf_exception("/auth/v1/oidc/certs"));
         assert!(is_path_csrf_exception("/auth/v1/oidc/certs/123"));
+        assert!(is_path_csrf_exception("/auth/v1/providers/form_post"));
         assert!(is_path_csrf_exception("/.well-known/openid-configuration"));
         assert!(is_path_csrf_exception(
             "/auth/v1/.well-known/openid-configuration"
@@ -171,6 +175,11 @@ mod tests {
         // denied
         assert!(!is_path_csrf_exception("/auth/v1/oidc/authorize/refresh"));
         assert!(!is_path_csrf_exception("/auth/v1/users"));
+        // only the receiver itself is an exception, nothing else around the providers
+        assert!(!is_path_csrf_exception("/auth/v1/providers/callback"));
+        assert!(!is_path_csrf_exception("/auth/v1/providers/login"));
+        assert!(!is_path_csrf_exception("/auth/v1/providers/form_post/x"));
+        assert!(!is_path_csrf_exception("/auth/v1/providers"));
         assert!(!is_path_csrf_exception("/auth/v1/users/id123"));
         assert!(!is_path_csrf_exception("/docs/v1/whatever"));
         assert!(!is_path_csrf_exception("/"));

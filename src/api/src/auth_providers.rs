@@ -1,11 +1,12 @@
 use crate::{ReqPrincipal, content_len_limit, map_auth_step};
 use actix_web::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
-use actix_web::web::{Json, Query};
+use actix_web::web::{Form, Json, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put, web};
 use futures::StreamExt;
 use rauthy_api_types::auth_providers::{
-    ProviderCallbackRequest, ProviderLinkedUserResponse, ProviderLoginRequest,
-    ProviderLookupRequest, ProviderLookupResponse, ProviderRequest, ProviderResponse,
+    ProviderCallbackRequest, ProviderFormPostRequest, ProviderLinkedUserResponse,
+    ProviderLoginRequest, ProviderLookupRequest, ProviderLookupResponse,
+    ProviderRedirectUrisResponse, ProviderRequest, ProviderResponse,
 };
 use rauthy_api_types::generic::LogoParams;
 use rauthy_api_types::users::{LoginResponse, UserResponse};
@@ -20,6 +21,7 @@ use rauthy_data::entity::pow::PowEntity;
 use rauthy_data::entity::theme::ThemeCssFull;
 use rauthy_data::entity::users::User;
 use rauthy_data::html::HtmlCached;
+use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::oidc::auth_providers;
 use rauthy_service::oidc::auth_providers::login_start::ProviderLoginStart;
@@ -85,7 +87,8 @@ pub async fn post_provider(
         ));
     }
 
-    if !payload.use_pkce && payload.client_secret.is_none() {
+    // an Apple provider is confidential through its signed client secret
+    if !payload.use_pkce && payload.client_secret.is_none() && payload.apple.is_none() {
         return Err(ErrorResponse::new(
             ErrorResponseType::BadRequest,
             "Must at least be a confidential client or use PKCE",
@@ -167,6 +170,62 @@ pub async fn post_provider_login(
         .insert_header((LOCATION, location))
         .cookie(cookie)
         .body(xsrf_token))
+}
+
+/// GET the redirect URIs to register at an upstream auth provider
+///
+/// **Permissions**
+/// - `rauthy_admin`
+#[utoipa::path(
+    get,
+    path = "/providers/redirect_uris",
+    tag = "providers",
+    responses(
+        (status = 200, description = "OK", body = ProviderRedirectUrisResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Forbidden", body = ErrorResponse),
+    ),
+)]
+#[get("/providers/redirect_uris")]
+pub async fn get_provider_redirect_uris(
+    principal: ReqPrincipal,
+) -> Result<HttpResponse, ErrorResponse> {
+    principal.validate_api_key_or_admin_session(AccessGroup::AuthProviders, AccessRights::Read)?;
+
+    let config = RauthyConfig::get();
+    Ok(HttpResponse::Ok().json(ProviderRedirectUrisResponse {
+        callback: config.provider_callback_uri.clone(),
+        form_post: config.provider_callback_uri_form_post.clone(),
+    }))
+}
+
+/// Receiver for the `form_post` authorization response of an upstream auth provider
+///
+/// This is where a provider like Apple makes the browser post its authorization response. The
+/// request is cross-site and comes without a session, and it does not log anyone in: the
+/// response is stored for the login it belongs to, and the browser is sent on to the callback
+/// page, which finishes the login like for every other provider.
+#[utoipa::path(
+    post,
+    path = "/providers/form_post",
+    tag = "providers",
+    request_body(
+        content = ProviderFormPostRequest,
+        content_type = "application/x-www-form-urlencoded"
+    ),
+    responses(
+        (status = 303, description = "See Other, to the callback page"),
+        (status = 400, description = "BadRequest", body = ErrorResponse),
+    ),
+)]
+#[post("/providers/form_post")]
+pub async fn post_provider_form_post(
+    Form(payload): Form<ProviderFormPostRequest>,
+) -> Result<HttpResponse, ErrorResponse> {
+    let location = auth_providers::form_post::form_post(payload).await?;
+    Ok(HttpResponse::SeeOther()
+        .insert_header((LOCATION, location))
+        .finish())
 }
 
 #[get("/providers/callback")]
@@ -320,7 +379,8 @@ pub async fn put_provider(
         ));
     }
 
-    if !payload.use_pkce && payload.client_secret.is_none() {
+    // an Apple provider is confidential through its signed client secret
+    if !payload.use_pkce && payload.client_secret.is_none() && payload.apple.is_none() {
         return Err(ErrorResponse::new(
             ErrorResponseType::BadRequest,
             "Must at least be a confidential client or use PKCE",

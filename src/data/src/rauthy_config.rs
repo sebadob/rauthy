@@ -87,6 +87,8 @@ pub struct RauthyConfig {
     pub log_level_access: LogLevelAccess,
     pub provider_callback_uri: String,
     pub provider_callback_uri_encoded: String,
+    /// The redirect URI of a provider that answers with a `form_post`, like Apple.
+    pub provider_callback_uri_form_post: String,
     pub pub_url_with_scheme: String,
     pub tx_email: mpsc::Sender<(EMail, EMailCallback)>,
     pub tx_events: flume::Sender<Event>,
@@ -210,6 +212,12 @@ impl RauthyConfig {
         let provider_callback_uri_encoded = provider_callback_uri
             .replace(':', "%3A")
             .replace('/', "%2F");
+        // Not below `/providers/callback` on purpose: the receiver is a backend route, while the
+        // callback itself is a page of the UI.
+        let provider_callback_uri_form_post = provider_callback_uri
+            .strip_suffix("/callback")
+            .map(|base| format!("{base}/form_post"))
+            .expect("the provider callback URI to end with `/callback`");
 
         #[cfg(target_os = "windows")]
         let pub_url_with_scheme = {
@@ -251,6 +259,7 @@ impl RauthyConfig {
             log_level_access,
             provider_callback_uri,
             provider_callback_uri_encoded,
+            provider_callback_uri_form_post,
             pub_url_with_scheme,
             tx_email,
             tx_events,
