@@ -188,8 +188,10 @@ pages, and its light theme colors style the E-Mails Rauthy sends.
 
 - **Token signature verification fails.** If the application cannot verify `EdDSA`, change both
   **Access Token Algorithm** and **ID Token Algorithm** to `RS256` under **Tokens**.
-- **`'code_challenge' is missing`.** Enable `S256` in the application. Only if a confidential
-  client lacks PKCE support, uncheck `S256` under **Login** → **PKCE** and leave `plain` unchecked.
+- **`'code_challenge' is missing`.** Once a PKCE method is checked for a client, PKCE is not
+  optional: Rauthy rejects every request without a valid challenge. Enable `S256` in the
+  application. Only if a confidential client lacks PKCE support, uncheck `S256` under **Login** →
+  **PKCE** and leave `plain` unchecked.
 - **Missing `groups` claim.** If the application does not request `groups`, add it to
   **Default Scopes** under **Tokens**.
 - **No refresh token.** Enable `refresh_token` under **Login** → **Authentication Flows**.

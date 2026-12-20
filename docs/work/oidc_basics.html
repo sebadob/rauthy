@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-fe86d664.js";
+            window.path_to_searchindex_js = "../searchindex-9921e60e.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-bc173cd5.js"></script>
@@ -358,8 +358,10 @@ pages, and its light theme colors style the E-Mails Rauthy sends.</p>
 <ul>
 <li><strong>Token signature verification fails.</strong> If the application cannot verify <code>EdDSA</code>, change both
 <strong>Access Token Algorithm</strong> and <strong>ID Token Algorithm</strong> to <code>RS256</code> under <strong>Tokens</strong>.</li>
-<li><strong><code>'code_challenge' is missing</code>.</strong> Enable <code>S256</code> in the application. Only if a confidential
-client lacks PKCE support, uncheck <code>S256</code> under <strong>Login</strong> → <strong>PKCE</strong> and leave <code>plain</code> unchecked.</li>
+<li><strong><code>'code_challenge' is missing</code>.</strong> Once a PKCE method is checked for a client, PKCE is not
+optional: Rauthy rejects every request without a valid challenge. Enable <code>S256</code> in the
+application. Only if a confidential client lacks PKCE support, uncheck <code>S256</code> under <strong>Login</strong> →
+<strong>PKCE</strong> and leave <code>plain</code> unchecked.</li>
 <li><strong>Missing <code>groups</code> claim.</strong> If the application does not request <code>groups</code>, add it to
 <strong>Default Scopes</strong> under <strong>Tokens</strong>.</li>
 <li><strong>No refresh token.</strong> Enable <code>refresh_token</code> under <strong>Login</strong> → <strong>Authentication Flows</strong>.</li>
