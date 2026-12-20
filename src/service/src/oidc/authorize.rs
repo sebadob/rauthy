@@ -71,6 +71,12 @@ pub async fn post_authorize(
         .validate_enabled()
         .and_then(|()| client.validate_redirect_uri(&req_data.redirect_uri))
         .and_then(|()| client.validate_flow(GrantType::AuthorizationCode))
+        .and_then(|()| {
+            client.validate_code_challenge(
+                req_data.code_challenge.as_deref(),
+                req_data.code_challenge_method.as_deref(),
+            )
+        })
         .and_then(|()| client.get_validated_origin_header(req));
     let header_origin = match client_checks {
         Ok(origin) => origin,
@@ -380,7 +386,10 @@ pub(crate) async fn finish_authorize(
         })?;
     client.validate_user_groups(&user)?;
     client.validate_redirect_uri(&data.redirect_uri)?;
-    client.validate_code_challenge(&data.code_challenge, &data.code_challenge_method)?;
+    client.validate_code_challenge(
+        data.code_challenge.as_deref(),
+        data.code_challenge_method.as_deref(),
+    )?;
 
     if let Some(resource) = data.resource.as_deref() {
         client.validate_resource_request(resource)?;

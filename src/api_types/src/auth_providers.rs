@@ -3,7 +3,8 @@ use crate::oidc::LoginConsent;
 use hiqlite::macros::FromRow;
 use rauthy_common::regex::{
     RE_ALNUM, RE_ATPROTO_HANDLE, RE_CLAIM_VALUE, RE_CLIENT_ID, RE_CLIENT_NAME, RE_CODE_CHALLENGE,
-    RE_JSON_PATH, RE_RESOURCE, RE_ROLE_GROUP_TARGET, RE_SCOPE_SPACE, RE_URI,
+    RE_CODE_CHALLENGE_METHOD, RE_JSON_PATH, RE_RESOURCE, RE_ROLE_GROUP_TARGET, RE_SCOPE_SPACE,
+    RE_URI,
 };
 use rauthy_derive::FromPgRow;
 use serde::{Deserialize, Serialize};
@@ -188,8 +189,8 @@ pub struct ProviderLoginRequest {
     /// Validation: `[a-zA-Z0-9-._~]{43,128}`
     #[validate(regex(path = "*RE_CODE_CHALLENGE", code = "[a-zA-Z0-9-._~]{43,128}"))]
     pub code_challenge: Option<String>,
-    /// Validation: `[a-zA-Z0-9]`
-    #[validate(regex(path = "*RE_ALNUM", code = "[a-zA-Z0-9]"))]
+    /// Validation: `plain|S256`
+    #[validate(regex(path = "*RE_CODE_CHALLENGE_METHOD", code = "plain|S256"))]
     pub code_challenge_method: Option<String>,
     /// RFC 8707 resource indicator from the authorization request. Carried
     /// through the upstream-provider round trip and into the auth code, exactly
@@ -362,5 +363,38 @@ mod tests {
             req.validate().is_err(),
             "RFC 8707 forbids a fragment in `resource`; validation must reject it"
         );
+    }
+
+    #[test]
+    fn provider_login_request_validates_code_challenge_method() {
+        let base = r#"
+            "client_id": "my-client",
+            "redirect_uri": "https://app.example.com/callback",
+            "pow": "abc123",
+            "provider_id": "google",
+            "pkce_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM""#;
+        for valid in [None, Some("S256"), Some("plain")] {
+            let method_field = match valid {
+                Some(m) => format!(",\n            \"code_challenge_method\": \"{m}\""),
+                None => String::new(),
+            };
+            let json = format!("{{{base}{method_field}\n        }}");
+            let req: ProviderLoginRequest = serde_json::from_str(&json).expect("must deserialize");
+            assert!(
+                req.validate().is_ok(),
+                "method {valid:?} should pass validation"
+            );
+        }
+
+        for invalid in ["S", "256", "la", "MD5", ""] {
+            let json = format!(
+                "{{{base},\n            \"code_challenge_method\": \"{invalid}\"\n        }}"
+            );
+            let req: ProviderLoginRequest = serde_json::from_str(&json).expect("must deserialize");
+            assert!(
+                req.validate().is_err(),
+                "method '{invalid}' must fail validation"
+            );
+        }
     }
 }

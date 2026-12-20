@@ -365,8 +365,8 @@ pub struct LoginRefreshRequest {
     /// Validation: `[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$`
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$"))]
     pub code_challenge: Option<String>,
-    /// Validation: `[a-zA-Z0-9]`
-    #[validate(regex(path = "*RE_ALNUM", code = "[a-zA-Z0-9]"))]
+    /// Validation: `plain|S256`
+    #[validate(regex(path = "*RE_CODE_CHALLENGE_METHOD", code = "plain|S256"))]
     pub code_challenge_method: Option<String>,
     /// RFC 8707 resource indicator forwarded from the authorization request, carried
     /// into the auth code so the issued access token can be audience-restricted.
@@ -907,5 +907,41 @@ mod tests {
             req.validate().is_err(),
             "a resource containing a URI fragment must fail validation"
         );
+    }
+
+    #[test]
+    fn login_refresh_request_validates_code_challenge_method() {
+        for valid in [None, Some("S256"), Some("plain")] {
+            let method_field = match valid {
+                Some(m) => format!(",\n            \"code_challenge_method\": \"{m}\""),
+                None => String::new(),
+            };
+            let json = format!(
+                r#"{{
+            "client_id": "my-client",
+            "redirect_uri": "https://app.example.com/callback"{method_field}
+        }}"#
+            );
+            let req: LoginRefreshRequest = serde_json::from_str(&json).expect("must deserialize");
+            assert!(
+                req.validate().is_ok(),
+                "method {valid:?} should pass validation"
+            );
+        }
+
+        for invalid in ["S", "256", "la", "MD5", ""] {
+            let json = format!(
+                r#"{{
+            "client_id": "my-client",
+            "redirect_uri": "https://app.example.com/callback",
+            "code_challenge_method": "{invalid}"
+        }}"#
+            );
+            let req: LoginRefreshRequest = serde_json::from_str(&json).expect("must deserialize");
+            assert!(
+                req.validate().is_err(),
+                "method '{invalid}' must fail validation"
+            );
+        }
     }
 }

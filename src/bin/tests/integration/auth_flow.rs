@@ -3,8 +3,8 @@ use crate::common::{
     assert_code_invalid_grant, assert_refresh_invalid_grant, authorization_response_params,
     authorization_response_params_decoded, code_state_from_headers, cookie_csrf_headers_from_res,
     create_test_client, decode_claims, delete_test_client, get_auth_headers, get_backend_url,
-    get_client, get_issuer, get_solved_pow, get_token_set_init_client, init_client_bcl_uri,
-    password_token_set_for, put_client, refresh, send_login, session_headers, update_request,
+    get_client, get_issuer, get_solved_pow, get_token_set_init_client, password_token_set_for,
+    put_client, refresh, send_login, session_headers, update_request,
 };
 use crate::{expect_status, expect_status_json};
 use actix_web::{App, HttpResponse, HttpServer, http, web};
@@ -15,9 +15,10 @@ use pretty_assertions::assert_eq;
 use rauthy_api_types::clients::{ClientResponse, NewClientRequest, UpdateClientRequest};
 use rauthy_api_types::generic::KeepAliveResponse;
 use rauthy_api_types::oidc::{
-    GrantType, JktClaim, JwkKeyPairAlg, LoginRefreshRequest, LoginRequest, TokenInfo, TokenRequest,
+    GrantType, JktClaim, LoginRefreshRequest, LoginRequest, TokenInfo, TokenRequest,
     TokenRevocationRequest, TokenValidationRequest,
 };
+use rauthy_api_types::users::UserResponse;
 use rauthy_common::constants::{
     APPLICATION_JSON, DPOP_TOKEN_ENDPOINT, HEADER_DPOP_NONCE, TOKEN_DPOP,
 };
@@ -764,102 +765,54 @@ async fn test_authorization_code_flow() -> Result<(), Box<dyn Error>> {
     // should be 400 - code_challenge is missing
     expect_status!(res, 400);
 
-    // disable pkce for the init client
-    let mut update_client = UpdateClientRequest {
-        name: Some("Init Client".to_string()),
-        confidential: true,
-        redirect_uris: vec!["http://localhost:3000/oidc/callback".to_string()],
-        post_logout_redirect_uris: Some(vec!["http://localhost:8080".to_string()]),
-        allowed_origins: Some(vec!["http://localhost:8080".to_string()]),
-        enabled: true,
-        flows_enabled: vec![
-            GrantType::AuthorizationCode,
-            GrantType::Password,
-            GrantType::ClientCredentials,
-            GrantType::RefreshToken,
-        ],
-        access_token_alg: JwkKeyPairAlg::RS384,
-        id_token_alg: JwkKeyPairAlg::EdDSA,
-        auth_code_lifetime: 120,
-        access_token_lifetime: 60,
-        scopes: vec![
-            "openid".to_string(),
-            "email".to_string(),
-            "profile".to_string(),
-            "groups".to_string(),
-        ],
-        default_scopes: vec![
-            "openid".to_string(),
-            "email".to_string(),
-            "profile".to_string(), // needed for user picture tests later on
-        ],
-        challenges: None,
-        force_mfa: false,
-        client_uri: None,
-        contacts: None,
-        backchannel_logout_uri: Some(init_client_bcl_uri()),
-        restrict_group_prefix: None,
-        claims: None,
-        claims_at_root: false,
-        allowed_resources: None,
-        default_aud: None,
-        consent: None,
-        actor_same_client: false,
-        scim: None,
-    };
-    let url_client = format!("{}/clients/{}", backend_url, CLIENT_ID);
+    // disable pkce on a dedicated client so parallel tests on `init_client` are not affected
+    let no_pkce_client = create_test_client(&TestClientSetup {
+        name: "Auth Code Flow Without PKCE".to_string(),
+        flows: vec![GrantType::AuthorizationCode, GrantType::RefreshToken],
+        redirect_uri: redirect_uri.to_string(),
+        post_logout_redirect_uris: vec![],
+        backchannel_logout_uri: None,
+    })
+    .await?;
     let auth_headers = get_auth_headers().await?;
-    println!("{:?}", auth_headers);
-    let res = reqwest::Client::new()
-        .put(&url_client)
-        .headers(auth_headers.clone())
-        .json(&update_client)
-        .send()
-        .await?;
-    expect_status!(res, 200);
+    let http = reqwest::Client::new();
+    let mut upd = update_request(get_client(&auth_headers, &no_pkce_client.id).await?);
+    upd.challenges = None;
+    upd.access_token_lifetime = 60;
+    put_client(&http, &auth_headers, &no_pkce_client.id, &upd).await?;
 
-    let url_auth = format!("{}/oidc/authorize?{}", backend_url, query);
+    let url_auth = format!(
+        "{}/oidc/authorize?client_id={}&redirect_uri={}&response_type=code",
+        backend_url, no_pkce_client.id, redirect_uri,
+    );
     let mut res = reqwest::get(&url_auth).await?;
     res = expect_status!(res, 200);
     let headers = cookie_csrf_headers_from_res(res).await?;
 
     let state = "SomeStateThatShouldBeReturned";
+    req_login.client_id = no_pkce_client.id.clone();
     req_login.code_challenge_method = None;
     req_login.code_challenge = None;
     req_login.state = Some(state.to_string());
     req_login.pow = get_solved_pow().await;
-    let mut res = reqwest::Client::new()
-        .post(&url_auth)
-        .headers(headers)
-        .json(&req_login)
-        .send()
-        .await?;
+    let mut res = send_login(&http, &url_auth, &headers, req_login).await;
     res = expect_status!(res, 202);
     let (code, state_check) = code_state_from_headers(&res)?;
     println!("1");
     assert_eq!(state, state_check.unwrap());
 
+    req_token.client_id = Some(no_pkce_client.id.clone());
+    req_token.client_secret = Some(no_pkce_client.secret.clone());
     req_token.code = Some(code);
-    let res = reqwest::Client::new()
-        .post(&url_token)
-        .form(&req_token)
-        .send()
-        .await?;
+    req_token.code_verifier = None;
+    let res = http.post(&url_token).form(&req_token).send().await?;
     let ts = expect_status_json!(res, 200, TokenSet);
     assert!(!ts.access_token.is_empty());
     assert!(ts.id_token.is_some());
     assert!(ts.refresh_token.is_some());
     assert_eq!(ts.expires_in, 60);
 
-    // now clean up and change back the pkce for the client
-    update_client.challenges = Some(vec!["S256".to_string(), "plain".to_string()]);
-    let res = reqwest::Client::new()
-        .put(&url_client)
-        .headers(auth_headers.clone())
-        .json(&update_client)
-        .send()
-        .await?;
-    expect_status!(res, 200);
+    delete_test_client(&no_pkce_client.id).await?;
 
     Ok(())
 }
@@ -1998,5 +1951,394 @@ async fn test_dcr_rejects_unsupported_grant() -> Result<(), Box<dyn Error>> {
     // deserialization fails before the IP rate-limit, so this is a deterministic 400
     expect_status!(res, 400);
 
+    Ok(())
+}
+
+// A static confidential client with `challenges = None` accepts optional S256 PKCE end-to-end
+// (GET /authorize, POST /authorize, POST /authorize/refresh, and verifier enforcement at /token)
+// while keeping non-PKCE logins working unchanged.
+#[tokio::test]
+async fn test_authorize_confidential_no_pkce_optional_s256() -> Result<(), Box<dyn Error>> {
+    let backend_url = get_backend_url();
+    let redirect_uri = "http://localhost:3000/oidc/callback";
+    let test_client = create_test_client(&TestClientSetup {
+        name: "Confidential Optional PKCE".to_string(),
+        flows: vec![GrantType::AuthorizationCode],
+        redirect_uri: redirect_uri.to_string(),
+        post_logout_redirect_uris: vec![],
+        backchannel_logout_uri: None,
+    })
+    .await?;
+
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let admin = get_auth_headers().await?;
+
+    // Clear configured challenges (`challenges = None`) on this confidential client.
+    let mut upd = update_request(get_client(&admin, &test_client.id).await?);
+    upd.challenges = None;
+    put_client(&http, &admin, &test_client.id, &upd).await?;
+
+    let test_user = TestUser::new("Optional Pkce", USER_PASSWORD).await?;
+    let challenge = challenge_s256();
+    let url_auth = format!("{backend_url}/oidc/authorize");
+    let url_refresh = format!("{backend_url}/oidc/authorize/refresh");
+    let url_token = format!("{backend_url}/oidc/token");
+
+    // 1. Optional S256 on GET + POST /oidc/authorize
+    let res = http
+        .get(authorize_url_s256(&test_client.id, redirect_uri, ""))
+        .send()
+        .await?;
+    let res = expect_status!(res, 200);
+    let headers = cookie_csrf_headers_from_res(res).await?;
+
+    let make_login = |cc: Option<String>, ccm: Option<String>| LoginRequest {
+        email: Some(test_user.user.email.clone()),
+        password: Some(USER_PASSWORD.to_string()),
+        pow: String::new(),
+        client_id: test_client.id.clone(),
+        redirect_uri: redirect_uri.to_string(),
+        scopes: None,
+        state: Some("opt_s256".to_string()),
+        nonce: None,
+        code_challenge: cc,
+        code_challenge_method: ccm,
+        resource: None,
+        resident_key_token: None,
+        fwda: None,
+        consent: None,
+    };
+
+    let mut req_login = make_login(Some(challenge.clone()), Some("S256".to_string()));
+    req_login.pow = get_solved_pow().await;
+    let res = send_login(&http, &url_auth, &headers, req_login.clone()).await;
+    let res = expect_status!(res, 202);
+    let (code, state) = code_state_from_headers(&res)?;
+    assert_eq!(state.as_deref(), Some("opt_s256"));
+
+    // Token endpoint must enforce the optional challenge: missing verifier fails
+    let mut req_token = TokenRequest {
+        grant_type: GrantType::AuthorizationCode,
+        code: Some(code),
+        redirect_uri: Some(redirect_uri.to_string()),
+        client_id: Some(test_client.id.clone()),
+        client_secret: Some(test_client.secret.clone()),
+        ..Default::default()
+    };
+    let res = http.post(&url_token).form(&req_token).send().await?;
+    let res = expect_status!(res, 400);
+    let err: ErrorResponse = res.json().await?;
+    assert_eq!(err.error, ErrorResponseType::BadRequest);
+    assert_eq!(err.message, "'code_verifier' is missing");
+
+    // Wrong verifier fails with invalid_grant
+    req_login.pow = get_solved_pow().await;
+    let res = send_login(&http, &url_auth, &headers, req_login.clone()).await;
+    let res = expect_status!(res, 202);
+    let (code, _) = code_state_from_headers(&res)?;
+    req_token.code = Some(code);
+    req_token.code_verifier = Some("wrong_verifier_value_0123456789012345678901234567".to_string());
+    let res = http.post(&url_token).form(&req_token).send().await?;
+    assert_code_invalid_grant(res, "'code_verifier' does not match the challenge").await;
+
+    // Matching verifier succeeds
+    req_login.pow = get_solved_pow().await;
+    let res = send_login(&http, &url_auth, &headers, req_login).await;
+    let res = expect_status!(res, 202);
+    let (code, _) = code_state_from_headers(&res)?;
+    req_token.code = Some(code);
+    req_token.code_verifier = Some(CHALLENGE_PLAIN.to_string());
+    let res = http.post(&url_token).form(&req_token).send().await?;
+    let ts = expect_status_json!(res, 200, TokenSet);
+    assert!(!ts.access_token.is_empty());
+
+    // 2. Optional S256 on POST /oidc/authorize/refresh with the authenticated session
+    let refresh_req = LoginRefreshRequest {
+        client_id: test_client.id.clone(),
+        redirect_uri: redirect_uri.to_string(),
+        scopes: None,
+        state: Some("opt_s256_refresh".to_string()),
+        nonce: None,
+        code_challenge: Some(challenge),
+        code_challenge_method: Some("S256".to_string()),
+        resource: None,
+        fwda: None,
+        consent: None,
+    };
+    let res = http
+        .post(&url_refresh)
+        .headers(headers.clone())
+        .json(&refresh_req)
+        .send()
+        .await?;
+    let res = expect_status!(res, 202);
+    let (code, state) = code_state_from_headers(&res)?;
+    assert_eq!(state.as_deref(), Some("opt_s256_refresh"));
+    req_token.code = Some(code);
+    req_token.code_verifier = Some(CHALLENGE_PLAIN.to_string());
+    let res = http.post(&url_token).form(&req_token).send().await?;
+    let ts = expect_status_json!(res, 200, TokenSet);
+    assert!(!ts.access_token.is_empty());
+
+    // Disallowed PKCE methods (`plain`, omitted method, or invalid substring `"S"`) are rejected
+    // on POST /oidc/authorize/refresh too.
+    for (bad_challenge, bad_method, expected_msg) in [
+        (
+            CHALLENGE_PLAIN.to_string(),
+            Some("plain".to_string()),
+            Some("'code_challenge' not enabled for this client"),
+        ),
+        (
+            CHALLENGE_PLAIN.to_string(),
+            None,
+            Some("'code_challenge' not enabled for this client"),
+        ),
+        (challenge_s256(), Some("S".to_string()), None),
+    ] {
+        let bad_refresh = LoginRefreshRequest {
+            client_id: test_client.id.clone(),
+            redirect_uri: redirect_uri.to_string(),
+            scopes: None,
+            state: Some("bad_refresh".to_string()),
+            nonce: None,
+            code_challenge: Some(bad_challenge),
+            code_challenge_method: bad_method,
+            resource: None,
+            fwda: None,
+            consent: None,
+        };
+        let res = http
+            .post(&url_refresh)
+            .headers(headers.clone())
+            .json(&bad_refresh)
+            .send()
+            .await?;
+        let res = expect_status!(res, 400);
+        if let Some(msg) = expected_msg {
+            let err: ErrorResponse = res.json().await?;
+            assert_eq!(err.message, msg);
+        }
+    }
+
+    // 3. Confidential client without PKCE keeps working when no challenge is sent, and rejects
+    // an unsolicited `code_verifier` at /oidc/token (RFC 9700 §2.1.1 downgrade defense).
+    let url_no_pkce = format!(
+        "{}?client_id={}&redirect_uri={}&response_type=code&state=no_pkce",
+        url_auth, test_client.id, redirect_uri,
+    );
+    let res = http.get(&url_no_pkce).send().await?;
+    let res = expect_status!(res, 200);
+    let headers_no_pkce = cookie_csrf_headers_from_res(res).await?;
+
+    let mut req_no_pkce = make_login(None, None);
+    req_no_pkce.pow = get_solved_pow().await;
+    let res = send_login(&http, &url_auth, &headers_no_pkce, req_no_pkce.clone()).await;
+    let res = expect_status!(res, 202);
+    let (code, _) = code_state_from_headers(&res)?;
+    req_token.code = Some(code);
+    req_token.code_verifier = Some(CHALLENGE_PLAIN.to_string());
+    let res = http.post(&url_token).form(&req_token).send().await?;
+    assert_code_invalid_grant(res, "unexpected 'code_verifier'").await;
+
+    req_no_pkce.pow = get_solved_pow().await;
+    let res = send_login(&http, &url_auth, &headers_no_pkce, req_no_pkce).await;
+    let res = expect_status!(res, 202);
+    let (code, _) = code_state_from_headers(&res)?;
+    req_token.code = Some(code);
+    req_token.code_verifier = None;
+    let res = http.post(&url_token).form(&req_token).send().await?;
+    let ts = expect_status_json!(res, 200, TokenSet);
+    assert!(!ts.access_token.is_empty());
+
+    test_user.delete().await?;
+    delete_test_client(&test_client.id).await?;
+    Ok(())
+}
+
+// Disallowed PKCE parameters (`plain` or omitted method on a `challenges = None` confidential
+// client) must be rejected immediately on GET /authorize and before password authentication on
+// POST /authorize so no login side effects (such as recording `last_login`) occur.
+#[tokio::test]
+async fn test_authorize_confidential_no_pkce_rejects_plain_before_auth()
+-> Result<(), Box<dyn Error>> {
+    let backend_url = get_backend_url();
+    let redirect_uri = "http://localhost:3000/oidc/callback";
+    let test_client = create_test_client(&TestClientSetup {
+        name: "Confidential Reject Plain PKCE".to_string(),
+        flows: vec![GrantType::AuthorizationCode],
+        redirect_uri: redirect_uri.to_string(),
+        post_logout_redirect_uris: vec![],
+        backchannel_logout_uri: None,
+    })
+    .await?;
+
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let admin = get_auth_headers().await?;
+
+    let mut upd = update_request(get_client(&admin, &test_client.id).await?);
+    upd.challenges = None;
+    put_client(&http, &admin, &test_client.id, &upd).await?;
+
+    let test_user = TestUser::new("Reject Plain", USER_PASSWORD).await?;
+    let url_auth = format!("{backend_url}/oidc/authorize");
+
+    // 1. GET /oidc/authorize with `plain` or omitted method fails fast with 400
+    let client_id = &test_client.id;
+    for extra in [
+        format!("&code_challenge={CHALLENGE_PLAIN}&code_challenge_method=plain"),
+        format!("&code_challenge={CHALLENGE_PLAIN}"),
+    ] {
+        let url = format!(
+            "{url_auth}?client_id={client_id}&redirect_uri={redirect_uri}&response_type=code{extra}"
+        );
+        let res = http.get(&url).send().await?;
+        let res = expect_status!(res, 400, "GET with {extra}");
+        let body = res.text().await?;
+        assert!(
+            body.contains("'code_challenge' not enabled for this client"),
+            "unexpected GET 400 body: {body}"
+        );
+    }
+
+    // 2. POST /oidc/authorize with `plain` or omitted method fails before password auth:
+    // `last_login` stays None.
+    let url_valid = format!(
+        "{}?client_id={}&redirect_uri={}&response_type=code",
+        url_auth, test_client.id, redirect_uri,
+    );
+    let res = http.get(&url_valid).send().await?;
+    let res = expect_status!(res, 200);
+    let headers = cookie_csrf_headers_from_res(res).await?;
+
+    for bad_method in [Some("plain".to_string()), None] {
+        let req_login = LoginRequest {
+            email: Some(test_user.user.email.clone()),
+            password: Some(USER_PASSWORD.to_string()),
+            pow: get_solved_pow().await,
+            client_id: test_client.id.clone(),
+            redirect_uri: redirect_uri.to_string(),
+            scopes: None,
+            state: Some("reject_plain".to_string()),
+            nonce: None,
+            code_challenge: Some(CHALLENGE_PLAIN.to_string()),
+            code_challenge_method: bad_method,
+            resource: None,
+            resident_key_token: None,
+            fwda: None,
+            consent: None,
+        };
+        let res = http
+            .post(&url_auth)
+            .headers(headers.clone())
+            .json(&req_login)
+            .send()
+            .await?;
+        let res = expect_status!(res, 400);
+        let err: ErrorResponse = res.json().await?;
+        assert_eq!(err.error, ErrorResponseType::InvalidCredentials);
+    }
+
+    // Crucial invariant: password login must NOT have succeeded before PKCE validation rejected it
+    let user_id = &test_user.user.id;
+    let res = http
+        .get(format!("{backend_url}/users/{user_id}"))
+        .headers(admin)
+        .send()
+        .await?;
+    let user_after = expect_status_json!(res, 200, UserResponse);
+    assert_eq!(
+        user_after.last_login, None,
+        "last_login was recorded despite invalid PKCE params"
+    );
+
+    test_user.delete().await?;
+    delete_test_client(&test_client.id).await?;
+    Ok(())
+}
+
+// RFC 7636 §4.3: when a client enables `plain`, omitting `code_challenge_method` defaults to
+// `plain` consistently across GET /oidc/authorize, POST /oidc/authorize, and POST /oidc/token.
+#[tokio::test]
+async fn test_authorize_omitted_challenge_method_defaults_to_plain() -> Result<(), Box<dyn Error>> {
+    let backend_url = get_backend_url();
+    let redirect_uri = "http://localhost:3000/oidc/callback";
+    let test_client = create_test_client(&TestClientSetup {
+        name: "Omitted Challenge Method Plain".to_string(),
+        flows: vec![GrantType::AuthorizationCode],
+        redirect_uri: redirect_uri.to_string(),
+        post_logout_redirect_uris: vec![],
+        backchannel_logout_uri: None,
+    })
+    .await?;
+
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let admin = get_auth_headers().await?;
+
+    let mut upd = update_request(get_client(&admin, &test_client.id).await?);
+    upd.challenges = Some(vec!["S256".to_string(), "plain".to_string()]);
+    put_client(&http, &admin, &test_client.id, &upd).await?;
+
+    let test_user = TestUser::new("Omitted Method", USER_PASSWORD).await?;
+    let url_auth = format!("{backend_url}/oidc/authorize");
+    let url_token = format!("{backend_url}/oidc/token");
+
+    let url_get = format!(
+        "{}?client_id={}&redirect_uri={}&response_type=code&code_challenge={}",
+        url_auth, test_client.id, redirect_uri, CHALLENGE_PLAIN,
+    );
+    let res = http.get(&url_get).send().await?;
+    let res = expect_status!(res, 200);
+    let headers = cookie_csrf_headers_from_res(res).await?;
+
+    let mut req_login = LoginRequest {
+        email: Some(test_user.user.email.clone()),
+        password: Some(USER_PASSWORD.to_string()),
+        pow: get_solved_pow().await,
+        client_id: test_client.id.clone(),
+        redirect_uri: redirect_uri.to_string(),
+        scopes: None,
+        state: Some("omitted_method".to_string()),
+        nonce: None,
+        code_challenge: Some(CHALLENGE_PLAIN.to_string()),
+        code_challenge_method: None,
+        resource: None,
+        resident_key_token: None,
+        fwda: None,
+        consent: None,
+    };
+    let res = send_login(&http, &url_auth, &headers, req_login.clone()).await;
+    let res = expect_status!(res, 202);
+    let (code, _) = code_state_from_headers(&res)?;
+
+    let mut req_token = TokenRequest {
+        grant_type: GrantType::AuthorizationCode,
+        code: Some(code),
+        redirect_uri: Some(redirect_uri.to_string()),
+        client_id: Some(test_client.id.clone()),
+        client_secret: Some(test_client.secret.clone()),
+        code_verifier: Some("wrong_plain_verifier_value_0123456789012345678901".to_string()),
+        ..Default::default()
+    };
+    let res = http.post(&url_token).form(&req_token).send().await?;
+    assert_code_invalid_grant(res, "'code_verifier' does not match the challenge").await;
+
+    req_login.pow = get_solved_pow().await;
+    let res = send_login(&http, &url_auth, &headers, req_login).await;
+    let res = expect_status!(res, 202);
+    let (code, _) = code_state_from_headers(&res)?;
+    req_token.code = Some(code);
+    req_token.code_verifier = Some(CHALLENGE_PLAIN.to_string());
+    let res = http.post(&url_token).form(&req_token).send().await?;
+    let ts = expect_status_json!(res, 200, TokenSet);
+    assert!(!ts.access_token.is_empty());
+
+    test_user.delete().await?;
+    delete_test_client(&test_client.id).await?;
     Ok(())
 }

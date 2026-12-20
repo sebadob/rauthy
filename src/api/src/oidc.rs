@@ -101,8 +101,8 @@ pub async fn get_authorize(
         &req,
         &params.client_id,
         &params.redirect_uri,
-        &params.code_challenge,
-        &params.code_challenge_method,
+        params.code_challenge.as_deref(),
+        params.code_challenge_method.as_deref(),
     )
     .await
     {
@@ -677,8 +677,8 @@ pub async fn post_authorize_refresh(
         &req,
         &payload.client_id,
         &payload.redirect_uri,
-        &payload.code_challenge,
-        &payload.code_challenge_method,
+        payload.code_challenge.as_deref(),
+        payload.code_challenge_method.as_deref(),
     )
     .await?;
 

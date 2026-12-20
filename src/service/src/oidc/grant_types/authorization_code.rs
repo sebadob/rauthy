@@ -135,35 +135,48 @@ pub async fn grant_type_authorization_code(
             "The Authorization Code has expired",
         ));
     }
-    if code.challenge.is_some() {
-        if req_data.code_verifier.is_none() {
+    if let Some(challenge) = code.challenge.as_deref() {
+        let Some(verifier) = req_data.code_verifier.as_deref() else {
             warn!("'code_verifier' is missing");
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
                 "'code_verifier' is missing",
             ));
-        }
+        };
 
-        if code.challenge_method.as_ref().unwrap().eq("plain") {
-            if !code.challenge.eq(&req_data.code_verifier) {
-                warn!("'code_verifier' does not match the challenge");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::InvalidGrant,
-                    "'code_verifier' does not match the challenge",
-                ));
+        let matches = match code.challenge_method.as_deref() {
+            None | Some("plain") => {
+                constant_time_eq::constant_time_eq(challenge.as_bytes(), verifier.as_bytes())
             }
-        } else {
-            let hash = digest::digest(&digest::SHA256, req_data.code_verifier.unwrap().as_bytes());
-            let hash_base64 = base64_url_encode(hash.as_ref());
+            Some("S256") => {
+                let hash = digest::digest(&digest::SHA256, verifier.as_bytes());
+                let hash_base64 = base64_url_encode(hash.as_ref());
+                constant_time_eq::constant_time_eq(challenge.as_bytes(), hash_base64.as_bytes())
+            }
+            Some(method) => {
+                warn!(
+                    method,
+                    "unsupported 'code_challenge_method' stored on auth code"
+                );
+                false
+            }
+        };
 
-            if code.challenge != Some(hash_base64) {
-                warn!("'code_verifier' does not match the challenge");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::InvalidGrant,
-                    "'code_verifier' does not match the challenge",
-                ));
-            }
+        if !matches {
+            warn!("'code_verifier' does not match the challenge");
+            return Err(ErrorResponse::new(
+                ErrorResponseType::InvalidGrant,
+                "'code_verifier' does not match the challenge",
+            ));
         }
+    } else if req_data.code_verifier.is_some() {
+        // RFC 9700 §2.1.1: reject an unsolicited `code_verifier` for an auth code issued
+        // without a `code_challenge` so a stripped PKCE parameter cannot silently downgrade.
+        warn!("unexpected 'code_verifier' for authorization code without 'code_challenge'");
+        return Err(ErrorResponse::new(
+            ErrorResponseType::InvalidGrant,
+            "unexpected 'code_verifier'",
+        ));
     }
 
     // RFC 8707: a `resource` on the token request may only narrow (here: match) the
