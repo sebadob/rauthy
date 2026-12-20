@@ -1,9 +1,11 @@
 # OIDC Basics
 
-OpenID Connect (OIDC) adds login to OAuth 2.0. Rauthy is the provider and your application is the
-client. In the usual `authorization_code` flow, the client redirects the browser to Rauthy. Once the
-user signs in, Rauthy redirects the browser back to the application with a short-lived code. The
-client exchanges it for an ID token that identifies the user and an access token for API calls.
+OpenID Connect (OIDC) is a superset of OAuth 2.0. On top of OAuth, it adds the `id_token` and the
+user-specific information that comes with it, such as the userinfo endpoint and standard claims.
+Rauthy is the provider and your application is the client. In the usual `authorization_code` flow,
+the client redirects the browser to Rauthy. Once the user signs in, Rauthy redirects the browser
+back to the application with a short-lived code. The client exchanges it for an ID token that
+identifies the user and an access token for API calls.
 
 ## OIDC Discovery and Endpoints
 

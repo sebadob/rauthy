@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d16b95b8.js";
+            window.path_to_searchindex_js = "../searchindex-fe86d664.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-bc173cd5.js"></script>
@@ -175,10 +175,12 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="oidc-basics"><a class="header" href="#oidc-basics">OIDC Basics</a></h1>
-<p>OpenID Connect (OIDC) adds login to OAuth 2.0. Rauthy is the provider and your application is the
-client. In the usual <code>authorization_code</code> flow, the client redirects the browser to Rauthy. Once the
-user signs in, Rauthy redirects the browser back to the application with a short-lived code. The
-client exchanges it for an ID token that identifies the user and an access token for API calls.</p>
+<p>OpenID Connect (OIDC) is a superset of OAuth 2.0. On top of OAuth, it adds the <code>id_token</code> and the
+user-specific information that comes with it, such as the userinfo endpoint and standard claims.
+Rauthy is the provider and your application is the client. In the usual <code>authorization_code</code> flow,
+the client redirects the browser to Rauthy. Once the user signs in, Rauthy redirects the browser
+back to the application with a short-lived code. The client exchanges it for an ID token that
+identifies the user and an access token for API calls.</p>
 <h2 id="oidc-discovery-and-endpoints"><a class="header" href="#oidc-discovery-and-endpoints">OIDC Discovery and Endpoints</a></h2>
 <p>Most applications only need the issuer <code>https://&lt;PUB_URL&gt;/auth/v1/</code> to discover the endpoints.
 Replace <code>&lt;PUB_URL&gt;</code> with the public hostname of your Rauthy instance, including the port if needed.
