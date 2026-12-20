@@ -8,6 +8,9 @@ pub mod dev_handler;
 #[cfg(debug_assertions)]
 pub mod atproto_mock;
 
+#[cfg(debug_assertions)]
+pub mod apple_mock;
+
 // dev-only endpoint - in prod, values will be inserted into the HTML directly.
 // Returns the inner template value, as it would be rendered during prod, inside the body,
 // which is different depending on the id.
@@ -159,5 +162,60 @@ pub async fn post_atproto_mock(
 #[cfg(not(debug_assertions))]
 #[post("/dev/atproto/{typ}")]
 pub async fn post_atproto_mock() -> Result<HttpResponse, ErrorResponse> {
+    Ok(HttpResponse::NotFound().finish())
+}
+
+// The dev-only fake Sign in with Apple, see `apple_mock`. It only answers in a debug build with
+// dev mode enabled, which is also the only setup that accepts it as the endpoints of a provider.
+#[cfg(debug_assertions)]
+#[get("/dev/apple/authorize")]
+pub async fn get_apple_authorize(
+    query: actix_web::web::Query<apple_mock::AppleAuthorizeQuery>,
+    req: actix_web::HttpRequest,
+) -> Result<HttpResponse, ErrorResponse> {
+    apple_mock::get_apple_authorize(query.into_inner(), req.headers())
+}
+
+#[cfg(not(debug_assertions))]
+#[get("/dev/apple/authorize")]
+pub async fn get_apple_authorize() -> Result<HttpResponse, ErrorResponse> {
+    Ok(HttpResponse::NotFound().finish())
+}
+
+#[cfg(debug_assertions)]
+#[post("/dev/apple/token")]
+pub async fn post_apple_token(
+    form: actix_web::web::Form<apple_mock::AppleTokenForm>,
+) -> Result<HttpResponse, ErrorResponse> {
+    apple_mock::post_apple_token(&form)
+}
+
+#[cfg(not(debug_assertions))]
+#[post("/dev/apple/token")]
+pub async fn post_apple_token() -> Result<HttpResponse, ErrorResponse> {
+    Ok(HttpResponse::NotFound().finish())
+}
+
+#[cfg(debug_assertions)]
+#[get("/dev/apple/keys")]
+pub async fn get_apple_keys() -> Result<HttpResponse, ErrorResponse> {
+    apple_mock::get_apple_keys(apple_mock::MockKeySet::Main)
+}
+
+#[cfg(not(debug_assertions))]
+#[get("/dev/apple/keys")]
+pub async fn get_apple_keys() -> Result<HttpResponse, ErrorResponse> {
+    Ok(HttpResponse::NotFound().finish())
+}
+
+#[cfg(debug_assertions)]
+#[get("/dev/apple/keys_alt")]
+pub async fn get_apple_keys_alt() -> Result<HttpResponse, ErrorResponse> {
+    apple_mock::get_apple_keys(apple_mock::MockKeySet::Alt)
+}
+
+#[cfg(not(debug_assertions))]
+#[get("/dev/apple/keys_alt")]
+pub async fn get_apple_keys_alt() -> Result<HttpResponse, ErrorResponse> {
     Ok(HttpResponse::NotFound().finish())
 }

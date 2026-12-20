@@ -4,7 +4,13 @@ use futures::StreamExt;
 use rauthy_api_types::auth_providers::ProviderCallbackRequest;
 use rauthy_api_types::oidc::{LoginRequest, LogoutRequest};
 use rauthy_api_types::users::NewUserRegistrationRequest;
+use rauthy_common::http_client;
+use rauthy_data::entity::auth_provider_apple::{
+    AuthProviderCallbackApple, AuthProviderCallbackApplePost,
+};
+use rauthy_data::entity::auth_providers::AuthProviderCallback;
 use rauthy_data::entity::browser_id::{BrowserId, BrowserIdSetNew};
+use rauthy_data::entity::jwk::JWKSPublicKey;
 use rauthy_data::entity::magic_links::MagicLink;
 use rauthy_data::entity::one_time_password::OneTimePassword;
 use rauthy_data::entity::principal::Principal;
@@ -31,6 +37,21 @@ pub struct DevOtpCodeRequest {
 #[derive(serde::Deserialize)]
 pub struct DevMagicLinkRequest {
     user_id: String,
+}
+
+/// Dev-only: integration tests need a pending upstream login to expire right away instead of
+/// after its timeout.
+#[derive(serde::Deserialize)]
+pub struct DevProviderCallbackRequest {
+    state: String,
+}
+
+/// Dev-only: integration tests need to fetch a key through the remote JWKS cache, which no
+/// public endpoint exposes on its own.
+#[derive(serde::Deserialize)]
+pub struct DevJwksFetchRequest {
+    jwks_uri: String,
+    kid: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -203,6 +224,27 @@ pub async fn post_dev_only_endpoints(
             let payload = serde_json::from_slice::<ProviderCallbackRequest>(bytes)?;
             let principal = web::ReqData::<Principal>::extract(&req).await?;
             auth_providers::post_provider_callback_handle(req, payload, principal).await
+        }
+        "provider_callback_expire" => {
+            // Dev-only helper for integration tests: an upstream login expires after 5 minutes,
+            // so a test of an expired login would have to wait for that long.
+            let payload = serde_json::from_slice::<DevProviderCallbackRequest>(bytes)?;
+            // the callback itself may already be gone, which is fine here
+            let _ = AuthProviderCallback::find_remove(payload.state.clone()).await;
+            AuthProviderCallbackApple::delete_post_slot(&payload.state).await?;
+            AuthProviderCallbackApplePost::find_remove(&payload.state).await?;
+
+            Ok(HttpResponse::Ok().finish())
+        }
+        "jwks_fetch" => {
+            // Dev-only helper for integration tests: fetches one key through the remote JWKS
+            // cache and returns its modulus, so a test can tell which key set answered.
+            let payload = serde_json::from_slice::<DevJwksFetchRequest>(bytes)?;
+            let key =
+                JWKSPublicKey::fetch_remote(http_client(), &payload.jwks_uri, &payload.kid)
+                    .await?;
+
+            Ok(HttpResponse::Ok().body(key.n.unwrap_or_default()))
         }
         "magic_link" => {
             // Dev-only helper for integration tests: a password reset link leaves the backend
