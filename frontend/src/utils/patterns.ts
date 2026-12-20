@@ -5,6 +5,9 @@ export const PATTERN_ATPROTO_ID =
 export const PATTERN_ATTR = '^[a-zA-Z0-9\\-_\\/]{2,32}$';
 export const PATTERN_ATTR_DESC = '^[a-zA-Z0-9\\-_\\/\\s]{0,128}$';
 export const PATTERN_API_KEY = '^[a-zA-Z0-9_\\/\\-]{2,24}$';
+// The 10 characters Apple issues for a Team ID and for a Key ID
+export const PATTERN_APPLE_ID = '^[A-Z0-9]{10}$';
+export const PATTERN_APPLE_SERVICES_ID = String.raw`^[A-Za-z0-9.\-]{1,128}$`;
 export const PATTERN_CITY = '^[a-zA-Z0-9À-ÿ\\-\\p{Zs}]{0,48}$';
 // Technically, the API accepts `PATTERN_CLIENT_ID_EPHEMERAL` everywhere to make resolving via URL possible.
 // However, we don't want to allow that in the UI, as it would be very confusing. We also want to reject IDs

@@ -1,6 +1,6 @@
 import type { CodeChallengeMethod, LoginConsent } from '#api/types/authorize.ts';
 
-export type AuthProviderType = 'auto' | 'custom' | 'github' | 'google' | 'oidc';
+export type AuthProviderType = 'apple' | 'auto' | 'custom' | 'github' | 'google' | 'oidc';
 
 export type ClaimMappingTyp = 'role' | 'group';
 
@@ -12,6 +12,30 @@ export interface ClaimMapping {
     typ: ClaimMappingTyp;
     /// Validation: PATTERN_CLAIM_TARGET_ROLE for `role`, PATTERN_CLAIM_TARGET_GROUP for `group`
     target: string;
+}
+
+/** The Sign in with Apple credentials of an `apple` provider. */
+export interface ProviderAppleRequest {
+    /// Validation: PATTERN_APPLE_ID
+    team_id: string;
+    /// Validation: PATTERN_APPLE_ID
+    key_id: string;
+    /**
+     * The `.p8` key as PKCS#8 PEM, max 1024 bytes. Mandatory on create and when `key_id`
+     * changes; omit it on an update to keep the stored key. It is never returned.
+     */
+    private_key?: string;
+}
+
+export interface ProviderAppleResponse {
+    team_id: string;
+    key_id: string;
+}
+
+export interface ProviderRedirectUrisResponse {
+    callback: string;
+    /** For a provider that answers with a `form_post`, like Apple: its "Return URL". */
+    form_post: string;
 }
 
 export interface ProviderRequest {
@@ -26,8 +50,8 @@ export interface ProviderRequest {
     authorization_endpoint: string;
     /// Validation: PATTERN_URI
     token_endpoint: string;
-    /// Validation: PATTERN_URI
-    userinfo_endpoint: string;
+    /// Validation: PATTERN_URI. Optional: an empty string is rejected, leave it out instead.
+    userinfo_endpoint?: string | null;
 
     use_pkce: boolean;
     client_secret_basic: boolean;
@@ -41,6 +65,8 @@ export interface ProviderRequest {
     client_id: string;
     /// Validation: max 256
     client_secret?: string;
+    /** Mandatory for the `apple` type, where it replaces the `client_secret`. */
+    apple?: ProviderAppleRequest;
     /// Validation: PATTERN_SCOPE_SPACE
     scope: string;
 
@@ -120,9 +146,12 @@ export interface ProviderResponse {
     issuer: string;
     authorization_endpoint: string;
     token_endpoint: string;
-    userinfo_endpoint: string;
+    userinfo_endpoint?: string | null;
     client_id: string;
+    /** Never set for the `apple` type. */
     client_secret?: string;
+    /** Only set for the `apple` type. */
+    apple?: ProviderAppleResponse | null;
     scope: string;
     admin_claim_path?: string;
     admin_claim_value?: string;
@@ -147,7 +176,7 @@ export interface ProviderLookupResponse {
     issuer: string;
     authorization_endpoint: string;
     token_endpoint: string;
-    userinfo_endpoint: string;
+    userinfo_endpoint?: string | null;
     scope: string;
     use_pkce: boolean;
     client_secret_basic: boolean;

@@ -3,7 +3,7 @@
     import Button from '#lib/button/Button.svelte';
     import Input from '#lib/form/Input.svelte';
     import CheckIcon from '#lib/CheckIcon.svelte';
-    import { fetchPost } from '#api/fetch.ts';
+    import { fetchGet, fetchPost } from '#api/fetch.ts';
     import { useI18nAdmin } from '#state/i18n_admin.svelte.ts';
     import ProviderTypePicker, {
         type ProviderMode,
@@ -15,6 +15,7 @@
         AuthProviderType,
         ProviderLookupRequest,
         ProviderLookupResponse,
+        ProviderRedirectUrisResponse,
         ProviderRequest,
     } from '#api/types/auth_provider.ts';
     import { useI18n } from '#state/i18n.svelte.ts';
@@ -74,141 +75,192 @@
     let isAuto = $derived(mode === 'Auto');
     let isCustom = $derived(mode === 'Custom');
     let isOidc = $derived(mode === 'OIDC');
+    let isApple = $derived(mode === 'Apple');
     let isSpecial = $derived(!isAuto && !isCustom && !isOidc);
+
+    // The Apple credentials live outside of `config`, so nothing of them can survive a switch
+    // to another preset. The key is only ever sent, it never comes back from the backend.
+    let appleTeamId = $state('');
+    let appleKeyId = $state('');
+    let applePem = $state('');
+    let returnUrl = $state('');
+
+    // Bumped with every mode switch: an answer that was requested for another mode is stale.
+    let generation = 0;
 
     let formActionLookup = $derived(!(isSpecial || isCustom || lookupSuccess));
     const urlLookup = '/auth/v1/providers/lookup';
     let formAction = $derived(formActionLookup ? urlLookup : '/auth/v1/providers/create');
 
     $effect(() => {
-        if (mode === 'Custom') {
+        if (mode) {
+            let m = mode;
+            untrack(() => {
+                applyMode(m, true);
+            });
+        }
+    });
+
+    /**
+     * Puts the form into the start state of a mode: on a mode switch, and on Reset, so that Reset
+     * keeps the preset that is selected instead of leaving its fields half cleared.
+     *
+     * A switch to Custom (`keepValues`) carries over what the previous selection filled in.
+     */
+    function applyMode(selected: ProviderMode, keepValues = false) {
+        let lookupIssuer = configLookup.issuer;
+        // reset values
+        generation += 1;
+        // whatever the previous mode was still loading is void now
+        isLoading = false;
+        lookupSuccess = false;
+        configLookup = {
+            issuer: '',
+            metadata_url: '',
+        };
+        appleTeamId = '';
+        appleKeyId = '';
+        applePem = '';
+
+        if (selected === 'Custom' && keepValues) {
             // Manual mode keeps whatever the previous selection filled in (preset values or
             // looked-up endpoints), so a preset can be the starting point for e.g. a self-hosted
-            // GitHub, where only the origin needs to change. All fields become editable.
-            untrack(() => {
-                config = {
-                    ...config,
-                    typ: 'custom',
-                    issuer: config.issuer || configLookup.issuer || '',
-                };
-                configLookup = {
-                    issuer: '',
-                    metadata_url: '',
-                };
-            });
-            lookupSuccess = false;
+            // GitHub, where only the origin needs to change. All fields become editable. The
+            // Apple credentials are not part of it: they only belong to the Apple preset.
+            config = {
+                ...config,
+                typ: 'custom',
+                issuer: config.issuer || lookupIssuer || '',
+            };
             return;
         }
 
-        if (mode) {
-            // OIDC / Metadata start from a fresh lookup, presets load their own values
-            lookupSuccess = false;
-            configLookup = {
-                issuer: '',
-                metadata_url: '',
-            };
+        switch (selected) {
+            case 'Apple':
+                // Apple's endpoints are fixed, and the backend accepts no others.
+                config = {
+                    enabled: true,
+                    issuer: 'https://appleid.apple.com',
+                    typ: 'apple',
+                    authorization_endpoint: 'https://appleid.apple.com/auth/authorize',
+                    token_endpoint: 'https://appleid.apple.com/auth/token',
+                    client_secret_basic: false,
+                    client_secret_post: true,
+                    auto_onboarding: false,
+                    auto_link: false,
+                    hide_login: false,
+                    userinfo_endpoint: '',
+                    use_pkce: false,
+                    name: 'Apple',
+                    client_id: '',
+                    client_secret: '',
+                    scope: 'name email',
+                    admin_claim_path: '',
+                    admin_claim_value: '',
+                    mfa_claim_path: '',
+                    mfa_claim_value: '',
+                    claim_mappings: [],
+                };
+                lookupSuccess = true;
+                fetchReturnUrl();
+                break;
+            case 'GitHub':
+                // GitHub does not implement metadata lookup -> configure manually
+                config = {
+                    enabled: true,
 
-            switch (mode) {
-                case 'GitHub':
-                    // GitHub does not implement metadata lookup -> configure manually
-                    config = {
-                        enabled: true,
+                    // fixed values after lookup
+                    issuer: 'github.com',
+                    typ: 'github',
+                    authorization_endpoint: 'https://github.com/login/oauth/authorize',
+                    token_endpoint: 'https://github.com/login/oauth/access_token',
+                    client_secret_basic: true,
+                    client_secret_post: true,
+                    auto_onboarding: false,
+                    auto_link: false,
+                    hide_login: false,
+                    userinfo_endpoint: 'https://api.github.com/user',
+                    use_pkce: false,
 
-                        // fixed values after lookup
-                        issuer: 'github.com',
-                        typ: 'github',
-                        authorization_endpoint: 'https://github.com/login/oauth/authorize',
-                        token_endpoint: 'https://github.com/login/oauth/access_token',
-                        client_secret_basic: true,
-                        client_secret_post: true,
-                        auto_onboarding: false,
-                        auto_link: false,
-                        hide_login: false,
-                        userinfo_endpoint: 'https://api.github.com/user',
-                        use_pkce: false,
+                    // user defined values
+                    name: 'GitHub',
+                    client_id: '',
+                    client_secret: '',
+                    scope: 'user:email',
 
-                        // user defined values
-                        name: 'GitHub',
-                        client_id: '',
-                        client_secret: '',
-                        scope: 'user:email',
+                    admin_claim_path: '',
+                    admin_claim_value: '',
+                    mfa_claim_path: '$.two_factor_authentication',
+                    mfa_claim_value: 'true',
+                    claim_mappings: [],
+                    // maybe additional ones in the future like client_logo
+                };
+                lookupSuccess = true;
+                break;
+            case 'Google':
+                // Google supports oidc metadata lookup. Start from a clean config, so nothing
+                // from a previously selected preset (name, MFA claim, ...) is carried over.
+                config = {
+                    enabled: true,
+                    issuer: '',
+                    typ: 'google',
+                    authorization_endpoint: '',
+                    token_endpoint: '',
+                    client_secret_basic: true,
+                    client_secret_post: false,
+                    auto_onboarding: false,
+                    auto_link: false,
+                    hide_login: false,
+                    userinfo_endpoint: '',
+                    use_pkce: true,
+                    name: 'Google',
+                    client_id: '',
+                    client_secret: '',
+                    scope: '',
+                    admin_claim_path: '',
+                    admin_claim_value: '',
+                    mfa_claim_path: '',
+                    mfa_claim_value: '',
+                    claim_mappings: [],
+                };
+                configLookup = {
+                    issuer: 'accounts.google.com',
+                    metadata_url: '',
+                };
+                onSubmitLookup(urlLookup);
+                break;
+            default:
+                config = {
+                    enabled: true,
 
-                        admin_claim_path: '',
-                        admin_claim_value: '',
-                        mfa_claim_path: '$.two_factor_authentication',
-                        mfa_claim_value: 'true',
-                        claim_mappings: [],
-                        // maybe additional ones in the future like client_logo
-                    };
-                    lookupSuccess = true;
-                    break;
-                case 'Google':
-                    // Google supports oidc metadata lookup. Start from a clean config, so nothing
-                    // from a previously selected preset (name, MFA claim, ...) is carried over.
-                    config = {
-                        enabled: true,
-                        issuer: '',
-                        typ: 'google',
-                        authorization_endpoint: '',
-                        token_endpoint: '',
-                        client_secret_basic: true,
-                        client_secret_post: false,
-                        auto_onboarding: false,
-                        auto_link: false,
-                        hide_login: false,
-                        userinfo_endpoint: '',
-                        use_pkce: true,
-                        name: 'Google',
-                        client_id: '',
-                        client_secret: '',
-                        scope: '',
-                        admin_claim_path: '',
-                        admin_claim_value: '',
-                        mfa_claim_path: '',
-                        mfa_claim_value: '',
-                        claim_mappings: [],
-                    };
-                    configLookup = {
-                        issuer: 'accounts.google.com',
-                        metadata_url: '',
-                    };
-                    untrack(() => {
-                        onSubmitLookup(urlLookup);
-                    });
-                    break;
-                default:
-                    config = {
-                        enabled: true,
+                    // fixed values after lookup
+                    issuer: '',
+                    typ: selected === 'Custom' ? 'custom' : 'oidc',
+                    authorization_endpoint: '',
+                    token_endpoint: '',
+                    client_secret_basic: true,
+                    client_secret_post: false,
+                    auto_onboarding: false,
+                    auto_link: false,
+                    hide_login: false,
+                    userinfo_endpoint: '',
+                    use_pkce: true,
 
-                        // fixed values after lookup
-                        issuer: '',
-                        typ: 'oidc',
-                        authorization_endpoint: '',
-                        token_endpoint: '',
-                        client_secret_basic: true,
-                        client_secret_post: false,
-                        auto_onboarding: false,
-                        auto_link: false,
-                        hide_login: false,
-                        userinfo_endpoint: '',
-                        use_pkce: true,
+                    // user defined values
+                    name: '',
+                    client_id: '',
+                    client_secret: '',
+                    scope: '',
 
-                        // user defined values
-                        name: '',
-                        client_id: '',
-                        client_secret: '',
-                        scope: '',
-
-                        admin_claim_path: '',
-                        admin_claim_value: '',
-                        mfa_claim_path: '',
-                        mfa_claim_value: '',
-                        claim_mappings: [],
-                        // maybe additional ones in the future like client_logo
-                    };
-            }
+                    admin_claim_path: '',
+                    admin_claim_value: '',
+                    mfa_claim_path: '',
+                    mfa_claim_value: '',
+                    claim_mappings: [],
+                    // maybe additional ones in the future like client_logo
+                };
         }
-    });
+    }
 
     $effect(() => {
         if (success) {
@@ -231,14 +283,30 @@
         }
     }
 
-    async function onSubmitConfig(url: string) {
-        if (config.client_secret && !(config.client_secret_basic || config.client_secret_post)) {
-            err = ta.providers.config.errNoAuthMethod;
+    async function fetchReturnUrl() {
+        if (returnUrl) {
             return;
         }
-        if (!config.use_pkce && !config.client_secret) {
-            err = ta.providers.config.errConfidential;
-            return;
+        let res = await fetchGet<ProviderRedirectUrisResponse>('/auth/v1/providers/redirect_uris');
+        if (res.body) {
+            returnUrl = res.body.form_post;
+        }
+    }
+
+    async function onSubmitConfig(url: string) {
+        // Apple has no client secret: its signed secret makes it a confidential client.
+        if (!isApple) {
+            if (
+                config.client_secret &&
+                !(config.client_secret_basic || config.client_secret_post)
+            ) {
+                err = ta.providers.config.errNoAuthMethod;
+                return;
+            }
+            if (!config.use_pkce && !config.client_secret) {
+                err = ta.providers.config.errConfidential;
+                return;
+            }
         }
 
         err = '';
@@ -252,7 +320,8 @@
             issuer: config.issuer,
             authorization_endpoint: config.authorization_endpoint,
             token_endpoint: config.token_endpoint,
-            userinfo_endpoint: config.userinfo_endpoint,
+            // an empty value is no endpoint, and the API rejects an empty string
+            userinfo_endpoint: config.userinfo_endpoint || undefined,
 
             use_pkce: config.use_pkce,
             client_secret_basic: config.client_secret_basic,
@@ -262,7 +331,10 @@
             hide_login: config.hide_login,
 
             client_id: config.client_id,
-            client_secret: config.client_secret,
+            client_secret: isApple ? undefined : config.client_secret,
+            apple: isApple
+                ? { team_id: appleTeamId, key_id: appleKeyId, private_key: applePem }
+                : undefined,
             scope: config.scope.trim(),
 
             admin_claim_path: config.admin_claim_path || undefined,
@@ -298,7 +370,13 @@
             issuer: configLookup.issuer || undefined,
             metadata_url: configLookup.metadata_url || undefined,
         };
+        let requested = generation;
         let res = await fetchPost<ProviderLookupResponse>(url, payload);
+        if (requested !== generation) {
+            // The mode was switched while the lookup was on its way: the answer is for a form
+            // that is gone, and the switch has reset the loading state already.
+            return;
+        }
         if (res.body) {
             config.issuer = res.body.issuer;
             config.authorization_endpoint = res.body.authorization_endpoint;
@@ -326,34 +404,8 @@
     }
 
     function resetValues() {
-        configLookup = {
-            issuer: '',
-            metadata_url: '',
-        };
-        config = {
-            enabled: true,
-            issuer: '',
-            typ: 'oidc',
-            authorization_endpoint: '',
-            token_endpoint: '',
-            userinfo_endpoint: '',
-            use_pkce: true,
-            name: '',
-            client_id: '',
-            client_secret: '',
-            client_secret_basic: true,
-            client_secret_post: false,
-            auto_onboarding: false,
-            auto_link: false,
-            hide_login: false,
-            scope: '',
-            admin_claim_path: '',
-            admin_claim_value: '',
-            mfa_claim_path: '',
-            mfa_claim_value: '',
-        };
         success = false;
-        lookupSuccess = false;
+        applyMode(mode);
     }
 </script>
 
@@ -390,19 +442,22 @@
                 bind:userinfoEndpoint={config.userinfo_endpoint}
                 {inputWidth}
                 disabled={lookupSuccess}
+                hideUserinfo={isApple}
             />
 
-            <div class="checkbox">
-                {#if lookupSuccess}
-                    <LabeledValue label="PKCE">
-                        <CheckIcon checked={config.use_pkce} />
-                    </LabeledValue>
-                {:else}
-                    <InputCheckbox ariaLabel="PKCE" bind:checked={config.use_pkce}>
-                        PKCE
-                    </InputCheckbox>
-                {/if}
-            </div>
+            {#if !isApple}
+                <div class="checkbox">
+                    {#if lookupSuccess}
+                        <LabeledValue label="PKCE">
+                            <CheckIcon checked={config.use_pkce} />
+                        </LabeledValue>
+                    {:else}
+                        <InputCheckbox ariaLabel="PKCE" bind:checked={config.use_pkce}>
+                            PKCE
+                        </InputCheckbox>
+                    {/if}
+                </div>
+            {/if}
 
             <ProviderConfigClientInfo
                 bind:scope={config.scope}
@@ -418,6 +473,11 @@
                 bind:claimMappings={config.claim_mappings}
                 usePKCE={config.use_pkce}
                 {inputWidth}
+                typ={config.typ}
+                bind:appleTeamId
+                bind:appleKeyId
+                bind:applePem
+                {returnUrl}
             />
         {/if}
         <div class="flex gap-05">

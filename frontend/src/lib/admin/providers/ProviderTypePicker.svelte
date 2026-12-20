@@ -1,5 +1,5 @@
 <script module lang="ts">
-    export type ProviderMode = 'OIDC' | 'Auto' | 'Custom' | 'GitHub' | 'Google';
+    export type ProviderMode = 'OIDC' | 'Auto' | 'Custom' | 'Apple' | 'GitHub' | 'Google';
 </script>
 
 <script lang="ts">
@@ -9,6 +9,7 @@
     import IconLink from '#icons/IconLink.svelte';
     import IconAdjustments from '#icons/IconAdjustments.svelte';
     import IconCircleStack from '#icons/IconCircleStack.svelte';
+    import IconBrandApple from '#icons/IconBrandApple.svelte';
     import IconBrandGitHub from '#icons/IconBrandGitHub.svelte';
     import IconBrandGoogle from '#icons/IconBrandGoogle.svelte';
     import IconMagnify from '#icons/IconMagnify.svelte';
@@ -35,10 +36,17 @@
         ];
     });
 
-    // A new preset (e.g. Apple) is one entry here plus its mode in `ProviderAddNew`.
+    // A new preset is one entry here plus its mode in `ProviderAddNew`.
     let presets: Item[] = $derived.by(() => {
         let c = ta.providers.config;
         return [
+            {
+                mode: 'Apple',
+                label: 'Apple',
+                desc: c.modeAppleDesc,
+                icon: IconBrandApple,
+                kind: c.kindFixed,
+            },
             {
                 mode: 'GitHub',
                 label: 'GitHub',

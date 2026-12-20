@@ -9,13 +9,16 @@
         userinfoEndpoint = $bindable(),
         inputWidth,
         disabled,
+        hideUserinfo,
     }: {
         issuer: string;
         authorizationEndpoint: string;
         tokenEndpoint: string;
-        userinfoEndpoint: string;
+        userinfoEndpoint: undefined | null | string;
         inputWidth: string;
         disabled?: boolean;
+        // for a provider that has no userinfo endpoint at all, like Apple
+        hideUserinfo?: boolean;
     } = $props();
 </script>
 
@@ -51,14 +54,15 @@
     width={inputWidth}
     {disabled}
 />
-<Input
-    typ="url"
-    bind:value={userinfoEndpoint}
-    autocomplete="off"
-    label="Userinfo Endpoint"
-    placeholder="Userinfo Endpoint"
-    required
-    pattern={PATTERN_URI}
-    width={inputWidth}
-    {disabled}
-/>
+{#if !hideUserinfo}
+    <Input
+        typ="url"
+        bind:value={userinfoEndpoint}
+        autocomplete="off"
+        label="Userinfo Endpoint"
+        placeholder="Userinfo Endpoint"
+        pattern={PATTERN_URI}
+        width={inputWidth}
+        {disabled}
+    />
+{/if}

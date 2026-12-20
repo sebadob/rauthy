@@ -1,9 +1,13 @@
 <script lang="ts">
     import Button from '#lib/button/Button.svelte';
-    import type { ProviderRequest, ProviderResponse } from '#api/types/auth_provider.ts';
+    import type {
+        ProviderRedirectUrisResponse,
+        ProviderRequest,
+        ProviderResponse,
+    } from '#api/types/auth_provider.ts';
     import IconCheck from '#icons/IconCheck.svelte';
     import Form from '#lib/form/Form.svelte';
-    import { fetchPut } from '#api/fetch.ts';
+    import { fetchGet, fetchPut } from '#api/fetch.ts';
     import { useI18nAdmin } from '#state/i18n_admin.svelte.ts';
     import { useI18n } from '#state/i18n.svelte.ts';
     import LabeledValue from '#lib/LabeledValue.svelte';
@@ -30,8 +34,35 @@
     let err = $state('');
     let success = $state(false);
 
+    let isApple = $derived(provider.typ === 'apple');
+    // The stored key of an Apple provider is never returned. This only holds a new key until it
+    // is saved, and an empty value keeps the stored one.
+    let applePem = $state('');
+    let appleTeamId = $state('');
+    let appleKeyId = $state('');
+    let returnUrl = $state('');
+
     $effect(() => {
         if (provider.id) {
+            appleTeamId = provider.apple?.team_id ?? '';
+            appleKeyId = provider.apple?.key_id ?? '';
+            applePem = '';
+        }
+    });
+
+    $effect(() => {
+        if (isApple && !returnUrl) {
+            fetchGet<ProviderRedirectUrisResponse>('/auth/v1/providers/redirect_uris').then(res => {
+                if (res.body) {
+                    returnUrl = res.body.form_post;
+                }
+            });
+        }
+    });
+
+    $effect(() => {
+        if (provider.id) {
+            provider.userinfo_endpoint = provider.userinfo_endpoint ?? '';
             provider.client_secret = provider.client_secret || '';
             provider.admin_claim_path = provider.admin_claim_path || '';
             provider.admin_claim_value = provider.admin_claim_value || '';
@@ -50,16 +81,19 @@
     async function onSubmit(form: HTMLFormElement, params: URLSearchParams) {
         err = '';
 
-        if (
-            provider.client_secret &&
-            !(provider.client_secret_basic || provider.client_secret_post)
-        ) {
-            err = ta.providers.config.errNoAuthMethod;
-            return;
-        }
-        if (!provider.use_pkce && !provider.client_secret) {
-            err = ta.providers.config.errConfidential;
-            return;
+        // Apple has no client secret: its signed secret makes it a confidential client.
+        if (!isApple) {
+            if (
+                provider.client_secret &&
+                !(provider.client_secret_basic || provider.client_secret_post)
+            ) {
+                err = ta.providers.config.errNoAuthMethod;
+                return;
+            }
+            if (!provider.use_pkce && !provider.client_secret) {
+                err = ta.providers.config.errConfidential;
+                return;
+            }
         }
 
         let payload: ProviderRequest = {
@@ -70,7 +104,8 @@
             issuer: provider.issuer,
             authorization_endpoint: provider.authorization_endpoint,
             token_endpoint: provider.token_endpoint,
-            userinfo_endpoint: provider.userinfo_endpoint,
+            // an empty value is no endpoint, and the API rejects an empty string
+            userinfo_endpoint: provider.userinfo_endpoint || undefined,
 
             use_pkce: provider.use_pkce,
             client_secret_basic: provider.client_secret_basic,
@@ -80,7 +115,15 @@
             hide_login: provider.hide_login,
 
             client_id: provider.client_id,
-            client_secret: provider.client_secret || undefined,
+            client_secret: isApple ? undefined : provider.client_secret || undefined,
+            apple: isApple
+                ? {
+                      team_id: appleTeamId,
+                      key_id: appleKeyId,
+                      // only a new key is sent, leaving it out keeps the stored one
+                      private_key: applePem || undefined,
+                  }
+                : undefined,
             scope: provider.scope.trim(),
 
             admin_claim_path: provider.admin_claim_path || undefined,
@@ -96,6 +139,7 @@
         if (res.error) {
             err = res.error.message;
         } else {
+            applePem = '';
             success = true;
             onSave();
             setTimeout(() => {
@@ -154,6 +198,7 @@
                         bind:tokenEndpoint={provider.token_endpoint}
                         bind:userinfoEndpoint={provider.userinfo_endpoint}
                         {inputWidth}
+                        hideUserinfo={isApple}
                     />
                 </div>
             </Section>
@@ -172,6 +217,12 @@
                 bind:claimMappings={provider.claim_mappings}
                 usePKCE={provider.use_pkce}
                 {inputWidth}
+                typ={provider.typ}
+                bind:appleTeamId
+                bind:appleKeyId
+                bind:applePem
+                appleKeyStored={isApple}
+                {returnUrl}
             >
                 {#snippet clientControls()}
                     <InputCheckbox ariaLabel="PKCE" bind:checked={provider.use_pkce}
