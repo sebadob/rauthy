@@ -21,7 +21,7 @@ use rauthy_common::constants::{
 use rauthy_common::utils::{
     base64_url_encode, base64_url_no_pad_decode, base64_url_no_pad_decode_buf, get_rand,
 };
-use rauthy_common::{http_client, is_hiqlite};
+use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use reqwest::header::CONTENT_TYPE;
@@ -537,20 +537,31 @@ impl JWKSPublicKey {
         Ok(slf)
     }
 
-    /// Tries to fetch a JWKS from a remote location, parses the whole content and caches it by
-    /// `kid`. If the given `kid` exists in the remote JWKS, it will be returned.
+    /// Tries to fetch a JWKS from a remote location, parses the whole content and caches the key
+    /// with the given `kid`, if it exists in the remote JWKS.
     /// This function implements a way of caching that makes a DoS impossible, because it will
     /// cache fetch / deserialization errors as well without making endless requests to invalid
     /// URLs. A JWK will be cached for 1 hour.
-    pub async fn fetch_remote(jwks_uri: &str, kid: String) -> Result<Self, ErrorResponse> {
+    ///
+    /// The cache entry belongs to the `jwks_uri` it came from: a `kid` is only unique inside
+    /// one key set, so a key of one issuer must never answer for another.
+    ///
+    /// The `client` decides how the request is made, for instance whether redirects are
+    /// followed.
+    pub async fn fetch_remote(
+        client: &reqwest::Client,
+        jwks_uri: &str,
+        kid: &str,
+    ) -> Result<Self, ErrorResponse> {
+        let cache_key = Self::remote_cache_key(jwks_uri, kid);
         if let Some(res) = DB::hql()
-            .get::<_, _, Result<Self, ErrorResponse>>(Cache::JwksRemote, kid.clone())
+            .get::<_, _, Result<Self, ErrorResponse>>(Cache::JwksRemote, cache_key.as_str())
             .await?
         {
             return res;
         }
 
-        let res = match http_client()
+        let res = match client
             .get(jwks_uri)
             .header(CONTENT_TYPE, APPLICATION_JSON)
             .send()
@@ -563,7 +574,7 @@ impl JWKSPublicKey {
                             if let Some(key) = jwks
                                 .keys
                                 .into_iter()
-                                .find(|k| k.kid.as_deref() == Some(kid.as_str()))
+                                .find(|k| k.kid.as_deref() == Some(kid))
                             {
                                 if let Err(err) = key.validate_self() {
                                     Err(err)
@@ -602,10 +613,29 @@ impl JWKSPublicKey {
         };
 
         DB::hql()
-            .put(Cache::JwksRemote, kid, &res, Some(3600))
+            .put(
+                Cache::JwksRemote,
+                cache_key,
+                &res,
+                Some(Self::remote_cache_ttl(&res)),
+            )
             .await?;
 
         res
+    }
+
+    /// The length prefix keeps the key unambiguous for any `jwks_uri` / `kid` pair, so
+    /// `("a", "bc")` and `("ab", "c")` never share an entry.
+    #[inline]
+    fn remote_cache_key(jwks_uri: &str, kid: &str) -> String {
+        format!("{}:{jwks_uri}{kid}", jwks_uri.len())
+    }
+
+    /// A found key is kept for an hour. A failure only briefly: it still spares the remote a
+    /// request per token, but a short outage of the key set must not block every login that
+    /// needs it for the whole hour.
+    fn remote_cache_ttl(res: &Result<Self, ErrorResponse>) -> i64 {
+        if res.is_ok() { 3600 } else { 60 }
     }
 
     /// Creates a JWK thumbprint by https://datatracker.ietf.org/doc/html/rfc7638
@@ -1297,6 +1327,45 @@ mod tests {
     use crate::entity::jwk::{JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, JwkKeyPairType};
     use aws_lc_rs::rsa::KeySize;
     use rauthy_common::utils::base64_url_encode;
+    use rauthy_error::{ErrorResponse, ErrorResponseType};
+
+    #[test]
+    fn remote_cache_key_is_unambiguous() {
+        // the same concatenation, split at another position, must be another entry
+        assert_ne!(
+            JWKSPublicKey::remote_cache_key("https://a.example/keys", "bc"),
+            JWKSPublicKey::remote_cache_key("https://a.example/keysb", "c"),
+        );
+        // the same `kid` at two key sets must never share an entry
+        assert_ne!(
+            JWKSPublicKey::remote_cache_key("https://a.example/keys", "kid-1"),
+            JWKSPublicKey::remote_cache_key("https://b.example/keys", "kid-1"),
+        );
+        assert_eq!(
+            JWKSPublicKey::remote_cache_key("https://a.example/keys", "kid-1"),
+            JWKSPublicKey::remote_cache_key("https://a.example/keys", "kid-1"),
+        );
+    }
+
+    #[test]
+    fn remote_cache_keeps_failures_briefly() {
+        let found = Ok(JWKSPublicKey {
+            alg: Some(JwkKeyPairAlg::RS256),
+            kty: JwkKeyPairType::RSA,
+            kid: Some("kid-1".to_string()),
+            n: Some("n".to_string()),
+            e: Some("AQAB".to_string()),
+            x: None,
+            crv: None,
+            pub_key: None,
+        });
+        assert_eq!(JWKSPublicKey::remote_cache_ttl(&found), 3600);
+
+        for typ in [ErrorResponseType::Connection, ErrorResponseType::NotFound] {
+            let failed = Err(ErrorResponse::new(typ, "unavailable"));
+            assert_eq!(JWKSPublicKey::remote_cache_ttl(&failed), 60);
+        }
+    }
 
     #[test]
     fn test_rsa_sign_verify_roundtrip() {

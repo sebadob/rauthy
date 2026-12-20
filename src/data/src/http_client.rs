@@ -15,6 +15,14 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tracing::{debug, warn};
 
+/// The global HTTP client's settings, but without following redirects.
+static NO_REDIRECT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    http_client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("the HTTP client without redirects to be built from a valid config")
+});
+
 /// Parses the configured minimum TLS version and the custom Root CA bundle.
 fn tls_config(vars: &Vars) -> (tls::Version, Vec<Certificate>) {
     let tls_version = match vars.http_client.min_tls.as_ref() {
@@ -88,6 +96,12 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
     }
 
     builder
+}
+
+/// The HTTP client for requests that must be answered by exactly the URL they are sent to: it
+/// has the global timeouts and TLS settings and follows no redirect.
+pub fn http_client_no_redirect() -> &'static reqwest::Client {
+    &NO_REDIRECT
 }
 
 /// Fetcher for documents from external URLs (ephemeral / CIMD clients, consent sources):
