@@ -1,9 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { openEntityDelete } from './helpers/entities.mjs';
 import { test, expect } from './fixtures.mjs';
 import { api } from './helpers/api.mjs';
 import { unique } from './helpers/env.mjs';
 import { makePng } from './helpers/clients.mjs';
-import { chooseOption } from './helpers/ui.mjs';
 import {
     deleteAction,
     deleteQuietly,
@@ -61,12 +61,46 @@ function customPayload(/** @type {string} */ name) {
         client_secret_post: false,
         auto_onboarding: false,
         auto_link: false,
+        hide_login: false,
         client_id: 'e2e-client',
         client_secret: 'e2e-secret',
         scope: 'openid profile',
         admin_claim_path: '$.roles.*',
         admin_claim_value: 'rauthy_admin',
     };
+}
+
+// A valid `.p8` key: the test key of the dev-only fake Apple. The tests run from `frontend/`.
+const APPLE_KEY = readFileSync('../src/api/src/dev_only/apple_mock_key.p8', 'utf8');
+
+/** The tabs of the provider type picker in the "Add New" dialog. */
+function modeTabs(/** @type {import('@playwright/test').Locator} */ dialog) {
+    return dialog.getByRole('radiogroup', { name: 'Provider type' });
+}
+
+/** The list of presets, which the Presets tab opens. */
+function presetList(/** @type {import('@playwright/test').Locator} */ dialog) {
+    return dialog.getByRole('radiogroup', { name: 'Presets' });
+}
+
+/**
+ * Picks a provider type in the "Add New" dialog. The generic types are tabs, the presets are rows
+ * of the list behind the Presets tab. A row is named by its label followed by its kind.
+ * @param {import('@playwright/test').Locator} dialog
+ * @param {'OIDC' | 'Metadata' | 'Custom' | 'Apple' | 'GitHub' | 'Google'} mode
+ */
+async function chooseMode(dialog, mode) {
+    if (mode === 'OIDC' || mode === 'Metadata' || mode === 'Custom') {
+        await modeTabs(dialog).getByRole('radio', { name: mode, exact: true }).click();
+        return;
+    }
+    await modeTabs(dialog).getByRole('radio', { name: 'Presets', exact: true }).click();
+    // a preset that was picked before folds the list into a summary row
+    const change = dialog.getByRole('button', { name: 'Change', exact: true });
+    if (await change.isVisible()) await change.click();
+    await presetList(dialog)
+        .getByRole('radio', { name: new RegExp(`^${mode}\\b`) })
+        .click();
 }
 
 function secretField(/** @type {import('@playwright/test').Locator} */ scope) {
@@ -150,21 +184,21 @@ test.describe('add provider', () => {
         cleanupNames = [];
     });
 
-    test('offers every template', async ({ page }) => {
+    test('offers every type and preset', async ({ page }) => {
         await page.goto(PAGE);
         const dialog = await openAddNew(page);
-        const mode = dialog.getByRole('combobox', { name: 'Select Mode' });
-        await expect(mode).toHaveText(/OIDC/);
-        await mode.click();
-        const listbox = page.getByRole('listbox').last();
-        for (const m of ['OIDC', 'Auto', 'Custom', 'GitHub', 'Google']) {
+        const tabs = modeTabs(dialog);
+        for (const m of ['OIDC', 'Metadata', 'Custom', 'Presets']) {
+            await expect(tabs.getByRole('radio', { name: m, exact: true })).toBeVisible();
+        }
+        await expect(tabs.getByRole('radio', { name: 'OIDC', exact: true })).toBeChecked();
+
+        await tabs.getByRole('radio', { name: 'Presets', exact: true }).click();
+        for (const m of ['Apple', 'GitHub', 'Google']) {
             await expect(
-                listbox
-                    .getByRole('option', { name: m, exact: true })
-                    .or(listbox.getByRole('button', { name: m, exact: true })),
+                presetList(dialog).getByRole('radio', { name: new RegExp(`^${m}\\b`) }),
             ).toBeVisible();
         }
-        await page.keyboard.press('Escape');
         await dialog.getByRole('button', { name: 'Close' }).click();
         await expect(dialog).toBeHidden();
     });
@@ -256,7 +290,7 @@ test.describe('add provider', () => {
         cleanupNames.push(name);
         await page.goto(PAGE);
         const dialog = await openAddNew(page);
-        await chooseOption(page, dialog.getByRole('combobox', { name: 'Select Mode' }), 'Auto');
+        await chooseMode(dialog, 'Metadata');
         const meta = field(dialog, 'Metadata URL');
         await expect(meta).toBeVisible();
         await expect(field(dialog, 'Issuer URL')).toHaveCount(0);
@@ -277,7 +311,7 @@ test.describe('add provider', () => {
         await page.goto(PAGE);
         const creates = recordRequests(page, 'POST', /\/auth\/v1\/providers\/create$/);
         const dialog = await openAddNew(page);
-        await chooseOption(page, dialog.getByRole('combobox', { name: 'Select Mode' }), 'Custom');
+        await chooseMode(dialog, 'Custom');
 
         for (const f of [
             'Issuer URL',
@@ -373,7 +407,7 @@ test.describe('add provider', () => {
         cleanupNames.push(name);
         await page.goto(PAGE);
         const dialog = await openAddNew(page);
-        await chooseOption(page, dialog.getByRole('combobox', { name: 'Select Mode' }), 'GitHub');
+        await chooseMode(dialog, 'GitHub');
 
         await expect(field(dialog, 'Issuer URL')).toHaveValue('github.com');
         await expect(field(dialog, 'Issuer URL')).toBeDisabled();
@@ -433,7 +467,7 @@ test.describe('add provider', () => {
             });
         });
         const dialog = await openAddNew(page);
-        await chooseOption(page, dialog.getByRole('combobox', { name: 'Select Mode' }), 'Google');
+        await chooseMode(dialog, 'Google');
         await expect(field(dialog, 'Issuer URL')).toHaveValue('https://accounts.google.com');
         expect(lookupBodies).toEqual([{ issuer: 'accounts.google.com' }]);
         await expect(field(dialog, 'Token Endpoint')).toBeDisabled();
@@ -456,6 +490,292 @@ test.describe('add provider', () => {
             client_id: 'google-client.apps.example',
             use_pkce: true,
         });
+    });
+
+    test('Apple: fixed endpoints, and the key instead of a client secret', async ({ page }) => {
+        const name = unique('E2E Apple');
+        cleanupNames.push(name);
+        await page.goto(PAGE);
+        /** @type {any[]} */
+        const created = [];
+        page.on('request', req => {
+            if (req.method() === 'POST' && req.url().endsWith('/auth/v1/providers/create')) {
+                created.push(req.postDataJSON());
+            }
+        });
+        const dialog = await openAddNew(page);
+        await chooseMode(dialog, 'Apple');
+
+        await expect(field(dialog, 'Issuer URL')).toHaveValue('https://appleid.apple.com');
+        await expect(field(dialog, 'Issuer URL')).toBeDisabled();
+        await expect(field(dialog, 'Authorization Endpoint')).toHaveValue(
+            'https://appleid.apple.com/auth/authorize',
+        );
+        await expect(field(dialog, 'Token Endpoint')).toHaveValue(
+            'https://appleid.apple.com/auth/token',
+        );
+        await expect(field(dialog, 'Scope')).toHaveValue('name email');
+        await expect(field(dialog, 'Client Name')).toHaveValue('Apple');
+        // Apple has no userinfo endpoint, no client secret, no PKCE and one fixed auth method
+        await expect(field(dialog, 'Userinfo Endpoint')).toHaveCount(0);
+        await expect(secretField(dialog)).toHaveCount(0);
+        await expect(dialog.getByRole('checkbox', { name: 'PKCE' })).toHaveCount(0);
+        await expect(dialog.getByRole('checkbox', { name: 'client_secret_basic' })).toHaveCount(0);
+        // the Return URL to register at Apple comes from the backend
+        await expect(dialog.getByText(/\/auth\/v1\/providers\/form_post$/)).toBeVisible();
+
+        await field(dialog, 'Client Name').fill(name);
+        await field(dialog, 'Services ID').fill('com.example.e2e');
+        await field(dialog, 'Team ID').fill('MOCKTEAM01');
+        await field(dialog, 'Key ID').fill('MOCKKEY001');
+
+        // the key is required
+        await dialog.getByRole('button', { name: 'Save' }).click();
+        expect(created).toEqual([]);
+
+        // loading the file only fills the field, nothing is sent yet
+        await dialog.locator('input[type="file"]').setInputFiles({
+            name: 'AuthKey_MOCKKEY001.p8',
+            mimeType: 'application/octet-stream',
+            buffer: Buffer.from(APPLE_KEY),
+        });
+        await expect(field(dialog, 'Private Key (.p8)')).toHaveValue(APPLE_KEY.trim());
+        expect(created).toEqual([]);
+        await dialog.getByRole('button', { name: 'Save' }).click();
+
+        const p = await expectCreated(page, dialog, name);
+        expect(p).toMatchObject({
+            typ: 'apple',
+            issuer: 'https://appleid.apple.com',
+            client_id: 'com.example.e2e',
+            use_pkce: false,
+            client_secret_basic: false,
+            client_secret_post: true,
+            apple: { team_id: 'MOCKTEAM01', key_id: 'MOCKKEY001' },
+        });
+        // the key is sent exactly once and never comes back
+        expect(created).toHaveLength(1);
+        expect(created[0].apple.private_key).toContain('BEGIN PRIVATE KEY');
+        expect(created[0].client_secret).toBeUndefined();
+        expect(created[0].userinfo_endpoint).toBeUndefined();
+        expect(JSON.stringify(p)).not.toContain('PRIVATE KEY');
+        expect(p.client_secret ?? null).toBeNull();
+    });
+
+    test('Apple credentials do not survive a preset switch', async ({ page }) => {
+        await page.goto(PAGE);
+        const dialog = await openAddNew(page);
+        await chooseMode(dialog, 'Apple');
+        await field(dialog, 'Team ID').fill('MOCKTEAM01');
+        await field(dialog, 'Key ID').fill('MOCKKEY001');
+        await field(dialog, 'Private Key (.p8)').fill(APPLE_KEY);
+
+        await chooseMode(dialog, 'GitHub');
+        await expect(field(dialog, 'Team ID')).toHaveCount(0);
+        await expect(field(dialog, 'Private Key (.p8)')).toHaveCount(0);
+        await expect(secretField(dialog)).toHaveValue('');
+
+        await chooseMode(dialog, 'Apple');
+        await expect(field(dialog, 'Team ID')).toHaveValue('');
+        await expect(field(dialog, 'Key ID')).toHaveValue('');
+        await expect(field(dialog, 'Private Key (.p8)')).toHaveValue('');
+    });
+
+    test('Reset keeps the selected preset and clears what was typed', async ({ page }) => {
+        await page.goto(PAGE);
+        const dialog = await openAddNew(page);
+        const reset = dialog.getByRole('button', { name: 'Reset', exact: true });
+
+        await chooseMode(dialog, 'Apple');
+        await field(dialog, 'Services ID').fill('dev.example.reset');
+        await field(dialog, 'Team ID').fill('MOCKTEAM01');
+        await field(dialog, 'Key ID').fill('MOCKKEY001');
+        await pasteKey(dialog, APPLE_KEY);
+        await expect(keyLoaded(dialog)).toContainText('Pasted key');
+
+        await reset.click();
+        // still the Apple form, with its fixed values and an empty key control
+        await expect(field(dialog, 'Issuer URL')).toHaveValue('https://appleid.apple.com');
+        await expect(field(dialog, 'Token Endpoint')).toHaveValue(
+            'https://appleid.apple.com/auth/token',
+        );
+        await expect(field(dialog, 'Services ID')).toHaveValue('');
+        await expect(field(dialog, 'Team ID')).toHaveValue('');
+        await expect(field(dialog, 'Key ID')).toHaveValue('');
+        await expect(keyLoaded(dialog)).toHaveCount(0);
+        await expect(dialog.getByRole('button', { name: 'Choose .p8 file' })).toBeVisible();
+        await expect(secretField(dialog)).toHaveCount(0);
+
+        await chooseMode(dialog, 'GitHub');
+        await field(dialog, 'Client Name').fill('Changed');
+        await field(dialog, 'Scope').fill('read:user');
+        await reset.click();
+        await expect(field(dialog, 'Client Name')).toHaveValue('GitHub');
+        await expect(field(dialog, 'Scope')).toHaveValue('user:email');
+        await expect(field(dialog, 'Token Endpoint')).toHaveValue(
+            'https://github.com/login/oauth/access_token',
+        );
+        await expect(field(dialog, 'MFA Claim Path')).toHaveValue('$.two_factor_authentication');
+    });
+
+    test('a key file read that finishes after a preset switch is dropped', async ({ page }) => {
+        // The read of the file is held back until the test releases it.
+        await page.addInitScript(() => {
+            const original = File.prototype.text;
+            File.prototype.text = function () {
+                return new Promise(resolve => {
+                    // @ts-ignore
+                    window.__releaseKeyRead = () => original.call(this).then(resolve);
+                });
+            };
+        });
+        await page.goto(PAGE);
+        const dialog = await openAddNew(page);
+        await chooseMode(dialog, 'Apple');
+        await dialog.locator('input[type="file"]').setInputFiles({
+            name: 'AuthKey_MOCKKEY001.p8',
+            mimeType: 'application/octet-stream',
+            buffer: Buffer.from(APPLE_KEY),
+        });
+
+        // switch away and back while the read is still pending, then let it finish
+        await chooseMode(dialog, 'GitHub');
+        await chooseMode(dialog, 'Apple');
+        // @ts-ignore
+        await page.evaluate(() => window.__releaseKeyRead());
+        await page.waitForTimeout(250);
+        await expect(field(dialog, 'Private Key (.p8)')).toHaveValue('');
+    });
+
+    test('a lookup that answers after a preset switch does not touch the new form', async ({
+        page,
+    }) => {
+        await page.goto(PAGE);
+        /** @type {(() => Promise<void>)[]} */
+        const pending = [];
+        await page.route('**/auth/v1/providers/lookup', route => {
+            pending.push(() =>
+                route.fulfill({
+                    json: {
+                        issuer: 'https://accounts.google.com',
+                        authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+                        token_endpoint: 'https://oauth2.googleapis.com/token',
+                        userinfo_endpoint: 'https://openidconnect.googleapis.com/v1/userinfo',
+                        scope: 'openid profile email ',
+                        use_pkce: true,
+                        client_secret_basic: true,
+                        client_secret_post: true,
+                    },
+                }),
+            );
+        });
+        const dialog = await openAddNew(page);
+        await chooseMode(dialog, 'Google');
+        await expect.poll(() => pending.length).toBe(1);
+
+        // switch while Google's lookup is still on its way, then let it answer
+        await chooseMode(dialog, 'Apple');
+        await expect(field(dialog, 'Issuer URL')).toHaveValue('https://appleid.apple.com');
+        await pending[0]();
+        await page.waitForTimeout(250);
+
+        await expect(field(dialog, 'Issuer URL')).toHaveValue('https://appleid.apple.com');
+        await expect(field(dialog, 'Token Endpoint')).toHaveValue(
+            'https://appleid.apple.com/auth/token',
+        );
+        await expect(field(dialog, 'Client Name')).toHaveValue('Apple');
+        await expect(field(dialog, 'Scope')).toHaveValue('name email');
+        await expect(field(dialog, 'Userinfo Endpoint')).toHaveCount(0);
+        // the stale answer must not leave the form in a loading state either
+        await expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
+    });
+});
+
+test.describe('edit Apple provider', () => {
+    // The logo probe gets a 404 by design, and a new Key ID without its key is rejected by the
+    // backend on purpose. One regex, because `test.use()` reads a 2-element array as
+    // `[value, fixtureOptions]`.
+    test.use({
+        allowErrors: [
+            /http 404 GET \/auth\/v1\/providers\/[^/]+\/img$|^http 400 PUT \/auth\/v1\/providers\/[^/]+$/,
+        ],
+    });
+
+    test('the key is write-only and kept when the field stays empty', async ({ page }) => {
+        await page.goto(PAGE);
+        /** @type {Provider} */
+        const provider = await api(page, 'POST', 'providers/create', {
+            name: unique('E2E Apple Edit'),
+            typ: 'apple',
+            enabled: true,
+            issuer: 'https://appleid.apple.com',
+            authorization_endpoint: 'https://appleid.apple.com/auth/authorize',
+            token_endpoint: 'https://appleid.apple.com/auth/token',
+            use_pkce: false,
+            client_secret_basic: false,
+            client_secret_post: true,
+            auto_onboarding: false,
+            auto_link: false,
+            hide_login: false,
+            client_id: 'com.example.e2e.edit',
+            scope: 'name email',
+            apple: { team_id: 'MOCKTEAM01', key_id: 'MOCKKEY001', private_key: APPLE_KEY },
+        });
+        try {
+            /** @type {any[]} */
+            const updates = [];
+            page.on('request', req => {
+                if (req.method() === 'PUT' && req.url().endsWith(`/providers/${provider.id}`)) {
+                    updates.push(req.postDataJSON());
+                }
+            });
+            await page.goto(`${PAGE}?pid=${provider.id}`);
+            const main = page.getByRole('main');
+
+            await expect(field(main, 'Services ID')).toHaveValue('com.example.e2e.edit');
+            await expect(field(main, 'Team ID')).toHaveValue('MOCKTEAM01');
+            await expect(field(main, 'Key ID')).toHaveValue('MOCKKEY001');
+            // the stored key is never shown, and nothing else stands in for a secret
+            await expect(field(main, 'Private Key (.p8)')).toHaveValue('');
+            await expect(main.getByText('Leave empty to keep the stored key.')).toBeVisible();
+            await expect(secretField(main)).toHaveCount(0);
+            await expect(main.getByRole('checkbox', { name: 'PKCE' })).toHaveCount(0);
+            await expect(field(main, 'Userinfo Endpoint')).toHaveCount(0);
+            await expect(main.getByText(/\/auth\/v1\/providers\/form_post$/)).toBeVisible();
+
+            // saving without a key keeps the stored one
+            const newName = unique('E2E Apple Edited');
+            await field(main, 'Client Name').fill(newName);
+            await saveButton(page).click();
+            await expect.poll(() => updates.length).toBe(1);
+            expect(updates[0].apple).toEqual({ team_id: 'MOCKTEAM01', key_id: 'MOCKKEY001' });
+            expect(updates[0].client_secret).toBeUndefined();
+            await expect
+                .poll(async () => (await providerById(page, provider.id))?.name)
+                .toBe(newName);
+
+            // a new Key ID needs its key
+            await field(main, 'Key ID').fill('MOCKKEY002');
+            await saveButton(page).click();
+            await expect(main.getByText('A new Key ID needs its private key')).toBeVisible();
+            expect((await providerById(page, provider.id))?.apple).toEqual({
+                team_id: 'MOCKTEAM01',
+                key_id: 'MOCKKEY001',
+            });
+
+            // a typed key is sent once and the field is empty again afterwards
+            await field(main, 'Key ID').fill('MOCKKEY001');
+            await field(main, 'Private Key (.p8)').fill(APPLE_KEY);
+            await saveButton(page).click();
+            await expect.poll(() => updates.length).toBe(3);
+            expect(updates[2].apple.private_key).toContain('BEGIN PRIVATE KEY');
+            await expect(field(main, 'Private Key (.p8)')).toHaveValue('');
+            expect(JSON.stringify(await providerById(page, provider.id))).not.toContain(
+                'PRIVATE KEY',
+            );
+        } finally {
+            await deleteQuietly(page, `providers/${provider.id}`);
+        }
     });
 });
 
