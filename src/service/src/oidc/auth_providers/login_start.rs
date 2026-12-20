@@ -13,7 +13,9 @@ use rauthy_common::sha256;
 use rauthy_common::utils::base64_url_encode;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::atproto;
-use rauthy_data::entity::auth_providers::{AuthProvider, AuthProviderCallback};
+use rauthy_data::entity::auth_providers::{
+    AuthProvider, AuthProviderCallback, AuthProviderCallbackLink,
+};
 use rauthy_data::entity::clients::Client;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -25,7 +27,7 @@ pub enum ProviderLoginStart {
     /// A login to the client of the request, with the consent content in this language.
     Login(Language),
     /// Linking the account of the logged-in user to the provider, which issues no auth code.
-    Link,
+    Link(AuthProviderCallbackLink),
 }
 
 /// returns (encrypted cookie, xsrf token, location header, optional allowed origins)
@@ -50,31 +52,35 @@ pub async fn login_start<'a>(
     }
 
     let client = Client::find(payload.client_id).await?;
-    if let ProviderLoginStart::Login(lang) = start {
-        client.validate_enabled()?;
-        client.validate_redirect_uri(&payload.redirect_uri)?;
-        let resource = payload.resource.as_deref();
-        if let Some(resource) = resource {
-            client.validate_resource_request(resource)?;
+    let link = match start {
+        ProviderLoginStart::Link(link) => Some(link),
+        ProviderLoginStart::Login(lang) => {
+            client.validate_enabled()?;
+            client.validate_redirect_uri(&payload.redirect_uri)?;
+            let resource = payload.resource.as_deref();
+            if let Some(resource) = resource {
+                client.validate_resource_request(resource)?;
+            }
+            if RauthyConfig::get()
+                .vars
+                .consent
+                .missing_required_resource(&client, resource)
+            {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "a `resource` is required",
+                ));
+            }
+            let consent_req = ConsentRequest {
+                client: &client,
+                resource,
+                scopes: &client.sanitize_login_scopes(payload.scopes.as_deref()),
+                lang,
+            };
+            consented_docs(&consent_req, payload.consent.as_ref(), None).await?;
+            None
         }
-        if RauthyConfig::get()
-            .vars
-            .consent
-            .missing_required_resource(&client, resource)
-        {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "a `resource` is required",
-            ));
-        }
-        let consent_req = ConsentRequest {
-            client: &client,
-            resource,
-            scopes: &client.sanitize_login_scopes(payload.scopes.as_deref()),
-            lang,
-        };
-        consented_docs(&consent_req, payload.consent.as_ref(), None).await?;
-    }
+    };
 
     let slf = AuthProviderCallback {
         callback_id: secure_random_alnum(32),
@@ -95,6 +101,8 @@ pub async fn login_start<'a>(
 
         pkce_challenge: payload.pkce_challenge,
         is_forward_auth: payload.fwda,
+
+        link,
     };
 
     let mut location = format!(

@@ -1,4 +1,3 @@
-use crate::api_cookie::ApiCookie;
 use crate::database::{Cache, DB};
 use crate::entity::groups::Group;
 use crate::entity::logos::{Logo, LogoType};
@@ -7,7 +6,6 @@ use crate::entity::users::{SaveOutcome, User};
 use crate::entity::users_values::UserValues;
 use crate::entity::{atproto, auth_provider_cust_impls};
 use crate::rauthy_config::RauthyConfig;
-use actix_web::cookie::Cookie;
 use chrono::Utc;
 use cryptr::EncValue;
 use dashmap::DashMap;
@@ -22,15 +20,13 @@ use rauthy_api_types::oidc::LoginConsent;
 use rauthy_api_types::users::UserValuesRequest;
 use rauthy_common::constants::{
     APPLICATION_JSON, CACHE_TTL_APP, CACHE_TTL_AUTH_PROVIDER_CALLBACK, CLAIM_MAPPINGS_MAX_RULES,
-    IDX_AUTH_PROVIDER, IDX_AUTH_PROVIDER_TEMPLATE, PROVIDER_ATPROTO, PROVIDER_LINK_COOKIE,
-    RAUTHY_ADMIN_GROUP_PREFIX, RAUTHY_ADMIN_ROLE,
+    IDX_AUTH_PROVIDER, IDX_AUTH_PROVIDER_TEMPLATE, PROVIDER_ATPROTO, RAUTHY_ADMIN_GROUP_PREFIX,
+    RAUTHY_ADMIN_ROLE,
 };
 use rauthy_common::json_path::{ClaimNodes, JsonPath, Matcher};
 use rauthy_common::language::Language;
 use rauthy_common::regex::{RE_GROUPS, RE_ROLES_SCOPES};
-use rauthy_common::utils::{
-    base64_decode, base64_encode, base64_url_no_pad_decode, deserialize, new_store_id, serialize,
-};
+use rauthy_common::utils::{base64_url_no_pad_decode, new_store_id};
 use rauthy_common::{http_client, is_hiqlite};
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -128,36 +124,6 @@ pub struct WellKnownLookup {
     pub token_endpoint_auth_methods_supported: Vec<String>,
     #[serde(default)]
     pub code_challenge_methods_supported: Vec<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct AuthProviderLinkCookie {
-    pub provider_id: String,
-    pub user_id: String,
-    pub user_email: String,
-}
-
-impl FromStr for AuthProviderLinkCookie {
-    type Err = ErrorResponse;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let bytes = base64_decode(value)?;
-        let slf = deserialize::<AuthProviderLinkCookie>(bytes.as_slice())?;
-        Ok(slf)
-    }
-}
-
-impl AuthProviderLinkCookie {
-    pub fn build_cookie(&self) -> Result<Cookie<'_>, ErrorResponse> {
-        let bytes = serialize(self)?;
-        let value = base64_encode(&bytes);
-        Ok(ApiCookie::build(PROVIDER_LINK_COOKIE, value, 300))
-    }
-
-    #[must_use]
-    pub fn deletion_cookie<'a>() -> Cookie<'a> {
-        ApiCookie::build(PROVIDER_LINK_COOKIE, "", 0)
-    }
 }
 
 /// A claim path and its matcher, compiled: the login path evaluates this.
@@ -1056,6 +1022,13 @@ impl TryFrom<AuthProvider> for ProviderResponse {
     }
 }
 
+/// The logged-in user and session that started linking an upstream account.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthProviderCallbackLink {
+    pub user_id: String,
+    pub session_id: String,
+}
+
 /// Will be created to start a new upstream login and afterward validate a callback.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthProviderCallback {
@@ -1078,6 +1051,10 @@ pub struct AuthProviderCallback {
 
     pub pkce_challenge: String,
     pub is_forward_auth: Option<bool>,
+
+    /// Set when this callback links the upstream account to a logged-in user instead of logging
+    /// in. The intent lives here and nowhere else, so it is as single-use as the callback.
+    pub link: Option<AuthProviderCallbackLink>,
 }
 
 // CRUD
@@ -1135,7 +1112,7 @@ impl AuthProviderCallback {
     pub async fn extract_user(
         &self,
         provider: &AuthProvider,
-        link_cookie: &Option<AuthProviderLinkCookie>,
+        link_user: Option<&User>,
         payload: &ProviderCallbackRequest,
     ) -> Result<(User, ProviderMfaLogin, NewFederatedUserCreated), ErrorResponse> {
         let mut payload = OidcCodeRequestParams {
@@ -1217,7 +1194,7 @@ impl AuthProviderCallback {
             // the requested claims. If anything fails to extract at least the bare minimum, we want
             // to go on and try fetching userinfo using the access token below.
             match AuthProviderIdClaims::try_from(claims_bytes.as_slice()) {
-                Ok(claims) => match claims.validate_update_user(provider, link_cookie).await {
+                Ok(claims) => match claims.validate_update_user(provider, link_user).await {
                     Ok(res) => return Ok(res),
                     Err(err) => {
                         debug!("Error validating the user extracted from the id_claims: {err}");
@@ -1253,7 +1230,7 @@ impl AuthProviderCallback {
                     .await?;
             }
 
-            claims.validate_update_user(provider, link_cookie).await
+            claims.validate_update_user(provider, link_user).await
         } else if let Some(err) = id_token_err {
             Err(err)
         } else {
@@ -1266,7 +1243,7 @@ impl AuthProviderCallback {
     pub async fn extract_user_at_proto(
         &self,
         provider: &AuthProvider,
-        link_cookie: &Option<AuthProviderLinkCookie>,
+        link_user: Option<&User>,
         payload: &ProviderCallbackRequest,
     ) -> Result<(User, ProviderMfaLogin, NewFederatedUserCreated), ErrorResponse> {
         let params = CallbackParams {
@@ -1317,7 +1294,7 @@ impl AuthProviderCallback {
             ..Default::default()
         };
 
-        claims.validate_update_user(provider, link_cookie).await
+        claims.validate_update_user(provider, link_user).await
     }
 }
 
@@ -1523,7 +1500,7 @@ impl AuthProviderIdClaims<'_> {
     pub async fn validate_update_user(
         &self,
         provider: &AuthProvider,
-        link_cookie: &Option<AuthProviderLinkCookie>,
+        link_user: Option<&User>,
     ) -> Result<(User, ProviderMfaLogin, NewFederatedUserCreated), ErrorResponse> {
         if self.email.is_none() {
             let err = "No `email` in ID token claims. This is a mandatory claim";
@@ -1564,74 +1541,91 @@ impl AuthProviderIdClaims<'_> {
             }
         };
 
-        let (user_opt, new_federated_user) = if let Ok(user) =
-            User::find_by_federation(&provider.id, &claims_user_id).await
-        {
-            debug!("found already existing user by federation lookup: {user:?}");
+        // Only an absent row means "unknown". Any other error must never look like a new user,
+        // because that would onboard a duplicate account.
+        let federated = match User::find_by_federation(&provider.id, &claims_user_id).await {
+            Ok(user) => {
+                debug!("found already existing user by federation lookup: {user:?}");
+                Some(user)
+            }
+            Err(err) if err.error == ErrorResponseType::NotFound => {
+                debug!("did not find already existing user by federation lookup");
+                None
+            }
+            Err(err) => return Err(err),
+        };
+
+        let (user_opt, new_federated_user) = if let Some(link_user) = link_user {
+            // Linking attaches this upstream account to exactly the user that started it. It
+            // never logs in as someone else, never onboards, and never moves an account that
+            // is already linked.
+            //
+            // The user that started the link was loaded before the upstream token request. That
+            // took a moment, so it is read again here: the checks below and the save at the end
+            // must not work on a copy that misses changes made meanwhile.
+            let link_user = User::find(link_user.id.clone()).await?;
+            if federated.is_some() {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "this upstream account is already linked",
+                ));
+            }
+            if link_user.auth_provider_id.is_some() || link_user.federation_uid.is_some() {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "user is already federated",
+                ));
+            }
+            if link_user.email != email {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "Invalid E-Mail",
+                ));
+            }
+
+            let mut user = link_user;
+            user.auth_provider_id = Some(provider.id.clone());
+            user.federation_uid = Some(claims_user_id.clone());
+
+            (Some(user), NewFederatedUserCreated::No)
+        } else if let Some(user) = federated {
             (Some(user), NewFederatedUserCreated::No)
         } else {
-            debug!("did not find already existing user by federation lookup");
-            if let Ok(mut user) = User::find_by_email(email.clone()).await {
-                if let Some(link) = link_cookie {
-                    if link.provider_id != provider.id {
+            match User::find_by_email(email.clone()).await {
+                Ok(mut user) => {
+                    // ATProto can never auto-link: its email comes from a user-hosted document
+                    // and cannot be verified, so linking a matching account would be an account
+                    // takeover.
+                    if provider.auto_link
+                        && provider.issuer != PROVIDER_ATPROTO
+                        && user.federation_uid.is_none()
+                        && user.auth_provider_id.is_none()
+                    {
+                        user.auth_provider_id = Some(provider.id.clone());
+                        user.federation_uid = Some(claims_user_id.clone());
+
+                        (Some(user), NewFederatedUserCreated::No)
+                    } else {
                         return Err(ErrorResponse::new(
-                            ErrorResponseType::BadRequest,
-                            "bad provider_id in link cookie",
+                            ErrorResponseType::Forbidden,
+                            format!(
+                                "User with email '{}' already exists but is not linked to this provider.",
+                                user.email
+                            ),
                         ));
                     }
-
-                    if link.user_id != user.id {
-                        // In this case, the link cookie exists from another user session.
-                        // It is possible to build this situation manually with access to
-                        // multiple accounts.
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::BadRequest,
-                            "bad user_id in link cookie",
-                        ));
-                    }
-
-                    // finally, this is our condition we allow linking for existing accs
-                    if link.user_email != user.email {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::BadRequest,
-                            "Invalid E-Mail",
-                        ));
-                    }
-
-                    // If we got here, everything was fine, and we can create the link.
-                    // No need to `.save()` here, will be done later anyway with other updates.
-                    user.auth_provider_id = Some(provider.id.clone());
-                    user.federation_uid = Some(claims_user_id.clone());
-
-                    (Some(user), NewFederatedUserCreated::No)
-                // ATProto can never auto-link: its email comes from a user-hosted document and
-                // cannot be verified, so linking a matching account would be an account takeover.
-                } else if provider.auto_link
-                    && provider.issuer != PROVIDER_ATPROTO
-                    && user.federation_uid.is_none()
-                    && user.auth_provider_id.is_none()
-                {
-                    user.auth_provider_id = Some(provider.id.clone());
-                    user.federation_uid = Some(claims_user_id.clone());
-
-                    (Some(user), NewFederatedUserCreated::No)
-                } else {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Forbidden,
-                        format!(
-                            "User with email '{}' already exists but is not linked to this provider.",
-                            user.email
-                        ),
-                    ));
                 }
-            } else if !provider.auto_onboarding {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::NotFound,
-                    "User not found",
-                ));
-            } else {
-                // a new user will be created further down
-                (None, NewFederatedUserCreated::Yes)
+                Err(err) if err.error == ErrorResponseType::NotFound => {
+                    if !provider.auto_onboarding {
+                        return Err(ErrorResponse::new(
+                            ErrorResponseType::NotFound,
+                            "User not found",
+                        ));
+                    }
+                    // a new user will be created further down
+                    (None, NewFederatedUserCreated::Yes)
+                }
+                Err(err) => return Err(err),
             }
         };
         debug!("user_opt:\n{:?}", user_opt);
