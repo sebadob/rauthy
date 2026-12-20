@@ -118,7 +118,8 @@ pub struct WellKnownLookup {
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
-    pub userinfo_endpoint: String,
+    #[serde(default)]
+    pub userinfo_endpoint: Option<String>,
     pub jwks_uri: String,
     pub scopes_supported: Vec<String>,
     pub token_endpoint_auth_methods_supported: Vec<String>,
@@ -256,7 +257,7 @@ pub struct AuthProvider {
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
-    pub userinfo_endpoint: String,
+    pub userinfo_endpoint: Option<String>,
     pub jwks_endpoint: Option<String>,
 
     pub client_id: String,
@@ -808,6 +809,15 @@ impl AuthProvider {
     fn try_from_id_req(id: String, req: ProviderRequest) -> Result<Self, ErrorResponse> {
         let claim_mappings = Self::validate_claim_mappings(&req)?;
 
+        let typ = AuthProviderType::from(req.typ);
+        // GitHub is plain OAuth 2.0 without an `id_token`: the user can only come from userinfo.
+        if typ == AuthProviderType::GitHub && req.userinfo_endpoint.is_none() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "GitHub needs a userinfo endpoint",
+            ));
+        }
+
         let scope = Self::cleanup_scope(&req.scope);
         let secret = Self::secret_encrypted(req.client_secret.as_deref())?;
 
@@ -815,7 +825,7 @@ impl AuthProvider {
             id,
             name: req.name,
             enabled: req.enabled,
-            typ: req.typ.into(),
+            typ,
             issuer: req.issuer,
             authorization_endpoint: req.authorization_endpoint,
             token_endpoint: req.token_endpoint,
@@ -1208,12 +1218,14 @@ impl AuthProviderCallback {
             }
         }
 
-        if let Some(access_token) = ts.access_token {
+        if let Some(access_token) = ts.access_token
+            && let Some(userinfo_endpoint) = &provider.userinfo_endpoint
+        {
             // the id_token only exists, if we actually have an OIDC provider.
             // If we only get an access token, we need to do another request to the userinfo
             // endpoint
             let res = http_client()
-                .get(&provider.userinfo_endpoint)
+                .get(userinfo_endpoint)
                 .header(AUTHORIZATION, format!("Bearer {access_token}"))
                 .header(ACCEPT, APPLICATION_JSON)
                 .send()
@@ -1234,7 +1246,7 @@ impl AuthProviderCallback {
         } else if let Some(err) = id_token_err {
             Err(err)
         } else {
-            let err = "Neither `access_token` nor `id_token` existed";
+            let err = "Neither a usable id_token nor a userinfo endpoint is available";
             error!("{err}");
             Err(ErrorResponse::new(ErrorResponseType::BadRequest, err))
         }
