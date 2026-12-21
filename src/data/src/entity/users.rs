@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::{Cache, CacheKey};
+use crate::database::DB;
 use crate::email::email_change_confirm::send_email_confirm_change;
 use crate::email::email_change_info::send_email_change_info_new;
 use crate::email::password_reset::send_pwd_reset;
@@ -291,24 +292,22 @@ LIMIT $3";
 
 impl User {
     pub async fn invalidate_cache(user_id: &str, email: &str) -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([
-            (Cache::User, Some(format!("{IDX_USERS}_{user_id}"))),
-            (Cache::User, Some(format!("{IDX_USERS}_{email}"))),
+        Cache::delete_delayed([
+            (Cache::User, Some(Self::cache_idx(user_id).into_string())),
+            (Cache::User, Some(Self::cache_idx(email).into_string())),
         ])
         .await
     }
 
     pub async fn count() -> Result<i64, ErrorResponse> {
-        let client = DB::hql();
-
         // TODO migrate to the new distributed counter from hiqlite
-        if let Some(count) = client.get(Cache::App, IDX_USER_COUNT).await? {
+        if let Some(count) = Cache::get(Cache::App, IDX_USER_COUNT).await? {
             return Ok(count);
         }
 
         let sql = sql!("SELECT COUNT (*) AS count FROM users");
         let count: i64 = if is_hiqlite() {
-            client
+            DB::hql()
                 .query_raw(sql, params!())
                 .await?
                 .remove(0)
@@ -317,9 +316,7 @@ impl User {
             DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
         };
 
-        client
-            .put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP).await?;
 
         Ok(count)
     }
@@ -329,9 +326,7 @@ impl User {
         // theoretically, we could have overlaps here, but we don't really care
         // -> used for dynamic pagination only
         count += 1;
-        DB::hql()
-            .put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP).await?;
         Ok(())
     }
 
@@ -340,9 +335,7 @@ impl User {
         // theoretically, we could have overlaps here, but we don't really care
         // -> used for dynamic pagination only
         count -= 1;
-        DB::hql()
-            .put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP).await?;
         Ok(())
     }
 
@@ -635,9 +628,9 @@ WHERE user_id = $1
     }
 
     pub async fn exists(id: String) -> Result<(), ErrorResponse> {
-        let idx = format!("{IDX_USERS}_{id}");
+        let idx = Self::cache_idx(&id);
 
-        let opt: Option<Self> = DB::hql().get(Cache::User, idx).await?;
+        let opt: Option<Self> = Cache::get(Cache::User, idx).await?;
         if opt.is_some() {
             return Ok(());
         }
@@ -659,43 +652,46 @@ WHERE user_id = $1
         Ok(())
     }
 
-    pub async fn find(id: String) -> Result<Self, ErrorResponse> {
-        let idx = format!("{IDX_USERS}_{id}");
-        let client = DB::hql();
+    /// The cache key of a user, by id or by email.
+    fn cache_idx(id_or_email: &str) -> (&'static str, &'static str, &str) {
+        (IDX_USERS, "_", id_or_email)
+    }
 
-        if let Some(slf) = client.get(Cache::User, &idx).await? {
+    pub async fn find(id: String) -> Result<Self, ErrorResponse> {
+        if let Some(slf) = Cache::get(Cache::User, Self::cache_idx(&id)).await? {
             return Ok(slf);
         }
 
+        // owned before the id moves into Hiqlite's parameters
+        let idx = Self::cache_idx(&id).into_string();
         let sql = sql_map!(User, "SELECT * FROM users WHERE id = $1");
         let slf: Self = if is_hiqlite() {
-            client.query_map_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id)).await?
         } else {
             DB::pg_query_one(sql, &[&id]).await?
         };
 
-        client.put(Cache::User, idx, &slf, CACHE_TTL_USER).await?;
+        Cache::put(Cache::User, idx, &slf, CACHE_TTL_USER).await?;
         Ok(slf)
     }
 
     pub async fn find_by_email(email: String) -> Result<User, ErrorResponse> {
         let email = email.to_lowercase();
 
-        let idx = format!("{IDX_USERS}_{email}");
-        let client = DB::hql();
-
-        if let Some(slf) = client.get(Cache::User, &idx).await? {
+        if let Some(slf) = Cache::get(Cache::User, Self::cache_idx(&email)).await? {
             return Ok(slf);
         }
 
+        // owned before the email moves into Hiqlite's parameters
+        let idx = Self::cache_idx(&email).into_string();
         let sql = sql_map!(User, "SELECT * FROM users WHERE email = $1");
         let slf = if is_hiqlite() {
-            client.query_map_one(sql, params!(email)).await?
+            DB::hql().query_map_one(sql, params!(email)).await?
         } else {
             DB::pg_query_one(sql, &[&email]).await?
         };
 
-        client.put(Cache::User, idx, &slf, CACHE_TTL_USER).await?;
+        Cache::put(Cache::User, idx, &slf, CACHE_TTL_USER).await?;
         Ok(slf)
     }
 
@@ -1263,10 +1259,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
         }
 
         let lang = self.language.as_str();
-        let client = DB::hql();
 
         if is_hiqlite() {
-            client
+            DB::hql()
                 .execute(
                     SQL_SAVE,
                     params!(
@@ -1562,13 +1557,15 @@ RETURNING email, email_verified, enabled"
     async fn invalidate_cache_also(&self, other_email: Option<&str>) -> Result<(), ErrorResponse> {
         let id = self.id.as_str();
         let email = self.email.as_str();
-        let mut keys: Vec<String> =
-            vec![format!("{IDX_USERS}_{id}"), format!("{IDX_USERS}_{email}")];
+        let mut keys: Vec<String> = vec![
+            Self::cache_idx(id).into_string(),
+            Self::cache_idx(email).into_string(),
+        ];
         if let Some(other) = other_email.filter(|other| *other != email) {
-            keys.push(format!("{IDX_USERS}_{other}"));
+            keys.push(Self::cache_idx(other).into_string());
         }
 
-        DB::cache_delete_delayed(keys.into_iter().map(|key| (Cache::User, Some(key)))).await
+        Cache::delete_delayed(keys.into_iter().map(|key| (Cache::User, Some(key)))).await
     }
 
     /// Caution: Uses regex / LIKE on the database -> very costly query
@@ -2820,6 +2817,19 @@ mod tests {
     use pretty_assertions::assert_eq;
     use std::ops::Sub;
 
+    /// The key in parts is the key the `format!` used to build: cached data stays valid.
+    #[test]
+    fn cache_idx_is_the_formatted_key() {
+        assert_eq!(
+            User::cache_idx("u-1").into_string(),
+            format!("{IDX_USERS}_u-1")
+        );
+        assert_eq!(
+            User::cache_idx("a@b.de").key_str().as_str(),
+            format!("{IDX_USERS}_a@b.de")
+        );
+    }
+
     #[test]
     fn test_session_impl() {
         let mut user = User {
@@ -3022,7 +3032,7 @@ mod tests {
     }
 
     async fn hql_cached(idx: String) -> Option<User> {
-        DB::hql().get(Cache::User, idx).await.unwrap()
+        Cache::get(Cache::User, idx).await.unwrap()
     }
 
     async fn hql_picture_ids() -> Vec<String> {
@@ -3071,8 +3081,7 @@ mod tests {
         let idx_id = format!("{IDX_USERS}_{}", user.id);
         let idx_email = format!("{IDX_USERS}_{}", user.email);
         for idx in [&idx_id, &idx_email] {
-            DB::hql()
-                .put(Cache::User, idx.clone(), &stale, CACHE_TTL_USER)
+            Cache::put(Cache::User, idx.clone(), &stale, CACHE_TTL_USER)
                 .await
                 .unwrap();
         }

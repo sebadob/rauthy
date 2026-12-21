@@ -7,7 +7,8 @@ use prometheus::Registry;
 use rauthy_common::constants::{BUILD_TIME, RAUTHY_VERSION};
 use rauthy_common::utils::UseDummyAddress;
 use rauthy_common::{is_hiqlite, password_hasher};
-use rauthy_data::database::{Cache, DB};
+use rauthy_data::cache::Cache;
+use rauthy_data::database::DB;
 use rauthy_data::email::mailer;
 use rauthy_data::email::mailer::EMail;
 use rauthy_data::email::mailer_callback::EMailCallback;
@@ -129,10 +130,7 @@ pub async fn run(
     tokio::spawn(password_hasher::run());
 
     debug!("Waiting for Raft-Node to be in sync with the cluster");
-    if let Err(err) = DB::hql()
-        .wait_for_cluster_sync_timeout(Duration::from_secs(30))
-        .await
-    {
+    if let Err(err) = Cache::wait_for_cluster_sync_timeout(Duration::from_secs(30)).await {
         // This should never happen in reality. Syncs should even be done in ms rather than seconds.
         error!("Waiting for Raft-cluster sync timed out: {err}");
     }
@@ -190,30 +188,30 @@ pub async fn run(
     }
 
     // We need to clear some caches
-    DB::hql().clear_cache(Cache::Html).await?;
+    Cache::clear_cache(Cache::Html).await?;
     // whole App cache to make sure config changes are always updated
-    DB::hql().clear_cache(Cache::App).await?;
+    Cache::clear_cache(Cache::App).await?;
     // Ephemeral clients are cached as `Client`, an entry from an older version may not decode
     // anymore. They are rebuilt from their document on the next request.
-    DB::hql().clear_cache(Cache::ClientEphemeral).await?;
+    Cache::clear_cache(Cache::ClientEphemeral).await?;
 
     #[cfg(debug_assertions)]
     {
-        DB::hql().clear_cache(Cache::Atproto).await?;
-        DB::hql().clear_cache(Cache::DeviceCode).await?;
-        DB::hql().clear_cache(Cache::ClientDynamic).await?;
-        DB::hql().clear_cache(Cache::ClientSecret).await?;
-        DB::hql().clear_cache(Cache::DPoPNonce).await?;
-        DB::hql().clear_cache(Cache::JwksRemote).await?;
-        DB::hql().clear_cache(Cache::ThemeTs).await?;
-        DB::hql().clear_cache(Cache::IpBlacklist).await?;
-        DB::hql().clear_cache(Cache::IpRateLimit).await?;
-        DB::hql().clear_cache(Cache::Session).await?;
-        DB::hql().clear_cache(Cache::PoW).await?;
-        DB::hql().clear_cache(Cache::ToS).await?;
-        DB::hql().clear_cache(Cache::User).await?;
-        DB::hql().clear_cache(Cache::PAM).await?;
-        DB::hql().clear_cache(Cache::ConsentContent).await?;
+        Cache::clear_cache(Cache::Atproto).await?;
+        Cache::clear_cache(Cache::DeviceCode).await?;
+        Cache::clear_cache(Cache::ClientDynamic).await?;
+        Cache::clear_cache(Cache::ClientSecret).await?;
+        Cache::clear_cache(Cache::DPoPNonce).await?;
+        Cache::clear_cache(Cache::JwksRemote).await?;
+        Cache::clear_cache(Cache::ThemeTs).await?;
+        Cache::clear_cache(Cache::IpBlacklist).await?;
+        Cache::clear_cache(Cache::IpRateLimit).await?;
+        Cache::clear_cache(Cache::Session).await?;
+        Cache::clear_cache(Cache::PoW).await?;
+        Cache::clear_cache(Cache::ToS).await?;
+        Cache::clear_cache(Cache::User).await?;
+        Cache::clear_cache(Cache::PAM).await?;
+        Cache::clear_cache(Cache::ConsentContent).await?;
     }
 
     {
@@ -250,7 +248,7 @@ pub async fn run(
         server_without_metrics().await?;
     }
 
-    DB::hql().shutdown().await?;
+    shutdown::run().await;
 
     Ok(())
 }

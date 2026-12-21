@@ -6,7 +6,8 @@
 //! into a public function of the server time — see [`OtpSecret`]. Rows from before that are
 //! rotated at startup by [`crate::temp_migrations`]. A code is
 //! only ever sent out via email, the dev-only reveal endpoint is the single test-only exception.
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::email::otp::send_email_otp;
 use crate::entity::auth_codes::AuthCodeToSAwait;
 use crate::entity::browser_id::BrowserId;
@@ -478,14 +479,12 @@ pub struct OtpData {
 // CRUD
 impl OtpData {
     pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .delete(Cache::OneTimePassword, self.code.clone())
-            .await?;
+        Cache::delete(Cache::OneTimePassword, self.code.clone()).await?;
         Ok(())
     }
 
     pub async fn find(code: String) -> Result<Self, ErrorResponse> {
-        let res = DB::hql().get(Cache::OneTimePassword, code).await?;
+        let res = Cache::get(Cache::OneTimePassword, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
@@ -497,9 +496,7 @@ impl OtpData {
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let ttl = Some(RauthyConfig::get().vars.otp.exp.as_secs() as i64);
-        DB::hql()
-            .put(Cache::OneTimePassword, self.code.clone(), &self, ttl)
-            .await?;
+        Cache::put(Cache::OneTimePassword, self.code.clone(), &self, ttl).await?;
         Ok(())
     }
 }
@@ -604,9 +601,7 @@ pub struct OtpToSAwaitData {
 // CRUD
 impl OtpLoginReq {
     pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .delete(Cache::OneTimePassword, self.code.clone())
-            .await?;
+        Cache::delete(Cache::OneTimePassword, self.code.clone()).await?;
         Ok(())
     }
 
@@ -614,9 +609,9 @@ impl OtpLoginReq {
     /// `WebauthnLoginReq` offered with the same `code`.
     pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
         if RauthyConfig::get().vars.mfa.optional_select_mfa {
-            DB::hql().delete(Cache::Webauthn, code.clone()).await?;
+            Cache::delete(Cache::Webauthn, code.clone()).await?;
         }
-        let res: Option<Self> = DB::hql().get_remove(Cache::OneTimePassword, code).await?;
+        let res: Option<Self> = Cache::get_remove(Cache::OneTimePassword, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
@@ -628,9 +623,7 @@ impl OtpLoginReq {
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let ttl = Some(RauthyConfig::get().vars.otp.exp.as_secs() as i64);
-        DB::hql()
-            .put(Cache::OneTimePassword, self.code.clone(), self, ttl)
-            .await?;
+        Cache::put(Cache::OneTimePassword, self.code.clone(), self, ttl).await?;
         Ok(())
     }
 }
@@ -652,14 +645,12 @@ impl OtpServiceReq {
     }
 
     pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .delete(Cache::OneTimePassword, self.code.clone())
-            .await?;
+        Cache::delete(Cache::OneTimePassword, self.code.clone()).await?;
         Ok(())
     }
 
     pub async fn find(code: String) -> Result<Self, ErrorResponse> {
-        let res = DB::hql().get(Cache::OneTimePassword, code).await?;
+        let res = Cache::get(Cache::OneTimePassword, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
@@ -671,9 +662,7 @@ impl OtpServiceReq {
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let ttl = Some(RauthyConfig::get().vars.otp.exp.as_secs() as i64);
-        DB::hql()
-            .put(Cache::OneTimePassword, self.code.clone(), self, ttl)
-            .await?;
+        Cache::put(Cache::OneTimePassword, self.code.clone(), self, ttl).await?;
         Ok(())
     }
 }

@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::users::User;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
@@ -58,7 +59,7 @@ impl Group {
             DB::pg_execute(sql, &[&new_group.id, &new_group.name, &new_group.meta]).await?;
         }
 
-        DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS))]).await?;
+        Cache::delete_delayed([(Cache::App, Some(IDX_GROUPS))]).await?;
 
         Ok(new_group)
     }
@@ -97,7 +98,7 @@ impl Group {
             txn.commit().await?;
         }
 
-        DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
+        Cache::delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
 
         Ok(())
     }
@@ -116,21 +117,18 @@ impl Group {
 
     // Returns all existing groups
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::App, IDX_GROUPS).await? {
+        if let Some(slf) = Cache::get(Cache::App, IDX_GROUPS).await? {
             return Ok(slf);
         }
 
         let sql = sql_map!(Group, "SELECT * FROM groups");
         let res = if is_hiqlite() {
-            client.query_map(sql, params!()).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
             DB::pg_query(sql, &[], 2).await?
         };
 
-        client
-            .put(Cache::App, IDX_GROUPS, &res, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, IDX_GROUPS, &res, CACHE_TTL_APP).await?;
 
         Ok(res)
     }
@@ -141,7 +139,6 @@ impl Group {
         new_name: String,
         meta: Option<serde_json::Value>,
     ) -> Result<Self, ErrorResponse> {
-        let client = DB::hql();
         let group = Group::find(id).await?;
 
         let new_group = Self {
@@ -155,14 +152,14 @@ impl Group {
             // care about anything else.
             let sql = sql!("UPDATE groups SET meta = $1 WHERE id = $2");
             if is_hiqlite() {
-                client
+                DB::hql()
                     .execute(sql, params!(new_group.meta.clone(), new_group.id.clone()))
                     .await?;
             } else {
                 DB::pg_execute(sql, &[&new_group.meta, &new_group.id]).await?;
             }
 
-            DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS))]).await?;
+            Cache::delete_delayed([(Cache::App, Some(IDX_GROUPS))]).await?;
             return Ok(new_group);
         }
 
@@ -207,7 +204,7 @@ impl Group {
             txn.commit().await?;
         }
 
-        DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
+        Cache::delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
 
         Ok(new_group)
     }

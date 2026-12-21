@@ -1,6 +1,6 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::atproto::resolver::Did;
 use crate::entity::auth_providers::{AuthProvider, AuthProviderType};
 use crate::rauthy_config::RauthyConfig;
@@ -177,19 +177,18 @@ impl Client {
 
         let expected_did = identity.as_ref().map(|(did, _)| did.to_string());
 
-        DB::hql()
-            .put(
-                Cache::Atproto,
-                state,
-                &AuthorizeState {
-                    iss: metadata.issuer.clone(),
-                    dpop_key,
-                    verifier,
-                    expected_did,
-                },
-                CACHE_TTL_AUTH_PROVIDER_CALLBACK,
-            )
-            .await?;
+        Cache::put(
+            Cache::Atproto,
+            state,
+            &AuthorizeState {
+                iss: metadata.issuer.clone(),
+                dpop_key,
+                verifier,
+                expected_did,
+            },
+            CACHE_TTL_AUTH_PROVIDER_CALLBACK,
+        )
+        .await?;
 
         let mut url = Url::parse(&metadata.authorization_endpoint).map_err(|_| {
             ErrorResponse::new(
@@ -229,8 +228,7 @@ impl Client {
 
         // Reading and removing in one atomic step prevents a replayed callback from reusing the
         // state, with no lookup-then-delete race in between
-        let state: AuthorizeState = DB::hql()
-            .get_remove(Cache::Atproto, params.state.as_str())
+        let state: AuthorizeState = Cache::get_remove(Cache::Atproto, params.state.as_str())
             .await?
             .ok_or_else(|| {
                 ErrorResponse::new(ErrorResponseType::BadRequest, "unknown authorization state")

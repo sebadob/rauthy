@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::fido_mds::masks::{
     AttachmentHintMask, AttestationTypeMask, KeyProtectionMask, MdsCertLevel,
 };
@@ -58,10 +59,7 @@ impl MdsEntrySimple {
 
     pub async fn find(aaguid: &[u8]) -> Result<Self, ErrorResponse> {
         let uuid = Uuid::from_slice(aaguid).unwrap_or_default();
-        if let Some(slf) = DB::hql()
-            .get(Cache::Webauthn, Self::cache_idx(&uuid))
-            .await?
-        {
+        if let Some(slf) = Cache::get(Cache::Webauthn, Self::cache_idx(&uuid)).await? {
             return Ok(slf);
         }
 
@@ -72,9 +70,7 @@ impl MdsEntrySimple {
             DB::pg_query_one(sql, &[&aaguid]).await?
         };
 
-        DB::hql()
-            .put(Cache::Webauthn, Self::cache_idx(&uuid), &slf, Some(3600))
-            .await?;
+        Cache::put(Cache::Webauthn, Self::cache_idx(&uuid), &slf, Some(3600)).await?;
 
         Ok(slf)
     }

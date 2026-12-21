@@ -1,6 +1,7 @@
 use chrono::Utc;
 use hiqlite::macros::params;
 use rauthy_common::is_hiqlite;
+use rauthy_data::cache::Cache;
 use rauthy_data::database::DB;
 use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::entity::users::User;
@@ -19,7 +20,7 @@ pub async fn magic_link_cleanup() {
     loop {
         interval.tick().await;
 
-        if !DB::hql().is_leader_cache() {
+        if !Cache::is_leader() {
             debug!(
                 "Running HA mode without being the leader - skipping magic_link_cleanup scheduler"
             );

@@ -112,3 +112,6 @@ impl Display for ErrorResponse {
         )
     }
 }
+
+/// Allows `ErrorResponse` in a `Box<dyn Error>` and as the error type of external traits.
+impl std::error::Error for ErrorResponse {}

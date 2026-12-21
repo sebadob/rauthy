@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::auth_providers::AuthProviderTemplate;
 use actix_web::web;
 use chrono::Utc;
@@ -103,7 +104,7 @@ impl Logo {
             }
         }
 
-        DB::cache_delete_delayed([
+        Cache::delete_delayed([
             (Cache::App, Some(Self::cache_idx(typ, id))),
             (Cache::App, Some(Self::cache_idx_updated(typ, id))),
         ])
@@ -120,7 +121,7 @@ impl Logo {
             DB::pg_execute(sql, &[&id]).await?;
         }
 
-        DB::cache_delete_delayed([
+        Cache::delete_delayed([
             (Cache::App, Some(Self::cache_idx(&LogoType::Client, id))),
             (
                 Cache::App,
@@ -157,7 +158,7 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
             }
         }
 
-        DB::cache_delete_delayed([
+        Cache::delete_delayed([
             (Cache::App, Some(Self::cache_idx(typ, id))),
             (Cache::App, Some(Self::cache_idx_updated(typ, id))),
         ])
@@ -430,22 +431,20 @@ SET content_type = $3, data = $4, updated = $5"
         }
 
         if with_cache {
-            DB::hql()
-                .put(
-                    Cache::App,
-                    Self::cache_idx(typ, &self.id),
-                    self,
-                    CACHE_TTL_APP,
-                )
-                .await?;
-            DB::hql()
-                .put(
-                    Cache::App,
-                    Self::cache_idx_updated(typ, &self.id),
-                    &Some(self.updated),
-                    CACHE_TTL_APP,
-                )
-                .await?;
+            Cache::put(
+                Cache::App,
+                Self::cache_idx(typ, &self.id),
+                self,
+                CACHE_TTL_APP,
+            )
+            .await?;
+            Cache::put(
+                Cache::App,
+                Self::cache_idx_updated(typ, &self.id),
+                &Some(self.updated),
+                CACHE_TTL_APP,
+            )
+            .await?;
 
             if typ == &LogoType::AuthProvider {
                 AuthProviderTemplate::update_cache().await?;
@@ -519,16 +518,13 @@ WHERE auth_provider_id = $1 AND res = $2"
 
     /// special fn because we only want to cache the small logos
     pub async fn find_cached(id: &str, typ: &LogoType) -> Result<Self, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::App, Self::cache_idx(typ, id)).await? {
+        if let Some(slf) = Cache::get(Cache::App, Self::cache_idx(typ, id)).await? {
             return Ok(slf);
         }
 
         let slf = Self::find(id, LogoRes::Small, typ).await?;
 
-        client
-            .put(Cache::App, Self::cache_idx(typ, id), &slf, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, Self::cache_idx(typ, id), &slf, CACHE_TTL_APP).await?;
 
         Ok(slf)
     }
@@ -542,12 +538,9 @@ WHERE auth_provider_id = $1 AND res = $2"
         res: LogoRes,
         typ: &LogoType,
     ) -> Result<Option<i64>, ErrorResponse> {
-        let client = DB::hql();
         let cacheable = matches!(typ, LogoType::Client) && matches!(res, LogoRes::Small);
         if cacheable
-            && let Some(updated) = client
-                .get(Cache::App, Self::cache_idx_updated(typ, id))
-                .await?
+            && let Some(updated) = Cache::get(Cache::App, Self::cache_idx_updated(typ, id)).await?
         {
             return Ok(updated);
         }
@@ -609,14 +602,13 @@ SELECT updated FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2
         };
 
         if cacheable {
-            client
-                .put(
-                    Cache::App,
-                    Self::cache_idx_updated(typ, id),
-                    &updated,
-                    CACHE_TTL_APP,
-                )
-                .await?;
+            Cache::put(
+                Cache::App,
+                Self::cache_idx_updated(typ, id),
+                &updated,
+                CACHE_TTL_APP,
+            )
+            .await?;
         }
 
         Ok(updated)

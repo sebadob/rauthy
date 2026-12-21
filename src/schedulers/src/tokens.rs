@@ -1,6 +1,7 @@
 use chrono::Utc;
 use hiqlite::macros::params;
 use rauthy_common::is_hiqlite;
+use rauthy_data::cache::Cache;
 use rauthy_data::database::DB;
 use std::time::Duration;
 use tokio::time;
@@ -12,7 +13,7 @@ pub async fn refresh_tokens_cleanup() {
     loop {
         interval.tick().await;
 
-        if !DB::hql().is_leader_cache() {
+        if !Cache::is_leader() {
             debug!(
                 "Running HA mode without being the leader - skipping refresh_tokens_cleanup scheduler"
             );

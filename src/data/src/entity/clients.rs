@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::entity::auth_providers::ProviderMfaLogin;
 use crate::entity::clients_dyn::ClientDyn;
 use crate::entity::clients_scim::ClientScim;
@@ -448,7 +449,7 @@ VALUES ($1, $2, $3, $4)"
         } else {
             None
         };
-        DB::cache_delete_delayed(
+        Cache::delete_delayed(
             [(Cache::App, Some(Self::cache_idx(&self.id)))]
                 .into_iter()
                 .chain(dyn_client),
@@ -459,18 +460,18 @@ VALUES ($1, $2, $3, $4)"
     }
 
     pub async fn delete_cache(&self) -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::App, Some(Self::cache_idx(&self.id)))]).await?;
+        Cache::delete_delayed([(Cache::App, Some(Self::cache_idx(&self.id)))]).await?;
         Ok(())
     }
 
     pub async fn delete_cache_for(id: &str) -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::App, Some(Self::cache_idx(id)))]).await?;
+        Cache::delete_delayed([(Cache::App, Some(Self::cache_idx(id)))]).await?;
         Ok(())
     }
 
     // Returns a client by id without its secret.
     pub async fn find(id: String) -> Result<Self, ErrorResponse> {
-        if let Some(slf) = DB::hql().get(Cache::App, Self::cache_idx(&id)).await? {
+        if let Some(slf) = Cache::get(Cache::App, Self::cache_idx(&id)).await? {
             return Ok(slf);
         }
 
@@ -481,9 +482,7 @@ VALUES ($1, $2, $3, $4)"
             DB::pg_query_one(sql, &[&id]).await?
         };
 
-        DB::hql()
-            .put(Cache::App, Self::cache_idx(&slf.id), &slf, CACHE_TTL_APP)
-            .await?;
+        Cache::put(Cache::App, Self::cache_idx(&slf.id), &slf, CACHE_TTL_APP).await?;
 
         Ok(slf)
     }
@@ -556,26 +555,25 @@ VALUES ($1, $2, $3, $4)"
             return Self::find(id).await;
         }
 
-        if let Some(slf) = DB::hql().get(Cache::ClientEphemeral, id.clone()).await? {
+        if let Some(slf) = Cache::get(Cache::ClientEphemeral, &id).await? {
             return Ok(slf);
         }
 
         let slf = Self::ephemeral_from_url(&id).await?;
 
-        DB::hql()
-            .put(
-                Cache::ClientEphemeral,
-                id,
-                &slf,
-                Some(
-                    RauthyConfig::get()
-                        .vars
-                        .ephemeral_clients
-                        .cache_lifetime
-                        .as_secs() as i64,
-                ),
-            )
-            .await?;
+        Cache::put(
+            Cache::ClientEphemeral,
+            id,
+            &slf,
+            Some(
+                RauthyConfig::get()
+                    .vars
+                    .ephemeral_clients
+                    .cache_lifetime
+                    .as_secs() as i64,
+            ),
+        )
+        .await?;
 
         Ok(slf)
     }
@@ -917,14 +915,13 @@ WHERE id = $4"
             .dynamic_clients
             .rate_limit_reg
             .as_secs() as i64;
-        DB::hql()
-            .put(
-                Cache::ClientDynamic,
-                ClientDyn::get_cache_entry(&client_dyn.id),
-                &client_dyn,
-                Some(ttl),
-            )
-            .await?;
+        Cache::put(
+            Cache::ClientDynamic,
+            ClientDyn::get_cache_entry(&client_dyn.id),
+            &client_dyn,
+            Some(ttl),
+        )
+        .await?;
 
         new_client.into_dynamic_client_response(
             client_dyn,
@@ -944,27 +941,24 @@ WHERE id = $4"
             // Otherwise, it would authenticate a client recreated with the same id.
             let idx = Self::cached_secrets_idx(&self.id);
             let now = Utc::now().timestamp();
-            let (exp, mut secrets) = DB::hql()
-                .get::<_, _, (i64, Vec<String>)>(Cache::ClientSecret, idx.clone())
-                .await?
-                .unwrap_or_default();
+            let (exp, mut secrets) =
+                Cache::get::<(i64, Vec<String>)>(Cache::ClientSecret, idx.clone())
+                    .await?
+                    .unwrap_or_default();
             let exp = exp.max(now + ttl);
             secrets.push(plain.clone());
-            DB::hql()
-                .put(Cache::ClientSecret, idx, &(exp, secrets), Some(exp - now))
-                .await?;
+            Cache::put(Cache::ClientSecret, idx, &(exp, secrets), Some(exp - now)).await?;
 
             // The original idea was to save secrets hashed. However, since the secrets are used as
             // a key, the HashMap inside the `hiqlite` cache handler will take care of this for us,
             // to they could not be read from memory at runtime.
-            DB::hql()
-                .put_bytes(
-                    Cache::ClientSecret,
-                    plain,
-                    self.id.as_bytes().to_vec(),
-                    Some(ttl),
-                )
-                .await?;
+            Cache::put_bytes(
+                Cache::ClientSecret,
+                plain,
+                self.id.as_bytes().to_vec(),
+                Some(ttl),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -972,14 +966,13 @@ WHERE id = $4"
     /// Deletes all secrets cached for this client by `cache_current_secret()`.
     async fn delete_cached_secrets(&self) -> Result<(), ErrorResponse> {
         let idx = Self::cached_secrets_idx(&self.id);
-        if let Some((_, secrets)) = DB::hql()
-            .get::<_, _, (i64, Vec<String>)>(Cache::ClientSecret, idx.clone())
-            .await?
+        if let Some((_, secrets)) =
+            Cache::get::<(i64, Vec<String>)>(Cache::ClientSecret, idx.clone()).await?
         {
             for secret in secrets {
-                DB::hql().delete(Cache::ClientSecret, secret).await?;
+                Cache::delete(Cache::ClientSecret, secret).await?;
             }
-            DB::hql().delete(Cache::ClientSecret, idx).await?;
+            Cache::delete(Cache::ClientSecret, idx).await?;
         }
         Ok(())
     }
@@ -994,7 +987,7 @@ WHERE id = $4"
         client_id: &str,
         secret: &str,
     ) -> Result<(), ErrorResponse> {
-        match DB::hql().get_bytes(Cache::ClientSecret, secret).await? {
+        match Cache::get_bytes(Cache::ClientSecret, secret).await? {
             None => {
                 debug!("No cached secret found for client {client_id}");
                 Err(ErrorResponse::new(

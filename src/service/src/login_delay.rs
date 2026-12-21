@@ -1,6 +1,6 @@
 use chrono::Utc;
 use rauthy_common::constants::IDX_LOGIN_TIME;
-use rauthy_data::database::{Cache, DB};
+use rauthy_data::cache::Cache;
 use rauthy_data::entity::failed_login_counter::FailedLoginCounter;
 use rauthy_data::entity::ip_blacklist::IpBlacklist;
 use rauthy_data::events::event::Event;
@@ -29,9 +29,7 @@ pub async fn handle_login_delay<T>(
     user_failed_logins: Option<i64>,
     ip_checks: bool,
 ) -> Result<T, ErrorResponse> {
-    let client = DB::hql();
-    let success_time: i64 = client
-        .get(Cache::App, IDX_LOGIN_TIME)
+    let success_time: i64 = Cache::get(Cache::App, IDX_LOGIN_TIME)
         .await?
         .unwrap_or(2000);
 
@@ -45,9 +43,7 @@ pub async fn handle_login_delay<T>(
 
             if has_password_been_hashed {
                 let new_time = i64::midpoint(success_time, delta.as_millis() as i64);
-                client
-                    .put(Cache::App, IDX_LOGIN_TIME, &new_time, Some(i64::MAX))
-                    .await?;
+                Cache::put(Cache::App, IDX_LOGIN_TIME, &new_time, Some(i64::MAX)).await?;
                 debug!("New login_success_time: {new_time}");
             }
 

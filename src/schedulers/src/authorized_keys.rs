@@ -1,5 +1,5 @@
 use crate::sleep_schedule_next;
-use rauthy_data::database::DB;
+use rauthy_data::cache::Cache;
 use rauthy_data::entity::pam::authorized_keys::AuthorizedKey;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::ErrorResponse;
@@ -35,7 +35,7 @@ pub async fn cleanup_authorized_keys() {
     loop {
         sleep_schedule_next(&schedule).await;
 
-        if !DB::hql().is_leader_cache() {
+        if !Cache::is_leader() {
             debug!(
                 "Running HA mode without being the leader - skipping cleanup_authorized_keys scheduler"
             );

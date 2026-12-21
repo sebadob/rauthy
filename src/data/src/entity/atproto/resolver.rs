@@ -1,6 +1,6 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::atproto::dns;
 use rauthy_api_types::atproto::{OAuthAuthorizationServerMetadata, OAuthProtectedResourceMetadata};
 use rauthy_common::constants::{CACHE_TTL_ATPROTO, CACHE_TTL_ATPROTO_NEGATIVE};
@@ -133,10 +133,7 @@ pub async fn authorization_server_metadata(
 /// without a valid `atproto_pds` service.
 async fn resolve_identity(input: &str) -> Result<(Did, String), ErrorResponse> {
     let key = format!("identity:{input}");
-    if let Some(cached) = DB::hql()
-        .get::<_, _, CachedIdentity>(Cache::Atproto, key.as_str())
-        .await?
-    {
+    if let Some(cached) = Cache::get::<CachedIdentity>(Cache::Atproto, key.as_str()).await? {
         return match cached {
             CachedIdentity::Resolved(did, pds) => Ok((Did::new(&did)?, pds)),
             CachedIdentity::NotFound => Err(ErrorResponse::new(
@@ -179,9 +176,7 @@ async fn resolve_identity(input: &str) -> Result<(Did, String), ErrorResponse> {
         ),
         Err(_) => (CachedIdentity::NotFound, CACHE_TTL_ATPROTO_NEGATIVE),
     };
-    DB::hql()
-        .put(Cache::Atproto, key.as_str(), &cached, ttl)
-        .await?;
+    Cache::put(Cache::Atproto, key.as_str(), &cached, ttl).await?;
     resolved
 }
 
@@ -331,11 +326,11 @@ async fn cached_fetch_json<T: Serialize + DeserializeOwned>(
     key: &str,
     ttl: Option<i64>,
 ) -> Result<T, ErrorResponse> {
-    if let Some(cached) = DB::hql().get::<_, _, T>(Cache::Atproto, key).await? {
+    if let Some(cached) = Cache::get::<T>(Cache::Atproto, key).await? {
         return Ok(cached);
     }
     let value = fetch_json::<T>(url).await?;
-    DB::hql().put(Cache::Atproto, key, &value, ttl).await?;
+    Cache::put(Cache::Atproto, key, &value, ttl).await?;
     Ok(value)
 }
 

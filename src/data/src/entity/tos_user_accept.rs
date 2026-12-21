@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::tos::ToSUserAcceptResponse;
@@ -40,19 +41,18 @@ ON CONFLICT DO NOTHING"
             DB::pg_execute(sql, &[&user_id, &tos_ts, &accept_ts, &location]).await?;
         }
 
-        DB::hql()
-            .put(
-                Cache::ToS,
-                Self::cache_idx(&user_id),
-                &Some(Self {
-                    user_id,
-                    tos_ts,
-                    accept_ts,
-                    location,
-                }),
-                Some(600),
-            )
-            .await?;
+        Cache::put(
+            Cache::ToS,
+            Self::cache_idx(&user_id),
+            &Some(Self {
+                user_id,
+                tos_ts,
+                accept_ts,
+                location,
+            }),
+            Some(600),
+        )
+        .await?;
 
         Ok(())
     }
@@ -75,7 +75,7 @@ WHERE user_id = $1"
     }
 
     pub async fn find_latest(user_id: String) -> Result<Option<Self>, ErrorResponse> {
-        if let Some(slf) = DB::hql().get(Cache::ToS, Self::cache_idx(&user_id)).await? {
+        if let Some(slf) = Cache::get(Cache::ToS, Self::cache_idx(&user_id)).await? {
             return Ok(slf);
         }
 
@@ -96,9 +96,7 @@ LIMIT 1
             DB::pg_query_opt(sql, &[&user_id]).await?
         };
 
-        DB::hql()
-            .put(Cache::ToS, cache_idx, &slf, Some(600))
-            .await?;
+        Cache::put(Cache::ToS, cache_idx, &slf, Some(600)).await?;
 
         Ok(slf)
     }

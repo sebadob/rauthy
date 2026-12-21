@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::tos::{ToSLatestResponse, ToSResponse};
@@ -48,9 +49,7 @@ VALUES ($1, $2, $3, $4, $5)"
             opt_until,
             content,
         };
-        DB::hql()
-            .put(Cache::ToS, CACHE_IDX, &Some(&slf), None)
-            .await?;
+        Cache::put(Cache::ToS, CACHE_IDX, &Some(&slf), None).await?;
 
         Ok(())
     }
@@ -77,7 +76,7 @@ VALUES ($1, $2, $3, $4, $5)"
     }
 
     pub async fn find_latest() -> Result<Option<Self>, ErrorResponse> {
-        if let Some(slf) = DB::hql().get(Cache::ToS, CACHE_IDX).await? {
+        if let Some(slf) = Cache::get(Cache::ToS, CACHE_IDX).await? {
             return Ok(slf);
         }
 
@@ -88,7 +87,7 @@ VALUES ($1, $2, $3, $4, $5)"
             DB::pg_query_opt(sql, &[]).await?
         };
 
-        DB::hql().put(Cache::ToS, CACHE_IDX, &slf, None).await?;
+        Cache::put(Cache::ToS, CACHE_IDX, &slf, None).await?;
 
         Ok(slf)
     }

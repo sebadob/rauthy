@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use chrono::Utc;
 use hiqlite::macros::{SqlShape, params, sql, sql_map};
 use rauthy_api_types::themes::ThemeRequestResponse;
@@ -105,7 +106,7 @@ impl From<ThemeCssFull> for ThemeRequestResponse {
 impl ThemeCssFull {
     /// Returns either the custom theme for a client, if it exists, and the default on any error.
     pub async fn find_with_default(client_id: String) -> Result<Self, ErrorResponse> {
-        if let Some(slf) = DB::hql().get(Cache::ThemeTs, &client_id).await? {
+        if let Some(slf) = Cache::get(Cache::ThemeTs, &client_id).await? {
             return Ok(slf);
         }
 
@@ -119,7 +120,7 @@ impl ThemeCssFull {
         }
         .unwrap_or_default();
 
-        DB::hql().put(Cache::ThemeTs, client_id, &slf, None).await?;
+        Cache::put(Cache::ThemeTs, client_id, &slf, None).await?;
 
         Ok(slf)
     }
@@ -158,10 +159,7 @@ impl ThemeCssFull {
     /// Returns the CSS variables for the light theme to be inserted directly into
     /// an E-Mail `body { }` CSS.
     pub async fn find_theme_variables_email() -> Result<String, ErrorResponse> {
-        if let Some(bytes) = DB::hql()
-            .get_bytes(Cache::Html, CACHE_KEY_EMAIL_CSS)
-            .await?
-        {
+        if let Some(bytes) = Cache::get_bytes(Cache::Html, CACHE_KEY_EMAIL_CSS).await? {
             let vars = String::from_utf8_lossy(&bytes);
             return Ok(vars.to_string());
         }
@@ -171,14 +169,13 @@ impl ThemeCssFull {
         full.light.append_css(&mut vars)?;
         write!(vars, "--border-radius:{};", full.border_radius)?;
 
-        DB::hql()
-            .put_bytes(
-                Cache::Html,
-                CACHE_KEY_EMAIL_CSS,
-                vars.as_bytes().to_vec(),
-                None,
-            )
-            .await?;
+        Cache::put_bytes(
+            Cache::Html,
+            CACHE_KEY_EMAIL_CSS,
+            vars.as_bytes().to_vec(),
+            None,
+        )
+        .await?;
 
         Ok(vars)
     }
@@ -207,8 +204,8 @@ impl ThemeCssFull {
             DB::pg_execute(sql, &[&id]).await?;
         }
 
-        DB::hql().clear_cache(Cache::ThemeTs).await?;
-        DB::hql().clear_cache(Cache::Html).await?;
+        Cache::clear_cache(Cache::ThemeTs).await?;
+        Cache::clear_cache(Cache::Html).await?;
 
         Ok(())
     }
@@ -255,8 +252,8 @@ SET last_update = $2, version = $3, light = $4, dark = $5, border_radius = $6
             .await?;
         }
 
-        DB::hql().clear_cache(Cache::ThemeTs).await?;
-        DB::hql().clear_cache(Cache::Html).await?;
+        Cache::clear_cache(Cache::ThemeTs).await?;
+        Cache::clear_cache(Cache::Html).await?;
 
         Ok(())
     }
@@ -279,48 +276,42 @@ impl ThemeCssFull {
         Ok(res)
     }
 
-    pub async fn br(client_id: &str) -> Result<Vec<u8>, ErrorResponse> {
-        if let Some(bytes) = DB::hql()
-            .get_bytes(Cache::Html, Self::cache_key_br(client_id))
-            .await?
-        {
+    /// A cache hit hands out the stored value without copying it.
+    pub async fn br(client_id: &str) -> Result<bytes::Bytes, ErrorResponse> {
+        if let Some(bytes) = Cache::get_bytes(Cache::Html, Self::cache_key_br(client_id)).await? {
             return Ok(bytes);
         }
 
         let plain = Self::plain(client_id.to_string()).await?;
         let compressed = compress_br(plain.as_bytes()).await?;
-        DB::hql()
-            .put_bytes(
-                Cache::Html,
-                Self::cache_key_br(client_id),
-                compressed.clone(),
-                None,
-            )
-            .await?;
+        Cache::put_bytes(
+            Cache::Html,
+            Self::cache_key_br(client_id),
+            compressed.clone(),
+            None,
+        )
+        .await?;
 
-        Ok(compressed)
+        Ok(compressed.into())
     }
 
-    pub async fn gzip(client_id: &str) -> Result<Vec<u8>, ErrorResponse> {
-        if let Some(bytes) = DB::hql()
-            .get_bytes(Cache::Html, Self::cache_key_gzip(client_id))
-            .await?
-        {
+    /// A cache hit hands out the stored value without copying it.
+    pub async fn gzip(client_id: &str) -> Result<bytes::Bytes, ErrorResponse> {
+        if let Some(bytes) = Cache::get_bytes(Cache::Html, Self::cache_key_gzip(client_id)).await? {
             return Ok(bytes);
         }
 
         let plain = Self::plain(client_id.to_string()).await?;
         let compressed = compress_gzip(plain.as_bytes()).await?;
-        DB::hql()
-            .put_bytes(
-                Cache::Html,
-                Self::cache_key_gzip(client_id),
-                compressed.clone(),
-                None,
-            )
-            .await?;
+        Cache::put_bytes(
+            Cache::Html,
+            Self::cache_key_gzip(client_id),
+            compressed.clone(),
+            None,
+        )
+        .await?;
 
-        Ok(compressed)
+        Ok(compressed.into())
     }
 
     pub fn as_css(&self) -> Result<String, ErrorResponse> {

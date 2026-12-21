@@ -1,6 +1,7 @@
 use chrono::Utc;
 use hiqlite::macros::params;
 use rauthy_common::is_hiqlite;
+use rauthy_data::cache::Cache;
 use rauthy_data::database::DB;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::clients_dyn::ClientDyn;
@@ -43,7 +44,7 @@ pub async fn dyn_client_cleanup() {
     loop {
         interval.tick().await;
 
-        if !DB::hql().is_leader_cache() {
+        if !Cache::is_leader() {
             debug!(
                 "Running HA mode without being the leader - skipping dynamic_client_cleanup scheduler"
             );

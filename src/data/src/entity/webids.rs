@@ -1,4 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
+use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use oxrdf::vocab::rdf;
@@ -46,14 +47,13 @@ impl WebId {
 
     /// Returns the WebId from the database, if it exists, and a default otherwise.
     pub async fn find(user_id: String) -> Result<Self, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::User, Self::cache_idx(&user_id)).await? {
+        if let Some(slf) = Cache::get(Cache::User, Self::cache_idx(&user_id)).await? {
             return Ok(slf);
         }
 
         let sql = sql_map!(WebId, "SELECT * FROM webids WHERE user_id = $1");
         let slf = if is_hiqlite() {
-            client
+            DB::hql()
                 .query_map_one(sql, params!(&user_id))
                 .await
                 .unwrap_or(Self {
@@ -65,14 +65,13 @@ impl WebId {
             DB::pg_query_one(sql, &[&user_id]).await?
         };
 
-        client
-            .put(
-                Cache::User,
-                Self::cache_idx(&slf.user_id),
-                &slf,
-                CACHE_TTL_USER,
-            )
-            .await?;
+        Cache::put(
+            Cache::User,
+            Self::cache_idx(&slf.user_id),
+            &slf,
+            CACHE_TTL_USER,
+        )
+        .await?;
 
         Ok(slf)
     }
@@ -105,14 +104,13 @@ SET custom_triples = $2, expose_email = $3"
             .await?;
         }
 
-        DB::hql()
-            .put(
-                Cache::User,
-                Self::cache_idx(&web_id.user_id),
-                &web_id,
-                CACHE_TTL_USER,
-            )
-            .await?;
+        Cache::put(
+            Cache::User,
+            Self::cache_idx(&web_id.user_id),
+            &web_id,
+            CACHE_TTL_USER,
+        )
+        .await?;
 
         Ok(())
     }

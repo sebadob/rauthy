@@ -1,4 +1,4 @@
-use rauthy_data::database::DB;
+use rauthy_data::cache::Cache;
 use rauthy_data::entity::email_jobs::EmailJob;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::ErrorResponse;
@@ -18,7 +18,7 @@ pub async fn orphaned_email_jobs() {
     loop {
         interval.tick().await;
 
-        if !DB::hql().is_leader_cache() {
+        if !Cache::is_leader() {
             debug!(
                 "Running HA mode without being the leader - skipping orphaned_email_jobs scheduler"
             );

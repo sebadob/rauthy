@@ -1,3 +1,4 @@
+use crate::cache::Cache;
 use crate::database::DB;
 use crate::entity::db_version::DbVersion;
 use crate::entity::one_time_password::{OneTimePassword, OtpSecret};
@@ -21,7 +22,7 @@ pub async fn apply_temp_migrations(
     }
 
     // We changed a few cached entities which would lead to decode errors from old data.
-    DB::hql().clear_cache_all().await?;
+    Cache::clear_cache_all().await?;
     rotate_empty_otp_secrets().await?;
 
     Ok(())

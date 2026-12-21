@@ -1,6 +1,7 @@
 use chrono::Utc;
 use hiqlite::macros::params;
 use rauthy_common::is_hiqlite;
+use rauthy_data::cache::Cache;
 use rauthy_data::database::DB;
 use rauthy_data::email::password_reset_info::send_pwd_reset_info;
 use rauthy_data::entity::users::User;
@@ -20,7 +21,7 @@ pub async fn password_expiry_checker() {
     loop {
         interval.tick().await;
 
-        if !DB::hql().is_leader_cache() {
+        if !Cache::is_leader() {
             debug!(
                 "Running HA mode without being the leader - skipping password_expiry_checker scheduler"
             );

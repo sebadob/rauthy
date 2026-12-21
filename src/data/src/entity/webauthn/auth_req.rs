@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::cache::Cache;
 use crate::entity::user_consents::PendingConsent;
 use crate::rauthy_config::RauthyConfig;
 use rauthy_common::utils::get_rand;
@@ -29,7 +29,7 @@ pub struct WebauthnToSAwaitData {
 // CRUD
 impl WebauthnLoginReq {
     pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql().delete(Cache::Webauthn, self.code.clone()).await?;
+        Cache::delete(Cache::Webauthn, self.code.clone()).await?;
         Ok(())
     }
 
@@ -37,11 +37,9 @@ impl WebauthnLoginReq {
     /// `OtpLoginReq` offered with the same `code`.
     pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
         if RauthyConfig::get().vars.mfa.optional_select_mfa {
-            DB::hql()
-                .delete(Cache::OneTimePassword, code.clone())
-                .await?;
+            Cache::delete(Cache::OneTimePassword, code.clone()).await?;
         }
-        let res: Option<Self> = DB::hql().get_remove(Cache::Webauthn, code).await?;
+        let res: Option<Self> = Cache::get_remove(Cache::Webauthn, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
@@ -53,9 +51,7 @@ impl WebauthnLoginReq {
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let ttl = Some(RauthyConfig::get().vars.webauthn.data_exp.as_secs() as i64);
-        DB::hql()
-            .put(Cache::Webauthn, self.code.clone(), self, ttl)
-            .await?;
+        Cache::put(Cache::Webauthn, self.code.clone(), self, ttl).await?;
         Ok(())
     }
 }
@@ -77,12 +73,12 @@ impl WebauthnServiceReq {
     }
 
     pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql().delete(Cache::Webauthn, self.code.clone()).await?;
+        Cache::delete(Cache::Webauthn, self.code.clone()).await?;
         Ok(())
     }
 
     pub async fn find(code: String) -> Result<Self, ErrorResponse> {
-        let res = DB::hql().get(Cache::Webauthn, code).await?;
+        let res = Cache::get(Cache::Webauthn, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
@@ -94,9 +90,7 @@ impl WebauthnServiceReq {
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let ttl = Some(RauthyConfig::get().vars.webauthn.data_exp.as_secs() as i64);
-        DB::hql()
-            .put(Cache::Webauthn, self.code.clone(), self, ttl)
-            .await?;
+        Cache::put(Cache::Webauthn, self.code.clone(), self, ttl).await?;
         Ok(())
     }
 }
