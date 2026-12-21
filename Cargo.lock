@@ -5111,7 +5111,6 @@ name = "rauthy-i18n"
 version = "0.38.4"
 dependencies = [
  "phf 0.14.0",
- "pretty_assertions",
  "rauthy-common",
  "rauthy-error",
  "serde",
