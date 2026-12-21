@@ -419,7 +419,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 mode_auto: "Метаданные",
                 mode_auto_desc: "Discovery-документ по нестандартному адресу: вставьте полный URL .well-known/openid-configuration.",
                 mode_custom: "Свой",
-                mode_custom_desc: "Чистый OAuth 2.0 или провайдеры без discovery: все эндпоинты вводятся вручную.",
+                mode_custom_desc: "Чистый OAuth 2.0 или провайдеры без discovery: все эндпоинты вводятся вручную. Значения из предыдущего выбора сохраняются, поэтому шаблон можно взять за основу, например для собственного GitHub.",
                 mode_github_desc: "Шаблон для GitHub OAuth Apps: эндпоинты заполнены, нужны только client ID и secret.",
                 mode_google_desc: "Шаблон для Google: конфигурация загружается с accounts.google.com, нужны только client ID и secret.",
                 mode_oidc: "OIDC",

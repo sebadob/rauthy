@@ -419,7 +419,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 mode_auto: "Metadata",
                 mode_auto_desc: "Discovery-dokument på en ikke-standard plassering: lim inn hele .well-known/openid-configuration-URL-en.",
                 mode_custom: "Egendefinert",
-                mode_custom_desc: "Ren OAuth 2.0 eller leverandører uten discovery: alle endepunkter legges inn manuelt.",
+                mode_custom_desc: "Ren OAuth 2.0 eller leverandører uten discovery: alle endepunkter legges inn manuelt. Verdier fra forrige valg beholdes, så en mal kan brukes som utgangspunkt, f.eks. for en selvhostet GitHub.",
                 mode_github_desc: "Forhåndsoppsett for GitHub OAuth Apps: endepunktene er utfylt, kun client ID og secret trengs.",
                 mode_google_desc: "Forhåndsoppsett for Google: konfigurasjonen hentes fra accounts.google.com, kun client ID og secret trengs.",
                 mode_oidc: "OIDC",

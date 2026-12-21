@@ -81,8 +81,27 @@
     let formAction = $derived(formActionLookup ? urlLookup : '/auth/v1/providers/create');
 
     $effect(() => {
+        if (mode === 'Custom') {
+            // Manual mode keeps whatever the previous selection filled in (preset values or
+            // looked-up endpoints), so a preset can be the starting point for e.g. a self-hosted
+            // GitHub, where only the origin needs to change. All fields become editable.
+            untrack(() => {
+                config = {
+                    ...config,
+                    typ: 'custom',
+                    issuer: config.issuer || configLookup.issuer || '',
+                };
+                configLookup = {
+                    issuer: '',
+                    metadata_url: '',
+                };
+            });
+            lookupSuccess = false;
+            return;
+        }
+
         if (mode) {
-            // reset values
+            // OIDC / Metadata start from a fresh lookup, presets load their own values
             lookupSuccess = false;
             configLookup = {
                 issuer: '',

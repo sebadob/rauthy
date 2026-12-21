@@ -279,7 +279,7 @@
         flex-direction: column;
         gap: 0.5rem;
         /* clears the dialog close button in the top right corner */
-        margin: 1.5rem 0 0.75rem;
+        margin: 1.5rem 0 1.25rem;
     }
 
     .tabs {

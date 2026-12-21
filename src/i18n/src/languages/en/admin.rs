@@ -419,7 +419,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 mode_auto: "Metadata",
                 mode_auto_desc: "Discovery document at a non-standard location: paste the full .well-known/openid-configuration URL.",
                 mode_custom: "Custom",
-                mode_custom_desc: "Plain OAuth 2.0 or providers without discovery: all endpoints are entered manually.",
+                mode_custom_desc: "Plain OAuth 2.0 or providers without discovery: all endpoints are entered manually. Values from the previous selection are kept, so a preset can be the starting point, e.g. for a self-hosted GitHub.",
                 mode_github_desc: "Preset for GitHub OAuth Apps: endpoints are pre-filled, only client ID and secret are needed.",
                 mode_google_desc: "Preset for Google: the configuration is looked up from accounts.google.com, only client ID and secret are needed.",
                 mode_oidc: "OIDC",

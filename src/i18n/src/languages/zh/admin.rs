@@ -419,7 +419,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 mode_auto: "元数据",
                 mode_auto_desc: "Discovery 文档位于非标准位置：粘贴完整的 .well-known/openid-configuration URL。",
                 mode_custom: "自定义",
-                mode_custom_desc: "纯 OAuth 2.0 或不支持 Discovery 的提供商：所有端点需手动填写。",
+                mode_custom_desc: "纯 OAuth 2.0 或不支持 Discovery 的提供商：所有端点需手动填写。之前选择的值会被保留，因此可以以预设为起点，例如用于自托管的 GitHub。",
                 mode_github_desc: "GitHub OAuth Apps 预设：端点已预先填写，只需 Client ID 和 Secret。",
                 mode_google_desc: "Google 预设：配置从 accounts.google.com 获取，只需 Client ID 和 Secret。",
                 mode_oidc: "OIDC",

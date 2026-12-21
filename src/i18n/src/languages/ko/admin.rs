@@ -419,7 +419,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 mode_auto: "메타데이터",
                 mode_auto_desc: "표준이 아닌 위치에 있는 Discovery 문서: 전체 .well-known/openid-configuration URL을 붙여 넣으세요.",
                 mode_custom: "사용자 지정",
-                mode_custom_desc: "순수 OAuth 2.0 또는 Discovery를 지원하지 않는 공급자: 모든 엔드포인트를 직접 입력합니다.",
+                mode_custom_desc: "순수 OAuth 2.0 또는 Discovery를 지원하지 않는 공급자: 모든 엔드포인트를 직접 입력합니다. 이전 선택의 값이 유지되므로 프리셋을 시작점으로 사용할 수 있습니다(예: 자체 호스팅 GitHub).",
                 mode_github_desc: "GitHub OAuth Apps용 프리셋: 엔드포인트가 미리 채워져 있으며 Client ID와 Secret만 필요합니다.",
                 mode_google_desc: "Google용 프리셋: 설정은 accounts.google.com에서 조회되며 Client ID와 Secret만 필요합니다.",
                 mode_oidc: "OIDC",

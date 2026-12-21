@@ -419,7 +419,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 mode_auto: "Metadata",
                 mode_auto_desc: "Dokument discovery na nestandardním umístění: vložte celou URL .well-known/openid-configuration.",
                 mode_custom: "Vlastní",
-                mode_custom_desc: "Čisté OAuth 2.0 nebo poskytovatelé bez discovery: všechny endpointy se zadávají ručně.",
+                mode_custom_desc: "Čisté OAuth 2.0 nebo poskytovatelé bez discovery: všechny endpointy se zadávají ručně. Hodnoty z předchozího výběru zůstanou zachovány, takže šablona může posloužit jako výchozí bod, např. pro self-hosted GitHub.",
                 mode_github_desc: "Předvolba pro GitHub OAuth Apps: endpointy jsou předvyplněné, stačí client ID a secret.",
                 mode_google_desc: "Předvolba pro Google: konfigurace se načte z accounts.google.com, stačí client ID a secret.",
                 mode_oidc: "OIDC",
