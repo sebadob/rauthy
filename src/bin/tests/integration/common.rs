@@ -1,4 +1,5 @@
-use actix_web::{App, HttpResponse, HttpServer, web};
+use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
+use rauthy_api_types::auth_providers::{ProviderCallbackRequest, ProviderLoginRequest};
 use rauthy_api_types::clients::{
     ClientResponse, ClientSecretResponse, NewClientRequest, UpdateClientRequest,
 };
@@ -21,9 +22,10 @@ use reqwest::header::{HeaderMap, HeaderValue, SET_COOKIE};
 use reqwest::{Response, StatusCode, header};
 use serde_json::json;
 use spow::pow::Pow;
+use std::collections::HashMap;
 use std::error::Error;
 use std::net::TcpStream;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 use tokio::sync::OnceCell;
@@ -1111,6 +1113,34 @@ pub const PKCE_VERIFIER: &str = "Ajk3hfdVsDu8DpYuZeYbUfNIWSYdq5sKjpDcTWgM7RBsXQE
 /// The port the mock IdP bound to, set by [`serve_mock_idp`].
 static MOCK_PORT: OnceLock<u16> = OnceLock::new();
 
+/// What `/userinfo` of the mock IdP answers with, by access token.
+static MOCK_USERINFO: LazyLock<Mutex<HashMap<String, MockUserinfo>>> =
+    LazyLock::new(Mutex::default);
+
+/// The answer of the mock IdP's `/userinfo` for one access token, and how often it was fetched.
+struct MockUserinfo {
+    claims: serde_json::Value,
+    calls: usize,
+}
+
+/// What the mock IdP answers one token request with, built from the `code` of that request.
+#[derive(Default)]
+pub struct MockIdpTokens {
+    /// The claims of the `id_token`. Without them the response carries no `id_token`.
+    pub id_token: Option<serde_json::Value>,
+    /// The claims `/userinfo` answers the access token of this response with. Without them the
+    /// response carries no access token.
+    pub userinfo: Option<serde_json::Value>,
+}
+
+/// How the mock IdP builds a token response from the `code` of the request.
+#[derive(Clone, Copy)]
+enum MockIdpAnswer {
+    /// An `id_token` with these claims and no access token.
+    Claims(fn(&str) -> serde_json::Value),
+    Tokens(fn(&str) -> MockIdpTokens),
+}
+
 /// The mock IdP's base URL, from the port it bound to. Leaked so it can be held as a `&'static
 /// str`.
 pub fn mock_idp_base() -> &'static str {
@@ -1123,6 +1153,28 @@ pub fn mock_idp_base() -> &'static str {
 /// token request. Port 0 lets the OS pick a free port, so the mock never collides with anything
 /// else.
 pub fn serve_mock_idp(claims: fn(&str) -> serde_json::Value) {
+    serve_mock_idp_answer(MockIdpAnswer::Claims(claims));
+}
+
+/// The mock upstream IdP of [`serve_mock_idp`] for the tests that need more than an `id_token`:
+/// [`tokens`] decides per `code` whether the token response carries an `id_token`, and whether it
+/// carries an access token that `/userinfo` answers. [`mock_idp_userinfo_calls`] tells how often
+/// the backend fetched it.
+pub fn serve_mock_idp_tokens(tokens: fn(&str) -> MockIdpTokens) {
+    serve_mock_idp_answer(MockIdpAnswer::Tokens(tokens));
+}
+
+/// How often the backend fetched `/userinfo` of the mock IdP with the access token that was issued
+/// for `code`.
+pub fn mock_idp_userinfo_calls(code: &str) -> usize {
+    MOCK_USERINFO
+        .lock()
+        .expect("lock poisoned")
+        .get(&mock_idp_access_token(code))
+        .map_or(0, |userinfo| userinfo.calls)
+}
+
+fn serve_mock_idp_answer(answer: MockIdpAnswer) {
     if MOCK_PORT
         .get()
         .is_some_and(|port| TcpStream::connect(("127.0.0.1", *port)).is_ok())
@@ -1133,8 +1185,9 @@ pub fn serve_mock_idp(claims: fn(&str) -> serde_json::Value) {
         actix_web::rt::System::new().block_on(async {
             let server = HttpServer::new(move || {
                 App::new()
-                    .app_data(web::Data::new(claims))
+                    .app_data(web::Data::new(answer))
                     .route("/token", web::post().to(mock_idp_token))
+                    .route("/userinfo", web::get().to(mock_idp_userinfo))
             })
             .bind(("127.0.0.1", 0))
             .expect("an ephemeral port for the mock IdP");
@@ -1161,25 +1214,280 @@ pub fn serve_mock_idp(claims: fn(&str) -> serde_json::Value) {
     panic!("the mock IdP did not start");
 }
 
+/// The access token the mock IdP issues for a `code`. It is derived from the code, so the test
+/// that picked the code can ask for the `/userinfo` calls made with it.
+fn mock_idp_access_token(code: &str) -> String {
+    format!("mock-access-token-{code}")
+}
+
 /// The mock IdP's `/token` handler. The backend only decodes the payload of this token, it is
 /// never signature-validated.
-async fn mock_idp_token(
-    claims: web::Data<fn(&str) -> serde_json::Value>,
-    body: web::Bytes,
-) -> HttpResponse {
+async fn mock_idp_token(answer: web::Data<MockIdpAnswer>, body: web::Bytes) -> HttpResponse {
     let body = String::from_utf8_lossy(&body);
     let code = body
         .split('&')
         .find_map(|kv| kv.strip_prefix("code="))
         .unwrap_or_default();
-    let id_token = format!(
-        "e30.{}.e30",
-        base64_url_no_pad_encode(claims(code).to_string().as_bytes())
-    );
+    let tokens = match **answer {
+        MockIdpAnswer::Claims(claims) => MockIdpTokens {
+            id_token: Some(claims(code)),
+            userinfo: None,
+        },
+        MockIdpAnswer::Tokens(tokens) => tokens(code),
+    };
+
+    let id_token = tokens.id_token.map(|claims| {
+        format!(
+            "e30.{}.e30",
+            base64_url_no_pad_encode(claims.to_string().as_bytes())
+        )
+    });
+    let access_token = tokens.userinfo.map(|claims| {
+        let access_token = mock_idp_access_token(code);
+        // the call counter of a token that is issued again is kept
+        MOCK_USERINFO
+            .lock()
+            .expect("lock poisoned")
+            .entry(access_token.clone())
+            .or_insert_with(|| MockUserinfo {
+                claims: serde_json::Value::Null,
+                calls: 0,
+            })
+            .claims = claims;
+        access_token
+    });
+
     HttpResponse::Ok().json(json!({
-        "access_token": null,
+        "access_token": access_token,
         "id_token": id_token,
         "error": null,
         "error_description": null,
     }))
+}
+
+/// The mock IdP's `/userinfo` handler: the claims of the access token in the `Authorization`
+/// header, counting the request.
+async fn mock_idp_userinfo(req: HttpRequest) -> HttpResponse {
+    let access_token = req
+        .headers()
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "));
+    let mut userinfo = MOCK_USERINFO.lock().expect("lock poisoned");
+    match access_token.and_then(|access_token| userinfo.get_mut(access_token)) {
+        Some(userinfo) => {
+            userinfo.calls += 1;
+            HttpResponse::Ok().json(&userinfo.claims)
+        }
+        None => HttpResponse::Unauthorized().finish(),
+    }
+}
+
+/// A new session in init state, like the one of a browser that just opened the login page.
+pub async fn init_session(http: &reqwest::Client) -> Result<HeaderMap, Box<dyn Error>> {
+    let res = http
+        .post(format!("{}/oidc/session", get_backend_url()))
+        .send()
+        .await?;
+    cookie_csrf_headers_from_res_direct(res).await
+}
+
+/// The user with this email as the admin API returns it, `None` when there is none.
+/// `UserResponse` cannot be compared, so the checks for an unchanged user work on its JSON.
+pub async fn find_user_by_email(
+    http: &reqwest::Client,
+    admin: &HeaderMap,
+    email: &str,
+) -> Result<Option<serde_json::Value>, Box<dyn Error>> {
+    let res = http
+        .get(format!("{}/users/email/{email}", get_backend_url()))
+        .headers(admin.clone())
+        .send()
+        .await?;
+    if res.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    Ok(Some(expect_status_json!(res, 200, serde_json::Value)))
+}
+
+/// The users that are linked to an upstream provider.
+pub async fn provider_linked_users(
+    http: &reqwest::Client,
+    admin: &HeaderMap,
+    provider_id: &str,
+) -> Result<Vec<serde_json::Value>, Box<dyn Error>> {
+    let res = http
+        .get(format!(
+            "{}/providers/{provider_id}/delete_safe",
+            get_backend_url()
+        ))
+        .headers(admin.clone())
+        .send()
+        .await?;
+    // the endpoint answers 406 with the very same list when there are linked users
+    if res.status() == StatusCode::NOT_ACCEPTABLE {
+        return Ok(res.json().await?);
+    }
+    Ok(expect_status_json!(res, 200, Vec<serde_json::Value>))
+}
+
+/// Asserts the status of a rejected request and that its error message contains `message`, and
+/// returns the raw body. `context` names the failing case of a test.
+pub async fn expect_error(res: Response, status: u16, message: &str, context: &str) -> String {
+    let res = expect_status!(res, status, context);
+    let body = res.text().await.unwrap_or_default();
+    let error = serde_json::from_str::<ErrorResponse>(&body)
+        .map_or_else(|_| body.clone(), |err| err.message.to_string());
+    assert!(
+        error.contains(message),
+        "{context}: expected `{message}` in the error: {error}"
+    );
+    body
+}
+
+/// An upstream provider login that was started, and now waits for the response of the provider
+/// and the callback that finishes it.
+pub struct UpstreamLogin {
+    /// The headers of the session that started the login.
+    pub session: HeaderMap,
+    /// The `UpstreamAuthCallback` cookie as `name=value`, which the browser sends with the
+    /// callback.
+    pub callback_cookie: String,
+    /// The `state` of the authorization request, which is the id of the callback.
+    pub state: String,
+    pub xsrf_token: String,
+    /// Where the browser is sent: the authorization URL of the provider.
+    pub location: reqwest::Url,
+}
+
+impl UpstreamLogin {
+    /// Starts a login to the `rauthy` client at the provider from `session`, giving the consent
+    /// the client asks for before the upstream redirect.
+    pub async fn start(
+        http: &reqwest::Client,
+        session: &HeaderMap,
+        provider_id: &str,
+    ) -> Result<Self, Box<dyn Error>> {
+        let backend = get_backend_url();
+        let challenge = base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes()));
+        let login = async |consent: Option<LoginConsent>| {
+            http.post(format!("{backend}/providers/login"))
+                .headers(session.clone())
+                .json(&ProviderLoginRequest {
+                    email: None,
+                    client_id: "rauthy".to_string(),
+                    redirect_uri: format!("{backend}/oidc/callback"),
+                    scopes: None,
+                    state: None,
+                    nonce: None,
+                    // the `rauthy` client requires PKCE, so the downstream challenge is carried
+                    code_challenge: Some(challenge.clone()),
+                    code_challenge_method: Some("S256".to_string()),
+                    resource: None,
+                    pow: get_solved_pow().await,
+                    provider_id: provider_id.to_string(),
+                    pkce_challenge: challenge.clone(),
+                    handle: None,
+                    fwda: None,
+                    consent,
+                })
+                .send()
+                .await
+        };
+        let res = login(None).await?;
+        let res = if res.status() == StatusCode::BAD_REQUEST {
+            let content = consent_required(res).await;
+            login(Some(accept_all(&content))).await?
+        } else {
+            res
+        };
+
+        Self::from_response(session, expect_status!(res, 202)).await
+    }
+
+    /// Reads the started login from the `202` of `/providers/login` or `/providers/{id}/link`,
+    /// which was requested from `session`.
+    pub async fn from_response(session: &HeaderMap, res: Response) -> Result<Self, Box<dyn Error>> {
+        let callback_cookie = res
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .filter_map(|c| c.to_str().ok()?.split_once(';').map(|(c, _)| c.to_string()))
+            .find(|c| c.contains("UpstreamAuthCallback="))
+            .ok_or("the upstream callback cookie is missing")?;
+        let location = reqwest::Url::parse(
+            res.headers()
+                .get(header::LOCATION)
+                .ok_or("the Location of the upstream login is missing")?
+                .to_str()?,
+        )?;
+        let state = location
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.into_owned())
+            .ok_or("the upstream Location has no `state`")?;
+        let xsrf_token = res.text().await?;
+
+        Ok(Self {
+            session: session.clone(),
+            callback_cookie,
+            state,
+            xsrf_token,
+            location,
+        })
+    }
+
+    /// The body of the callback that finishes this login with `code`.
+    pub fn callback_request(&self, code: &str) -> ProviderCallbackRequest {
+        ProviderCallbackRequest {
+            state: self.state.clone(),
+            code: code.to_string(),
+            xsrf_token: self.xsrf_token.clone(),
+            pkce_verifier: PKCE_VERIFIER.to_string(),
+            iss_atproto: None,
+        }
+    }
+
+    /// `POST /providers/callback` with `code` from the session that started the login, whatever
+    /// its status.
+    pub async fn callback(
+        &self,
+        http: &reqwest::Client,
+        code: &str,
+    ) -> Result<Response, Box<dyn Error>> {
+        self.callback_from(http, &self.session, code).await
+    }
+
+    /// `POST /providers/callback` with `code` from `session`, which sends the callback cookie of
+    /// this login along, whatever its status.
+    pub async fn callback_from(
+        &self,
+        http: &reqwest::Client,
+        session: &HeaderMap,
+        code: &str,
+    ) -> Result<Response, Box<dyn Error>> {
+        let res = http
+            .post(format!("{}/providers/callback", get_backend_url()))
+            .headers(self.headers_from(session)?)
+            .json(&self.callback_request(code))
+            .send()
+            .await?;
+        Ok(res)
+    }
+
+    /// The headers of `session` with the callback cookie of this login added, as the browser
+    /// sends them with the callback.
+    pub fn headers_from(&self, session: &HeaderMap) -> Result<HeaderMap, Box<dyn Error>> {
+        let cookies = format!(
+            "{}; {}",
+            session
+                .get(header::COOKIE)
+                .ok_or("the session cookie is missing")?
+                .to_str()?,
+            self.callback_cookie
+        );
+        let mut headers = session.clone();
+        headers.insert(header::COOKIE, HeaderValue::from_str(&cookies)?);
+        Ok(headers)
+    }
 }
