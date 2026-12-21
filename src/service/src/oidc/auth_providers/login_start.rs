@@ -253,8 +253,12 @@ impl AppleAuthorizeRequest<'_> {
             '?'
         };
         for (key, value) in params {
-            write!(url, "{separator}{key}={}", utf8_percent_encode(value, VALUE))
-                .expect("write to a String to always succeed");
+            write!(
+                url,
+                "{separator}{key}={}",
+                utf8_percent_encode(value, VALUE)
+            )
+            .expect("write to a String to always succeed");
             separator = '&';
         }
         url
@@ -434,14 +438,21 @@ mod tests {
         let pairs = url.query_pairs().collect::<Vec<_>>();
         let expected = [
             ("client_id", "com.example.web"),
-            ("redirect_uri", "https://id.example.com/auth/v1/providers/form_post"),
+            (
+                "redirect_uri",
+                "https://id.example.com/auth/v1/providers/form_post",
+            ),
             ("response_type", "code"),
             ("response_mode", "form_post"),
             ("scope", "name email"),
             ("state", "State123"),
             ("nonce", "Nonce456"),
         ];
-        assert_eq!(pairs.len(), expected.len(), "no duplicate and no extra parameter");
+        assert_eq!(
+            pairs.len(),
+            expected.len(),
+            "no duplicate and no extra parameter"
+        );
         for (key, value) in expected {
             let values = pairs
                 .iter()

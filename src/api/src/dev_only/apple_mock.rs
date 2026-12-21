@@ -7,8 +7,8 @@
 //! and the `id_token` is signed with RS256 and published through a JWKS. A scenario picks the
 //! user Apple reports, or one specific way in which the response is wrong.
 
-use actix_web::http::header::{ACCEPT, CONTENT_TYPE, HeaderMap, LOCATION};
 use actix_web::HttpResponse;
+use actix_web::http::header::{ACCEPT, CONTENT_TYPE, HeaderMap, LOCATION};
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::{
@@ -89,6 +89,7 @@ impl MockKeys {
 }
 
 /// The two key sets of the fake Apple.
+#[derive(Debug, Clone, Copy)]
 pub enum MockKeySet {
     /// What an Apple provider that points at the fake Apple uses.
     Main,
@@ -212,7 +213,7 @@ pub struct AppleTokenForm {
 /// the redirect URI, exactly like Apple's `form_post`. A request that accepts JSON gets the
 /// action and fields of the form for the scenario in `mock` instead, so a test can post them.
 pub fn get_apple_authorize(
-    query: AppleAuthorizeQuery,
+    query: &AppleAuthorizeQuery,
     headers: &HeaderMap,
 ) -> Result<HttpResponse, ErrorResponse> {
     if !RauthyConfig::get().vars.dev.dev_mode {
@@ -235,7 +236,7 @@ pub fn get_apple_authorize(
         .is_some_and(|value| value.contains("application/json"));
     if wants_json {
         let scenario = Scenario::parse(query.mock.as_deref().unwrap_or("first"))?;
-        let fields = form_fields(&query, scenario)
+        let fields = form_fields(query, scenario)
             .into_iter()
             .map(|(key, value)| (key.to_string(), Value::String(value)))
             .collect::<serde_json::Map<_, _>>();
@@ -262,7 +263,7 @@ pub fn get_apple_authorize(
         html.push_str("<form method=\"post\" action=\"");
         html.push_str(&html_attr(&query.redirect_uri));
         html.push_str("\">");
-        for (key, value) in form_fields(&query, scenario) {
+        for (key, value) in form_fields(query, scenario) {
             html.push_str("<input type=\"hidden\" name=\"");
             html.push_str(key);
             html.push_str("\" value=\"");
@@ -470,7 +471,10 @@ fn id_token(code: &MockCode) -> Result<String, ErrorResponse> {
     } else {
         "false"
     };
-    claims.insert("is_private_email".to_string(), Value::from(is_private_email));
+    claims.insert(
+        "is_private_email".to_string(),
+        Value::from(is_private_email),
+    );
 
     let (key, kid) = match scenario {
         Scenario::KeyB => (&KEYS.b, MOCK_JWK_KID_B),

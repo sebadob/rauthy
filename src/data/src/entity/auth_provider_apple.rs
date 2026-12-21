@@ -2,10 +2,10 @@
 //!
 //! Apple differs from a plain OIDC provider in four ways, and each one is handled here:
 //!
-//! - The client secret of a token request is not a static value but an ES256 JWT, signed with
-//!   the `.p8` key of the Apple developer account.
-//! - The authorization response arrives as a cross-site `form_post`. It is taken by a receiver
-//!   that has no session, stored for the login it belongs to, and replaced by an opaque ticket.
+//! - The client secret of a token request is not a static value but an ES256 JWT, signed with the
+//!   `.p8` key of the Apple developer account.
+//! - The authorization response arrives as a cross-site `form_post`. It is taken by a receiver that
+//!   has no session, stored for the login it belongs to, and replaced by an opaque ticket.
 //! - There is no userinfo endpoint. The user comes from the `id_token` alone, which is why it is
 //!   fully validated: signature, issuer, audience, expiry and nonce.
 //! - The name of the user is sent by the browser on the first consent only, and never by Apple
@@ -224,28 +224,25 @@ impl AuthProvider {
             ));
         }
 
-        self.secret = match apple.private_key {
-            Some(pem) => {
-                Self::apple_signing_key(&pem)?;
-                Self::secret_encrypted(Some(pem.as_str()))?
+        self.secret = if let Some(pem) = apple.private_key {
+            Self::apple_signing_key(&pem)?;
+            Self::secret_encrypted(Some(pem.as_str()))?
+        } else {
+            let Some(current) =
+                current.filter(|c| c.typ == AuthProviderType::Apple && c.secret.is_some())
+            else {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "An Apple provider needs a private key",
+                ));
+            };
+            if current.apple_key_id.as_deref() != Some(apple.key_id.as_str()) {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "A new Key ID needs its private key",
+                ));
             }
-            None => {
-                let Some(current) = current
-                    .filter(|c| c.typ == AuthProviderType::Apple && c.secret.is_some())
-                else {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        "An Apple provider needs a private key",
-                    ));
-                };
-                if current.apple_key_id.as_deref() != Some(apple.key_id.as_str()) {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        "A new Key ID needs its private key",
-                    ));
-                }
-                current.secret.clone()
-            }
+            current.secret.clone()
         };
         self.apple_team_id = Some(apple.team_id);
         self.apple_key_id = Some(apple.key_id);
@@ -611,7 +608,10 @@ impl AuthProviderCallback {
         // what the browser sent on the first consent. It never becomes part of `json_bytes`, so
         // it cannot influence a claim mapping.
         let user_claims = AuthProviderIdClaims {
-            sub: claims.sub.as_deref().map(|sub| Value::String(sub.to_string())),
+            sub: claims
+                .sub
+                .as_deref()
+                .map(|sub| Value::String(sub.to_string())),
             email: claims
                 .email
                 .as_deref()
@@ -692,9 +692,12 @@ mod tests {
             format!("{}{}", " ".repeat(APPLE_PRIVATE_KEY_MAX_LEN), pem(&p256)),
         ];
         for input in invalid {
-            let err = AuthProvider::apple_signing_key(&input).err().expect("an invalid key");
+            let err = AuthProvider::apple_signing_key(&input).expect_err("an invalid key");
             assert_eq!(err.error, ErrorResponseType::BadRequest);
-            assert_eq!(err.message, "Invalid Apple private key", "no part of the input leaks");
+            assert_eq!(
+                err.message, "Invalid Apple private key",
+                "no part of the input leaks"
+            );
         }
     }
 
@@ -734,7 +737,11 @@ mod tests {
 
         let message = b"header.claims";
         let signature = signing_key.sign(&SystemRandom::new(), message).unwrap();
-        assert_eq!(signature.as_ref().len(), 64, "a JWS ES256 signature is r || s");
+        assert_eq!(
+            signature.as_ref().len(),
+            64,
+            "a JWS ES256 signature is r || s"
+        );
         let spki = key.public_key().as_der().unwrap();
         // the public key in an SPKI wraps the uncompressed point the verifier wants
         let point = &spki.as_ref()[spki.as_ref().len() - 65..];
@@ -750,24 +757,46 @@ mod tests {
             authorization_endpoint: APPLE_AUTHORIZATION_ENDPOINT,
             token_endpoint: APPLE_TOKEN_ENDPOINT,
         };
-        assert_eq!(apple.jwks_endpoint(None).as_deref(), Some(APPLE_JWKS_ENDPOINT));
+        assert_eq!(
+            apple.jwks_endpoint(None).as_deref(),
+            Some(APPLE_JWKS_ENDPOINT)
+        );
         assert_eq!(
             apple.jwks_endpoint(Some(BASE)).as_deref(),
             Some(APPLE_JWKS_ENDPOINT)
         );
 
         for (issuer, authorization_endpoint, token_endpoint) in [
-            ("https://evil.example", APPLE_AUTHORIZATION_ENDPOINT, APPLE_TOKEN_ENDPOINT),
-            (APPLE_ISSUER, "https://evil.example/auth/authorize", APPLE_TOKEN_ENDPOINT),
-            (APPLE_ISSUER, APPLE_AUTHORIZATION_ENDPOINT, "https://evil.example/auth/token"),
-            (APPLE_ISSUER, APPLE_AUTHORIZATION_ENDPOINT, "http://appleid.apple.com/auth/token"),
+            (
+                "https://evil.example",
+                APPLE_AUTHORIZATION_ENDPOINT,
+                APPLE_TOKEN_ENDPOINT,
+            ),
+            (
+                APPLE_ISSUER,
+                "https://evil.example/auth/authorize",
+                APPLE_TOKEN_ENDPOINT,
+            ),
+            (
+                APPLE_ISSUER,
+                APPLE_AUTHORIZATION_ENDPOINT,
+                "https://evil.example/auth/token",
+            ),
+            (
+                APPLE_ISSUER,
+                APPLE_AUTHORIZATION_ENDPOINT,
+                "http://appleid.apple.com/auth/token",
+            ),
         ] {
             let endpoints = AppleEndpoints {
                 issuer,
                 authorization_endpoint,
                 token_endpoint,
             };
-            assert!(endpoints.jwks_endpoint(None).is_none(), "{issuer} {token_endpoint}");
+            assert!(
+                endpoints.jwks_endpoint(None).is_none(),
+                "{issuer} {token_endpoint}"
+            );
             assert!(endpoints.jwks_endpoint(Some(BASE)).is_none());
         }
     }
@@ -825,9 +854,8 @@ mod tests {
             ("1", None),
             ("null", None),
         ] {
-            let claims = format!(
-                r#"{{"iss":"i","aud":"a","exp":1,"sub":"s","email_verified":{json}}}"#
-            );
+            let claims =
+                format!(r#"{{"iss":"i","aud":"a","exp":1,"sub":"s","email_verified":{json}}}"#);
             let claims = serde_json::from_str::<IdTokenClaims>(&claims).unwrap();
             assert_eq!(
                 claims.email_verified.as_ref().and_then(BoolClaim::as_bool),
@@ -836,8 +864,8 @@ mod tests {
             );
         }
 
-        let claims = serde_json::from_str::<IdTokenClaims>(r#"{"iss":"i","aud":"a","exp":1}"#)
-            .unwrap();
+        let claims =
+            serde_json::from_str::<IdTokenClaims>(r#"{"iss":"i","aud":"a","exp":1}"#).unwrap();
         assert!(claims.email_verified.is_none());
         assert!(claims.sub.is_none());
     }
@@ -847,7 +875,9 @@ mod tests {
         let provider = apple_provider("");
         let exp = Utc::now().timestamp() + 600;
         let valid = |iss: &str, aud: &str, exp: i64, sub: &str, nonce: &str| {
-            format!(r#"{{"iss":"{iss}","aud":"{aud}","exp":{exp},"sub":"{sub}","nonce":"{nonce}"}}"#)
+            format!(
+                r#"{{"iss":"{iss}","aud":"{aud}","exp":{exp},"sub":"{sub}","nonce":"{nonce}"}}"#
+            )
         };
 
         let json = valid(APPLE_ISSUER, "com.example.web", exp, "001.abc", "nonce-1");
@@ -855,11 +885,32 @@ mod tests {
         assert!(claims.validate(&provider, "nonce-1").is_ok());
 
         for (json, claim) in [
-            (valid("https://evil.example", "com.example.web", exp, "001.abc", "nonce-1"), "iss"),
-            (valid(APPLE_ISSUER, "com.other.web", exp, "001.abc", "nonce-1"), "aud"),
-            (valid(APPLE_ISSUER, "com.example.web", 1, "001.abc", "nonce-1"), "exp"),
-            (valid(APPLE_ISSUER, "com.example.web", exp, "001.abc", "nonce-2"), "nonce"),
-            (valid(APPLE_ISSUER, "com.example.web", exp, "  ", "nonce-1"), "sub"),
+            (
+                valid(
+                    "https://evil.example",
+                    "com.example.web",
+                    exp,
+                    "001.abc",
+                    "nonce-1",
+                ),
+                "iss",
+            ),
+            (
+                valid(APPLE_ISSUER, "com.other.web", exp, "001.abc", "nonce-1"),
+                "aud",
+            ),
+            (
+                valid(APPLE_ISSUER, "com.example.web", 1, "001.abc", "nonce-1"),
+                "exp",
+            ),
+            (
+                valid(APPLE_ISSUER, "com.example.web", exp, "001.abc", "nonce-2"),
+                "nonce",
+            ),
+            (
+                valid(APPLE_ISSUER, "com.example.web", exp, "  ", "nonce-1"),
+                "sub",
+            ),
         ] {
             let claims = serde_json::from_str::<IdTokenClaims>(&json).unwrap();
             let err = claims.validate(&provider, "nonce-1").unwrap_err();

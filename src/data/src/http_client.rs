@@ -100,6 +100,7 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
 
 /// The HTTP client for requests that must be answered by exactly the URL they are sent to: it
 /// has the global timeouts and TLS settings and follows no redirect.
+#[must_use]
 pub fn http_client_no_redirect() -> &'static reqwest::Client {
     &NO_REDIRECT
 }

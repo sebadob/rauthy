@@ -1,10 +1,10 @@
 use crate::database::{Cache, DB};
+use crate::entity::auth_provider_apple::AuthProviderCallbackApple;
 use crate::entity::groups::Group;
 use crate::entity::logos::{Logo, LogoType};
 use crate::entity::roles::Role;
 use crate::entity::users::{SaveOutcome, User};
 use crate::entity::users_values::UserValues;
-use crate::entity::auth_provider_apple::AuthProviderCallbackApple;
 use crate::entity::{atproto, auth_provider_cust_impls};
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
@@ -1028,9 +1028,7 @@ impl AuthProvider {
         })
     }
 
-    pub(crate) fn secret_encrypted(
-        secret: Option<&str>,
-    ) -> Result<Option<Vec<u8>>, ErrorResponse> {
+    pub(crate) fn secret_encrypted(secret: Option<&str>) -> Result<Option<Vec<u8>>, ErrorResponse> {
         if let Some(secret) = secret {
             Ok(Some(
                 EncValue::encrypt(secret.as_bytes())?.into_bytes().to_vec(),

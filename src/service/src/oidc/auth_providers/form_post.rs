@@ -57,12 +57,8 @@ struct AppleUserName<'a> {
 ///
 /// `BadRequest` with a fixed message for a malformed response. It never contains the code.
 pub async fn form_post(payload: ProviderFormPostRequest) -> Result<String, ErrorResponse> {
-    let invalid = || {
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "invalid form_post response",
-        )
-    };
+    let invalid =
+        || ErrorResponse::new(ErrorResponseType::BadRequest, "invalid form_post response");
 
     // The shape is checked before anything is looked up, so a malformed request can neither
     // use up the response of a login nor cause any work.

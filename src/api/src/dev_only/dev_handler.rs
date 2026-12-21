@@ -241,8 +241,7 @@ pub async fn post_dev_only_endpoints(
             // cache and returns its modulus, so a test can tell which key set answered.
             let payload = serde_json::from_slice::<DevJwksFetchRequest>(bytes)?;
             let key =
-                JWKSPublicKey::fetch_remote(http_client(), &payload.jwks_uri, &payload.kid)
-                    .await?;
+                JWKSPublicKey::fetch_remote(http_client(), &payload.jwks_uri, &payload.kid).await?;
 
             Ok(HttpResponse::Ok().body(key.n.unwrap_or_default()))
         }

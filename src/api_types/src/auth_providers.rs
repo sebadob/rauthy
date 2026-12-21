@@ -130,7 +130,8 @@ pub struct ProviderRequest {
     /// Validation: max length is 256
     #[validate(length(max = 256))]
     pub client_secret: Option<String>,
-    /// Mandatory for the `apple` type, where it replaces the `client_secret`, and only valid there.
+    /// Mandatory for the `apple` type, where it replaces the `client_secret`, and only valid
+    /// there.
     #[validate(nested)]
     pub apple: Option<ProviderAppleRequest>,
     /// Validation: `[a-zA-Z0-9-_/:\s*]{0,512}`

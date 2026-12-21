@@ -173,7 +173,7 @@ pub async fn get_apple_authorize(
     query: actix_web::web::Query<apple_mock::AppleAuthorizeQuery>,
     req: actix_web::HttpRequest,
 ) -> Result<HttpResponse, ErrorResponse> {
-    apple_mock::get_apple_authorize(query.into_inner(), req.headers())
+    apple_mock::get_apple_authorize(&query, req.headers())
 }
 
 #[cfg(not(debug_assertions))]
