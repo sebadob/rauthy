@@ -214,6 +214,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             request_expires: "Verzoek vervalt",
             request_expired: "Verzoek is verlopen",
             sign_up: "Gebruikersregistratie",
+            signing_in: "Bezig met inloggen…",
             valid_email: "Geef een geldig e-mailadres op",
         },
         device: Device {

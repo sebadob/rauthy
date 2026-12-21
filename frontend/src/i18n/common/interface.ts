@@ -173,6 +173,7 @@ export interface I18n {
         requestExpired: string;
         requestExpires: string;
         signUp: string;
+        signingIn: string;
         useEmailCode: string;
         usePasskey: string;
         validEmail: string;

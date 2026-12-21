@@ -228,6 +228,7 @@ pub struct Authorize<'a> {
     pub request_expires: &'a str,
     pub request_expired: &'a str,
     pub sign_up: &'a str,
+    pub signing_in: &'a str,
     pub valid_email: &'a str,
 }
 

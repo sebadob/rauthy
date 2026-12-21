@@ -214,6 +214,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             request_expires: "请求过期于",
             request_expired: "请求已过期",
             sign_up: "用户注册",
+            signing_in: "正在登录…",
             valid_email: "提供有效的电子邮件地址",
         },
         device: Device {

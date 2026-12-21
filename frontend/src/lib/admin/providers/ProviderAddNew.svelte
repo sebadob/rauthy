@@ -294,6 +294,10 @@
     }
 
     async function onSubmitConfig(url: string) {
+        if (isApple && !applePem) {
+            err = ta.providers.config.appleKeyRequired;
+            return;
+        }
         // Apple has no client secret: its signed secret makes it a confidential client.
         if (!isApple) {
             if (

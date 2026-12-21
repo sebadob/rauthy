@@ -214,6 +214,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             request_expires: "Žádost vyprší",
             request_expired: "Žádost vypršela",
             sign_up: "Registrace",
+            signing_in: "Probíhá přihlášení…",
             valid_email: "Zadejte platnou e-mailovou adresu",
         },
         device: Device {

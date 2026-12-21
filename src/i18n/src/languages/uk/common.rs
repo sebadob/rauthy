@@ -214,6 +214,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             request_expires: "Запит закінчується",
             request_expired: "Термін дії запиту минув",
             sign_up: "Реєстрація",
+            signing_in: "Виконується вхід…",
             valid_email: "Введіть коректну адресу E-Mail",
         },
         device: Device {

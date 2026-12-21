@@ -10,13 +10,13 @@
         PATTERN_URI,
     } from '#utils/patterns.ts';
     import Input from '#lib/form/Input.svelte';
-    import InputArea from '#lib/form/InputArea.svelte';
     import InputPassword from '#lib/form/InputPassword.svelte';
     import LabeledValue from '#lib/LabeledValue.svelte';
     import InputCheckbox from '#lib/form/InputCheckbox.svelte';
     import { slide } from 'svelte/transition';
     import type { Snippet } from 'svelte';
     import Section from '#lib/Section.svelte';
+    import ProviderAppleKey from '#lib/admin/providers/blocks/ProviderAppleKey.svelte';
     import ProviderClaimMappings from '#lib/admin/providers/blocks/ProviderClaimMappings.svelte';
     import type { AuthProviderType, ClaimMapping } from '#api/types/auth_provider.ts';
 
@@ -75,36 +75,9 @@
         returnUrl?: string;
     } = $props();
 
-    // Upper bound of the backend for a `.p8` key as PEM
-    const APPLE_KEY_MAX_LEN = 1024;
-
     let ta = useI18nAdmin();
 
     let isApple = $derived(typ === 'apple');
-
-    // Reading a key file is asynchronous. When the provider type changes in the meantime, the
-    // key belongs to a form that is gone and must not end up in the next one.
-    let keyRead = 0;
-    $effect(() => {
-        if (typ) {
-            keyRead += 1;
-        }
-    });
-
-    async function onKeyFile(ev: Event & { currentTarget: EventTarget & HTMLInputElement }) {
-        let input = ev.currentTarget;
-        let file = input.files?.[0];
-        if (!file) {
-            return;
-        }
-        let read = keyRead;
-        // The file is only read here in the browser. It is sent with the form, like a typed key.
-        let pem = file.size <= APPLE_KEY_MAX_LEN ? await file.text() : '';
-        input.value = '';
-        if (read === keyRead && typ === 'apple') {
-            applePem = pem.trim();
-        }
-    }
 </script>
 
 <Section title={ta.providers.config.sections.client}>
@@ -188,26 +161,7 @@
     </div>
     {#if isApple}
         <div class="methods">
-            <InputArea
-                bind:value={applePem}
-                label={ta.providers.config.applePrivateKey}
-                placeholder="-----BEGIN PRIVATE KEY-----"
-                rows={6}
-                fontMono
-                maxLength={APPLE_KEY_MAX_LEN}
-                required={!appleKeyStored}
-                width={inputWidth}
-            />
-            <label class="key-file">
-                <span>{ta.providers.config.applePrivateKeyFile}</span>
-                <input type="file" accept=".p8,.pem,.txt" onchange={onKeyFile} />
-            </label>
-            <p class="ui-muted-copy">
-                {ta.providers.config.applePrivateKeyDesc}
-                {#if appleKeyStored}
-                    {ta.providers.config.applePrivateKeyKeep}
-                {/if}
-            </p>
+            <ProviderAppleKey bind:pem={applePem} stored={appleKeyStored} {typ} />
             {#if returnUrl}
                 <LabeledValue
                     label={ta.providers.config.appleReturnUrl}
@@ -323,15 +277,6 @@
         display: flex;
         flex-wrap: wrap;
         gap: 0.5rem 1rem;
-    }
-
-    .key-file {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.5rem 1rem;
-        color: var(--ui-text);
-        font-size: var(--ui-control-font-size);
     }
 
     .claim-pair {

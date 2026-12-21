@@ -179,7 +179,6 @@ test.describe('Sign in with Apple', () => {
         const who = appleUser();
         const provider = await createAppleProvider(who);
         const requests = recordLoginRequests(page);
-
         await loginWithApple(page, provider.name, FIRST_CONSENT);
         await expectAccount(page, who.email);
 
@@ -208,6 +207,24 @@ test.describe('Sign in with Apple', () => {
             email_verified: true,
             auth_provider_id: provider.id,
         });
+    });
+
+    test('the callback page shows that the login is being finished', async ({ page }) => {
+        const who = appleUser();
+        const provider = await createAppleProvider(who);
+        // Apple's token endpoint takes about a second. The callback is held back a little, so the
+        // waiting state can be seen. This is a test of its own: request interception hides the
+        // `Sec-Fetch-*` headers the cross-site test above asserts.
+        await page.route('**/auth/v1/providers/callback', async route => {
+            if (route.request().method() !== 'POST') return route.continue();
+            await new Promise(resolve => setTimeout(resolve, 1500));
+            await route.continue();
+        });
+
+        await loginWithApple(page, provider.name, FIRST_CONSENT);
+        await expect(page.getByRole('status').filter({ hasText: 'Signing you in…' })).toBeVisible();
+        await expectAccount(page, who.email);
+        await userByEmail(who.email);
     });
 
     test('repeat logins keep the name and the email', async ({ page, browser, baseURL }) => {

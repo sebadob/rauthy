@@ -214,6 +214,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             request_expires: "Scadenza richiesta",
             request_expired: "Richiesta scaduta",
             sign_up: "Registrazione",
+            signing_in: "Accesso in corso…",
             valid_email: "Inserisci un indirizzo email valido",
         },
         device: Device {

@@ -73,6 +73,20 @@ function customPayload(/** @type {string} */ name) {
 // A valid `.p8` key: the test key of the dev-only fake Apple. The tests run from `frontend/`.
 const APPLE_KEY = readFileSync('../src/api/src/dev_only/apple_mock_key.p8', 'utf8');
 
+/** The status line of the Apple key control once a key is loaded: its source, never the key. */
+function keyLoaded(/** @type {import('@playwright/test').Locator} */ scope) {
+    return scope.getByRole('status').filter({ hasText: 'key loaded' });
+}
+
+/** Pastes a key into the Apple key control, the way an admin without the file would. */
+async function pasteKey(
+    /** @type {import('@playwright/test').Locator} */ scope,
+    /** @type {string} */ key,
+) {
+    await scope.getByRole('button', { name: 'Paste key instead', exact: true }).click();
+    await scope.getByRole('textbox', { name: 'Paste key instead', exact: true }).fill(key);
+}
+
 /** The tabs of the provider type picker in the "Add New" dialog. */
 function modeTabs(/** @type {import('@playwright/test').Locator} */ dialog) {
     return dialog.getByRole('radiogroup', { name: 'Provider type' });
@@ -531,7 +545,17 @@ test.describe('add provider', () => {
 
         // the key is required
         await dialog.getByRole('button', { name: 'Save' }).click();
+        await expect(dialog.getByText('The .p8 key is required.')).toBeVisible();
         expect(created).toEqual([]);
+
+        // a file that is no key is refused right away, before anything is sent
+        await dialog.locator('input[type="file"]').setInputFiles({
+            name: 'notes.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from('not a key'),
+        });
+        await expect(dialog.getByText('This is not a .p8 private key.')).toBeVisible();
+        await expect(keyLoaded(dialog)).toHaveCount(0);
 
         // loading the file only fills the field, nothing is sent yet
         await dialog.locator('input[type="file"]').setInputFiles({
@@ -539,7 +563,11 @@ test.describe('add provider', () => {
             mimeType: 'application/octet-stream',
             buffer: Buffer.from(APPLE_KEY),
         });
-        await expect(field(dialog, 'Private Key (.p8)')).toHaveValue(APPLE_KEY.trim());
+        // only the source of the key is shown, never the key itself
+        await expect(keyLoaded(dialog)).toContainText('AuthKey_MOCKKEY001.p8');
+        await expect(dialog.getByText('This is not a .p8 private key.')).toHaveCount(0);
+        await expect(dialog.getByText(/BEGIN PRIVATE KEY/)).toHaveCount(0);
+        await expect(dialog.locator('textarea')).toHaveCount(0);
         expect(created).toEqual([]);
         await dialog.getByRole('button', { name: 'Save' }).click();
 
@@ -568,17 +596,22 @@ test.describe('add provider', () => {
         await chooseMode(dialog, 'Apple');
         await field(dialog, 'Team ID').fill('MOCKTEAM01');
         await field(dialog, 'Key ID').fill('MOCKKEY001');
-        await field(dialog, 'Private Key (.p8)').fill(APPLE_KEY);
+        await pasteKey(dialog, APPLE_KEY);
+        // a complete pasted key leaves the screen right away
+        await expect(keyLoaded(dialog)).toContainText('Pasted key');
+        await expect(dialog.locator('textarea')).toHaveCount(0);
 
         await chooseMode(dialog, 'GitHub');
         await expect(field(dialog, 'Team ID')).toHaveCount(0);
-        await expect(field(dialog, 'Private Key (.p8)')).toHaveCount(0);
+        await expect(keyLoaded(dialog)).toHaveCount(0);
+        await expect(dialog.getByRole('button', { name: 'Choose .p8 file' })).toHaveCount(0);
         await expect(secretField(dialog)).toHaveValue('');
 
         await chooseMode(dialog, 'Apple');
         await expect(field(dialog, 'Team ID')).toHaveValue('');
         await expect(field(dialog, 'Key ID')).toHaveValue('');
-        await expect(field(dialog, 'Private Key (.p8)')).toHaveValue('');
+        await expect(keyLoaded(dialog)).toHaveCount(0);
+        await expect(dialog.getByRole('button', { name: 'Choose .p8 file' })).toBeVisible();
     });
 
     test('Reset keeps the selected preset and clears what was typed', async ({ page }) => {
@@ -644,7 +677,8 @@ test.describe('add provider', () => {
         // @ts-ignore
         await page.evaluate(() => window.__releaseKeyRead());
         await page.waitForTimeout(250);
-        await expect(field(dialog, 'Private Key (.p8)')).toHaveValue('');
+        await expect(keyLoaded(dialog)).toHaveCount(0);
+        await expect(dialog.getByRole('button', { name: 'Choose .p8 file' })).toBeVisible();
     });
 
     test('a lookup that answers after a preset switch does not touch the new form', async ({
@@ -736,8 +770,10 @@ test.describe('edit Apple provider', () => {
             await expect(field(main, 'Team ID')).toHaveValue('MOCKTEAM01');
             await expect(field(main, 'Key ID')).toHaveValue('MOCKKEY001');
             // the stored key is never shown, and nothing else stands in for a secret
-            await expect(field(main, 'Private Key (.p8)')).toHaveValue('');
-            await expect(main.getByText('Leave empty to keep the stored key.')).toBeVisible();
+            await expect(keyLoaded(main)).toHaveCount(0);
+            await expect(
+                main.getByText('A key is stored. Choose a new file only to replace it.'),
+            ).toBeVisible();
             await expect(secretField(main)).toHaveCount(0);
             await expect(main.getByRole('checkbox', { name: 'PKCE' })).toHaveCount(0);
             await expect(field(main, 'Userinfo Endpoint')).toHaveCount(0);
@@ -765,11 +801,16 @@ test.describe('edit Apple provider', () => {
 
             // a typed key is sent once and the field is empty again afterwards
             await field(main, 'Key ID').fill('MOCKKEY001');
-            await field(main, 'Private Key (.p8)').fill(APPLE_KEY);
+            await pasteKey(main, APPLE_KEY);
+            await expect(keyLoaded(main)).toContainText('Pasted key');
             await saveButton(page).click();
             await expect.poll(() => updates.length).toBe(3);
             expect(updates[2].apple.private_key).toContain('BEGIN PRIVATE KEY');
-            await expect(field(main, 'Private Key (.p8)')).toHaveValue('');
+            // the sent key is gone from the form again
+            await expect(keyLoaded(main)).toHaveCount(0);
+            await expect(
+                main.getByText('A key is stored. Choose a new file only to replace it.'),
+            ).toBeVisible();
             expect(JSON.stringify(await providerById(page, provider.id))).not.toContain(
                 'PRIVATE KEY',
             );

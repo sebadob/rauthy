@@ -358,8 +358,15 @@ export interface I18nAdmin {
         config: {
             addMapping: string;
             allowInsecureTls: string;
+            appleKeyDrop: string;
             appleKeyId: string;
             appleKeyIdDesc: string;
+            appleKeyInvalid: string;
+            appleKeyLoaded: string;
+            appleKeyPaste: string;
+            appleKeyPasted: string;
+            appleKeyRemove: string;
+            appleKeyRequired: string;
             applePrivateKey: string;
             applePrivateKeyDesc: string;
             applePrivateKeyFile: string;

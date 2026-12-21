@@ -214,6 +214,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             request_expires: "만료일",
             request_expired: "요청이 만료되었습니다.",
             sign_up: "사용자 가입",
+            signing_in: "로그인하는 중…",
             valid_email: "비정상적인 이메일 주소",
         },
         device: Device {

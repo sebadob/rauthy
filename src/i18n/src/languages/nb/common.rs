@@ -214,6 +214,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             request_expires: "Forespørselen utløper",
             request_expired: "Forespørselen er utløpt",
             sign_up: "Brukerregistrering",
+            signing_in: "Logger inn…",
             valid_email: "Oppgi gyldig e-postadresse",
         },
         device: Device {

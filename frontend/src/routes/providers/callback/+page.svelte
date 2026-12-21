@@ -17,6 +17,7 @@
     import OtpRequest from '#lib/OtpRequest.svelte';
     import type { OtpAdditionalData } from '#mfa/otp/types.ts';
     import MfaSelection from '#lib/MfaSelection.svelte';
+    import Loading from '#lib/Loading.svelte';
 
     let t = useI18n();
     let clientMfaForce = $state(false);
@@ -99,6 +100,9 @@
                     mfaKind = 'webauthn';
                 }
             } else {
+                // Without this, the page would keep showing that it signs in, with nothing left
+                // to wait for.
+                error = 'Unexpected answer for the MFA login';
                 console.error(
                     'did not receive a proper OtpLoginResponse or WebauthnLoginResponse after HTTP200',
                 );
@@ -149,8 +153,13 @@
             let res = await fetchGet<ToSLatestResponse>('/auth/v1/tos/latest');
             if (res.body) {
                 tos = res.body;
-            } else if (res.status === 204) {
-                console.error('No ToS exists when the user should update');
+            } else {
+                // The ToS must be shown to go on. Without them, the page would keep showing that
+                // it signs in, with nothing left to wait for.
+                error = res.error?.message || 'The Terms of Service could not be loaded';
+                if (res.status === 204) {
+                    console.error('No ToS exists when the user should update');
+                }
             }
         }
     }
@@ -230,5 +239,28 @@
         <div class="public-card err">
             {error}
         </div>
+    {:else}
+        <!--
+        The login is finished in the background, and with an upstream provider that means waiting
+        for its token endpoint. Without this, the page would stay blank until the redirect.
+        -->
+        <div class="public-card signing-in" role="status" aria-live="polite">
+            <Loading />
+            <p>{t.authorize.signingIn}</p>
+        </div>
     {/if}
 </PublicPage>
+
+<style>
+    .signing-in {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 1rem;
+        min-height: 8rem;
+    }
+
+    .signing-in p {
+        margin: 0;
+    }
+</style>
