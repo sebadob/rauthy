@@ -64,10 +64,26 @@ pub async fn get_sessions(
             None
         };
 
-        let (users, continuation_token) =
+        let (sessions, continuation_token) =
             Session::find_paginated(continuation_token, page_size, offset, backwards, state)
                 .await?;
         let x_page_count = (user_count as f64 / page_size as f64).ceil() as u32;
+
+        let mut resp = Vec::with_capacity(sessions.len());
+        for s in &sessions {
+            resp.push(SessionResponse {
+                id: &s.id,
+                user_id: s.user_id.as_deref(),
+                is_mfa: s.is_mfa_completed(),
+                state: rauthy_api_types::sessions::SessionState::from(
+                    s.state()
+                        .unwrap_or(rauthy_data::entity::sessions::SessionState::Unknown),
+                ),
+                exp: s.exp,
+                last_seen: s.last_seen,
+                remote_ip: s.remote_ip.as_deref(),
+            });
+        }
 
         if let Some(token) = continuation_token {
             Ok(HttpResponse::PartialContent()
@@ -75,13 +91,13 @@ pub async fn get_sessions(
                 .insert_header(("x-page-count", x_page_count))
                 .insert_header(("x-page-size", page_size as u32))
                 .insert_header(token.into_header_pair())
-                .json(users))
+                .json(resp))
         } else {
             Ok(HttpResponse::PartialContent()
                 // .insert_header(("x-user-count", user_count))
                 .insert_header(("x-page-count", x_page_count))
                 .insert_header(("x-page-size", page_size as u32))
-                .json(users))
+                .json(resp))
         }
     } else {
         let sessions = Session::find_all(state).await?;
