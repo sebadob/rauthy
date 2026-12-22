@@ -29,6 +29,7 @@ mod password_policy;
 mod provider_callback;
 mod provider_claim_mappings;
 mod provider_hide_login;
+mod provider_userinfo;
 mod pwd_reset;
 mod refresh_session_logout;
 mod resource_indicators;

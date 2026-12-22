@@ -23,6 +23,13 @@ without the file nothing is ever deleted. Rauthy only reads it, so it works with
 
 [#1848](https://github.com/sebadob/rauthy/issues/1848)
 
+#### Optional Userinfo Endpoint for Auth Providers
+
+The userinfo endpoint of an upstream auth provider is now optional. A provider that puts all needed
+claims into its ID token does not need one, and a metadata lookup without it no longer fails. GitHub
+has no ID token and still requires it. In API responses, `userinfo_endpoint` is `null` for a provider
+without one, which includes ATProto.
+
 ## v0.38.4
 
 ### Security

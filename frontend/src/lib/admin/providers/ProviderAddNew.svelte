@@ -252,7 +252,7 @@
             issuer: config.issuer,
             authorization_endpoint: config.authorization_endpoint,
             token_endpoint: config.token_endpoint,
-            userinfo_endpoint: config.userinfo_endpoint,
+            userinfo_endpoint: config.userinfo_endpoint || undefined,
 
             use_pkce: config.use_pkce,
             client_secret_basic: config.client_secret_basic,

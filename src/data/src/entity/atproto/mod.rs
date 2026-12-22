@@ -92,7 +92,7 @@ impl Client {
             issuer: PROVIDER_ATPROTO.to_string(),
             authorization_endpoint: String::new(),
             token_endpoint: String::new(),
-            userinfo_endpoint: String::new(),
+            userinfo_endpoint: None,
             jwks_endpoint: None,
             use_pkce: true,
             client_secret_basic: false,
