@@ -369,6 +369,12 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     claims: "声明映射",
                 },
                 allow_insecure_tls: "允许不安全的TLS",
+                apple: ProvidersApple {
+                    key: "私钥 (.p8)",
+                    key_desc: "Apple 提供的 .p8 文件内容。它会加密存储，且不会再次显示。留空则保留已存储的密钥。",
+                    key_file: "选择 .p8 文件",
+                    return_url_desc: "请在 Apple 将此 URL 注册为 Services ID 的 Return URL。",
+                },
                 auto_link: "自动链接用户",
                 auto_link_desc1: "如果激活自动链接用户，通过此提供商登录将自动将可能存在的 未链接用户与此提供商链接。".into(),
                 auto_link_desc2: "注意：如果提供商不对用户完全验证邮箱地址， 从而使用户可能添加外来地址，则此选项非常危险并可能导致帐户接管！ 在这种情况下绝不能使用！".into(),
@@ -410,6 +416,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 lookup: "查找",
                 mode: ProvidersMode {
                     label: "提供商类型",
+                    apple_desc: "Sign in with Apple 预设：需要 Services ID、Team ID、Key ID 和 .p8 密钥。",
                     auto: "元数据",
                     auto_desc: "Discovery 文档位于非标准位置：粘贴完整的 .well-known/openid-configuration URL。",
                     custom: "自定义",

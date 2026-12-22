@@ -369,6 +369,12 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     claims: "Claim-mapping",
                 },
                 allow_insecure_tls: "Tillat usikker TLS",
+                apple: ProvidersApple {
+                    key: "Privat nøkkel (.p8)",
+                    key_desc: "Innholdet i .p8-filen fra Apple. Det lagres kryptert og vises aldri igjen. La stå tomt for å beholde en lagret nøkkel.",
+                    key_file: "Velg .p8-fil",
+                    return_url_desc: "Registrer denne URL-en hos Apple som Return URL for Services ID.",
+                },
                 auto_link: "Auto-link bruker",
                 auto_link_desc1: "Hvis auto-link bruker er aktivert, vil en eventuell eksisterende, ikke-koblet bruker automatisk kobles til denne leverandøren ved innlogging.".into(),
                 auto_link_desc2: "ADVARSEL: Dette kan være svært farlig og føre til kontoovertakelse hvis leverandøren ikke utfører fullstendig e-postverifisering og lar en fremmed adresse bli registrert for en bruker! MÅ ALDRI brukes i slike tilfeller!".into(),
@@ -410,6 +416,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 lookup: "Søk",
                 mode: ProvidersMode {
                     label: "Leverandørtype",
+                    apple_desc: "Forhåndsoppsett for Sign in with Apple: det trengs Services ID, Team ID, Key ID og .p8-nøkkelen.",
                     auto: "Metadata",
                     auto_desc: "Discovery-dokument på en ikke-standard plassering: lim inn hele .well-known/openid-configuration-URL-en.",
                     custom: "Egendefinert",

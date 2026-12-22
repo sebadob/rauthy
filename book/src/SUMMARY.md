@@ -27,6 +27,7 @@
   - [Tuning](config/tuning.md)
 
 - [Authentication Providers](auth_providers/index.md)
+  - [Apple](./auth_providers/apple.md)
   - [GitHub](./auth_providers/github.md)
 
 - [Working with Rauthy](work/index.md)

@@ -369,6 +369,12 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     claims: "Mappatura dei claim",
                 },
                 allow_insecure_tls: "Consenti TLS non sicuro",
+                apple: ProvidersApple {
+                    key: "Chiave privata (.p8)",
+                    key_desc: "Contenuto del file .p8 di Apple. Viene salvato cifrato e non viene più mostrato. Lascia vuoto per mantenere la chiave salvata.",
+                    key_file: "Scegli file .p8",
+                    return_url_desc: "Registra questo URL presso Apple come Return URL del Services ID.",
+                },
                 auto_link: "Collega automaticamente l’utente",
                 auto_link_desc1: "Quando un utente esistente accede tramite il provider, Rauthy può collegare l’account al provider automaticamente.".into(),
                 auto_link_desc2: "Attenzione: se il provider accetta indirizzi email di altre persone senza verificarli, il collegamento automatico può consentire il furto dell’account. In quel caso lascia disattivata questa opzione.".into(),
@@ -410,6 +416,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 lookup: "Cerca",
                 mode: ProvidersMode {
                     label: "Tipo di provider",
+                    apple_desc: "Preset per Sign in with Apple: servono Services ID, Team ID, Key ID e la chiave .p8.",
                     auto: "Metadati",
                     auto_desc: "Documento discovery in una posizione non standard: incolla l'URL completo .well-known/openid-configuration.",
                     custom: "Personalizzato",

@@ -2,7 +2,7 @@
 
 This section is about upstream authentication providers, for instance things like **Sign in with GitHub**.
 
-This feature can be considered "in beta state" and the only setup guide is for GitHub for now.  
+This feature can be considered "in beta state" and there are only setup guides for Apple and GitHub for now.  
 Additional ones may come, when people are using other providers and give feedback or actually contribute to these docs.
 
 ## Direct Login with `idp_hint`

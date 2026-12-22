@@ -369,6 +369,12 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     claims: "Claim mapping",
                 },
                 allow_insecure_tls: "Allow insecure TLS",
+                apple: ProvidersApple {
+                    key: "Private Key (.p8)",
+                    key_desc: "Content of the .p8 file from Apple. It is stored encrypted and never shown again. Leave empty to keep a stored key.",
+                    key_file: "Choose .p8 file",
+                    return_url_desc: "Register this URL as Return URL of the Services ID at Apple.",
+                },
                 auto_link: "Auto-Link User",
                 auto_link_desc1: "If Auto-Link User is activated, the login via this provider will automatically link a possibly existing, non-linked user to this provider.".into(),
                 auto_link_desc2: "CAUTION: This option can be very dangerous and lead to account takeover if the provider does not fully validate E-Mail addresses for users and therefore makes it possible to add a foreign address for a user! MUST NEVER be used in such a case!".into(),
@@ -410,6 +416,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 lookup: "Lookup",
                 mode: ProvidersMode {
                     label: "Provider type",
+                    apple_desc: "Preset for Sign in with Apple: a Services ID, Team ID, Key ID and the .p8 key are needed.",
                     auto: "Metadata",
                     auto_desc: "Discovery document at a non-standard location: paste the full .well-known/openid-configuration URL.",
                     custom: "Custom",
