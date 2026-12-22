@@ -540,10 +540,9 @@ impl JWKSPublicKey {
     }
 
     /// Returns the JWK with `kid` from the JWKS endpoint of `provider`, caching every valid key of
-    /// a fetched set per kid for `JWK_KID_TTL_SECS`. A successful fetch sets a window marker for
-    /// `JWKS_FETCH_TTL_SECS` that short-circuits further fetches, and concurrent requests wait on
-    /// an inflight claim for at most `JWKS_WAIT_MAX` instead of fetching again. Failures are never
-    /// cached; an outage is gated to one retry per claim TTL.
+    /// a fetched set per kid. Concurrent requests that miss the kid cache wait on an inflight
+    /// claim instead of fetching again and time out with a Connection error if the kid never
+    /// appears. Failures are never cached, gating an outage to one retry per claim TTL.
     pub async fn fetch_remote(provider: &AuthProvider, kid: &str) -> Result<Self, ErrorResponse> {
         let client = DB::hql();
 
@@ -650,8 +649,8 @@ impl JWKSPublicKey {
         }
 
         Err(ErrorResponse::new(
-            ErrorResponseType::NotFound,
-            "cannot find given `kid` in JWKS",
+            ErrorResponseType::Connection,
+            "timeout while waiting for the remote JWKS fetch",
         ))
     }
 
