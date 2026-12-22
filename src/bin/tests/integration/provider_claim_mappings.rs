@@ -1,18 +1,13 @@
 use crate::common::{
-    PKCE_VERIFIER, accept_all, consent_required, cookie_csrf_headers_from_res_direct,
-    get_auth_headers, get_backend_url, get_solved_pow, mock_idp_base, serve_mock_idp,
+    UpstreamLogin, get_auth_headers, get_backend_url, mock_idp_base, serve_mock_idp,
 };
 use crate::{expect_status, expect_status_json};
-use rauthy_api_types::auth_providers::{
-    ClaimMapping, ClaimMappingTyp, ProviderCallbackRequest, ProviderLoginRequest,
-};
-use rauthy_api_types::oidc::LoginConsent;
+use rauthy_api_types::auth_providers::{ClaimMapping, ClaimMappingTyp};
 use rauthy_api_types::users::{NewUserRequest, UpdateUserRequest};
 use rauthy_common::language::Language;
-use rauthy_common::sha256;
-use rauthy_common::utils::{base64_url_encode, new_store_id};
+use rauthy_common::utils::new_store_id;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
-use reqwest::header::{self, HeaderMap, HeaderValue};
+use reqwest::header::HeaderMap;
 use std::error::Error;
 use std::sync::LazyLock;
 
@@ -629,98 +624,15 @@ fn upstream_claims(code: &str) -> serde_json::Value {
     })
 }
 
-/// One full federated login up to `/providers/callback`, returning the raw callback response.
-async fn federated_login_callback(
-    http: &reqwest::Client,
-    url: &str,
-    provider_id: &str,
-    code: &str,
-) -> Result<reqwest::Response, Box<dyn Error>> {
-    let res = http.post(format!("{url}/oidc/session")).send().await?;
-    let mut headers = cookie_csrf_headers_from_res_direct(res).await?;
-
-    let login = async |consent: Option<LoginConsent>| {
-        http.post(format!("{url}/providers/login"))
-            .headers(headers.clone())
-            .json(&ProviderLoginRequest {
-                email: None,
-                client_id: "rauthy".to_string(),
-                redirect_uri: format!("{url}/oidc/callback"),
-                scopes: None,
-                state: None,
-                nonce: None,
-                // The `rauthy` client requires PKCE, so the downstream challenge must be carried.
-                code_challenge: Some(base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes()))),
-                code_challenge_method: Some("S256".to_string()),
-                resource: None,
-                pow: get_solved_pow().await,
-                provider_id: provider_id.to_string(),
-                pkce_challenge: base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes())),
-                handle: None,
-                fwda: None,
-                consent,
-            })
-            .send()
-            .await
-    };
-    // the consent to the `rauthy` client is given before the upstream redirect
-    let content = consent_required(login(None).await?).await;
-    let res = login(Some(accept_all(&content))).await?;
-    let res = expect_status!(res, 202);
-
-    let callback_cookie = res
-        .headers()
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .filter_map(|c| c.to_str().ok()?.split_once(';').map(|(c, _)| c.to_string()))
-        .find(|c| c.contains("UpstreamAuthCallback="))
-        .expect("the upstream callback cookie");
-    let location = reqwest::Url::parse(
-        res.headers()
-            .get(header::LOCATION)
-            .expect("Location header")
-            .to_str()?,
-    )?;
-    let callback_id = location
-        .query_pairs()
-        .find(|(k, _)| k == "state")
-        .map(|(_, v)| v.into_owned())
-        .expect("state in the upstream Location");
-    let xsrf_token = res.text().await?;
-
-    let cookies = format!(
-        "{}; {callback_cookie}",
-        headers
-            .get(header::COOKIE)
-            .expect("the session cookie")
-            .to_str()?
-    );
-    headers.insert(header::COOKIE, HeaderValue::from_str(&cookies)?);
-
-    let res = http
-        .post(format!("{url}/providers/callback"))
-        .headers(headers)
-        .json(&ProviderCallbackRequest {
-            state: callback_id,
-            code: code.to_string(),
-            xsrf_token,
-            pkce_verifier: PKCE_VERIFIER.to_string(),
-            iss_atproto: None,
-        })
-        .send()
-        .await?;
-    Ok(res)
-}
-
 /// One full federated login: an init session, `/providers/login`, then the upstream callback that
 /// carries `code`, which names the claim set the mock IdP answers with.
 async fn federated_login(
     http: &reqwest::Client,
-    url: &str,
     provider_id: &str,
     code: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let res = federated_login_callback(http, url, provider_id, code).await?;
+    let login = UpstreamLogin::start(http, provider_id).await?;
+    let res = login.callback(http, code).await?;
     // A completed login is 202 with the auth code, or 205 when the new account needs a password.
     let status = res.status().as_u16();
     assert!(
@@ -860,7 +772,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
     let id = create_provider(&http, &backend_url, &auth_headers, mappings, &login_spec()).await?;
 
     // The first login creates the federated account with exactly the matched names.
-    federated_login(&http, &backend_url, &id, "claims-granted").await?;
+    federated_login(&http, &id, "claims-granted").await?;
     let user = get_federated_user(&http, &backend_url, &auth_headers).await?;
     assert_eq!(
         names(&user, "roles"),
@@ -877,7 +789,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
     // a login without a match takes back the locally granted role that a rule names, while the
     // locally granted role no rule names stays.
     grant_local_role(&http, &backend_url, &auth_headers).await?;
-    federated_login(&http, &backend_url, &id, "claims-revoked").await?;
+    federated_login(&http, &id, "claims-revoked").await?;
     let user = get_federated_user(&http, &backend_url, &auth_headers).await?;
     assert_eq!(
         names(&user, "roles"),
@@ -906,7 +818,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         .await?,
         200
     );
-    federated_login(&http, &backend_url, &id, "claims-granted").await?;
+    federated_login(&http, &id, "claims-granted").await?;
     let user = get_federated_user(&http, &backend_url, &auth_headers).await?;
     assert_eq!(
         names(&user, "roles"),
@@ -932,7 +844,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         .await?,
         200
     );
-    federated_login(&http, &backend_url, &id, "claims-granted").await?;
+    federated_login(&http, &id, "claims-granted").await?;
     let user = get_federated_user(&http, &backend_url, &auth_headers).await?;
     assert_eq!(
         names(&user, "roles"),
@@ -962,7 +874,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         ROLE_LOGIN.as_str(),
     )
     .await?;
-    federated_login(&http, &backend_url, &id, "claims-granted").await?;
+    federated_login(&http, &id, "claims-granted").await?;
     let user = get_federated_user(&http, &backend_url, &auth_headers).await?;
     assert_eq!(
         names(&user, "roles"),
@@ -985,7 +897,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         .await?,
         200
     );
-    federated_login(&http, &backend_url, &id, "claims-granted").await?;
+    federated_login(&http, &id, "claims-granted").await?;
     let user = get_federated_user(&http, &backend_url, &auth_headers).await?;
     assert_eq!(
         names(&user, "roles"),
@@ -994,7 +906,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         user["roles"]
     );
 
-    federated_login(&http, &backend_url, &id, "claims-revoked").await?;
+    federated_login(&http, &id, "claims-revoked").await?;
     let user = get_federated_user(&http, &backend_url, &auth_headers).await?;
     assert_eq!(
         names(&user, "roles"),
@@ -1011,7 +923,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         GROUP_LOGIN_ADMIN.as_str(),
     )
     .await?;
-    federated_login(&http, &backend_url, &id, "claims-granted").await?;
+    federated_login(&http, &id, "claims-granted").await?;
     let user = get_federated_user(&http, &backend_url, &auth_headers).await?;
     assert_eq!(
         names(&user, "roles"),
@@ -1048,7 +960,8 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
         .expect("the conflict user id")
         .to_string();
 
-    let res = federated_login_callback(&http, &backend_url, &id, "email-conflict").await?;
+    let login = UpstreamLogin::start(&http, &id).await?;
+    let res = login.callback(&http, "email-conflict").await?;
     let err = expect_status_json!(res, 400, ErrorResponse);
     assert_eq!(err.error, ErrorResponseType::BadRequest);
     assert_eq!(
@@ -1080,7 +993,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
     assert!(conflict_after["federation_uid"].is_null());
 
     // Restoring the original upstream email claim succeeds for the same linked local account.
-    federated_login(&http, &backend_url, &id, "claims-granted").await?;
+    federated_login(&http, &id, "claims-granted").await?;
     let fed_restored = get_federated_user(&http, &backend_url, &auth_headers).await?;
     assert_eq!(fed_restored["id"].as_str(), Some(fed_user_id.as_str()));
     assert_eq!(fed_restored["email"].as_str(), Some(FED_EMAIL.as_str()));

@@ -4,18 +4,14 @@
 //! self-service account update. Positive controls check that local accounts are not affected.
 
 use crate::common::{
-    PKCE_VERIFIER, USER_PASSWORD, accept_all, consent_required,
-    cookie_csrf_headers_from_res_direct, create_login_user, delete_user, get_auth_headers,
-    get_backend_url, get_solved_pow, mock_idp_base, serve_mock_idp, session_headers_with,
+    USER_PASSWORD, UpstreamLogin, create_login_user, delete_user, get_auth_headers,
+    get_backend_url, mock_idp_base, serve_mock_idp, session_headers_with,
 };
 use crate::{expect_status, expect_status_json};
-use rauthy_api_types::auth_providers::{ProviderCallbackRequest, ProviderLoginRequest};
-use rauthy_api_types::oidc::LoginConsent;
 use rauthy_api_types::users::{UpdateUserRequest, UpdateUserSelfRequest, UserResponse};
 use rauthy_common::language::Language;
-use rauthy_common::sha256;
-use rauthy_common::utils::{base64_url_encode, new_store_id};
-use reqwest::header::{self, HeaderMap, HeaderValue};
+use rauthy_common::utils::new_store_id;
+use reqwest::header::HeaderMap;
 use std::error::Error;
 use std::sync::LazyLock;
 
@@ -233,7 +229,8 @@ impl FederatedUser {
         cleanup_leftovers(&http, &backend, &admin).await?;
         serve_mock_idp(federated_claims);
         let provider_id = create_provider(&http, &backend, &admin).await?;
-        let user_session = federated_login(&http, &backend, &provider_id).await?;
+        let login = UpstreamLogin::start(&http, &provider_id).await?;
+        expect_status!(login.callback(&http, "login").await?, 202);
         let user = get_user(&http, &backend, &admin, &FED_EMAIL).await?;
 
         Ok(Self {
@@ -241,7 +238,7 @@ impl FederatedUser {
             admin,
             backend,
             user,
-            user_session,
+            user_session: login.headers,
         })
     }
 
@@ -407,90 +404,3 @@ fn federated_claims(_code: &str) -> serde_json::Value {
     })
 }
 
-/// One full federated login: an init session, `/providers/login`, then the upstream callback that
-/// completes the login and creates the federated user. Returns the session headers of the login,
-/// which the callback upgraded in place to an authenticated session of the user.
-async fn federated_login(
-    http: &reqwest::Client,
-    backend: &str,
-    provider_id: &str,
-) -> Result<HeaderMap, Box<dyn Error>> {
-    let res = http.post(format!("{backend}/oidc/session")).send().await?;
-    let session_headers = cookie_csrf_headers_from_res_direct(res).await?;
-
-    let challenge = base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes()));
-    let login = async |consent: Option<LoginConsent>| {
-        http.post(format!("{backend}/providers/login"))
-            .headers(session_headers.clone())
-            .json(&ProviderLoginRequest {
-                email: None,
-                client_id: "rauthy".to_string(),
-                redirect_uri: format!("{backend}/oidc/callback"),
-                scopes: None,
-                state: None,
-                nonce: None,
-                // the `rauthy` client requires PKCE, so the downstream challenge must be carried
-                code_challenge: Some(challenge.clone()),
-                code_challenge_method: Some("S256".to_string()),
-                resource: None,
-                pow: get_solved_pow().await,
-                provider_id: provider_id.to_string(),
-                pkce_challenge: challenge.clone(),
-                handle: None,
-                fwda: None,
-                consent,
-            })
-            .send()
-            .await
-    };
-    // the consent to the `rauthy` client is given before the upstream redirect
-    let content = consent_required(login(None).await?).await;
-    let res = login(Some(accept_all(&content))).await?;
-    let res = expect_status!(res, 202);
-
-    let callback_cookie = res
-        .headers()
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .filter_map(|c| c.to_str().ok()?.split_once(';').map(|(c, _)| c.to_string()))
-        .find(|c| c.contains("UpstreamAuthCallback="))
-        .expect("the upstream callback cookie");
-    let location = reqwest::Url::parse(
-        res.headers()
-            .get(header::LOCATION)
-            .expect("the Location header")
-            .to_str()?,
-    )?;
-    let callback_id = location
-        .query_pairs()
-        .find(|(k, _)| k == "state")
-        .map(|(_, v)| v.into_owned())
-        .expect("the state in the upstream Location");
-    let xsrf_token = res.text().await?;
-
-    let cookies = format!(
-        "{}; {callback_cookie}",
-        session_headers
-            .get(header::COOKIE)
-            .expect("the session cookie")
-            .to_str()?
-    );
-    let mut callback_headers = session_headers.clone();
-    callback_headers.insert(header::COOKIE, HeaderValue::from_str(&cookies)?);
-
-    let res = http
-        .post(format!("{backend}/providers/callback"))
-        .headers(callback_headers)
-        .json(&ProviderCallbackRequest {
-            state: callback_id,
-            code: "login".to_string(),
-            xsrf_token,
-            pkce_verifier: PKCE_VERIFIER.to_string(),
-            iss_atproto: None,
-        })
-        .send()
-        .await?;
-    expect_status!(res, 202);
-
-    Ok(session_headers)
-}
