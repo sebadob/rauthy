@@ -11,6 +11,7 @@
         strict = false,
         expanded = $bindable(),
         prerender = false,
+        fullHeight = false,
         ariaLabel,
         children,
     }: {
@@ -20,6 +21,8 @@
         strict?: boolean;
         expanded?: boolean;
         prerender?: boolean;
+        /** Always use the full height, so changing content does not resize and move the modal. */
+        fullHeight?: boolean;
         ariaLabel?: string;
         children: Snippet;
     } = $props();
@@ -128,6 +131,7 @@ We need the onclick listener here to make easy click-outside work.
     data-strict={strict}
     class:expandable={expanded !== undefined}
     class:expanded
+    class:fullHeight
     onclose={() => {
         showModal = false;
         onClose?.();
@@ -208,6 +212,22 @@ We need the onclick listener here to make easy click-outside work.
         padding: 1rem;
         box-shadow: 0 15px 15px black;
         overflow: auto;
+    }
+
+    dialog.fullHeight {
+        height: calc(100dvh - 32px);
+    }
+
+    dialog.fullHeight > div {
+        box-sizing: border-box;
+        height: 100%;
+    }
+
+    /* touch devices show no scrollbar that needs the space */
+    @media (pointer: fine) {
+        dialog.fullHeight > div {
+            scrollbar-gutter: stable;
+        }
     }
 
     dialog[open] {

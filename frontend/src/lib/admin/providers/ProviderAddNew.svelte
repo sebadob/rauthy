@@ -5,7 +5,9 @@
     import CheckIcon from '#lib/CheckIcon.svelte';
     import { fetchPost } from '#api/fetch.ts';
     import { useI18nAdmin } from '#state/i18n_admin.svelte.ts';
-    import Options from '#lib/Options.svelte';
+    import ProviderTypePicker, {
+        type ProviderMode,
+    } from '#lib/admin/providers/ProviderTypePicker.svelte';
     import InputCheckbox from '#lib/form/InputCheckbox.svelte';
     import LabeledValue from '#lib/LabeledValue.svelte';
     import IconCheck from '#icons/IconCheck.svelte';
@@ -68,8 +70,7 @@
         // maybe additional ones in the future like client_logo
     });
 
-    let modes: string[] = ['OIDC', 'Auto', 'Custom', 'GitHub', 'Google'];
-    let mode = $state(modes[0]);
+    let mode = $state<ProviderMode>('OIDC');
     let isAuto = $derived(mode === 'Auto');
     let isCustom = $derived(mode === 'Custom');
     let isOidc = $derived(mode === 'OIDC');
@@ -80,8 +81,27 @@
     let formAction = $derived(formActionLookup ? urlLookup : '/auth/v1/providers/create');
 
     $effect(() => {
+        if (mode === 'Custom') {
+            // Manual mode keeps whatever the previous selection filled in (preset values or
+            // looked-up endpoints), so a preset can be the starting point for e.g. a self-hosted
+            // GitHub, where only the origin needs to change. All fields become editable.
+            untrack(() => {
+                config = {
+                    ...config,
+                    typ: 'custom',
+                    issuer: config.issuer || configLookup.issuer || '',
+                };
+                configLookup = {
+                    issuer: '',
+                    metadata_url: '',
+                };
+            });
+            lookupSuccess = false;
+            return;
+        }
+
         if (mode) {
-            // reset values
+            // OIDC / Metadata start from a fresh lookup, presets load their own values
             lookupSuccess = false;
             configLookup = {
                 issuer: '',
@@ -123,7 +143,31 @@
                     lookupSuccess = true;
                     break;
                 case 'Google':
-                    // Google supports oidc metadata lookup
+                    // Google supports oidc metadata lookup. Start from a clean config, so nothing
+                    // from a previously selected preset (name, MFA claim, ...) is carried over.
+                    config = {
+                        enabled: true,
+                        issuer: '',
+                        typ: 'google',
+                        authorization_endpoint: '',
+                        token_endpoint: '',
+                        client_secret_basic: true,
+                        client_secret_post: false,
+                        auto_onboarding: false,
+                        auto_link: false,
+                        hide_login: false,
+                        userinfo_endpoint: '',
+                        use_pkce: true,
+                        name: 'Google',
+                        client_id: '',
+                        client_secret: '',
+                        scope: '',
+                        admin_claim_path: '',
+                        admin_claim_value: '',
+                        mfa_claim_path: '',
+                        mfa_claim_value: '',
+                        claim_mappings: [],
+                    };
                     configLookup = {
                         issuer: 'accounts.google.com',
                         metadata_url: '',
@@ -314,8 +358,7 @@
 </script>
 
 <div class="container">
-    <Options ariaLabel="Select Mode" options={modes} bind:value={mode} />
-    <div style:height=".5rem"></div>
+    <ProviderTypePicker bind:value={mode} />
 
     <Form action={formAction} {onSubmit}>
         {#if isOidc && !lookupSuccess}

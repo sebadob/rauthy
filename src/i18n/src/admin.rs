@@ -544,6 +544,7 @@ pub struct ProvidersConfig<'a> {
     pub max_mappings: &'a str,
     pub regex_cost: &'a str,
     pub lookup: &'a str,
+    pub mode: ProvidersMode<'a>,
     pub path_admin_claim: &'a str,
     pub path_mfa_claim: &'a str,
     pub root_pem_cert: &'a str,
@@ -569,6 +570,21 @@ pub struct ProvidersJsonPath<'a> {
     pub p6: Cow<'a, str>,
     pub p7: &'a str,
     pub p8: &'a str,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProvidersMode<'a> {
+    pub label: &'a str,
+    pub auto: &'a str,
+    pub auto_desc: &'a str,
+    pub custom: &'a str,
+    pub custom_desc: &'a str,
+    pub github_desc: &'a str,
+    pub google_desc: &'a str,
+    pub oidc: &'a str,
+    pub oidc_desc: &'a str,
+    pub presets: &'a str,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

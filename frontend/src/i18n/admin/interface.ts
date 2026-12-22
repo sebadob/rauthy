@@ -389,6 +389,18 @@ export interface I18nAdmin {
             mapUser: string;
             mappingTyp: string;
             maxMappings: string;
+            mode: {
+                auto: string;
+                autoDesc: string;
+                custom: string;
+                customDesc: string;
+                githubDesc: string;
+                googleDesc: string;
+                label: string;
+                oidc: string;
+                oidcDesc: string;
+                presets: string;
+            };
             noTargetSelected: string;
             pathAdminClaim: string;
             pathClaim: string;
