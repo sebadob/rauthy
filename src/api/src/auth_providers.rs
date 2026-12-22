@@ -13,7 +13,7 @@ use rauthy_common::constants::{HEADER_JSON, PROVIDER_ATPROTO};
 use rauthy_common::language::Language;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::auth_providers::{
-    AuthProvider, AuthProviderLinkCookie, AuthProviderTemplate,
+    AuthProvider, AuthProviderCallbackLink, AuthProviderTemplate,
 };
 use rauthy_data::entity::logos::{Logo, LogoType};
 use rauthy_data::entity::pow::PowEntity;
@@ -554,8 +554,15 @@ pub async fn post_provider_link(
     principal: ReqPrincipal,
     Json(payload): Json<ProviderLoginRequest>,
 ) -> Result<HttpResponse, ErrorResponse> {
-    principal.validate_session_auth()?;
+    let session_id = principal.validate_session_auth()?.id.clone();
     payload.validate()?;
+
+    if payload.provider_id != provider_id.as_str() {
+        return Err(ErrorResponse::new(
+            ErrorResponseType::BadRequest,
+            "provider id mismatch",
+        ));
+    }
 
     let user_id = principal.user_id()?.to_string();
     let user = User::find(user_id).await?;
@@ -568,20 +575,18 @@ pub async fn post_provider_link(
         ));
     }
 
-    // set an encrypted cookie with the provider_id + user_id / email
-    let link_cookie = AuthProviderLinkCookie {
-        provider_id: provider_id.into_inner(),
+    // The link intent is bound to this user and session inside the single-use callback.
+    let link = AuthProviderCallbackLink {
         user_id: user.id,
-        user_email: user.email,
+        session_id,
     };
 
     // directly redirect to the provider login page
     let (login_cookie, xsrf_token, location) =
-        auth_providers::login_start::login_start(payload, ProviderLoginStart::Link).await?;
+        auth_providers::login_start::login_start(payload, ProviderLoginStart::Link(link)).await?;
 
     Ok(HttpResponse::Accepted()
         .insert_header((LOCATION, location))
         .cookie(login_cookie)
-        .cookie(link_cookie.build_cookie()?)
         .body(xsrf_token))
 }

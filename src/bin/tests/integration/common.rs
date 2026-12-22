@@ -1,4 +1,5 @@
 use actix_web::{App, HttpResponse, HttpServer, web};
+use rauthy_api_types::auth_providers::{ProviderCallbackRequest, ProviderLoginRequest};
 use rauthy_api_types::clients::{
     ClientResponse, ClientSecretResponse, NewClientRequest, UpdateClientRequest,
 };
@@ -599,7 +600,7 @@ pub async fn session_headers_with(email: &str, password: &str) -> HeaderMap {
 /// `POST /oidc/authorize` is only sent by [`PreparedLogin::send`].
 pub struct PreparedLogin {
     url_auth: String,
-    headers: HeaderMap,
+    pub headers: HeaderMap,
     req: LoginRequest,
 }
 
@@ -1182,4 +1183,113 @@ async fn mock_idp_token(
         "error": null,
         "error_description": null,
     }))
+}
+
+/// An upstream login that waits for the callback of the provider.
+pub struct UpstreamLogin {
+    /// The session that started the login, including the callback cookie
+    pub headers: HeaderMap,
+    /// The authorization URL of the provider
+    pub location: reqwest::Url,
+    pub state: String,
+    pub xsrf_token: String,
+}
+
+impl UpstreamLogin {
+    /// Starts a login to the `rauthy` client in a new session.
+    pub async fn start(http: &reqwest::Client, provider_id: &str) -> Result<Self, Box<dyn Error>> {
+        let url = get_backend_url();
+        let res = http.post(format!("{url}/oidc/session")).send().await?;
+        let headers = cookie_csrf_headers_from_res_direct(res).await?;
+
+        let challenge = base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes()));
+        let login = async |consent: Option<LoginConsent>| {
+            http.post(format!("{url}/providers/login"))
+                .headers(headers.clone())
+                .json(&ProviderLoginRequest {
+                    email: None,
+                    client_id: "rauthy".to_string(),
+                    redirect_uri: format!("{url}/oidc/callback"),
+                    scopes: None,
+                    state: None,
+                    nonce: None,
+                    // the `rauthy` client requires PKCE, so the downstream challenge must be
+                    // carried
+                    code_challenge: Some(challenge.clone()),
+                    code_challenge_method: Some("S256".to_string()),
+                    resource: None,
+                    pow: get_solved_pow().await,
+                    provider_id: provider_id.to_string(),
+                    pkce_challenge: challenge.clone(),
+                    handle: None,
+                    fwda: None,
+                    consent,
+                })
+                .send()
+                .await
+        };
+        // the consent to the `rauthy` client is given before the upstream redirect
+        let content = consent_required(login(None).await?).await;
+        let res = login(Some(accept_all(&content))).await?;
+
+        Self::from_response(headers, res).await
+    }
+
+    /// Reads the response of `/providers/login` or `/providers/{id}/link`.
+    pub async fn from_response(
+        mut headers: HeaderMap,
+        res: Response,
+    ) -> Result<Self, Box<dyn Error>> {
+        let res = expect_status!(res, 202);
+        let callback_cookie = res
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .filter_map(|c| c.to_str().ok()?.split_once(';').map(|(c, _)| c.to_string()))
+            .find(|c| c.contains("UpstreamAuthCallback="))
+            .expect("the upstream callback cookie");
+        let location = reqwest::Url::parse(
+            res.headers()
+                .get(header::LOCATION)
+                .expect("the Location header")
+                .to_str()?,
+        )?;
+        let state = location
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.into_owned())
+            .expect("the state in the upstream Location");
+        let xsrf_token = res.text().await?;
+
+        let cookies = format!(
+            "{}; {callback_cookie}",
+            headers
+                .get(header::COOKIE)
+                .expect("the session cookie")
+                .to_str()?
+        );
+        headers.insert(header::COOKIE, HeaderValue::from_str(&cookies)?);
+
+        Ok(Self {
+            headers,
+            location,
+            state,
+            xsrf_token,
+        })
+    }
+
+    /// Sends the callback with the `code` of the provider and returns the raw response.
+    pub async fn callback(&self, http: &reqwest::Client, code: &str) -> reqwest::Result<Response> {
+        http.post(format!("{}/providers/callback", get_backend_url()))
+            .headers(self.headers.clone())
+            .json(&ProviderCallbackRequest {
+                state: self.state.clone(),
+                code: code.to_string(),
+                xsrf_token: self.xsrf_token.clone(),
+                pkce_verifier: PKCE_VERIFIER.to_string(),
+                iss_atproto: None,
+            })
+            .send()
+            .await
+    }
 }
