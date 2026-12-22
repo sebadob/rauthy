@@ -60,7 +60,7 @@
     buttonTilesAriaControls="federation"
 >
     <AdminListHeading title={ta.nav.providers} count={providers.length} />
-    <ButtonAddModal level={providers.length === 0 ? 1 : 2} bind:closeModal>
+    <ButtonAddModal level={providers.length === 0 ? 1 : 2} bind:closeModal fullHeight>
         <ProviderAddNew {onSave} />
     </ButtonAddModal>
 

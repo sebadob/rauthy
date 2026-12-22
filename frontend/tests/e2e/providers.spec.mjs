@@ -413,6 +413,24 @@ test.describe('add provider', () => {
         });
     });
 
+    test('switching the tabs does not move or resize the dialog @mobile', async ({ page }) => {
+        await page.goto(PAGE);
+        const dialog = await openAddNew(page);
+        // the opening animation scales the dialog
+        await dialog.evaluate(d => Promise.all(d.getAnimations().map(a => a.finished)));
+        const layout = async () => [
+            await dialog.boundingBox(),
+            await modeButton(dialog, 'OIDC').boundingBox(),
+        ];
+
+        const initial = await layout();
+        for (const m of ['Metadata', 'Custom', 'Presets', 'OIDC']) {
+            await modeButton(dialog, m).click();
+            await expect(modeButton(dialog, m)).toHaveAttribute('aria-current', 'step');
+            expect(await layout()).toEqual(initial);
+        }
+    });
+
     test('Custom keeps the values of the previous selection', async ({ page }) => {
         await page.goto(PAGE);
         const dialog = await openAddNew(page);
