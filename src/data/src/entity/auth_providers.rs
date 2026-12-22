@@ -1238,9 +1238,20 @@ impl AuthProviderCallback {
             let res_bytes = res.bytes().await?;
             let mut claims = AuthProviderIdClaims::try_from(res_bytes.as_ref())?;
 
-            if claims.email.is_none() && provider.typ == AuthProviderType::GitHub {
-                auth_provider_cust_impls::get_github_private_email(&access_token, &mut claims)
-                    .await?;
+            if provider.typ == AuthProviderType::GitHub {
+                if claims.email.is_none() {
+                    auth_provider_cust_impls::get_github_private_email(&access_token, &mut claims)
+                        .await?;
+                } else if provider.auto_link
+                    && let Err(err) = auth_provider_cust_impls::set_github_email_verified(
+                        &access_token,
+                        &mut claims,
+                    )
+                    .await
+                {
+                    // must not block logins of already linked users, only auto-link needs it
+                    warn!("Cannot check if the GitHub E-Mail is verified: {err}");
+                }
             }
 
             claims
@@ -1605,8 +1616,10 @@ impl AuthProviderIdClaims<'_> {
                 Ok(mut user) => {
                     // ATProto can never auto-link: its email comes from a user-hosted document
                     // and cannot be verified, so linking a matching account would be an account
-                    // takeover.
+                    // takeover. The same applies to any email that the provider does not explicitly
+                    // confirm as verified.
                     if provider.auto_link
+                        && self.email_verified == Some(true)
                         && provider.issuer != PROVIDER_ATPROTO
                         && user.federation_uid.is_none()
                         && user.auth_provider_id.is_none()

@@ -30,6 +30,48 @@ pub async fn get_github_private_email(
     access_token: &str,
     claims: &mut AuthProviderIdClaims<'_>,
 ) -> Result<(), ErrorResponse> {
+    let mut emails = find_github_emails(access_token).await?;
+
+    if emails.len() == 1 {
+        let email = emails.swap_remove(0);
+        claims.email = Some(email.email.into());
+        claims.email_verified = Some(email.verified);
+        return Ok(());
+    }
+
+    for email in emails {
+        if email.primary {
+            claims.email = Some(email.email.into());
+            claims.email_verified = Some(email.verified);
+            return Ok(());
+        }
+    }
+
+    Err(ErrorResponse::new(
+        ErrorResponseType::Internal,
+        "Could not find a the primary user E-Mail in GitHub response",
+    ))
+}
+
+/// The user info endpoint returns a public E-Mail without telling if it is verified. This is only
+/// available from the E-Mail endpoint, which needs the `user:email` scope.
+pub async fn set_github_email_verified(
+    access_token: &str,
+    claims: &mut AuthProviderIdClaims<'_>,
+) -> Result<(), ErrorResponse> {
+    let emails = find_github_emails(access_token).await?;
+    claims.email_verified = claims.email.as_ref().and_then(|public| {
+        emails
+            .iter()
+            .find(|e| e.email.eq_ignore_ascii_case(public))
+            .map(|e| e.verified)
+    });
+    Ok(())
+}
+
+async fn find_github_emails(
+    access_token: &str,
+) -> Result<Vec<GitHubEmailPrivateResponse>, ErrorResponse> {
     debug!("Trying to get User E-Mail via GitHub /user/emails endpoint");
 
     let res = http_client()
@@ -44,28 +86,7 @@ pub async fn get_github_private_email(
     debug!("GET /user/emails status: {status}\n{res:?}");
 
     if status < 300 {
-        let mut emails = res.json::<Vec<GitHubEmailPrivateResponse>>().await?;
-        debug!("GET /user/emails status: {status}");
-
-        if emails.len() == 1 {
-            let email = emails.swap_remove(0);
-            claims.email = Some(email.email.into());
-            claims.email_verified = Some(email.verified);
-            return Ok(());
-        }
-
-        for email in emails {
-            if email.primary {
-                claims.email = Some(email.email.into());
-                claims.email_verified = Some(email.verified);
-                return Ok(());
-            }
-        }
-
-        Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
-            "Could not find a the primary user E-Mail in GitHub response",
-        ))
+        Ok(res.json().await?)
     } else {
         let text = res.text().await?;
         Err(ErrorResponse::new(
