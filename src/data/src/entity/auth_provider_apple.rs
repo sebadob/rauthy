@@ -7,9 +7,10 @@
 //! - The name of the user is only sent by the browser, and only with the first consent.
 
 use crate::database::{Cache, DB};
+use crate::entity::auth_provider_custom_data::{AppleCustomData, ProviderCustomDataInner};
 use crate::entity::auth_providers::{
     AuthProvider, AuthProviderCallback, AuthProviderIdClaims, AuthProviderTokenSet,
-    AuthProviderType, NewFederatedUserCreated, OidcCodeRequestParams, ProviderMfaLogin,
+    NewFederatedUserCreated, OidcCodeRequestParams, ProviderMfaLogin,
 };
 use crate::entity::jwk::{JWKSPublicKey, JwkKeyPairAlg};
 use crate::entity::users::User;
@@ -103,12 +104,12 @@ impl AppleFormPost {
 #[derive(Serialize)]
 struct ClientSecretHeader<'a> {
     alg: &'static str,
-    kid: Option<&'a str>,
+    kid: &'a str,
 }
 
 #[derive(Serialize)]
 struct ClientSecretClaims<'a> {
-    iss: Option<&'a str>,
+    iss: &'a str,
     iat: i64,
     exp: i64,
     aud: &'static str,
@@ -134,6 +135,18 @@ struct IdTokenClaims {
 }
 
 impl AuthProvider {
+    /// `None` for any other type of provider.
+    pub(crate) fn apple_data(&self) -> Result<Option<AppleCustomData>, ErrorResponse> {
+        self.custom_data
+            .as_deref()
+            .map(|bytes| {
+                let ProviderCustomDataInner::Apple(data) =
+                    ProviderCustomDataInner::from_bytes(bytes)?;
+                Ok(data)
+            })
+            .transpose()
+    }
+
     /// Applies the Apple credentials of an admin request. `current` is the stored provider of an
     /// update, whose private key is kept if the request has none.
     pub(crate) fn apply_apple(
@@ -144,13 +157,14 @@ impl AuthProvider {
         self.secret = if let Some(pem) = apple.private_key {
             apple_signing_key(&pem)?;
             Self::secret_encrypted(Some(pem.as_str()))?
+        } else if let Some(current) = current
+            && current
+                .apple_data()?
+                .is_some_and(|data| data.key_id == apple.key_id)
+        {
+            current.secret.clone()
         } else {
-            current
-                .filter(|c| {
-                    c.typ == AuthProviderType::Apple
-                        && c.apple_key_id.as_deref() == Some(apple.key_id.as_str())
-                })
-                .and_then(|c| c.secret.clone())
+            None
         };
         if self.secret.is_none() {
             return Err(ErrorResponse::new(
@@ -158,8 +172,11 @@ impl AuthProvider {
                 "A new Apple Key ID needs its private key",
             ));
         }
-        self.apple_team_id = Some(apple.team_id);
-        self.apple_key_id = Some(apple.key_id);
+        let data = ProviderCustomDataInner::Apple(AppleCustomData {
+            team_id: apple.team_id,
+            key_id: apple.key_id,
+        });
+        self.custom_data = Some(data.to_bytes()?);
 
         self.client_secret_post = true;
         self.client_secret_basic = false;
@@ -198,14 +215,20 @@ impl AuthProvider {
     fn apple_client_secret(&self) -> Result<String, ErrorResponse> {
         let pem = Self::secret_cleartext(&self.secret)?.unwrap_or_default();
         let key = apple_signing_key(&pem)?;
+        let Some(data) = self.apple_data()? else {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::Internal,
+                "The Apple provider has no Team ID and Key ID",
+            ));
+        };
 
         let iat = Utc::now().timestamp();
         let header = ClientSecretHeader {
             alg: "ES256",
-            kid: self.apple_key_id.as_deref(),
+            kid: &data.key_id,
         };
         let claims = ClientSecretClaims {
-            iss: self.apple_team_id.as_deref(),
+            iss: &data.team_id,
             iat,
             exp: iat + CLIENT_SECRET_LIFETIME_SECS,
             aud: ISSUER,

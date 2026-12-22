@@ -288,9 +288,8 @@ pub struct AuthProvider {
     pub auto_link: bool,
     pub hide_login: bool,
 
-    /// Only set for [`AuthProviderType::Apple`], whose `secret` is the private key.
-    pub apple_team_id: Option<String>,
-    pub apple_key_id: Option<String>,
+    /// A serialized `ProviderCustomDataInner`
+    pub custom_data: Option<Vec<u8>>,
 }
 
 impl AuthProvider {
@@ -305,10 +304,10 @@ INSERT INTO
 auth_providers (id, name, enabled, typ, issuer, authorization_endpoint, token_endpoint,
 userinfo_endpoint, jwks_endpoint, client_id, secret, scope, admin_claim_path, admin_claim_value,
 mfa_claim_path, mfa_claim_value, claim_mappings, use_pkce, client_secret_basic,
-client_secret_post, auto_onboarding, auto_link, hide_login, apple_team_id, apple_key_id)
+client_secret_post, auto_onboarding, auto_link, hide_login, custom_data)
 VALUES
 ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-$21, $22, $23, $24, $25)"
+$21, $22, $23, $24)"
         );
 
         if is_hiqlite() {
@@ -339,8 +338,7 @@ $21, $22, $23, $24, $25)"
                         slf.auto_onboarding,
                         slf.auto_link,
                         slf.hide_login,
-                        &slf.apple_team_id,
-                        &slf.apple_key_id
+                        &slf.custom_data
                     ),
                 )
                 .await?;
@@ -371,8 +369,7 @@ $21, $22, $23, $24, $25)"
                     &slf.auto_onboarding,
                     &slf.auto_link,
                     &slf.hide_login,
-                    &slf.apple_team_id,
-                    &slf.apple_key_id,
+                    &slf.custom_data,
                 ],
             )
             .await?;
@@ -489,11 +486,9 @@ SELECT id, email FROM users WHERE auth_provider_id = $1"
 
         // Apple user ids only mean something for one Team ID and nothing for any other provider,
         // so neither may change underneath linked users.
-        let was_apple = current.typ == AuthProviderType::Apple;
-        let is_apple = slf.typ == AuthProviderType::Apple;
-        if (was_apple != is_apple || current.apple_team_id != slf.apple_team_id)
-            && !Self::find_linked_users(&slf.id).await?.is_empty()
-        {
+        let current_team_id = current.apple_data()?.map(|data| data.team_id);
+        let team_id = slf.apple_data()?.map(|data| data.team_id);
+        if current_team_id != team_id && !Self::find_linked_users(&slf.id).await?.is_empty() {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
                 "This provider has linked users",
@@ -514,8 +509,8 @@ token_endpoint = $6, userinfo_endpoint = $7, jwks_endpoint = $8, client_id = $9,
 scope = $11, admin_claim_path = $12, admin_claim_value = $13, mfa_claim_path = $14,
 mfa_claim_value = $15, claim_mappings = $16, use_pkce = $17, client_secret_basic = $18,
 client_secret_post = $19, auto_onboarding = $20, auto_link = $21, hide_login = $22,
-apple_team_id = $23, apple_key_id = $24
-WHERE id = $25"
+custom_data = $23
+WHERE id = $24"
         );
 
         if is_hiqlite() {
@@ -545,8 +540,7 @@ WHERE id = $25"
                         self.auto_onboarding,
                         self.auto_link,
                         self.hide_login,
-                        self.apple_team_id.clone(),
-                        self.apple_key_id.clone(),
+                        self.custom_data.clone(),
                         self.id.clone()
                     ),
                 )
@@ -577,8 +571,7 @@ WHERE id = $25"
                     &self.auto_onboarding,
                     &self.auto_link,
                     &self.hide_login,
-                    &self.apple_team_id,
-                    &self.apple_key_id,
+                    &self.custom_data,
                     &self.id,
                 ],
             )
@@ -895,8 +888,7 @@ impl AuthProvider {
             auto_link: req.auto_link,
             hide_login: req.hide_login,
 
-            apple_team_id: None,
-            apple_key_id: None,
+            custom_data: None,
         };
         if let Some(apple) = req.apple {
             slf.apply_apple(apple, current)?;
@@ -1062,6 +1054,10 @@ impl TryFrom<AuthProvider> for ProviderResponse {
         } else {
             AuthProvider::secret_cleartext(&value.secret)?
         };
+        let apple = value.apple_data()?.map(|data| ProviderAppleResponse {
+            team_id: data.team_id,
+            key_id: data.key_id,
+        });
         let claim_mappings = value.claim_mappings()?;
         Ok(Self {
             id: value.id,
@@ -1075,10 +1071,7 @@ impl TryFrom<AuthProvider> for ProviderResponse {
             jwks_endpoint: value.jwks_endpoint,
             client_id: value.client_id,
             client_secret: secret,
-            apple: value
-                .apple_team_id
-                .zip(value.apple_key_id)
-                .map(|(team_id, key_id)| ProviderAppleResponse { team_id, key_id }),
+            apple,
             scope: value.scope,
             admin_claim_path: value.admin_claim_path,
             admin_claim_value: value.admin_claim_value,
