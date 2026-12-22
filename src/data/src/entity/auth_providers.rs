@@ -122,7 +122,7 @@ pub struct WellKnownLookup {
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
-    pub userinfo_endpoint: String,
+    pub userinfo_endpoint: Option<String>,
     pub jwks_uri: String,
     pub scopes_supported: Vec<String>,
     pub token_endpoint_auth_methods_supported: Vec<String>,
@@ -842,6 +842,15 @@ impl AuthProvider {
     fn try_from_id_req(id: String, req: ProviderRequest) -> Result<Self, ErrorResponse> {
         let claim_mappings = Self::validate_claim_mappings(&req)?;
 
+        let typ = AuthProviderType::from(req.typ);
+        // GitHub is plain OAuth 2.0 without an `id_token`: the user can only come from userinfo.
+        if typ == AuthProviderType::GitHub && req.userinfo_endpoint.is_none() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "GitHub needs a userinfo endpoint",
+            ));
+        }
+
         let scope = Self::cleanup_scope(&req.scope);
         let secret = Self::secret_encrypted(req.client_secret.as_deref())?;
 
@@ -849,11 +858,11 @@ impl AuthProvider {
             id,
             name: req.name,
             enabled: req.enabled,
-            typ: req.typ.into(),
+            typ,
             issuer: req.issuer,
             authorization_endpoint: req.authorization_endpoint,
             token_endpoint: req.token_endpoint,
-            userinfo_endpoint: req.userinfo_endpoint,
+            userinfo_endpoint: req.userinfo_endpoint.unwrap_or_default(),
             jwks_endpoint: req.jwks_endpoint,
 
             client_id: req.client_id,
@@ -1036,7 +1045,7 @@ impl TryFrom<AuthProvider> for ProviderResponse {
             issuer: value.issuer,
             authorization_endpoint: value.authorization_endpoint,
             token_endpoint: value.token_endpoint,
-            userinfo_endpoint: value.userinfo_endpoint,
+            userinfo_endpoint: Some(value.userinfo_endpoint).filter(|url| !url.is_empty()),
             jwks_endpoint: value.jwks_endpoint,
             client_id: value.client_id,
             client_secret: secret,
@@ -1231,7 +1240,9 @@ impl AuthProviderCallback {
             }
         }
 
-        if let Some(access_token) = ts.access_token {
+        if let Some(access_token) = ts.access_token
+            && !provider.userinfo_endpoint.is_empty()
+        {
             // the id_token only exists, if we actually have an OIDC provider.
             // If we only get an access token, we need to do another request to the userinfo
             // endpoint
@@ -1257,7 +1268,7 @@ impl AuthProviderCallback {
         } else if let Some(err) = id_token_err {
             Err(err)
         } else {
-            let err = "Neither `access_token` nor `id_token` existed";
+            let err = "No usable `id_token`, and no `access_token` with a userinfo endpoint";
             error!("{err}");
             Err(ErrorResponse::new(ErrorResponseType::BadRequest, err))
         }

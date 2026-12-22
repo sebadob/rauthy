@@ -378,7 +378,6 @@ async fn create_provider(
             "issuer": ISSUER.as_str(),
             "authorization_endpoint": format!("{base}/authorize"),
             "token_endpoint": format!("{base}/token"),
-            "userinfo_endpoint": format!("{base}/userinfo"),
             "use_pkce": true,
             "client_secret_basic": false,
             "client_secret_post": false,

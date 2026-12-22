@@ -27,7 +27,7 @@ export interface ProviderRequest {
     /// Validation: PATTERN_URI
     token_endpoint: string;
     /// Validation: PATTERN_URI
-    userinfo_endpoint: string;
+    userinfo_endpoint?: string;
 
     use_pkce: boolean;
     client_secret_basic: boolean;
@@ -120,7 +120,7 @@ export interface ProviderResponse {
     issuer: string;
     authorization_endpoint: string;
     token_endpoint: string;
-    userinfo_endpoint: string;
+    userinfo_endpoint?: string;
     client_id: string;
     client_secret?: string;
     scope: string;
@@ -147,7 +147,7 @@ export interface ProviderLookupResponse {
     issuer: string;
     authorization_endpoint: string;
     token_endpoint: string;
-    userinfo_endpoint: string;
+    userinfo_endpoint?: string;
     scope: string;
     use_pkce: boolean;
     client_secret_basic: boolean;

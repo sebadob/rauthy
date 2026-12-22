@@ -70,7 +70,7 @@
             issuer: provider.issuer,
             authorization_endpoint: provider.authorization_endpoint,
             token_endpoint: provider.token_endpoint,
-            userinfo_endpoint: provider.userinfo_endpoint,
+            userinfo_endpoint: provider.userinfo_endpoint || undefined,
 
             use_pkce: provider.use_pkce,
             client_secret_basic: provider.client_secret_basic,
