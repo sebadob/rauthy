@@ -224,6 +224,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             decline: "Avslå",
             desc: "Vennligst skriv inn brukerkoden som vises på enheten, med {{count}} sifre.",
             desc_scopes: "Enheten ber om tilgang til:",
+            device_name: "Enhetsnavn",
             is_accepted: "Forespørselen ble akseptert",
             is_declined: "Forespørselen ble avslått",
             signed_in_as: "Logget inn som",

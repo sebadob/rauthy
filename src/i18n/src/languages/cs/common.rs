@@ -224,6 +224,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             decline: "Odmítnout",
             desc: "Zadejte uživatelský kód ({{count}} znaků) ze svého zařízení.",
             desc_scopes: "Zařízení žádá o přístup k:",
+            device_name: "Název zařízení",
             is_accepted: "Žádost byla přijata.",
             is_declined: "Žádost byla odmítnuta.",
             signed_in_as: "Přihlášen jako",

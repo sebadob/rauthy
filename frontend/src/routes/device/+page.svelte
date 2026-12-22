@@ -157,6 +157,10 @@
                                 <strong>{verify.client_id}</strong>
                             {/if}
                         </dd>
+                        {#if verify.device_name}
+                            <dt>{t.device.deviceName}</dt>
+                            <dd><strong>{verify.device_name}</strong></dd>
+                        {/if}
                         <dt>{t.device.signedInAs}</dt>
                         <dd><strong>{verify.user_email}</strong></dd>
                     </dl>

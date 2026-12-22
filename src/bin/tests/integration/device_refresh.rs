@@ -3,8 +3,8 @@
 //! as a device refresh token again, the device's expiries follow the chain, and revoking the
 //! device ends it.
 //!
-//! A device may name itself on the device authorization request. The device is created under that
-//! name.
+//! A device may name itself on the device authorization request. The approval page shows that
+//! name, and the device is created under it.
 
 use crate::common::{
     DEVICE_POLL_INTERVAL, DeviceUser, create_client, decode_claims, delete_client, device_auth,
@@ -118,7 +118,7 @@ async fn device_login(
     let device_code = auth["device_code"].as_str().unwrap().to_string();
     let user_code = auth["user_code"].as_str().unwrap().to_string();
 
-    verify_pending(http, client, user, &user_code).await?;
+    verify_pending(http, client, user, &user_code, device_name).await?;
 
     let res = http
         .post(format!("{}/oidc/device/verify", get_backend_url()))
@@ -142,12 +142,14 @@ async fn device_login(
 }
 
 /// Before accepting, the page shows which client the device logs in to, and as whom. Without a
-/// `client_name`, the page shows the `client_id` instead.
+/// `client_name`, the page shows the `client_id` instead. A device that named itself shows that
+/// name as well.
 async fn verify_pending(
     http: &reqwest::Client,
     client: &DeviceClient,
     user: &DeviceUser,
     user_code: &str,
+    device_name: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
     let res = http
         .post(format!("{}/oidc/device/verify", get_backend_url()))
@@ -167,6 +169,11 @@ async fn verify_pending(
         "{pending}"
     );
     assert_eq!(pending["user_email"], user.email.as_str(), "{pending}");
+    assert_eq!(
+        pending.get("device_name").and_then(|n| n.as_str()),
+        device_name,
+        "{pending}"
+    );
     Ok(())
 }
 
@@ -339,7 +346,7 @@ async fn test_device_verify_pending_without_client_name() -> Result<(), Box<dyn 
     let auth = expect_status_json!(res, 200, serde_json::Value);
     let user_code = auth["user_code"].as_str().unwrap();
 
-    verify_pending(&http, &client, &user, user_code).await?;
+    verify_pending(&http, &client, &user, user_code, None).await?;
 
     client.delete().await?;
     user.delete().await?;

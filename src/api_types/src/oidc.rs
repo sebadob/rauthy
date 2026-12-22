@@ -427,8 +427,8 @@ pub struct DeviceGrantRequest {
     /// Validation: `[a-zA-Z0-9,.:/_-&?=~!$'()*+%@]+$` (no `#`; RFC 8707 forbids a fragment)
     #[validate(regex(path = "*RE_RESOURCE", code = "[a-zA-Z0-9,.:/_-&?=~!$'()*+%@]+$"))]
     pub resource: Option<String>,
-    /// The name the device gives itself. It becomes the first name of the device. Without it, the
-    /// device is named after its id.
+    /// The name the device gives itself. It is shown on the approval page and becomes the first
+    /// name of the device. Without it, the device is named after its id.
     ///
     /// Validation: `[\p{L}\p{M}\p{N}\p{Zs}()._-]{2,128}`
     #[validate(regex(
@@ -619,6 +619,9 @@ pub struct DeviceVerifyResponse {
     pub client_name: Option<String>,
     /// The E-Mail of the logged-in user, who would accept the request.
     pub user_email: String,
+    /// The name the device gave itself when it started the flow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

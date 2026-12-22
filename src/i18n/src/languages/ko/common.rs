@@ -224,6 +224,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             decline: "거절",
             desc: "기기에서 {{count}}자의 사용자 코드를 입력해 주세요.",
             desc_scopes: "다음 기기가 접근을 요청합니다:",
+            device_name: "기기 이름",
             is_accepted: "요청이 수락되었습니다.",
             is_declined: "요청이 거절되었습니다.",
             signed_in_as: "로그인 계정",
