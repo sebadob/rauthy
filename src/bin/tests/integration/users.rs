@@ -16,8 +16,9 @@ use rauthy_api_types::oidc::{
     GrantType, JwkKeyPairAlg, LoginConsent, LoginRefreshRequest, LoginRequest, TokenRequest,
 };
 use rauthy_api_types::users::{
-    NewUserRequest, RequestResetRequest, UpdateUserRequest, UserConsentDeleteResponse,
-    UserConsentResponse, UserConsentsDeleteResponse, UserResponse, UserResponseSimple, Userinfo,
+    NewUserRequest, RequestResetRequest, UpdateUserRequest, UpdateUserSelfRequest,
+    UserConsentDeleteResponse, UserConsentResponse, UserConsentsDeleteResponse, UserResponse,
+    UserResponseSimple, Userinfo,
 };
 use rauthy_common::constants::RAUTHY_ADMIN_ROLE;
 use rauthy_common::language::Language;
@@ -954,6 +955,78 @@ async fn test_admin_update_keeps_concurrent_picture_change() -> Result<(), Box<d
         let res = client.get(&url_user).headers(admin.clone()).send().await?;
         let found = expect_status_json!(res, 200, UserResponse);
         assert_eq!(found.picture_id, picture_id, "round {round}");
+    }
+
+    user.delete().await
+}
+
+/// A self-service password update of a user made while an admin replaces its roles or disables
+/// it keeps the admin change: the self save only writes the columns a user may set without an
+/// admin, never the stale copy of the columns it read before the password hash.
+#[tokio::test]
+async fn test_self_update_keeps_concurrent_admin_change() -> Result<(), Box<dyn Error>> {
+    let admin = get_auth_headers().await?;
+    let backend = get_backend_url();
+    let client = Client::new();
+    let user = TestUser::new("SelfRace", USER_PASSWORD).await?;
+    let url_user = format!("{}/users/{}", backend, user.user.id);
+    let session = session_headers_with(&user.user.email, USER_PASSWORD).await;
+
+    // round 0 replaces the roles, round 1 disables the user
+    for round in 0_usize..2 {
+        let new_pwd = format!("{USER_PASSWORD}{round}");
+        let current_pwd = if round == 0 {
+            USER_PASSWORD.to_string()
+        } else {
+            format!("{USER_PASSWORD}{}", round - 1)
+        };
+        let update = tokio::spawn(
+            client
+                .put(format!("{}/users/{}/self", backend, user.user.id))
+                .headers(session.clone())
+                .json(&UpdateUserSelfRequest {
+                    email: None,
+                    // the user-values config requires the stored fields to stay present
+                    given_name: user.user.given_name.clone(),
+                    family_name: user.user.family_name.clone(),
+                    language: None,
+                    password_current: Some(current_pwd),
+                    mfa_code: None,
+                    password_new: Some(new_pwd.clone()),
+                    user_values: None,
+                })
+                .send(),
+        );
+        time::sleep(Duration::from_millis(20)).await;
+        let roles = vec!["admin".to_string(), "user".to_string()];
+        let res = client
+            .put(&url_user)
+            .headers(admin.clone())
+            .json(
+                &UserUpdate::new(&user.user)
+                    .roles(roles.clone())
+                    .enabled(round != 1)
+                    .build(),
+            )
+            .send()
+            .await?;
+        expect_status!(res, 200, "round {round}");
+        assert!(
+            !update.is_finished(),
+            "round {round}: the admin change must land while the self update waits for its hash"
+        );
+        expect_status!(update.await??, 200, "round {round}");
+
+        let res = client.get(&url_user).headers(admin.clone()).send().await?;
+        let found = expect_status_json!(res, 200, UserResponse);
+        let mut found_roles = found.roles.clone();
+        found_roles.sort();
+        assert_eq!(found_roles, roles, "round {round}");
+        assert_eq!(found.enabled, round != 1, "round {round}");
+        if round == 0 {
+            // the self save writes its new password together with the columns it owns
+            password_token_set(&Client::new(), &user.user.email, &new_pwd).await;
+        }
     }
 
     user.delete().await
