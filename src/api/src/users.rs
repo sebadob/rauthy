@@ -11,7 +11,7 @@ use rauthy_api_types::oidc::PasswordResetResponse;
 use rauthy_api_types::users::*;
 use rauthy_common::constants::{
     COOKIE_MFA, HEADER_ALLOW_ALL_ORIGINS, HEADER_HTML, HEADER_JSON, PWD_CSRF_HEADER,
-    PWD_RESET_COOKIE, TEXT_TURTLE, VARY_LOCALE,
+    PWD_RESET_COOKIE, RAUTHY_ADMIN_ROLE, TEXT_TURTLE, VARY_LOCALE,
 };
 use rauthy_common::language::Language;
 use rauthy_common::utils::real_ip_from_req;
@@ -2960,7 +2960,7 @@ pub async fn get_user_self_delete_config(
     principal.is_user(&id)?;
 
     let user = User::find(id).await?;
-    if user.roles_iter().any(|r| r == "rauthy_admin") {
+    if user.roles_iter().any(|r| r == RAUTHY_ADMIN_ROLE) {
         Err(ErrorResponse::new(
             ErrorResponseType::NotAccepted,
             "A `rauthy_admin` cannot be self-deleted",
@@ -3006,7 +3006,7 @@ pub async fn delete_user_self(
     principal.is_user(&id)?;
 
     let user = User::find(id).await?;
-    if user.roles_iter().any(|r| r == "rauthy_admin") {
+    if user.roles_iter().any(|r| r == RAUTHY_ADMIN_ROLE) {
         return Err(ErrorResponse::new(
             ErrorResponseType::NotAccepted,
             "A `rauthy_admin` cannot be self-deleted",
@@ -3259,7 +3259,7 @@ mod tests {
     fn test_consent_session_role() {
         // a full admin on another user's consents must go through the admin session gate,
         // which enforces `admin_force_mfa`
-        let admin = session_principal("admin", &["rauthy_admin"], false);
+        let admin = session_principal("admin", &[RAUTHY_ADMIN_ROLE], false);
         assert_eq!(
             consent_session_role(&admin, "bob").unwrap(),
             ConsentSessionRole::Admin

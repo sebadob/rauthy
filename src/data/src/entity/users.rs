@@ -2867,7 +2867,7 @@ mod tests {
         assert_eq!(session.groups_as_vec(), Ok(vec!["admin", "user"]));
         assert_eq!(
             session.roles_as_vec(),
-            Ok(vec!["rauthy_admin".to_string(), "admin".to_string()])
+            Ok(vec![RAUTHY_ADMIN_ROLE.to_string(), "admin".to_string()])
         );
     }
 
@@ -2955,14 +2955,14 @@ mod tests {
         // roles
         assert_eq!(
             user.get_roles(),
-            vec!["rauthy_admin".to_string(), "admin".to_string()]
+            vec![RAUTHY_ADMIN_ROLE.to_string(), "admin".to_string()]
         );
         user.push_role("super_admin");
         user.push_role("end");
         assert_eq!(
             user.get_roles(),
             vec![
-                "rauthy_admin".to_string(),
+                RAUTHY_ADMIN_ROLE.to_string(),
                 "admin".to_string(),
                 "super_admin".to_string(),
                 "end".to_string(),
@@ -2972,7 +2972,7 @@ mod tests {
         assert_eq!(
             user.get_roles(),
             vec![
-                "rauthy_admin".to_string(),
+                RAUTHY_ADMIN_ROLE.to_string(),
                 "super_admin".to_string(),
                 "end".to_string(),
             ]
@@ -2980,7 +2980,7 @@ mod tests {
         assert_eq!(user.roles, "rauthy_admin,super_admin,end");
         user.delete_role("end");
         assert_eq!(user.roles, "rauthy_admin,super_admin");
-        user.delete_role("rauthy_admin");
+        user.delete_role(RAUTHY_ADMIN_ROLE);
         assert_eq!(user.roles, "super_admin");
 
         // argon2 params

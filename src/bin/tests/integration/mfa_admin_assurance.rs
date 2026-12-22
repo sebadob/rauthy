@@ -29,6 +29,7 @@ use rauthy_api_types::users::{
     OtpAuthFinishRequest, OtpAuthStartRequest, OtpCreateRequest, OtpGetResponse, OtpKind,
     UpdateUserRequest, UserResponseSimple,
 };
+use rauthy_common::constants::RAUTHY_ADMIN_ROLE;
 use rauthy_common::language::Language;
 use rauthy_common::sha256;
 use rauthy_common::utils::{base64_url_encode, new_store_id};
@@ -314,7 +315,7 @@ async fn complete_ceremony(
 /// The admin login of an account with an active OTP, through its ceremony, ending with an `Auth`
 /// session that has a completed 2nd factor.
 async fn assured_admin_session(email: &str) -> Result<(String, HeaderMap), Box<dyn Error>> {
-    let admin_id = create_test_user(email, &["rauthy_admin"]).await?;
+    let admin_id = create_test_user(email, &[RAUTHY_ADMIN_ROLE]).await?;
     ensure_otp(&admin_id, email).await?;
 
     let session = init_session().await?;
@@ -457,7 +458,7 @@ async fn test_mfa_assurance_ceremony_is_bound_to_its_session() -> Result<(), Box
         return Ok(());
     }
 
-    let admin_id = create_test_user(ADMIN_WITH_OTP.as_str(), &["rauthy_admin"]).await?;
+    let admin_id = create_test_user(ADMIN_WITH_OTP.as_str(), &[RAUTHY_ADMIN_ROLE]).await?;
     ensure_otp(&admin_id, ADMIN_WITH_OTP.as_str()).await?;
 
     let session = init_session().await?;

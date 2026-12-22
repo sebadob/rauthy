@@ -4,7 +4,7 @@ use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::roles::{RoleRequest, RoleResponse};
-use rauthy_common::constants::{CACHE_TTL_APP, IDX_ROLES};
+use rauthy_common::constants::{CACHE_TTL_APP, IDX_ROLES, RAUTHY_ADMIN_ROLE};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::new_store_id;
 use rauthy_derive::FromPgRow;
@@ -24,6 +24,8 @@ pub struct Role {
 // CRUD
 impl Role {
     pub async fn create(role_req: RoleRequest) -> Result<Self, ErrorResponse> {
+        Self::deny_admin(&role_req.role)?;
+
         for role in Role::find_all().await? {
             if role.name == role_req.role {
                 return Err(ErrorResponse::new(
@@ -65,13 +67,7 @@ impl Role {
     pub async fn delete(id: &str) -> Result<(), ErrorResponse> {
         let role = Role::find(id).await?;
 
-        // prevent deletion of 'rauthy_admin'
-        if role.name == "rauthy_admin" {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Anti-Lockout Rule: The 'rauthy_admin' role cannot be deleted",
-            ));
-        }
+        Self::deny_admin(&role.name)?;
 
         let users = User::find_with_role(&role.name).await?;
 
@@ -145,6 +141,8 @@ impl Role {
         new_name: String,
         meta: Option<serde_json::Value>,
     ) -> Result<Self, ErrorResponse> {
+        Self::deny_admin(&new_name)?;
+
         let role = Role::find(&id).await?;
         let users = User::find_with_role(&role.name).await?;
 
@@ -212,6 +210,17 @@ impl Role {
 }
 
 impl Role {
+    pub fn deny_admin(role: &str) -> Result<(), ErrorResponse> {
+        if role == RAUTHY_ADMIN_ROLE {
+            Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "The 'rauthy_admin' role is forbidden - internal use only",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
     pub async fn sanitize(rls: Vec<String>) -> Result<String, ErrorResponse> {
         let mut res = String::with_capacity(rls.len());
         Role::find_all().await?.into_iter().for_each(|r| {
