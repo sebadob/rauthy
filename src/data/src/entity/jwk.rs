@@ -542,9 +542,11 @@ impl JWKSPublicKey {
     /// This function implements a way of caching that makes a DoS impossible, because it will
     /// cache fetch / deserialization errors as well without making endless requests to invalid
     /// URLs. A JWK will be cached for 1 hour.
-    pub async fn fetch_remote(jwks_uri: &str, kid: String) -> Result<Self, ErrorResponse> {
+    pub async fn fetch_remote(jwks_uri: &str, kid: &str) -> Result<Self, ErrorResponse> {
+        let cache_idx = format!("{jwks_uri}_{kid}");
+
         if let Some(res) = DB::hql()
-            .get::<_, _, Result<Self, ErrorResponse>>(Cache::JwksRemote, kid.clone())
+            .get::<_, _, Result<Self, ErrorResponse>>(Cache::JwksRemote, cache_idx.clone())
             .await?
         {
             return res;
@@ -563,7 +565,7 @@ impl JWKSPublicKey {
                             if let Some(key) = jwks
                                 .keys
                                 .into_iter()
-                                .find(|k| k.kid.as_deref() == Some(kid.as_str()))
+                                .find(|k| k.kid.as_deref() == Some(kid))
                             {
                                 if let Err(err) = key.validate_self() {
                                     Err(err)
@@ -602,7 +604,7 @@ impl JWKSPublicKey {
         };
 
         DB::hql()
-            .put(Cache::JwksRemote, kid, &res, Some(3600))
+            .put(Cache::JwksRemote, cache_idx, &res, Some(3600))
             .await?;
 
         res
