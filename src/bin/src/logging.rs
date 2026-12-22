@@ -1,10 +1,9 @@
 use chrono::{Duration, NaiveDate, Utc};
 use rauthy_common::compression::compress_file_gzip;
-use rauthy_data::rauthy_config::RauthyConfig;
+use rauthy_data::rauthy_config::{RauthyConfig, parse_cron};
 use rauthy_schedulers::sleep_schedule_next;
 use std::fs::create_dir_all;
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::{env, mem, time};
 use tokio::fs;
 use tracing::{Level, debug, info, warn};
@@ -91,7 +90,7 @@ pub fn setup_logging() -> tracing::Level {
         }
 
         if !config.log_file_keep_for.is_zero() {
-            let schedule = cron::Schedule::from_str(&config.log_file_cleanup)
+            let schedule = parse_cron(&config.log_file_cleanup)
                 .expect("`logging.log_file_cleanup` is validated at startup");
             tokio::spawn(log_file_cleanup_task(
                 dir,
@@ -131,7 +130,7 @@ pub fn is_log_fmt_json() -> bool {
 async fn log_file_cleanup_task(
     dir: PathBuf,
     prefix: String,
-    schedule: cron::Schedule,
+    schedule: croner::Cron,
     keep_for: time::Duration,
     archive_after: Option<time::Duration>,
 ) {

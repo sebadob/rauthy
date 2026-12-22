@@ -1,5 +1,27 @@
 # Changelog
 
+## UNRELEASED
+
+### Changes
+
+#### Cron Schedules Use Standard Weekday Numbers
+
+The cron schedules now run on `croner` instead of the unmaintained `cron` crate, as one step of the
+migration from `chrono` to `jiff`. The defaults run at the same times as before. If you set a custom
+schedule for `geo.maxmind_update_cron`, `lifetimes.jwk_autorotate_cron` or
+`logging.log_file_cleanup`, check the following:
+
+- Numeric weekdays follow standard cron: `0` and `7` are Sunday, `1` is Monday. Before, `1` was
+  Sunday and `7` was Saturday, so a schedule with a numeric weekday would now run one day later. Use
+  names like `Sun` or `Mon-Fri` to be independent of the numbering.
+- Months and weekdays only accept the short names. `Mon` works, `Monday` is rejected at startup.
+- A job at a fixed time inside a daylight saving switch runs exactly once. Before, it was skipped
+  when the clock moved forward and ran twice when it moved back.
+
+The seconds are optional now, which means the usual 5-field cron syntax works as well.
+
+[#2088](https://github.com/sebadob/rauthy/issues/2088)
+
 ## v0.38.5
 
 ### Security

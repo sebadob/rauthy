@@ -11,8 +11,12 @@ use crate::secrets::RauthySecrets;
 use crate::vault_config::VaultConfig;
 use crate::{ListenScheme, UdsPermissions};
 use chrono::{DateTime, Utc};
+use croner::Cron;
+use croner::errors::CronError;
+use croner::parser::{CronParser, Seconds, Year};
 use cryptr::EncKeys;
 use hiqlite::NodeConfig;
+use jiff::ZonedDateTime;
 use rauthy_common::constants::{CookieMode, DEFAULT_CONFIG_PATH};
 use rauthy_common::logging::LogLevelAccess;
 use rauthy_common::regex::{RE_LINUX_USERNAME, RE_PREFERRED_USERNAME, RE_RESOURCE};
@@ -5463,13 +5467,27 @@ pub fn validate_max_document_bytes(v: u32) -> Result<(), String> {
     }
 }
 
+/// `sec min hour day_of_month month day_of_week [year]`, or a plain 5-field expression without the
+/// seconds. Day-of-week numbers follow standard cron: `0` and `7` are Sunday, `1` is Monday.
+pub fn parse_cron(v: &str) -> Result<Cron, CronError> {
+    CronParser::builder()
+        .seconds(Seconds::Optional)
+        .year(Year::Optional)
+        // `0 0 3 1-7 * Sun` is the first Sunday of a month, not "day 1-7 or any Sunday"
+        .dom_and_dow(true)
+        // steps with a single start value, like `0/15`
+        .sloppy_ranges(true)
+        .build()
+        .parse(v)
+}
+
 /// Schedulers `.unwrap()` the parsed cron and its next occurrence inside a spawned task, where a
 /// panic would only be logged and silently stop the job - so reject such values at startup.
 pub fn validate_cron(key: &str, v: &str) {
-    let schedule = cron::Schedule::from_str(v)
-        .unwrap_or_else(|err| panic!("Invalid cron expression for `{key}`: {err}"));
-    if schedule.upcoming(chrono::Utc).next().is_none() {
-        panic!("`{key}` has no future occurrence: {v}");
+    let schedule =
+        parse_cron(v).unwrap_or_else(|err| panic!("Invalid cron expression for `{key}`: {err}"));
+    if let Err(err) = schedule.find_next_occurrence(&ZonedDateTime::now(), false) {
+        panic!("`{key}` has no future occurrence: {v}: {err}");
     }
 }
 
@@ -7140,8 +7158,35 @@ default_scopes = ['profile']
     #[test]
     #[should_panic(expected = "Invalid cron expression for `lifetimes.jwk_autorotate_cron`")]
     fn validate_cron_rejects_unparsable_schedule() {
-        // 5-field crontab syntax is not what the `cron` crate expects
-        validate_cron("lifetimes.jwk_autorotate_cron", "30 3 1 * *");
+        validate_cron("lifetimes.jwk_autorotate_cron", "30 3 1 *");
+    }
+
+    #[test]
+    fn parse_cron_next_occurrence() {
+        // Tuesday
+        let now: ZonedDateTime = "2026-12-22T10:00:00+00:00[UTC]".parse().unwrap();
+
+        for (expr, expected) in [
+            ("0 30 3 1 * * *", "2027-01-01T03:30:00+00:00[UTC]"),
+            ("0 30 3 1 * *", "2027-01-01T03:30:00+00:00[UTC]"),
+            ("30 3 1 * *", "2027-01-01T03:30:00+00:00[UTC]"),
+            ("0 0 5 * * * *", "2026-12-23T05:00:00+00:00[UTC]"),
+            ("0 0 3 1 * * 2028", "2028-01-01T03:00:00+00:00[UTC]"),
+            ("0 5/20 * * * * *", "2026-12-22T10:05:00+00:00[UTC]"),
+            // both day fields must match
+            ("0 0 3 1-7 * Sun *", "2027-01-03T03:00:00+00:00[UTC]"),
+            // standard cron weekday numbers
+            ("0 0 3 * * Mon *", "2026-12-28T03:00:00+00:00[UTC]"),
+            ("0 0 3 * * 1 *", "2026-12-28T03:00:00+00:00[UTC]"),
+            ("0 0 3 * * 0 *", "2026-12-27T03:00:00+00:00[UTC]"),
+            ("0 0 3 * * 7 *", "2026-12-27T03:00:00+00:00[UTC]"),
+        ] {
+            let next = parse_cron(expr)
+                .unwrap()
+                .find_next_occurrence(&now, false)
+                .unwrap();
+            assert_eq!(next.to_string(), expected, "{expr}");
+        }
     }
 
     #[test]
