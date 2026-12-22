@@ -2,8 +2,8 @@ use crate::cust_validation::validate_vec_scopes;
 use crate::oidc::LoginConsent;
 use hiqlite::macros::FromRow;
 use rauthy_common::regex::{
-    RE_ALNUM, RE_ATPROTO_HANDLE, RE_CLAIM_VALUE, RE_CLIENT_ID, RE_CLIENT_NAME, RE_CODE_CHALLENGE,
-    RE_JSON_PATH, RE_RESOURCE, RE_ROLE_GROUP_TARGET, RE_SCOPE_SPACE, RE_URI,
+    RE_ALNUM, RE_APPLE_ID, RE_ATPROTO_HANDLE, RE_CLAIM_VALUE, RE_CLIENT_ID, RE_CLIENT_NAME,
+    RE_CODE_CHALLENGE, RE_JSON_PATH, RE_RESOURCE, RE_ROLE_GROUP_TARGET, RE_SCOPE_SPACE, RE_URI,
 };
 use rauthy_derive::FromPgRow;
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use validator::Validate;
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthProviderType {
+    Apple,
     Custom,
     GitHub,
     Google,
@@ -57,6 +58,20 @@ pub struct ClaimMapping {
     /// already exist; that is checked at config save, naming the missing value.
     #[validate(regex(path = "*RE_ROLE_GROUP_TARGET", code = "[a-zA-Z0-9-_/:*.\\s]{2,64}"))]
     pub target: String,
+}
+
+/// Apple has no static client secret, it is signed with this key instead. No `Debug`, because it
+/// would print the key.
+#[derive(Deserialize, Validate, ToSchema)]
+pub struct ProviderAppleRequest {
+    /// Validation: `^[A-Z0-9]{10}$`
+    #[validate(regex(path = "*RE_APPLE_ID", code = "^[A-Z0-9]{10}$"))]
+    pub team_id: String,
+    /// Validation: `^[A-Z0-9]{10}$`
+    #[validate(regex(path = "*RE_APPLE_ID", code = "^[A-Z0-9]{10}$"))]
+    pub key_id: String,
+    /// The content of the `.p8` file. Write-only, omit it on an update to keep the stored key.
+    pub private_key: Option<String>,
 }
 
 #[derive(Deserialize, Validate, ToSchema)]
@@ -105,6 +120,9 @@ pub struct ProviderRequest {
     /// Validation: max length is 256
     #[validate(length(max = 256))]
     pub client_secret: Option<String>,
+    /// Mandatory for the type `apple`, instead of a `client_secret`
+    #[validate(nested)]
+    pub apple: Option<ProviderAppleRequest>,
     /// Validation: `[a-zA-Z0-9-_/:\s*]{0,512}`
     #[validate(regex(path = "*RE_SCOPE_SPACE", code = "[a-zA-Z0-9-_/:\\s*]{0,512}"))]
     pub scope: String,
@@ -233,6 +251,17 @@ pub struct ProviderLoginRequest {
     pub consent: Option<LoginConsent>,
 }
 
+/// The authorization response of Apple. Validated by hand, because the errors of `validator` would
+/// print the `code`.
+#[derive(Deserialize, ToSchema)]
+pub struct ProviderFormPostRequest {
+    pub state: String,
+    pub code: Option<String>,
+    pub error: Option<String>,
+    /// JSON with the name of the user
+    pub user: Option<String>,
+}
+
 #[derive(Deserialize, Validate, ToSchema)]
 pub struct ProviderLookupRequest {
     /// Validation: `[a-zA-Z0-9,.:/_\-&?=~#!$'()*+%]`
@@ -241,6 +270,12 @@ pub struct ProviderLookupRequest {
     /// Validation: `[a-zA-Z0-9,.:/_\-&?=~#!$'()*+%]`
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]"))]
     pub metadata_url: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ProviderAppleResponse {
+    pub team_id: String,
+    pub key_id: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -258,6 +293,7 @@ pub struct ProviderResponse {
 
     pub client_id: String,
     pub client_secret: Option<String>,
+    pub apple: Option<ProviderAppleResponse>,
     pub scope: String,
 
     pub admin_claim_path: Option<String>,

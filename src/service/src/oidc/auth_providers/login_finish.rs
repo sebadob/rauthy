@@ -9,7 +9,7 @@ use rauthy_common::utils::base64_url_encode;
 use rauthy_data::AuthStep;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::auth_providers::{
-    AuthProvider, AuthProviderCallback, NewFederatedUserCreated,
+    AuthProvider, AuthProviderCallback, AuthProviderType, NewFederatedUserCreated,
 };
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::sessions::{Session, SessionState};
@@ -78,6 +78,8 @@ pub async fn login_finish<'a>(
     // deserialize payload and validate the information
     let (user, provider_mfa_login, is_new_user) = if provider.issuer == PROVIDER_ATPROTO {
         slf.extract_user_at_proto(&provider, payload).await?
+    } else if provider.typ == AuthProviderType::Apple {
+        slf.extract_user_apple(&provider, payload).await?
     } else {
         slf.extract_user(&provider, payload).await?
     };

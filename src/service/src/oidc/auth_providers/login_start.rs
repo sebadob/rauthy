@@ -13,8 +13,9 @@ use rauthy_common::sha256;
 use rauthy_common::utils::base64_url_encode;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::atproto;
+use rauthy_data::entity::auth_provider_apple::AppleFormPost;
 use rauthy_data::entity::auth_providers::{
-    AuthProvider, AuthProviderCallback, AuthProviderCallbackLink,
+    AuthProvider, AuthProviderCallback, AuthProviderCallbackLink, AuthProviderType,
 };
 use rauthy_data::entity::clients::Client;
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -105,6 +106,19 @@ pub async fn login_start<'a>(
         link,
     };
 
+    let is_apple = slf.typ == AuthProviderType::Apple;
+    let (redirect_uri, scope) = if is_apple {
+        let redirect_uri = AuthProvider::apple_redirect_uri()
+            .replace(':', "%3A")
+            .replace('/', "%2F");
+        // Apple does not accept `+` as the separator
+        (redirect_uri, provider.scope.replace('+', "%20"))
+    } else {
+        (
+            RauthyConfig::get().provider_callback_uri_encoded.clone(),
+            provider.scope,
+        )
+    };
     let mut location = format!(
         "{}{}client_id={}&redirect_uri={}&response_type=code&scope={}&state={}",
         provider.authorization_endpoint,
@@ -115,10 +129,16 @@ pub async fn login_start<'a>(
             '?'
         },
         provider.client_id,
-        RauthyConfig::get().provider_callback_uri_encoded,
-        provider.scope,
+        redirect_uri,
+        scope,
         slf.callback_id
     );
+    if is_apple {
+        let nonce = secure_random_alnum(32);
+        write!(location, "&response_mode=form_post&nonce={nonce}")
+            .expect("write to always succeed");
+        AppleFormPost::expect(&slf.callback_id, &nonce).await?;
+    }
     if provider.use_pkce {
         write!(
             location,
