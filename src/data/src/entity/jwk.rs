@@ -1,4 +1,5 @@
 use crate::database::{Cache, DB};
+use crate::entity::auth_providers::AuthProvider;
 use crate::events::event::Event;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::web;
@@ -30,6 +31,7 @@ use std::borrow::Cow;
 use std::default::Default;
 use std::fmt::{Debug, Display, Formatter};
 use std::str::FromStr;
+use std::time::Duration;
 use time::OffsetDateTime;
 use tracing::{error, info, warn};
 
@@ -537,77 +539,120 @@ impl JWKSPublicKey {
         Ok(slf)
     }
 
-    /// Tries to fetch a JWKS from a remote location, parses the whole content and caches it by
-    /// `kid`. If the given `kid` exists in the remote JWKS, it will be returned.
-    /// This function implements a way of caching that makes a DoS impossible, because it will
-    /// cache fetch / deserialization errors as well without making endless requests to invalid
-    /// URLs. A JWK will be cached for 1 hour.
-    pub async fn fetch_remote(jwks_uri: &str, kid: &str) -> Result<Self, ErrorResponse> {
-        let cache_idx = format!("{jwks_uri}_{kid}");
+    /// Returns the JWK with `kid` from the JWKS endpoint of `provider`, caching every valid key of
+    /// a fetched set per kid for `JWK_KID_TTL_SECS`. A successful fetch sets a window marker for
+    /// `JWKS_FETCH_TTL_SECS` that short-circuits further fetches, and concurrent requests wait on
+    /// an inflight claim for at most `JWKS_WAIT_MAX` instead of fetching again. Failures are never
+    /// cached; an outage is gated to one retry per claim TTL.
+    pub async fn fetch_remote(provider: &AuthProvider, kid: &str) -> Result<Self, ErrorResponse> {
+        let client = DB::hql();
 
-        if let Some(res) = DB::hql()
-            .get::<_, _, Result<Self, ErrorResponse>>(Cache::JwksRemote, cache_idx.clone())
+        let kid_key = format!("{}_kid_{kid}", provider.id);
+        if let Some(key) = client
+            .get::<_, _, Self>(Cache::JwksRemote, &kid_key)
             .await?
         {
-            return res;
+            return Ok(key);
         }
 
+        let key_fetch = format!("{}_inflight", provider.id);
+        if client
+            .get_bytes::<_, _>(Cache::JwksRemote, &key_fetch)
+            .await?
+            .is_some()
+            || client
+                .replace_bytes::<_, _>(Cache::JwksRemote, &key_fetch, Vec::default(), Some(10))
+                .await?
+                .is_some()
+        {
+            return Self::wait_for_kid(kid_key).await;
+        }
+
+        // This request owns the fetch. A failure writes nothing and leaves the claim to its
+        // expiry, which gates outage retries to one takeover attempt per claim TTL.
+        let Some(jwks_endpoint) = &provider.jwks_endpoint else {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::Internal,
+                "this provider has no configured `jwks_endpoint` for token validation",
+            ));
+        };
+
         let res = match http_client()
-            .get(jwks_uri)
+            .get(jwks_endpoint)
             .header(CONTENT_TYPE, APPLICATION_JSON)
             .send()
             .await
         {
-            Ok(res) => {
-                if res.status().is_success() {
-                    match res.json::<JWKS>().await {
-                        Ok(jwks) => {
-                            if let Some(key) = jwks
-                                .keys
-                                .into_iter()
-                                .find(|k| k.kid.as_deref() == Some(kid))
-                            {
-                                if let Err(err) = key.validate_self() {
-                                    Err(err)
-                                } else {
-                                    Ok(key)
-                                }
-                            } else {
-                                Err(ErrorResponse::new(
-                                    ErrorResponseType::NotFound,
-                                    "cannot find given `kid` in JWKS",
-                                ))
-                            }
-                        }
-                        Err(err) => {
-                            error!("{}", err);
-                            Err(ErrorResponse::new(
-                                ErrorResponseType::Connection,
-                                "Error decoding JWKS from",
-                            ))
-                        }
-                    }
-                } else {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::Connection,
-                        format!("Error connecting to {jwks_uri}"),
-                    ))
-                }
+            Ok(res) if res.status().is_success() => res,
+            Ok(_) => {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::Connection,
+                    format!("Error connecting to {jwks_endpoint}"),
+                ));
             }
             Err(err) => {
-                error!("{}", err);
-                Err(ErrorResponse::new(
+                error!("{err}");
+                return Err(ErrorResponse::new(
                     ErrorResponseType::Connection,
-                    format!("Error connecting to {jwks_uri}"),
-                ))
+                    format!("Error connecting to {jwks_endpoint}"),
+                ));
             }
         };
 
-        DB::hql()
-            .put(Cache::JwksRemote, cache_idx, &res, Some(3600))
-            .await?;
+        let jwks: JWKS = match res.json::<JWKS>().await {
+            Ok(jwks) => jwks,
+            Err(err) => {
+                error!("{err}");
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::Connection,
+                    format!("Error decoding JWKS from {jwks_endpoint}"),
+                ));
+            }
+        };
 
-        res
+        let mut key_resp = None;
+        for key in jwks.keys {
+            let Some(kid_key) = &key.kid else {
+                continue;
+            };
+            if key.validate().is_err() {
+                continue;
+            }
+
+            let cache_idx = format!("{}_kid_{kid_key}", provider.id);
+            client
+                .put(Cache::JwksRemote, cache_idx, &key, Some(3 * 3600))
+                .await?;
+
+            if kid_key == kid {
+                key_resp = Some(key);
+            }
+        }
+
+        match key_resp {
+            Some(k) => Ok(k),
+            None => Err(ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                "cannot find given `kid` in JWKS",
+            )),
+        }
+    }
+
+    async fn wait_for_kid(kid_key: String) -> Result<JWKSPublicKey, ErrorResponse> {
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if let Some(key) = DB::hql()
+                .get::<_, _, Self>(Cache::JwksRemote, &kid_key)
+                .await?
+            {
+                return Ok(key);
+            }
+        }
+
+        Err(ErrorResponse::new(
+            ErrorResponseType::NotFound,
+            "cannot find given `kid` in JWKS",
+        ))
     }
 
     /// Creates a JWK thumbprint by https://datatracker.ietf.org/doc/html/rfc7638
@@ -669,7 +714,7 @@ impl JWKSPublicKey {
     }
 
     /// Validates a reconstructed key from a remote location against Rauthy's supported values.
-    pub fn validate_self(&self) -> Result<(), ErrorResponse> {
+    pub fn validate(&self) -> Result<(), ErrorResponse> {
         match &self.alg {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
@@ -1409,7 +1454,7 @@ mod tests {
             assert!(pk.n.is_none() && pk.e.is_none() && pk.x.is_none() && pk.crv.is_none());
 
             // RFC 9964 § 7.3: the published `pub` has exactly the length of the parameter set.
-            pk.validate_self().unwrap();
+            pk.validate().unwrap();
             let len = pk.pub_key().unwrap().len();
             assert_eq!(len, typ.mldsa_pub_len().unwrap(), "{typ}");
         }
@@ -1567,7 +1612,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self().unwrap();
+        }.validate().unwrap();
 
         JWKSPublicKey {
             kty: JwkKeyPairType::RSA,
@@ -1578,7 +1623,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self().unwrap();
+        }.validate().unwrap();
 
         JWKSPublicKey {
             kty: JwkKeyPairType::RSA,
@@ -1589,7 +1634,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self().unwrap();
+        }.validate().unwrap();
 
         JWKSPublicKey {
             kty: JwkKeyPairType::OKP,
@@ -1601,7 +1646,7 @@ mod tests {
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
             pub_key: None,
         }
-        .validate_self()
+        .validate()
         .unwrap();
 
         // now test bad keys
@@ -1614,7 +1659,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self();
+        }.validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1626,7 +1671,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self();
+        }.validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1638,7 +1683,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self();
+        }.validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1651,7 +1696,7 @@ mod tests {
             x: None,
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1664,7 +1709,7 @@ mod tests {
             x: None,
             pub_key: None,
         }
-            .validate_self();
+            .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1677,7 +1722,7 @@ mod tests {
             x: None,
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1690,7 +1735,7 @@ mod tests {
             x: None,
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1703,7 +1748,7 @@ mod tests {
             x: None,
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1716,7 +1761,7 @@ mod tests {
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1729,13 +1774,13 @@ mod tests {
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         // AKP keys (RFC 9964)
         let kp = mldsa_key_pair(JwkKeyPairAlg::MlDsa65);
         let valid = JWKSPublicKey::from_key_pair(&kp).unwrap();
-        valid.validate_self().unwrap();
+        valid.validate().unwrap();
 
         // A `pub` that is not exactly the length of the claimed parameter set is a tampering
         // signal, RFC 9964 § 7.3 rejects it.
@@ -1745,26 +1790,26 @@ mod tests {
             pub_key: Some(base64_url_encode(&short)),
             ..valid.clone()
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
 
         let key = JWKSPublicKey {
             pub_key: None,
             ..valid.clone()
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
 
         let key = JWKSPublicKey {
             n: Some("n".to_string()),
             ..valid.clone()
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
 
         // An `AKP` kty only carries ML-DSA algs, and an ML-DSA alg only lives on an `AKP` kty.
         let key = JWKSPublicKey {
             alg: Some(JwkKeyPairAlg::EdDSA),
             ..valid
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
 
         let key = JWKSPublicKey {
             kty: JwkKeyPairType::RSA,
@@ -1776,7 +1821,7 @@ mod tests {
             x: None,
             pub_key: None,
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
 
         let key = JWKSPublicKey {
             kty: JwkKeyPairType::OKP,
@@ -1788,6 +1833,6 @@ mod tests {
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
             pub_key: None,
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
     }
 }

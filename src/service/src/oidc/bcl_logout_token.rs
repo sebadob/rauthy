@@ -129,12 +129,6 @@ impl LogoutToken<'_> {
                     "invalid / unknown `issuer` for the given `logout_token`",
                 )
             })?;
-        if provider.jwks_endpoint.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "this provider has no configured `jwks_endpoint` for token validation",
-            ));
-        }
 
         if slf.aud != provider.client_id {
             return Err(ErrorResponse::new(
@@ -143,13 +137,12 @@ impl LogoutToken<'_> {
             ));
         }
 
-        // If we get here, the token we received seems to come from an actual configured upstream
-        // auth provider, and we can try to fetch the public key and validate the signature.
-        // Caching tokens by `jti` would be a waste of resources at this point.
+        // If we get here, the `iss` of the token matches a configured upstream auth provider, and
+        // we can try to fetch the public key and validate the signature. Caching tokens by `jti`
+        // would be a waste of resources at this point.
 
         // validates signature
-        let jwk =
-            JWKSPublicKey::fetch_remote(provider.jwks_endpoint.as_ref().unwrap(), &kid).await?;
+        let jwk = JWKSPublicKey::fetch_remote(&provider, &kid).await?;
         // EdDSA (RFC 8812) and Ed25519 (RFC 9864) name the same OKP key family, so both
         // spellings must validate against JWKs of that family.
         if !jwk.alg.as_ref().is_some_and(|a| a.is_compatible_with(&alg)) {
