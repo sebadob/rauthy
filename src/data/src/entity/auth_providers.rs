@@ -23,7 +23,7 @@ use rauthy_api_types::users::UserValuesRequest;
 use rauthy_common::constants::{
     APPLICATION_JSON, CACHE_TTL_APP, CACHE_TTL_AUTH_PROVIDER_CALLBACK, CLAIM_MAPPINGS_MAX_RULES,
     IDX_AUTH_PROVIDER, IDX_AUTH_PROVIDER_TEMPLATE, PROVIDER_ATPROTO, RAUTHY_ADMIN_GROUP_PREFIX,
-    RAUTHY_ADMIN_ROLE,
+    RAUTHY_ADMIN_ROLE, RAUTHY_VERSION,
 };
 use rauthy_common::json_path::{ClaimNodes, JsonPath, Matcher};
 use rauthy_common::language::Language;
@@ -264,7 +264,9 @@ pub struct AuthProvider {
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
-    pub userinfo_endpoint: Option<String>,
+    /// Empty for a provider without one. It is not an `Option`, because the column is `NOT NULL`
+    /// and nodes of the previous version read it as a `String` during a rolling upgrade.
+    pub userinfo_endpoint: String,
     pub jwks_endpoint: Option<String>,
 
     pub client_id: String,
@@ -604,7 +606,10 @@ impl AuthProvider {
     #[inline(always)]
     #[must_use]
     pub fn cache_idx(id: &str) -> String {
-        format!("{IDX_AUTH_PROVIDER}_{id}")
+        // Versioned, because the cache is shared across the cluster and the serialized form of a
+        // provider changes with releases. During an upgrade, nodes of two versions would
+        // otherwise try to read the entries of each other.
+        format!("{IDX_AUTH_PROVIDER}{RAUTHY_VERSION}_{id}")
     }
 
     fn cleanup_scope(scope: &str) -> String {
@@ -884,7 +889,7 @@ impl AuthProvider {
             issuer: req.issuer,
             authorization_endpoint: req.authorization_endpoint,
             token_endpoint: req.token_endpoint,
-            userinfo_endpoint: req.userinfo_endpoint,
+            userinfo_endpoint: req.userinfo_endpoint.unwrap_or_default(),
             jwks_endpoint: req.jwks_endpoint,
 
             client_id: req.client_id,
@@ -1085,7 +1090,7 @@ impl TryFrom<AuthProvider> for ProviderResponse {
             issuer: value.issuer,
             authorization_endpoint: value.authorization_endpoint,
             token_endpoint: value.token_endpoint,
-            userinfo_endpoint: value.userinfo_endpoint,
+            userinfo_endpoint: Some(value.userinfo_endpoint).filter(|url| !url.is_empty()),
             jwks_endpoint: value.jwks_endpoint,
             client_id: value.client_id,
             client_secret: secret,
@@ -1295,13 +1300,13 @@ impl AuthProviderCallback {
         }
 
         if let Some(access_token) = ts.access_token
-            && let Some(userinfo_endpoint) = &provider.userinfo_endpoint
+            && !provider.userinfo_endpoint.is_empty()
         {
             // the id_token only exists, if we actually have an OIDC provider.
             // If we only get an access token, we need to do another request to the userinfo
             // endpoint
             let res = http_client()
-                .get(userinfo_endpoint)
+                .get(&provider.userinfo_endpoint)
                 .header(AUTHORIZATION, format!("Bearer {access_token}"))
                 .header(ACCEPT, APPLICATION_JSON)
                 .send()

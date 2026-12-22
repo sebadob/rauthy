@@ -258,7 +258,7 @@ impl AuthProvider {
             token_endpoint: &self.token_endpoint,
         }
         .jwks_endpoint(Self::apple_mock_base());
-        if jwks_endpoint.is_none() || self.userinfo_endpoint.is_some() {
+        if jwks_endpoint.is_none() || !self.userinfo_endpoint.is_empty() {
             return Err(Self::apple_endpoints_err());
         }
         self.jwks_endpoint = jwks_endpoint;
@@ -284,7 +284,7 @@ impl AuthProvider {
 
         if jwks_endpoint.is_none()
             || jwks_endpoint != self.jwks_endpoint
-            || self.userinfo_endpoint.is_some()
+            || !self.userinfo_endpoint.is_empty()
         {
             return Err(Self::apple_endpoints_err());
         }
@@ -657,7 +657,7 @@ mod tests {
             issuer: APPLE_ISSUER.to_string(),
             authorization_endpoint: APPLE_AUTHORIZATION_ENDPOINT.to_string(),
             token_endpoint: APPLE_TOKEN_ENDPOINT.to_string(),
-            userinfo_endpoint: None,
+            userinfo_endpoint: String::new(),
             jwks_endpoint: Some(APPLE_JWKS_ENDPOINT.to_string()),
             client_id: "com.example.web".to_string(),
             secret: Some(pem.as_bytes().to_vec()),

@@ -54,6 +54,11 @@ fails the config lookup. GitHub has no ID token and still requires it.
 
 When a login has neither a usable ID token nor a userinfo endpoint, it fails with a clear error.
 
+During a rolling upgrade of a cluster, only save a provider without a userinfo endpoint, which
+includes Apple, once all nodes run the new version. Logins with it can fail on older nodes. With
+Hiqlite, an upgraded node may exit once after it applied its migrations. It comes up normally with
+the next restart.
+
 ### Bugfix
 
 - Linking an existing account to an upstream auth provider could report success without linking

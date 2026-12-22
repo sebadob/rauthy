@@ -1107,7 +1107,7 @@ mod tests {
 
     /// `MIGRATE_DB_FROM` reads every provider of a `hiqlite` database by column name, and a row
     /// it cannot read aborts the whole migration. An Apple provider and a provider without a
-    /// userinfo endpoint (migrations 41 and 42) must both come through.
+    /// userinfo endpoint (an empty string) must both come through.
     #[test]
     fn test_sqlite_auth_providers_apple() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations/hiqlite");
@@ -1126,9 +1126,10 @@ mod tests {
         }
         conn.execute_batch(
             "INSERT INTO auth_providers (id, enabled, name, typ, issuer, authorization_endpoint, \
-            token_endpoint, client_id, secret, scope, use_pkce, apple_team_id, apple_key_id) \
+            token_endpoint, userinfo_endpoint, client_id, secret, scope, use_pkce, apple_team_id, \
+            apple_key_id) \
             VALUES ('apple', 1, 'Apple', 'apple', 'https://appleid.apple.com', \
-            'https://appleid.apple.com/auth/authorize', 'https://appleid.apple.com/auth/token', \
+            'https://appleid.apple.com/auth/authorize', 'https://appleid.apple.com/auth/token', '', \
             'com.example.web', x'0102', 'name+email', 0, 'TEAMID0001', 'KEYID00001'); \
             INSERT INTO auth_providers (id, enabled, name, typ, issuer, authorization_endpoint, \
             token_endpoint, client_id, scope, use_pkce, userinfo_endpoint) \
@@ -1148,13 +1149,10 @@ mod tests {
         assert_eq!(apple.apple_team_id.as_deref(), Some("TEAMID0001"));
         assert_eq!(apple.apple_key_id.as_deref(), Some("KEYID00001"));
         assert_eq!(apple.secret.as_deref(), Some([1u8, 2].as_slice()));
-        assert_eq!(apple.userinfo_endpoint, None);
+        assert_eq!(apple.userinfo_endpoint, "");
         let oidc = &providers[1];
         assert_eq!(oidc.typ, AuthProviderType::OIDC);
-        assert_eq!(
-            oidc.userinfo_endpoint.as_deref(),
-            Some("https://idp.example/userinfo")
-        );
+        assert_eq!(oidc.userinfo_endpoint, "https://idp.example/userinfo");
         assert_eq!(oidc.apple_team_id, None);
         assert_eq!(oidc.apple_key_id, None);
     }
