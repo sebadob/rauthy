@@ -600,7 +600,7 @@ pub async fn session_headers_with(email: &str, password: &str) -> HeaderMap {
 /// `POST /oidc/authorize` is only sent by [`PreparedLogin::send`].
 pub struct PreparedLogin {
     url_auth: String,
-    headers: HeaderMap,
+    pub headers: HeaderMap,
     req: LoginRequest,
 }
 
@@ -1197,10 +1197,7 @@ pub struct UpstreamLogin {
 
 impl UpstreamLogin {
     /// Starts a login to the `rauthy` client in a new session.
-    pub async fn start(
-        http: &reqwest::Client,
-        provider_id: &str,
-    ) -> Result<Self, Box<dyn Error>> {
+    pub async fn start(http: &reqwest::Client, provider_id: &str) -> Result<Self, Box<dyn Error>> {
         let url = get_backend_url();
         let res = http.post(format!("{url}/oidc/session")).send().await?;
         let headers = cookie_csrf_headers_from_res_direct(res).await?;
@@ -1216,7 +1213,8 @@ impl UpstreamLogin {
                     scopes: None,
                     state: None,
                     nonce: None,
-                    // the `rauthy` client requires PKCE, so the downstream challenge must be carried
+                    // the `rauthy` client requires PKCE, so the downstream challenge must be
+                    // carried
                     code_challenge: Some(challenge.clone()),
                     code_challenge_method: Some("S256".to_string()),
                     resource: None,

@@ -30,6 +30,13 @@ claims into its ID token does not need one, and a metadata lookup without it no 
 has no ID token and still requires it. In API responses, `userinfo_endpoint` is `null` for a provider
 without one, which includes ATProto.
 
+### Bugfix
+
+- Linking an account to an upstream provider was tracked in a separate cookie. After an abandoned
+  link, the next upstream login within 5 minutes was treated as a link and never returned to the
+  client. An upstream account with another email could also create a new user instead of failing. A
+  link is now part of the single-use callback and must be finished by the session that started it.
+
 ## v0.38.4
 
 ### Security

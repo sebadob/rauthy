@@ -403,4 +403,3 @@ fn federated_claims(_code: &str) -> serde_json::Value {
         "family_name": "Lock",
     })
 }
-
