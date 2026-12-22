@@ -302,7 +302,7 @@ impl DPoPProof {
         // signature algorithm [IANA.JOSE.ALGS], is not none, is supported by the
         // application, and is acceptable per local policy.
         let kp = &self.header.jwk;
-        kp.validate_self().map_err(|err| err.message)?;
+        kp.validate().map_err(|err| err.message)?;
 
         // 6. The JWT signature verifies with the public key contained in the jwk
         // JOSE Header Parameter.
