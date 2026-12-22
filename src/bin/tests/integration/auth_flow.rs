@@ -19,7 +19,7 @@ use rauthy_api_types::oidc::{
     TokenRevocationRequest, TokenValidationRequest,
 };
 use rauthy_common::constants::{
-    APPLICATION_JSON, DPOP_TOKEN_ENDPOINT, HEADER_DPOP_NONCE, TOKEN_DPOP,
+    APPLICATION_JSON, DPOP_TOKEN_ENDPOINT, HEADER_DPOP_NONCE, RAUTHY_ADMIN_ROLE, TOKEN_DPOP,
 };
 use rauthy_common::utils::{
     base64_encode, base64_url_encode, base64_url_no_pad_decode, base64_url_no_pad_encode, get_rand,
@@ -1690,7 +1690,7 @@ async fn test_auth_headers() -> Result<(), Box<dyn Error>> {
         .unwrap()
         .to_str()
         .unwrap();
-    assert_eq!(value, "rauthy_admin");
+    assert_eq!(value, RAUTHY_ADMIN_ROLE);
 
     let value = headers
         .get("x-forwarded-user-groups")

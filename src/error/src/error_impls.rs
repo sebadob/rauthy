@@ -44,7 +44,10 @@ impl ErrorResponse {
         }
     }
 
-    /// Convenience constructor for an internal error.
+    pub fn bad_request(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::new(ErrorResponseType::BadRequest, message)
+    }
+
     pub fn internal(message: impl Into<Cow<'static, str>>) -> Self {
         Self::new(ErrorResponseType::Internal, message)
     }

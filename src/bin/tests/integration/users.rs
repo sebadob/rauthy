@@ -19,6 +19,7 @@ use rauthy_api_types::users::{
     NewUserRequest, RequestResetRequest, UpdateUserRequest, UserConsentDeleteResponse,
     UserConsentResponse, UserConsentsDeleteResponse, UserResponse, UserResponseSimple, Userinfo,
 };
+use rauthy_common::constants::RAUTHY_ADMIN_ROLE;
 use rauthy_common::language::Language;
 use rauthy_common::utils::new_store_id;
 use rauthy_data::entity::consent_sources::{ConsentContent, ConsentSourceType};
@@ -350,7 +351,7 @@ async fn test_userinfo() -> Result<(), Box<dyn Error>> {
     let info = expect_status_json!(res, 200, Userinfo);
     assert_eq!(info.sub, "m4PJ3TnyP32LA8hzY23deme3");
     assert_eq!(info.name, "Admin Init");
-    assert!(info.roles.iter().any(|i| i == "rauthy_admin"));
+    assert!(info.roles.iter().any(|i| i == RAUTHY_ADMIN_ROLE));
 
     // `init_client` has the `profile` scope, the admin has no `preferred_username`
     // -> `email_fallback` (default: true) must apply, like in the ID token

@@ -42,56 +42,57 @@ pub static BUILD_TIME: LazyLock<DateTime<Utc>> = LazyLock::new(|| {
 });
 
 pub const RAUTHY_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// The config file used when none is given explicitly. Only this one may be missing, which allows
 /// a config via env vars only.
 pub const DEFAULT_CONFIG_PATH: &str = "./config.toml";
-pub static CONTENT_TYPE_WEBP: &str = "image/webp";
-pub static HEADER_DPOP_NONCE: &str = "DPoP-Nonce";
-pub static HEADER_ALLOW_ALL_ORIGINS: (&str, &str) = ("access-control-allow-origin", "*");
-pub static HEADER_HTML: (&str, &str) = ("content-type", "text/html;charset=utf-8");
-pub static HEADER_JSON: (&str, &str) = ("content-type", "application/json");
-pub static HEADER_RETRY_NOT_BEFORE: &str = "x-retry-not-before";
-pub static APPLICATION_JSON: &str = "application/json";
-pub static APPLICATION_JSON_SCIM: &str = "application/scim+json";
-pub static TEXT_TURTLE: &str = "text/turtle";
+pub const CONTENT_TYPE_WEBP: &str = "image/webp";
+pub const HEADER_DPOP_NONCE: &str = "DPoP-Nonce";
+pub const HEADER_ALLOW_ALL_ORIGINS: (&str, &str) = ("access-control-allow-origin", "*");
+pub const HEADER_HTML: (&str, &str) = ("content-type", "text/html;charset=utf-8");
+pub const HEADER_JSON: (&str, &str) = ("content-type", "application/json");
+pub const HEADER_RETRY_NOT_BEFORE: &str = "x-retry-not-before";
+pub const APPLICATION_JSON: &str = "application/json";
+pub const APPLICATION_JSON_SCIM: &str = "application/scim+json";
+pub const TEXT_TURTLE: &str = "text/turtle";
 /// Every response body that was picked from the request's `Accept-Encoding`, also the
 /// pre-compressed assets, themes, and HTML pages. `Vary` names request headers, and a
 /// `Content-Encoding` of the response is not one of them (RFC 9110 § 12.5.5), so a cache which keys
 /// on the wrong field serves the first stored variant to every client.
-pub static VARY_ENCODING: &str = "Accept-Encoding";
+pub const VARY_ENCODING: &str = "Accept-Encoding";
 
 /// Responses that select their body by the request locale via the `locale` cookie or the
 /// `Accept-Language` header, without compression negotiation. Both headers decide which
 /// representation a cache must store separately.
-pub static VARY_LOCALE: &str = "Cookie, Accept-Language";
+pub const VARY_LOCALE: &str = "Cookie, Accept-Language";
 
 /// Locale-selected responses that additionally compress per `Accept-Encoding`, such as the
 /// cached HTML pages. All three headers influence the selected representation.
-pub static VARY_LOCALE_ENCODING: &str = "Accept-Encoding, Cookie, Accept-Language";
+pub const VARY_LOCALE_ENCODING: &str = "Accept-Encoding, Cookie, Accept-Language";
 
-pub static TOKEN_API_KEY: &str = "API-Key";
-pub static TOKEN_BEARER: &str = "Bearer";
-pub static TOKEN_DPOP: &str = "DPoP";
-pub static TOKEN_DPOP_NONCE: &str = "DPoP-nonce";
-pub static COOKIE_SESSION: &str = "RauthySession";
-pub static COOKIE_SESSION_FED_CM: &str = "RauthySessionFedCM";
-pub static COOKIE_MFA: &str = "RauthyMfa";
-pub static COOKIE_LOCALE: &str = "locale";
-pub static COOKIE_UPSTREAM_CALLBACK: &str = "UpstreamAuthCallback";
-pub static PROVIDER_ATPROTO: &str = "atproto";
-pub static PROVIDER_LINK_COOKIE: &str = "rauthy-provider-link";
-pub static PWD_RESET_COOKIE: &str = "rauthy-pwd-reset";
-pub static APP_ID_HEADER: &str = "mfa-app-id";
-pub static CSRF_HEADER: &str = "x-csrf-token";
-pub static PWD_CSRF_HEADER: &str = "x-pwd-csrf-token";
+pub const TOKEN_API_KEY: &str = "API-Key";
+pub const TOKEN_BEARER: &str = "Bearer";
+pub const TOKEN_DPOP: &str = "DPoP";
+pub const TOKEN_DPOP_NONCE: &str = "DPoP-nonce";
+pub const COOKIE_SESSION: &str = "RauthySession";
+pub const COOKIE_SESSION_FED_CM: &str = "RauthySessionFedCM";
+pub const COOKIE_MFA: &str = "RauthyMfa";
+pub const COOKIE_LOCALE: &str = "locale";
+pub const COOKIE_UPSTREAM_CALLBACK: &str = "UpstreamAuthCallback";
+pub const PROVIDER_ATPROTO: &str = "atproto";
+pub const PROVIDER_LINK_COOKIE: &str = "rauthy-provider-link";
+pub const PWD_RESET_COOKIE: &str = "rauthy-pwd-reset";
+pub const APP_ID_HEADER: &str = "mfa-app-id";
+pub const CSRF_HEADER: &str = "x-csrf-token";
+pub const PWD_CSRF_HEADER: &str = "x-pwd-csrf-token";
 
-pub static PAM_WHEEL_ID: u32 = 100_000;
-pub static PAM_WHEEL_NAME: &str = "wheel-rauthy";
+pub const PAM_WHEEL_ID: u32 = 100_000;
+pub const PAM_WHEEL_NAME: &str = "wheel-rauthy";
 
-pub static ARGON2ID_M_COST_MIN: u32 = 32768;
-pub static ARGON2ID_T_COST_MIN: u32 = 1;
-pub static API_KEY_LENGTH: usize = 64;
-pub static DEVICE_KEY_LENGTH: u8 = 64;
+pub const ARGON2ID_M_COST_MIN: u32 = 32768;
+pub const ARGON2ID_T_COST_MIN: u32 = 1;
+pub const API_KEY_LENGTH: usize = 64;
+pub const DEVICE_KEY_LENGTH: u8 = 64;
 /// Max serialized length of a client's custom `claims` JSON object.
 pub const CLIENT_CLAIMS_MAX_LEN: usize = 1024;
 /// Max number of claim mapping rules a single auth provider may have. It bounds the
@@ -107,7 +108,7 @@ pub const CONSENT_SOURCE_MAX_LEN: usize = 1024;
 pub const PASSWORD_MAX_LEN: u64 = 1024;
 /// [`PASSWORD_MAX_LEN`] as [`i32`], which is the type the password policy stores its lengths in.
 pub const PASSWORD_MAX_LEN_I32: i32 = PASSWORD_MAX_LEN as i32;
-pub static EVENTS_LATEST_LIMIT: u16 = 100;
+pub const EVENTS_LATEST_LIMIT: u16 = 100;
 pub const UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS: u16 = 300;
 pub const CACHE_TTL_APP: Option<i64> = Some(43200);
 pub const CACHE_TTL_AUTH_PROVIDER_CALLBACK: Option<i64> =
@@ -129,41 +130,42 @@ pub const CACHE_TTL_ATPROTO_NEGATIVE: Option<i64> = Some(30);
 /// The delay avoids the need of locking for DB updates in many places.
 pub const CACHE_INVALIDATION_DELAY: Duration = Duration::from_millis(50);
 
-pub static IDX_APP_VERSION: &str = "rauthy_app_version";
-pub static IDX_AUTH_PROVIDER: &str = "auth_provider_";
-pub static IDX_AUTH_PROVIDER_LOGO: &str = "auth_provider_logo_";
-pub static IDX_AUTH_PROVIDER_TEMPLATE: &str = "provider_json_tpl";
-pub static IDX_CLIENTS: &str = "clients_";
-pub static IDX_CLIENT_LOGO: &str = "client_logo_";
-pub static IDX_GROUPS: &str = "groups_";
-pub static IDX_JWK_KID: &str = "jwk_kid_";
-pub static IDX_JWK_LATEST: &str = "jwk_latest_";
-pub static IDX_JWKS: &str = "jkws_";
+pub const IDX_APP_VERSION: &str = "rauthy_app_version";
+pub const IDX_AUTH_PROVIDER: &str = "auth_provider_";
+pub const IDX_AUTH_PROVIDER_LOGO: &str = "auth_provider_logo_";
+pub const IDX_AUTH_PROVIDER_TEMPLATE: &str = "provider_json_tpl";
+pub const IDX_CLIENTS: &str = "clients_";
+pub const IDX_CLIENT_LOGO: &str = "client_logo_";
+pub const IDX_GROUPS: &str = "groups_";
+pub const IDX_JWK_KID: &str = "jwk_kid_";
+pub const IDX_JWK_LATEST: &str = "jwk_latest_";
+pub const IDX_JWKS: &str = "jkws_";
 /// The prefix of every cached `GET /oidc/certs` body. The request flags and the encoding are
 /// appended by `rauthy_data::entity::jwk`, and the `ETag` of the body is what a client validates.
-pub static IDX_JWKS_CERTS: &str = "jwks_certs_";
-pub static IDX_LOGIN_TIME: &str = "login_time_";
-pub static IDX_MFA_MOD: &str = "mfa_mod_";
-pub static IDX_PASSWORD_RULES: &str = "password_rules_";
-pub static IDX_ROLES: &str = "roles_";
-pub static IDX_SCOPES: &str = "scopes_";
-pub static IDX_SESSIONS: &str = "sessions";
-pub static IDX_SMTP_OAUTH_TOKEN: &str = "smtp_oauth_token";
-pub static IDX_USERS: &str = "users_";
-pub static IDX_USER_COUNT: &str = "users_count_total";
-pub static IDX_USERS_VALUES: &str = "users_values_";
-pub static IDX_USER_ATTR_CONFIG: &str = "user_attrs_";
-pub static IDX_WEBAUTHN: &str = "webauthn_";
-pub static IDX_WEBAUTHN_MDS_CA_LIST: &str = "webauthn_mds_ca_list";
+pub const IDX_JWKS_CERTS: &str = "jwks_certs_";
+pub const IDX_LOGIN_TIME: &str = "login_time_";
+pub const IDX_MFA_MOD: &str = "mfa_mod_";
+pub const IDX_PASSWORD_RULES: &str = "password_rules_";
+pub const IDX_ROLES: &str = "roles_";
+pub const IDX_SCOPES: &str = "scopes_";
+pub const IDX_SESSIONS: &str = "sessions";
+pub const IDX_SMTP_OAUTH_TOKEN: &str = "smtp_oauth_token";
+pub const IDX_USERS: &str = "users_";
+pub const IDX_USER_COUNT: &str = "users_count_total";
+pub const IDX_USERS_VALUES: &str = "users_values_";
+pub const IDX_USER_ATTR_CONFIG: &str = "user_attrs_";
+pub const IDX_WEBAUTHN: &str = "webauthn_";
+pub const IDX_WEBAUTHN_MDS_CA_LIST: &str = "webauthn_mds_ca_list";
 
 pub static APP_START: LazyLock<DateTime<Utc>> = LazyLock::new(Utc::now);
-pub static RAUTHY_ADMIN_ROLE: &str = "rauthy_admin";
+
 /// Prefix for delegated group-admin roles, e.g. `rauthy_admin:my_group`.
 /// A role with this prefix grants group-scoped user administration.
 /// `rauthy_admin:<group>` is an exact group-name match, a trailing `*`
 /// (`rauthy_admin:<prefix>*`) is a prefix glob, and `rauthy_admin:*` matches every
 /// group (the user-super-admin). An exact `rauthy_admin` (no colon) remains the full admin.
-pub static RAUTHY_ADMIN_GROUP_PREFIX: &str = "rauthy_admin:";
+pub const RAUTHY_ADMIN_GROUP_PREFIX: &str = "rauthy_admin:";
+pub const RAUTHY_ADMIN_ROLE: &str = "rauthy_admin";
 
 pub static DEV_MODE: OnceLock<bool> = OnceLock::new();
 
