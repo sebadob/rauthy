@@ -1,7 +1,6 @@
 use crate::database::DB;
 use crate::entity::clients::Client;
 use crate::entity::user_consents::resource_key;
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
@@ -385,12 +384,11 @@ SELECT * FROM refresh_tokens WHERE user_id = $1 AND access_token_jti = $2"
     }
 
     pub async fn invalidate_all() -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp();
         let sql = sql!("DELETE FROM refresh_tokens");
         if is_hiqlite() {
-            DB::hql().execute(sql, params!(now)).await?;
+            DB::hql().execute(sql, params!()).await?;
         } else {
-            DB::pg_execute(sql, &[&now]).await?;
+            DB::pg_execute(sql, &[]).await?;
         }
 
         Ok(())
