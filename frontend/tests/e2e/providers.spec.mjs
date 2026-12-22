@@ -3,7 +3,6 @@ import { test, expect } from './fixtures.mjs';
 import { api } from './helpers/api.mjs';
 import { unique } from './helpers/env.mjs';
 import { makePng } from './helpers/clients.mjs';
-import { chooseOption } from './helpers/ui.mjs';
 import {
     deleteAction,
     deleteQuietly,
@@ -61,12 +60,20 @@ function customPayload(/** @type {string} */ name) {
         client_secret_post: false,
         auto_onboarding: false,
         auto_link: false,
+        hide_login: false,
         client_id: 'e2e-client',
         client_secret: 'e2e-secret',
         scope: 'openid profile',
         admin_claim_path: '$.roles.*',
         admin_claim_value: 'rauthy_admin',
     };
+}
+
+function modeButton(
+    /** @type {import('@playwright/test').Locator} */ dialog,
+    /** @type {string} */ name,
+) {
+    return dialog.getByRole('button', { name, exact: true });
 }
 
 function secretField(/** @type {import('@playwright/test').Locator} */ scope) {
@@ -153,18 +160,15 @@ test.describe('add provider', () => {
     test('offers every template', async ({ page }) => {
         await page.goto(PAGE);
         const dialog = await openAddNew(page);
-        const mode = dialog.getByRole('combobox', { name: 'Select Mode' });
-        await expect(mode).toHaveText(/OIDC/);
-        await mode.click();
-        const listbox = page.getByRole('listbox').last();
-        for (const m of ['OIDC', 'Auto', 'Custom', 'GitHub', 'Google']) {
-            await expect(
-                listbox
-                    .getByRole('option', { name: m, exact: true })
-                    .or(listbox.getByRole('button', { name: m, exact: true })),
-            ).toBeVisible();
+        for (const m of ['OIDC', 'Metadata', 'Custom', 'Presets']) {
+            await expect(modeButton(dialog, m)).toBeVisible();
         }
-        await page.keyboard.press('Escape');
+        await expect(modeButton(dialog, 'OIDC')).toHaveAttribute('aria-current', 'step');
+
+        await expect(modeButton(dialog, 'GitHub')).toHaveCount(0);
+        await modeButton(dialog, 'Presets').click();
+        await expect(modeButton(dialog, 'GitHub')).toHaveAttribute('aria-pressed', 'true');
+        await expect(modeButton(dialog, 'Google')).toHaveAttribute('aria-pressed', 'false');
         await dialog.getByRole('button', { name: 'Close' }).click();
         await expect(dialog).toBeHidden();
     });
@@ -221,7 +225,7 @@ test.describe('add provider', () => {
             ).not.toBeChecked();
 
             // Reset goes back to the lookup
-            await dialog.getByRole('button', { name: 'Reset' }).click();
+            await dialog.getByRole('button', { name: 'Reset', exact: true }).click();
             await expect(lookup).toBeVisible();
             await expect(field(dialog, 'Issuer URL')).toBeEnabled();
             await expect(field(dialog, 'Issuer URL')).toHaveValue('');
@@ -256,7 +260,7 @@ test.describe('add provider', () => {
         cleanupNames.push(name);
         await page.goto(PAGE);
         const dialog = await openAddNew(page);
-        await chooseOption(page, dialog.getByRole('combobox', { name: 'Select Mode' }), 'Auto');
+        await modeButton(dialog, 'Metadata').click();
         const meta = field(dialog, 'Metadata URL');
         await expect(meta).toBeVisible();
         await expect(field(dialog, 'Issuer URL')).toHaveCount(0);
@@ -277,7 +281,7 @@ test.describe('add provider', () => {
         await page.goto(PAGE);
         const creates = recordRequests(page, 'POST', /\/auth\/v1\/providers\/create$/);
         const dialog = await openAddNew(page);
-        await chooseOption(page, dialog.getByRole('combobox', { name: 'Select Mode' }), 'Custom');
+        await modeButton(dialog, 'Custom').click();
 
         for (const f of [
             'Issuer URL',
@@ -373,7 +377,8 @@ test.describe('add provider', () => {
         cleanupNames.push(name);
         await page.goto(PAGE);
         const dialog = await openAddNew(page);
-        await chooseOption(page, dialog.getByRole('combobox', { name: 'Select Mode' }), 'GitHub');
+        await modeButton(dialog, 'Presets').click();
+        await modeButton(dialog, 'GitHub').click();
 
         await expect(field(dialog, 'Issuer URL')).toHaveValue('github.com');
         await expect(field(dialog, 'Issuer URL')).toBeDisabled();
@@ -408,6 +413,30 @@ test.describe('add provider', () => {
         });
     });
 
+    test('Custom keeps the values of the previous selection', async ({ page }) => {
+        await page.goto(PAGE);
+        const dialog = await openAddNew(page);
+        await modeButton(dialog, 'Presets').click();
+        await field(dialog, 'Client ID').fill('gh-client-id');
+        await modeButton(dialog, 'Custom').click();
+
+        await expect(field(dialog, 'Issuer URL')).toBeEditable();
+        await expect(field(dialog, 'Issuer URL')).toHaveValue('github.com');
+        await expect(field(dialog, 'Token Endpoint')).toHaveValue(
+            'https://github.com/login/oauth/access_token',
+        );
+        await expect(field(dialog, 'Client ID')).toHaveValue('gh-client-id');
+        await expect(field(dialog, 'MFA Claim Path')).toHaveValue('$.two_factor_authentication');
+
+        // the lookup modes start fresh, only a typed issuer is taken over
+        await modeButton(dialog, 'OIDC').click();
+        await field(dialog, 'Issuer URL').fill('https://git.example.com');
+        await modeButton(dialog, 'Custom').click();
+        await expect(field(dialog, 'Issuer URL')).toHaveValue('https://git.example.com');
+        await expect(field(dialog, 'Token Endpoint')).toHaveValue('');
+        await expect(field(dialog, 'MFA Claim Path')).toHaveValue('');
+    });
+
     test('Google: template discovers its config', async ({ page }) => {
         const name = unique('E2E Google');
         cleanupNames.push(name);
@@ -433,7 +462,8 @@ test.describe('add provider', () => {
             });
         });
         const dialog = await openAddNew(page);
-        await chooseOption(page, dialog.getByRole('combobox', { name: 'Select Mode' }), 'Google');
+        await modeButton(dialog, 'Presets').click();
+        await modeButton(dialog, 'Google').click();
         await expect(field(dialog, 'Issuer URL')).toHaveValue('https://accounts.google.com');
         expect(lookupBodies).toEqual([{ issuer: 'accounts.google.com' }]);
         await expect(field(dialog, 'Token Endpoint')).toBeDisabled();
