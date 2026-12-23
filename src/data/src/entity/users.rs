@@ -41,7 +41,7 @@ use rauthy_common::constants::{
 };
 use rauthy_common::is_hiqlite;
 use rauthy_common::language::Language;
-use rauthy_common::password_hasher::{ComparePasswords, HashPassword};
+use rauthy_common::password_hasher::{compare_passwords, hash_password};
 use rauthy_common::utils::{csv_remove, csv_rename, new_store_id, real_ip_from_req};
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -450,7 +450,7 @@ impl User {
             let rules = PasswordPolicy::find().await?;
             Self::validate_password_policy(&pwd, &rules)?;
 
-            let hash = HashPassword::hash_password(pwd).await?;
+            let hash = hash_password(pwd).await?;
             let password_expires = rules.valid_days.map(|d| {
                 OffsetDateTime::now_utc()
                     .add(::time::Duration::days(i64::from(d)))
@@ -2232,17 +2232,17 @@ impl User {
         let rules = PasswordPolicy::find().await?;
         Self::validate_password_policy(plain_pwd, &rules)?;
 
-        let new_hash = HashPassword::hash_password(plain_pwd.to_string()).await?;
+        let new_hash = hash_password(plain_pwd.to_string()).await?;
         let mut new_recent = Vec::new();
 
         if let Some(recent_req) = rules.not_recently_used {
             match RecentPasswordsEntity::find(&self.id).await {
                 Ok(mut most_recent) => {
-                    let mut iteration = 1;
+                    // keep only `recent_req - 1` old passwords, the new hash makes `recent_req`
+                    // stored in total
+                    let mut compared = 0;
                     for old_hash in most_recent.passwords.split('\n') {
-                        if ComparePasswords::is_match(plain_pwd.to_string(), old_hash.to_string())
-                            .await?
-                        {
+                        if compare_passwords(plain_pwd.to_string(), old_hash.to_string()).await? {
                             return Err(ErrorResponse::new(
                                 ErrorResponseType::BadRequest,
                                 format!(
@@ -2252,13 +2252,12 @@ impl User {
                             ));
                         }
 
-                        new_recent.push(old_hash);
-
-                        // check if we have more recent passwords than needed
-                        iteration += 1;
-                        if iteration == recent_req {
+                        compared += 1;
+                        if compared == recent_req {
                             break;
                         }
+
+                        new_recent.push(old_hash);
                     }
 
                     most_recent.passwords = format!("{new_hash}\n{}", new_recent.join("\n"));
@@ -2684,7 +2683,7 @@ impl User {
             ));
         }
         let hash = self.password.as_ref().unwrap().to_owned();
-        ComparePasswords::is_match(plain, hash).await
+        compare_passwords(plain, hash).await
     }
 
     /// Checks if this user needs to accept a updated ToS
