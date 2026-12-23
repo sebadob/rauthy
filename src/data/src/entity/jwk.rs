@@ -498,12 +498,6 @@ impl<'a> TryFrom<&'a AuthProvider> for RemoteJwks<'a> {
     }
 }
 
-impl RemoteJwks<'_> {
-    fn cache_key_kid(&self, kid: &str) -> String {
-        format!("{}_kid_{kid}", self.cache_prefix)
-    }
-}
-
 // Note: do not add `serde(skip_serializing_if = "Option::is_none")` here.
 // This will lead to cache errors when deserializing the JWKS with bincode.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -641,7 +635,7 @@ impl JWKSPublicKey {
         let client = DB::hql();
         let url = remote.url;
 
-        let kid_key = remote.cache_key_kid(kid);
+        let kid_key = format!("{}_kid_{}", remote.cache_prefix, kid);
         if let Some(key) = client
             .get::<_, _, Self>(Cache::JwksRemote, &kid_key)
             .await?
@@ -700,7 +694,7 @@ impl JWKSPublicKey {
             client
                 .put(
                     Cache::JwksRemote,
-                    remote.cache_key_kid(key_kid),
+                    format!("{}_kid_{}", remote.cache_prefix, key_kid),
                     &key,
                     Some(remote.key_ttl.as_secs() as i64),
                 )
@@ -1423,9 +1417,13 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::jwk::{JWKS, JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, JwkKeyPairType};
+    use crate::entity::auth_providers::AuthProvider;
+    use crate::entity::jwk::{
+        JWKS, JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, JwkKeyPairType, RemoteJwks,
+    };
     use aws_lc_rs::rsa::KeySize;
     use rauthy_common::utils::base64_url_encode;
+    use std::time::Duration;
 
     const REMOTE_URL: &str = "https://issuer.example/jwks";
     const REMOTE_EC: &str = r#"{"kty":"EC","use":"sig","alg":"ES256","kid":"ec","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}"#;
@@ -1482,6 +1480,26 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    #[test]
+    fn test_remote_jwks_from_auth_provider() {
+        let mut provider = serde_json::from_value::<AuthProvider>(serde_json::json!({
+            "id": "provider_id", "name": "", "enabled": true, "typ": "custom", "issuer": "",
+            "authorization_endpoint": "", "token_endpoint": "", "userinfo_endpoint": "",
+            "jwks_endpoint": REMOTE_URL, "client_id": "", "scope": "", "use_pkce": true,
+            "client_secret_basic": true, "client_secret_post": false, "auto_onboarding": false,
+            "auto_link": false, "hide_login": false,
+        }))
+        .unwrap();
+
+        let remote = RemoteJwks::try_from(&provider).unwrap();
+        assert_eq!(remote.cache_prefix, "provider_id");
+        assert_eq!(remote.url, REMOTE_URL);
+        assert_eq!(remote.key_ttl, Duration::from_hours(3));
+
+        provider.jwks_endpoint = None;
+        assert!(RemoteJwks::try_from(&provider).is_err());
     }
 
     #[test]

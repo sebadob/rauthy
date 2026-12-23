@@ -43,7 +43,6 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
     };
     let state = Arc::new(MockJwks::new(serde_json::to_string(&jwks)?));
     let port = serve_mock_jwks(state.clone());
-    let base = format!("http://127.0.0.1:{port}");
 
     // A client of its own whose id the provider and the tokens' `aud` refer to.
     let test_client = create_test_client(&TestClientSetup {
@@ -55,10 +54,7 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
     })
     .await?;
 
-    // The issuer only needs to be unique and stored - `AuthProvider::create` never validates it
-    // live, so seeding works offline against the mock alone.
-    let issuer = format!("{base}/{}", new_store_id());
-    let provider_id = create_provider(&http, &admin, &issuer, &base, &test_client.id).await?;
+    let provider = create_provider(&http, &admin, port, &test_client.id).await?;
 
     // The `sub` user must exist - after the token validated, the handler resolves it via
     // `User::find`.
@@ -75,12 +71,13 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
     )
     .await?;
 
-    let token = LogoutToken::new(&issuer, &test_client.id, Some(&user.id), None, 120)
+    let token = LogoutToken::new(&provider.issuer, &test_client.id, Some(&user.id), None, 120)
         .into_token_with_kp(&key_pair)
         .unwrap();
-    let unknown_token = LogoutToken::new(&issuer, &test_client.id, Some(&user.id), None, 120)
-        .into_token_with_kp(&ed25519_key_pair(new_store_id()))
-        .unwrap();
+    let unknown_token =
+        LogoutToken::new(&provider.issuer, &test_client.id, Some(&user.id), None, 120)
+            .into_token_with_kp(&ed25519_key_pair(new_store_id()))
+            .unwrap();
 
     // A concurrent burst: every request misses the kid cache, so exactly one claims and fetches
     // while the others wait - single flight through the claim key.
@@ -134,7 +131,7 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
 
     // Cleanup: provider, client, user.
     let res = http
-        .delete(format!("{backend}/providers/{provider_id}"))
+        .delete(format!("{}/providers/{}", backend, provider.id))
         .headers(admin.clone())
         .send()
         .await?;
@@ -176,7 +173,9 @@ async fn test_bcl_logout_remote_key_sets() -> Result<(), Box<dyn Error>> {
     let public_jwk = |kp: &JwkKeyPair| {
         serde_json::to_string(&JWKSPublicKey::from_key_pair(kp).unwrap()).unwrap()
     };
+    let second_key_pair = ed25519_key_pair(new_store_id());
     let good = public_jwk(&key_pair);
+    let second_good = public_jwk(&second_key_pair);
     let other_good = public_jwk(&other_key_pair);
     let good_other_kid = public_jwk(&JwkKeyPair {
         kid: new_store_id(),
@@ -186,47 +185,59 @@ async fn test_bcl_logout_remote_key_sets() -> Result<(), Box<dyn Error>> {
     let ec_same_kid = EC_KEY.replace("KID", &kid);
     let malformed = r#"{"kty":"OKP","alg":"EdDSA","crv":"Ed25519","kid":"malformed","x":1337}"#;
     let set = |keys: &[&str]| format!(r#"{{"keys":[{}]}}"#, keys.join(","));
-    // Fully valid apart from its size, only the limit can reject it.
-    let oversized = format!(
-        r#"{{"padding":"{}","keys":[{good}]}}"#,
-        "a".repeat(MAX_JWKS_BYTES)
-    );
+    // Trailing whitespace is valid JSON, so only the limit can reject the oversized document.
+    let mut max_size = set(&[&good]);
+    max_size.push_str(&" ".repeat(MAX_JWKS_BYTES - max_size.len()));
+    let oversized = format!("{max_size} ");
 
     let mut providers = Vec::new();
-    for (name, jwks, status) in [
+    for (name, jwks, signers, status) in [
         (
             "unsupported and malformed keys beside a good one",
             set(&[&ec, malformed, "42", &good]),
+            vec![&key_pair],
+            200,
+        ),
+        (
+            "each of two good keys, fetched once",
+            set(&[&good, &second_good]),
+            vec![&key_pair, &second_key_pair],
             200,
         ),
         (
             "the key of another issuer with the same kid",
             set(&[&other_good]),
+            vec![&key_pair],
             401,
         ),
         (
             "the kid belongs to a skipped key",
             set(&[&ec_same_kid, &good_other_kid]),
+            vec![&key_pair],
             404,
         ),
-        ("too large", oversized, 500),
+        ("exactly the size limit", max_size, vec![&key_pair], 200),
+        ("too large", oversized, vec![&key_pair], 500),
     ] {
         let state = Arc::new(MockJwks::new(jwks));
-        let base = format!("http://127.0.0.1:{}", serve_mock_jwks(state.clone()));
-        let issuer = format!("{base}/{}", new_store_id());
-        providers.push(create_provider(&http, &admin, &issuer, &base, &test_client.id).await?);
+        let port = serve_mock_jwks(state.clone());
+        let provider = create_provider(&http, &admin, port, &test_client.id).await?;
 
-        let token = LogoutToken::new(&issuer, &test_client.id, Some(&user.id), None, 120)
-            .into_token_with_kp(&key_pair)
-            .unwrap();
-        let res = post_logout(&http, &token).await?;
-        assert_eq!(res.status(), status, "{name}: {}", res.text().await?);
+        for signer in signers {
+            let token =
+                LogoutToken::new(&provider.issuer, &test_client.id, Some(&user.id), None, 120)
+                    .into_token_with_kp(signer)
+                    .unwrap();
+            let res = post_logout(&http, &token).await?;
+            assert_eq!(res.status(), status, "{name}: {}", res.text().await?);
+        }
         assert_eq!(state.count.load(Ordering::SeqCst), 1, "{name}");
+        providers.push(provider);
     }
 
-    for id in providers {
+    for provider in providers {
         let res = http
-            .delete(format!("{backend}/providers/{id}"))
+            .delete(format!("{}/providers/{}", backend, provider.id))
             .headers(admin.clone())
             .send()
             .await?;
@@ -302,14 +313,22 @@ fn ed25519_key_pair(kid: String) -> JwkKeyPair {
     }
 }
 
-/// Creates a provider with its JWKS at `{base}/jwks` and returns its id.
+struct TestProvider {
+    id: String,
+    issuer: String,
+}
+
+/// Creates a provider with its JWKS on the mock server at `port`. The issuer only needs to be
+/// unique and stored - `AuthProvider::create` never validates it live, so seeding works offline
+/// against the mock alone.
 async fn create_provider(
     http: &reqwest::Client,
     admin: &HeaderMap,
-    issuer: &str,
-    base: &str,
+    port: u16,
     client_id: &str,
-) -> Result<String, Box<dyn Error>> {
+) -> Result<TestProvider, Box<dyn Error>> {
+    let base = format!("http://127.0.0.1:{port}");
+    let issuer = format!("{}/{}", base, new_store_id());
     let res = http
         .post(format!("{}/providers/create", get_backend_url()))
         .headers(admin.clone())
@@ -333,12 +352,11 @@ async fn create_provider(
         }))
         .send()
         .await?;
-    Ok(
-        expect_status!(res, 200).json::<serde_json::Value>().await?["id"]
-            .as_str()
-            .expect("the provider id")
-            .to_string(),
-    )
+    let id = expect_status!(res, 200).json::<serde_json::Value>().await?["id"]
+        .as_str()
+        .expect("the provider id")
+        .to_string();
+    Ok(TestProvider { id, issuer })
 }
 
 /// POSTs a backchannel logout token to the unauthenticated logout endpoint.

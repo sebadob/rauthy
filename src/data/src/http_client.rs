@@ -314,7 +314,7 @@ impl GuardedFetcher {
             })?;
 
         // the final URL after redirects, used for logging only
-        let url = res.url().clone();
+        let url = res.url();
         // a redirect without a usable `Location` is returned as-is
         if res.status().is_redirection() {
             warn!(
