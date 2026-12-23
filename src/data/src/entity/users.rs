@@ -2238,7 +2238,9 @@ impl User {
         if let Some(recent_req) = rules.not_recently_used {
             match RecentPasswordsEntity::find(&self.id).await {
                 Ok(mut most_recent) => {
-                    let mut iteration = 1;
+                    // keep only `recent_req - 1` old passwords, the new hash makes `recent_req`
+                    // stored in total
+                    let mut compared = 0;
                     for old_hash in most_recent.passwords.split('\n') {
                         if ComparePasswords::is_match(plain_pwd.to_string(), old_hash.to_string())
                             .await?
@@ -2252,13 +2254,12 @@ impl User {
                             ));
                         }
 
-                        new_recent.push(old_hash);
-
-                        // check if we have more recent passwords than needed
-                        iteration += 1;
-                        if iteration == recent_req {
+                        compared += 1;
+                        if compared == recent_req {
                             break;
                         }
+
+                        new_recent.push(old_hash);
                     }
 
                     most_recent.passwords = format!("{new_hash}\n{}", new_recent.join("\n"));
