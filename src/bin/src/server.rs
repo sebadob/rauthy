@@ -5,8 +5,8 @@ use actix_web::{App, HttpServer, middleware, web};
 use actix_web_prom::PrometheusMetricsBuilder;
 use prometheus::Registry;
 use rauthy_common::constants::{BUILD_TIME, RAUTHY_VERSION};
+use rauthy_common::is_hiqlite;
 use rauthy_common::utils::UseDummyAddress;
-use rauthy_common::{is_hiqlite, password_hasher};
 use rauthy_data::database::{Cache, DB};
 use rauthy_data::email::mailer;
 use rauthy_data::email::mailer::EMail;
@@ -123,10 +123,6 @@ pub async fn run(
 
     debug!("Starting E-Mail handler");
     tokio::spawn(mailer::sender(rx_email));
-
-    // MUST start before we go into `DB::migrate()` - we may need it inside.
-    debug!("Starting Password Hasher");
-    tokio::spawn(password_hasher::run());
 
     debug!("Waiting for Raft-Node to be in sync with the cluster");
     if let Err(err) = DB::hql()
