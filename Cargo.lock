@@ -4916,7 +4916,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "spow 0.8.1",
+ "spow 0.8.2",
  "tikv-jemallocator",
  "time",
  "tls-hot-reload",
@@ -5044,7 +5044,7 @@ dependencies = [
  "serde",
  "serde_cbor_2",
  "serde_json",
- "spow 0.8.1",
+ "spow 0.8.2",
  "strum",
  "svg-hush",
  "tar",
@@ -5097,7 +5097,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_urlencoded",
- "spow 0.8.1",
+ "spow 0.8.2",
  "svg-hush",
  "time",
  "tokio-postgres",
@@ -5136,7 +5136,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_urlencoded",
- "spow 0.8.1",
+ "spow 0.8.2",
  "time",
  "tokio",
  "tracing",
@@ -5284,7 +5284,7 @@ dependencies = [
  "ammonia",
  "console_error_panic_hook",
  "pulldown-cmark",
- "spow 0.8.1",
+ "spow 0.8.2",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -6445,9 +6445,9 @@ dependencies = [
 
 [[package]]
 name = "spow"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc45702dd79f8b38d0a4ff7cf8bae419040e1c7ba7940285528650b4d7c981b7"
+checksum = "7061fe3a80e9e2398c77fd660636ce4118afc0a1711ec14fe6eca5d86a6c242c"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",

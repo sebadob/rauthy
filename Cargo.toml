@@ -27,6 +27,7 @@ strip = false
 # hiqlite = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite" }
 # hiqlite-derive = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-derive" }
 # hiqlite-wal = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-wal" }
+# spow = { path = "../spow" }
 
 [workspace.dependencies]
 accept-language = "3"
@@ -150,7 +151,7 @@ serde_cbor_2 = "0.13"
 serde_json = "1"
 serde_urlencoded = "0.7.1"
 shake = "0.1"
-spow = { version = "0.8.1", features = ["server"] }
+spow = { version = "0.8.2", features = ["server"] }
 strum = { version = "0.28", features = ["derive"] }
 svg-hush = "0.9.4"
 tar = "0.4.45"

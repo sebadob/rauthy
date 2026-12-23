@@ -61,6 +61,12 @@ in-depth.
 
 ### Changes
 
+#### PoW Update
+
+`spow` was updated behind the scenes. It got an improved algorithm. The difficulty level is
+equivalent to the old setting, but p99 was basically cut in half. Also the floor was raised, so that
+all challenges are much closer together.
+
 #### Small UI Improvements
 
 When you allow access for a device via the `device_code` flow, you will see more information on the
