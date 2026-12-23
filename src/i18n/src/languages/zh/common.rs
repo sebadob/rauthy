@@ -224,6 +224,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             decline: "拒绝",
             desc: "请输入来自您的设备的{{count}}位用户代码。",
             desc_scopes: "此设备请求访问：",
+            device_name: "设备名称",
             is_accepted: "请求已被接受。",
             is_declined: "请求已被拒绝。",
             signed_in_as: "当前登录用户",

@@ -224,6 +224,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             decline: "Refuser",
             desc: "Veuillez saisir le code utilisateur de {{count}} caractères depuis votre appareil.",
             desc_scopes: "L'appareil demande l'accès à :",
+            device_name: "Nom de l'appareil",
             is_accepted: "La demande a été acceptée.",
             is_declined: "La demande a été refusée.",
             signed_in_as: "Connecté en tant que",

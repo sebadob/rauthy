@@ -195,10 +195,7 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
             access_exp,
             refresh_exp,
             peer_ip: peer_ip.to_string(),
-            // The very first name will just always be the id.
-            // This is a better UX than asking for a custom name each time.
-            // TODO add an optional `name` param to the initial device request?
-            name: id.clone(),
+            name: code.device_name.unwrap_or_else(|| id.clone()),
             client_created_micros: code.client_created_micros,
         };
         if let Err(err) = device.insert().await {

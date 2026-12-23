@@ -224,6 +224,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             decline: "拒否する",
             desc: "デバイスに表示された {{count}} 文字のユーザーコードを入力してください。",
             desc_scopes: "デバイスが次へのアクセスを求めています:",
+            device_name: "デバイス名",
             is_accepted: "依頼を許可しました。",
             is_declined: "依頼を拒否しました。",
             signed_in_as: "ログイン中のユーザー",

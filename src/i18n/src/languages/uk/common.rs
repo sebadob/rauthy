@@ -224,6 +224,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             decline: "Відхилити",
             desc: "Будь ласка, введіть {{count}}-значний код користувача з вашого пристрою.",
             desc_scopes: "Пристрій запитує доступ до:",
+            device_name: "Назва пристрою",
             is_accepted: "Запит прийнято.",
             is_declined: "Запит відхилено.",
             signed_in_as: "Ви увійшли як",

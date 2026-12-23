@@ -241,6 +241,7 @@ pub struct Device<'a> {
     pub decline: &'a str,
     pub desc: &'a str,
     pub desc_scopes: &'a str,
+    pub device_name: &'a str,
     pub is_accepted: &'a str,
     pub is_declined: &'a str,
     pub signed_in_as: &'a str,

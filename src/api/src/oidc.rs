@@ -957,6 +957,7 @@ pub async fn post_device_auth(
         payload.client_secret,
         payload.nonce,
         payload.resource,
+        payload.device_name,
     )
     .await
     {
@@ -1073,6 +1074,7 @@ pub async fn post_device_verify(
                 client_id: client.id,
                 client_name: client.name,
                 user_email: user.email,
+                device_name: device_code.device_name,
             }))
         }
     }

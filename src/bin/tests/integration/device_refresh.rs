@@ -2,6 +2,9 @@
 //! token and every rotated refresh token carries the device's `did`, the rotated token is stored
 //! as a device refresh token again, the device's expiries follow the chain, and revoking the
 //! device ends it.
+//!
+//! A device may name itself on the device authorization request. The approval page shows that
+//! name, and the device is created under it.
 
 use crate::common::{
     DEVICE_POLL_INTERVAL, DeviceUser, create_client, decode_claims, delete_client, device_auth,
@@ -12,6 +15,7 @@ use crate::{expect_status, expect_status_json};
 use rauthy_api_types::clients::{NewClientRequest, UpdateClientRequest};
 use rauthy_api_types::oidc::{GrantType, TokenRequest};
 use rauthy_common::utils::new_store_id;
+use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::token_set::TokenSet;
 use reqwest::Response;
 use reqwest::header::HeaderMap;
@@ -97,18 +101,24 @@ impl DeviceClient {
     }
 }
 
-/// Runs a full device authorization grant, approved by `user`, and returns its tokens.
+/// Runs a full device authorization grant, approved by `user`, and returns its tokens. The device
+/// names itself `device_name`, if given.
 async fn device_login(
     http: &reqwest::Client,
     client: &DeviceClient,
     user: &DeviceUser,
+    device_name: Option<&str>,
 ) -> Result<TokenSet, Box<dyn Error>> {
-    let res = device_auth(http, &[("client_id", client.id.as_str())]).await?;
+    let mut form = vec![("client_id", client.id.as_str())];
+    if let Some(name) = device_name {
+        form.push(("device_name", name));
+    }
+    let res = device_auth(http, &form).await?;
     let auth = expect_status_json!(res, 200, serde_json::Value);
     let device_code = auth["device_code"].as_str().unwrap().to_string();
     let user_code = auth["user_code"].as_str().unwrap().to_string();
 
-    verify_pending(http, client, user, &user_code).await?;
+    verify_pending(http, client, user, &user_code, device_name).await?;
 
     let res = http
         .post(format!("{}/oidc/device/verify", get_backend_url()))
@@ -132,12 +142,14 @@ async fn device_login(
 }
 
 /// Before accepting, the page shows which client the device logs in to, and as whom. Without a
-/// `client_name`, the page shows the `client_id` instead.
+/// `client_name`, the page shows the `client_id` instead. A device that named itself shows that
+/// name as well.
 async fn verify_pending(
     http: &reqwest::Client,
     client: &DeviceClient,
     user: &DeviceUser,
     user_code: &str,
+    device_name: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
     let res = http
         .post(format!("{}/oidc/device/verify", get_backend_url()))
@@ -157,6 +169,11 @@ async fn verify_pending(
         "{pending}"
     );
     assert_eq!(pending["user_email"], user.email.as_str(), "{pending}");
+    assert_eq!(
+        pending.get("device_name").and_then(|n| n.as_str()),
+        device_name,
+        "{pending}"
+    );
     Ok(())
 }
 
@@ -221,7 +238,7 @@ async fn test_device_refresh_keeps_device_binding() -> Result<(), Box<dyn Error>
     let client = DeviceClient::new().await?;
     let user = DeviceUser::new("device-refresh").await?;
 
-    let initial = device_login(&http, &client, &user).await?;
+    let initial = device_login(&http, &client, &user, None).await?;
     let claims = decode_claims(&initial.access_token);
     let device_id = claims["did"]
         .as_str()
@@ -329,10 +346,79 @@ async fn test_device_verify_pending_without_client_name() -> Result<(), Box<dyn 
     let auth = expect_status_json!(res, 200, serde_json::Value);
     let user_code = auth["user_code"].as_str().unwrap();
 
-    verify_pending(&http, &client, &user, user_code).await?;
+    verify_pending(&http, &client, &user, user_code, None).await?;
 
     client.delete().await?;
     user.delete().await?;
+
+    Ok(())
+}
+
+/// A device that names itself on the device authorization request is created under that name.
+/// Without a name, the device is named after its id.
+#[tokio::test]
+async fn test_device_name_from_device_request() -> Result<(), Box<dyn Error>> {
+    let admin = get_auth_headers().await?;
+    let http = device_http()?;
+    let client = DeviceClient::new().await?;
+    let user = DeviceUser::new("device-name").await?;
+
+    for device_name in [Some("Küchen-TV (2. OG)"), None] {
+        let tokens = device_login(&http, &client, &user, device_name).await?;
+        let claims = decode_claims(&tokens.access_token);
+        let device_id = claims["did"]
+            .as_str()
+            .expect("a `did` in the device access token");
+        let user_id = claims["sub"]
+            .as_str()
+            .expect("a `sub` in the device access token");
+
+        let device = device_row(&http, &admin, user_id, device_id).await?;
+        assert_eq!(
+            device["name"],
+            device_name.unwrap_or(device_id),
+            "device name {device_name:?}: {device}"
+        );
+    }
+
+    client.delete().await?;
+    user.delete().await?;
+
+    Ok(())
+}
+
+/// A device name is validated like a rename of the device: 2 - 128 letters, digits, spaces and
+/// `()._-`. Anything else is refused before a device code exists.
+#[tokio::test]
+async fn test_device_name_invalid() -> Result<(), Box<dyn Error>> {
+    let http = device_http()?;
+    let client = DeviceClient::new().await?;
+
+    let too_long = "n".repeat(129);
+    for name in [
+        "",
+        "n",
+        too_long.as_str(),
+        "<script>",
+        "Living\nRoom",
+        "https://example.com",
+    ] {
+        let res = device_auth(
+            &http,
+            &[("client_id", client.id.as_str()), ("device_name", name)],
+        )
+        .await?;
+        let err = expect_status_json!(res, 400, ErrorResponse, format!("device name {name:?}"));
+        assert_eq!(err.error, ErrorResponseType::BadRequest, "{name:?}");
+        assert!(
+            err.message.contains("Payload validation error")
+                && err.message.contains("\"device_name\""),
+            "device name {name:?}: {}",
+            err.message
+        );
+    }
+
+    client.delete().await?;
 
     Ok(())
 }

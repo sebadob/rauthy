@@ -224,6 +224,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
             decline: "Weigeren",
             desc: "Voer de {{count}} tekens gebruikerscode in van uw apparaat.",
             desc_scopes: "Het apparaat vraagt toegang tot:",
+            device_name: "Apparaatnaam",
             is_accepted: "Het verzoek is geaccepteerd.",
             is_declined: "Het verzoek is geweigerd.",
             signed_in_as: "Ingelogd als",
