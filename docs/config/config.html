@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-9921e60e.js";
+            window.path_to_searchindex_js = "../searchindex-0d8e5d76.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-bc173cd5.js"></script>
@@ -756,9 +756,10 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 # `roles.json` and `scopes.json` inside `bootstrap_dir` are
 # re-applied on every start, and not only against an empty
 # database. Missing entries are created, changed entries are
-# updated, and nothing is ever deleted. Only the primary node
-# does this. Changes to the files need a restart to be applied.
-# Check the book for the details.
+# updated. Nothing is deleted, unless a `managed.json` in
+# `bootstrap_dir` lists it and it is gone from its file. Only
+# the primary node does this. Changes to the files need a
+# restart to be applied. Check the book for the details.
 #
 # default: false
 # overwritten by: BOOTSTRAP_RECONCILE

@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-9921e60e.js";
+            window.path_to_searchindex_js = "../searchindex-0d8e5d76.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-bc173cd5.js"></script>
@@ -547,7 +547,8 @@ every start, and not only against an empty database:</p>
 reconcile = false
 </code></pre>
 <ul>
-<li>Missing entries are created, changed entries are updated, nothing is deleted.</li>
+<li>Missing entries are created, changed entries are updated. Nothing is deleted, unless it is listed
+in <code>managed.json</code> (see below).</li>
 <li>Clients match by <code>id</code>. Groups, roles and scopes match by <code>id</code> if given, otherwise by <code>name</code>, so
 only entries with an <code>id</code> can be renamed. Renames propagate to users and clients.</li>
 <li>Client values not covered by the bootstrap format (custom claims, <code>allowed_resources</code>,
@@ -560,6 +561,35 @@ user attributes and auth providers.</li>
 <li>Files are parsed and validated first. A client or scope that refers to a scope or user attribute
 that doesn’t exist stops the startup partway through. Fix the file and restart to finish.</li>
 <li>Only the primary node (<code>node_id = 1</code>) reconciles. Changes need a restart.</li>
+</ul>
+<h4 id="deleting-removed-entries"><a class="header" href="#deleting-removed-entries">Deleting removed entries</a></h4>
+<p>To have an entry deleted once you remove it from its file, list it in a <code>managed.json</code> inside
+<code>bootstrap_dir</code>:</p>
+<pre><code class="language-json">{
+  "clients": ["my-app", "old-app"],
+  "groups": ["admins"],
+  "roles": ["viewer"],
+  "scopes": ["custom"]
+}
+</code></pre>
+<ul>
+<li>On every start with <code>reconcile = true</code>, an entry that is listed here, but no longer in its data
+file (<code>clients.json</code>, <code>groups.json</code>, <code>roles.json</code>, <code>scopes.json</code>), is deleted. Each deletion is
+logged.</li>
+<li>Entries are client ids, and for groups, roles and scopes their <code>id</code> or <code>name</code>. An entry is only
+deleted if neither matches anything in the data file, so a name you listed before you added an
+<code>id</code> never deletes the renamed entry. In the database, it is looked up by <code>id</code> first, then by
+<code>name</code>.</li>
+<li>Anything not listed is never touched, so entries created in the Admin UI and the files can
+coexist. Without <code>managed.json</code>, nothing is ever deleted. There is no extra config switch.</li>
+<li>Rauthy only reads this file and never writes it, so it works with read-only mounts and several
+replicas, and you can generate it in CI.</li>
+<li>Deletions do the same as in the Admin UI: a deleted group or role is removed from all users, a
+deleted scope from all clients, and SCIM clients are told about deleted groups. A deleted client
+gets no backchannel logout, its sessions are just removed.</li>
+<li>The file is checked before the first write. It is rejected if it lists the <code>rauthy</code> client, the
+<code>rauthy_admin</code> role or a default OIDC scope, or an entry type whose data file does not exist. To
+delete all entries of a type, keep its file with an empty array <code>[]</code>.</li>
 </ul>
 
                     </main>

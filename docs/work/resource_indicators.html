@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-9921e60e.js";
+            window.path_to_searchindex_js = "../searchindex-0d8e5d76.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-bc173cd5.js"></script>
@@ -219,8 +219,10 @@ token for that target?</li>
 independent of any <code>resource</code> parameter. This is handy for less capable clients or IoT devices
 that cannot send a <code>resource</code> parameter but still need a fixed audience.</li>
 </ul>
-<p>The final access-token <code>aud</code> is the client id, plus every <code>default_aud</code> entry, plus the granted
-<code>resource</code> (de-duplicated).</p>
+<p>Without a granted <code>resource</code>, the final access-token <code>aud</code> is the client id plus every <code>default_aud</code>
+entry (de-duplicated). When a <code>resource</code> is granted, the client id leaves <code>aud</code> and moves to a
+dedicated <code>client_id</code> claim on the access token, so <code>aud</code> is restricted to every <code>default_aud</code>
+entry plus the granted <code>resource</code> (de-duplicated) and the audience stays exactly what was requested.</p>
 <h2 id="the-aud-claim-shape"><a class="header" href="#the-aud-claim-shape">The <code>aud</code> claim shape</a></h2>
 <p>The <code>aud</code> claim is a single string when there is exactly one audience, and a JSON array when there
 are two or more. Both forms are valid per RFC 7519. Consumers that already read <code>aud</code> as a string
