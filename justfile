@@ -188,7 +188,6 @@ fido-mds-prep source="https://mds.fidoalliance.org/" out="assets/fido_mds/datase
 # do not exist yet on a fresh clone.
 i18n-prep:
     cargo run -p rauthy-i18n-prep --features rauthy-i18n/__i18n-prep
-    just fmt
 
 # delete the local hiqlite database
 delete-hiqlite:
