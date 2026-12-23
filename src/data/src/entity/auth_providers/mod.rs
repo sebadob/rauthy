@@ -299,7 +299,10 @@ pub struct AuthProvider {
 impl AuthProvider {
     pub async fn create(payload: ProviderRequest) -> Result<Self, ErrorResponse> {
         Self::validate_claim_targets(&payload).await?;
-        let slf = Self::try_from_id_req(new_store_id(), payload, None)?;
+        let mut slf = Self::try_from_id_req(new_store_id(), payload, None)?;
+        if slf.typ == AuthProviderType::Apple {
+            slf.load_apple_endpoints().await?;
+        }
         let typ = slf.typ.as_str();
 
         let sql = sql!(
@@ -486,7 +489,10 @@ SELECT id, email FROM users WHERE auth_provider_id = $1"
     pub async fn update(id: String, payload: ProviderRequest) -> Result<(), ErrorResponse> {
         Self::validate_claim_targets(&payload).await?;
         let current = Self::find(&id).await?;
-        let slf = Self::try_from_id_req(id, payload, Some(&current))?;
+        let mut slf = Self::try_from_id_req(id, payload, Some(&current))?;
+        if slf.typ == AuthProviderType::Apple {
+            slf.load_apple_endpoints().await?;
+        }
 
         // Apple user ids only mean something for one Team ID and nothing for any other provider,
         // so neither may change underneath linked users.
@@ -927,18 +933,54 @@ impl AuthProvider {
         Ok(())
     }
 
+    fn well_known_url(issuer: &str) -> String {
+        if issuer.ends_with('/') {
+            format!("{issuer}.well-known/openid-configuration")
+        } else {
+            format!("{issuer}/.well-known/openid-configuration")
+        }
+    }
+
+    async fn fetch_well_known(config_url: &str) -> Result<WellKnownLookup, ErrorResponse> {
+        debug!("AuthProvider lookup to {}", config_url);
+        let res = http_client().get(config_url).send().await?;
+        let status = res.status();
+        if !status.is_success() {
+            let body = res.text().await?;
+            return Err(ErrorResponse::new(
+                ErrorResponseType::Connection,
+                format!("HTTP {config_url} when trying provider config lookup to {status}: {body}"),
+            ));
+        }
+
+        res.json::<WellKnownLookup>().await.map_err(|err| {
+            ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                format!("The provider does not support the mandatory openid-configuration: {err}"),
+            )
+        })
+    }
+
+    /// The cached OpenID configuration of an issuer.
+    async fn find_well_known(issuer: &str) -> Result<WellKnownLookup, ErrorResponse> {
+        let client = DB::hql();
+        let idx = Self::cache_idx(&format!("well_known_{issuer}"));
+        if let Some(config) = client.get(Cache::App, idx.clone()).await? {
+            return Ok(config);
+        }
+
+        let config = Self::fetch_well_known(&Self::well_known_url(issuer)).await?;
+        client.put(Cache::App, idx, &config, CACHE_TTL_APP).await?;
+        Ok(config)
+    }
+
     pub async fn lookup_config(
         payload: &ProviderLookupRequest,
     ) -> Result<ProviderLookupResponse, ErrorResponse> {
         let url = if let Some(url) = &payload.metadata_url {
             Cow::from(url)
         } else if let Some(iss) = &payload.issuer {
-            let url = if iss.ends_with('/') {
-                format!("{iss}.well-known/openid-configuration")
-            } else {
-                format!("{iss}/.well-known/openid-configuration")
-            };
-            Cow::from(url)
+            Cow::from(Self::well_known_url(iss))
         } else {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
@@ -952,23 +994,7 @@ impl AuthProvider {
             Cow::from(format!("https://{url}"))
         };
 
-        debug!("AuthProvider lookup to {}", config_url);
-        let res = http_client().get(config_url.as_ref()).send().await?;
-        let status = res.status();
-        if !status.is_success() {
-            let body = res.text().await?;
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Connection,
-                format!("HTTP {config_url} when trying provider config lookup to {status}: {body}"),
-            ));
-        }
-
-        let well_known = res.json::<WellKnownLookup>().await.map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("The provider does not support the mandatory openid-configuration: {err}"),
-            )
-        })?;
+        let well_known = Self::fetch_well_known(&config_url).await?;
 
         let scopes_supported = well_known
             .scopes_supported

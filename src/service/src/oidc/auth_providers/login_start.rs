@@ -42,7 +42,7 @@ pub async fn login_start<'a>(
     payload: ProviderLoginRequest,
     start: ProviderLoginStart,
 ) -> Result<(Cookie<'a>, String, HeaderValue), ErrorResponse> {
-    let provider = AuthProvider::find(&payload.provider_id).await?;
+    let mut provider = AuthProvider::find(&payload.provider_id).await?;
 
     provider.validate_enabled()?;
     if !RauthyConfig::get().vars.atproto.enable && provider.issuer == PROVIDER_ATPROTO {
@@ -82,6 +82,10 @@ pub async fn login_start<'a>(
             None
         }
     };
+
+    if provider.typ == AuthProviderType::Apple {
+        provider.load_apple_endpoints().await?;
+    }
 
     let slf = AuthProviderCallback {
         callback_id: secure_random_alnum(32),

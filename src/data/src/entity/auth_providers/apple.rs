@@ -32,9 +32,6 @@ use std::borrow::Cow;
 use tracing::error;
 
 const ISSUER: &str = "https://appleid.apple.com";
-const AUTHORIZATION_ENDPOINT: &str = "https://appleid.apple.com/auth/authorize";
-const TOKEN_ENDPOINT: &str = "https://appleid.apple.com/auth/token";
-const JWKS_ENDPOINT: &str = "https://appleid.apple.com/auth/keys";
 /// Apple allows up to 6 months, but each token request signs its own secret.
 const CLIENT_SECRET_LIFETIME_SECS: i64 = 300;
 
@@ -181,28 +178,32 @@ impl AuthProvider {
         self.client_secret_post = true;
         self.client_secret_basic = false;
         self.use_pkce = false;
-        if self.issuer == ISSUER {
-            self.jwks_endpoint = Some(JWKS_ENDPOINT.to_string());
+
+        // Only debug builds in dev mode keep the issuer of the request, for a local mock.
+        #[cfg(debug_assertions)]
+        let is_mock = RauthyConfig::get().vars.dev.dev_mode;
+        #[cfg(not(debug_assertions))]
+        let is_mock = false;
+        if !is_mock {
+            self.issuer = ISSUER.to_string();
         }
 
-        self.validate_apple_endpoints()
+        Ok(())
     }
 
-    /// The endpoints are fixed. Only debug builds in dev mode accept others, for a local mock.
-    fn validate_apple_endpoints(&self) -> Result<(), ErrorResponse> {
-        let is_apple = self.issuer == ISSUER
-            && self.authorization_endpoint == AUTHORIZATION_ENDPOINT
-            && self.token_endpoint == TOKEN_ENDPOINT
-            && self.jwks_endpoint.as_deref() == Some(JWKS_ENDPOINT);
-
-        if is_apple || (cfg!(debug_assertions) && RauthyConfig::get().vars.dev.dev_mode) {
-            Ok(())
-        } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "The endpoints of an Apple provider are fixed",
-            ))
+    /// Sets the endpoints that Apple currently publishes in its OpenID configuration.
+    pub async fn load_apple_endpoints(&mut self) -> Result<(), ErrorResponse> {
+        let config = Self::find_well_known(&self.issuer).await?;
+        if config.issuer != self.issuer {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::Connection,
+                "The OpenID configuration of Apple has another issuer",
+            ));
         }
+        self.authorization_endpoint = config.authorization_endpoint;
+        self.token_endpoint = config.token_endpoint;
+        self.jwks_endpoint = Some(config.jwks_uri);
+        Ok(())
     }
 
     /// The Return URL for the `form_post`, a sibling of the callback page.
@@ -234,11 +235,9 @@ impl AuthProvider {
             aud: ISSUER,
             sub: &self.client_id,
         };
-        let input = format!(
-            "{}.{}",
-            base64_url_no_pad_encode(&serde_json::to_vec(&header)?),
-            base64_url_no_pad_encode(&serde_json::to_vec(&claims)?),
-        );
+        let header = base64_url_no_pad_encode(&serde_json::to_vec(&header)?);
+        let claims = base64_url_no_pad_encode(&serde_json::to_vec(&claims)?);
+        let input = format!("{header}.{claims}");
         let signature = key
             .sign(&SystemRandom::new(), input.as_bytes())
             .map_err(|_| {
@@ -248,11 +247,11 @@ impl AuthProvider {
                 )
             })?;
 
-        Ok(format!(
-            "{input}.{}",
-            base64_url_no_pad_encode(signature.as_ref())
-        ))
+        let signature = base64_url_no_pad_encode(signature.as_ref());
+
+        Ok(format!("{input}.{signature}"))
     }
+
     async fn validate_apple_id_token(
         &self,
         id_token: &str,
@@ -343,10 +342,8 @@ impl AuthProviderCallback {
         let status = res.status();
         let tokens = res.json::<AuthProviderTokenSet>().await?;
         let Some(id_token) = tokens.id_token.filter(|_| status.is_success()) else {
-            let err = format!(
-                "Apple token request failed with HTTP {status}: {}",
-                tokens.error.unwrap_or_default()
-            );
+            let error = tokens.error.unwrap_or_default();
+            let err = format!("Apple token request failed with HTTP {status}: {error}");
             error!("{err}");
             return Err(ErrorResponse::new(ErrorResponseType::Internal, err));
         };

@@ -2,8 +2,8 @@ use crate::cust_validation::validate_vec_scopes;
 use crate::oidc::LoginConsent;
 use hiqlite::macros::FromRow;
 use rauthy_common::regex::{
-    RE_ALNUM, RE_APPLE_ID, RE_ATPROTO_HANDLE, RE_CLAIM_VALUE, RE_CLIENT_ID, RE_CLIENT_NAME,
-    RE_CODE_CHALLENGE, RE_JSON_PATH, RE_RESOURCE, RE_ROLE_GROUP_TARGET, RE_SCOPE_SPACE, RE_URI,
+    RE_ALNUM, RE_ATPROTO_HANDLE, RE_CLAIM_VALUE, RE_CLIENT_ID, RE_CLIENT_NAME, RE_CODE_CHALLENGE,
+    RE_JSON_PATH, RE_RESOURCE, RE_ROLE_GROUP_TARGET, RE_SCOPE_SPACE, RE_URI,
 };
 use rauthy_derive::FromPgRow;
 use serde::{Deserialize, Serialize};
@@ -64,11 +64,11 @@ pub struct ClaimMapping {
 /// would print the key.
 #[derive(Deserialize, Validate, ToSchema)]
 pub struct ProviderAppleRequest {
-    /// Validation: `^[A-Z0-9]{10}$`
-    #[validate(regex(path = "*RE_APPLE_ID", code = "^[A-Z0-9]{10}$"))]
+    /// Validation: `[a-zA-Z0-9]`, max length is 48
+    #[validate(length(max = 48), regex(path = "*RE_ALNUM", code = "[a-zA-Z0-9]"))]
     pub team_id: String,
-    /// Validation: `^[A-Z0-9]{10}$`
-    #[validate(regex(path = "*RE_APPLE_ID", code = "^[A-Z0-9]{10}$"))]
+    /// Validation: `[a-zA-Z0-9]`, max length is 48
+    #[validate(length(max = 48), regex(path = "*RE_ALNUM", code = "[a-zA-Z0-9]"))]
     pub key_id: String,
     /// The content of the `.p8` file. Write-only, omit it on an update to keep the stored key.
     pub private_key: Option<String>,
@@ -120,7 +120,8 @@ pub struct ProviderRequest {
     /// Validation: max length is 256
     #[validate(length(max = 256))]
     pub client_secret: Option<String>,
-    /// Mandatory for the type `apple`, instead of a `client_secret`
+    /// Mandatory for the type `apple`, instead of a `client_secret`. The issuer and endpoints of
+    /// the request are ignored for this type, because Rauthy looks them up at Apple.
     #[validate(nested)]
     pub apple: Option<ProviderAppleRequest>,
     /// Validation: `[a-zA-Z0-9-_/:\s*]{0,512}`

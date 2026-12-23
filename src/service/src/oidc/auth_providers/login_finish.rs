@@ -32,7 +32,7 @@ pub async fn login_finish<'a>(
     })?;
 
     let slf = AuthProviderCallback::find_remove(callback_id).await?;
-    let provider = AuthProvider::find(&slf.provider_id).await?;
+    let mut provider = AuthProvider::find(&slf.provider_id).await?;
     provider.validate_enabled()?;
 
     // validate state
@@ -79,6 +79,7 @@ pub async fn login_finish<'a>(
     let (user, provider_mfa_login, is_new_user) = if provider.issuer == PROVIDER_ATPROTO {
         slf.extract_user_at_proto(&provider, payload).await?
     } else if provider.typ == AuthProviderType::Apple {
+        provider.load_apple_endpoints().await?;
         slf.extract_user_apple(&provider, payload).await?
     } else {
         slf.extract_user(&provider, payload).await?

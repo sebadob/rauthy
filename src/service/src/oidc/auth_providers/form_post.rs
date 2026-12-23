@@ -58,8 +58,8 @@ pub async fn form_post(payload: ProviderFormPostRequest) -> Result<String, Error
     post.save(&payload.state).await?;
 
     Ok(format!(
-        "{CALLBACK_PATH}?state={}&code={}",
-        payload.state, post.ticket
+        "{}?state={}&code={}",
+        CALLBACK_PATH, payload.state, post.ticket
     ))
 }
 

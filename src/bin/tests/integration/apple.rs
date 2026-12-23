@@ -5,7 +5,7 @@ use crate::common::{
     USER_PASSWORD, UpstreamLogin, create_login_user, delete_user, get_auth_headers, get_backend_url,
 };
 use crate::{expect_status, expect_status_json};
-use actix_web::{App, HttpResponse, HttpServer, web};
+use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::{
@@ -54,6 +54,8 @@ async fn test_apple_provider_config() -> Result<(), Box<dyn Error>> {
     let body = apple.list().await?.to_string();
     assert!(body.contains(KEY_ID));
     assert!(!body.contains("PRIVATE KEY"));
+    // the endpoints come from the OpenID configuration
+    assert!(!body.contains("ignored"));
 
     // an update without the key keeps it, as long as the Key ID is the same
     let mut payload = apple.payload.clone();
@@ -252,9 +254,8 @@ impl Apple {
             "typ": "apple",
             "enabled": true,
             "issuer": format!("{base}/{suffix}"),
-            "authorization_endpoint": format!("{base}/authorize"),
-            "token_endpoint": format!("{base}/token"),
-            "jwks_endpoint": format!("{base}/keys"),
+            "authorization_endpoint": "http://localhost:1/ignored",
+            "token_endpoint": "http://localhost:1/ignored",
             "use_pkce": false,
             "client_secret_basic": false,
             "client_secret_post": true,
@@ -315,7 +316,7 @@ impl Apple {
     async fn user(&self, email: &str) -> Result<Option<Value>, Box<dyn Error>> {
         let res = self
             .http
-            .get(format!("{}/users/email/{email}", self.backend))
+            .get(format!("{}/users/email/{}", self.backend, email))
             .headers(self.admin.clone())
             .send()
             .await?;
@@ -336,7 +337,7 @@ impl Apple {
             "iss": self.payload["issuer"],
             "aud": self.payload["client_id"],
             "exp": Utc::now().timestamp() + 300,
-            "email": format!("apple-{name}-{}@localhost", sub.to_lowercase()),
+            "email": format!("apple-{}-{}@localhost", name, sub.to_lowercase()),
             "email_verified": "true",
             "sub": sub,
         })
@@ -402,6 +403,10 @@ fn serve_mock_apple() -> Result<String, Box<dyn Error>> {
         actix_web::rt::System::new().block_on(async {
             HttpServer::new(|| {
                 App::new()
+                    .route(
+                        "/{suffix}/.well-known/openid-configuration",
+                        web::get().to(mock_well_known),
+                    )
                     .route("/token", web::post().to(mock_token))
                     .route("/keys", web::get().to(mock_keys))
             })
@@ -413,6 +418,18 @@ fn serve_mock_apple() -> Result<String, Box<dyn Error>> {
         })
     });
     Ok(format!("http://{addr}"))
+}
+
+async fn mock_well_known(req: HttpRequest, suffix: web::Path<String>) -> HttpResponse {
+    let base = format!("http://{}", req.connection_info().host());
+    HttpResponse::Ok().json(json!({
+        "issuer": format!("{base}/{suffix}"),
+        "authorization_endpoint": format!("{base}/authorize"),
+        "token_endpoint": format!("{base}/token"),
+        "jwks_uri": format!("{base}/keys"),
+        "scopes_supported": ["openid", "email", "name"],
+        "token_endpoint_auth_methods_supported": ["client_secret_post"],
+    }))
 }
 
 async fn mock_keys() -> HttpResponse {
@@ -436,9 +453,9 @@ async fn mock_token(form: web::Form<HashMap<String, String>>) -> HttpResponse {
         .sign(input.as_bytes())
         .unwrap();
 
-    HttpResponse::Ok().json(json!({
-        "id_token": format!("{input}.{}", base64_url_no_pad_encode(&signature)),
-    }))
+    let signature = base64_url_no_pad_encode(&signature);
+
+    HttpResponse::Ok().json(json!({ "id_token": format!("{input}.{signature}") }))
 }
 
 fn is_client_secret_valid(secret: &str) -> bool {
