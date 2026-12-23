@@ -1,5 +1,16 @@
 # Changelog
 
+## UNRELEASED
+
+### Bugfix
+
+- The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm
+  Rauthy does not support, like an `ES256` or `RSA-OAEP` key beside the `RS256` one, made all keys
+  unusable and each backchannel logout from that provider failed. Such keys are now skipped, and it
+  is only an error if no usable key is left. In addition, the size of the JWKS document is limited
+  to 1 MiB.
+  [#2139](https://github.com/sebadob/rauthy/issues/2139)
+
 ## v0.38.5
 
 ### Security

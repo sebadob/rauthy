@@ -299,7 +299,7 @@ impl GuardedFetcher {
             return Err(too_many());
         };
 
-        let mut res = guarded
+        let res = guarded
             .client
             .get(url)
             .header(ACCEPT, APPLICATION_JSON)
@@ -342,39 +342,7 @@ impl GuardedFetcher {
             });
         }
 
-        let too_large = || {
-            warn!("{label} document from {url} exceeds {max_size} bytes");
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("{label} document exceeds {max_size} bytes"),
-            )
-        };
-        if res
-            .content_length()
-            .is_some_and(|len| len > max_size as u64)
-        {
-            return Err(too_large());
-        }
-
-        // never trust a server-controlled `Content-Length` for more than a small pre-allocation
-        let mut bytes = Vec::with_capacity(min(
-            res.content_length().unwrap_or(4096) as usize,
-            min(max_size, PREALLOC_LIMIT),
-        ));
-        while let Some(chunk) = res.chunk().await.map_err(|err| {
-            warn!("Cannot read {label} document from {url}: {err:?}");
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("cannot read {label} document"),
-            )
-        })? {
-            if bytes.len() + chunk.len() > max_size {
-                return Err(too_large());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-
-        Ok(bytes)
+        read_bounded(res, max_size, label).await
     }
 }
 
@@ -420,6 +388,53 @@ fn host_literal(url: &Url) -> Option<IpAddr> {
 /// Fetches a document from a user-provided URL via the global [`GuardedFetcher`].
 pub(crate) async fn fetch_bounded(url: Url, max_size: usize) -> Result<Vec<u8>, ErrorResponse> {
     EPHEMERAL_FETCHER.fetch_bounded(url, max_size).await
+}
+
+/// Reads the body of `res`, at most `max_size` bytes. `label` names the kind of document in logs
+/// and error messages.
+///
+/// # Errors
+///
+/// `BadRequest` if the body is larger or cannot be read.
+pub(crate) async fn read_bounded(
+    mut res: reqwest::Response,
+    max_size: usize,
+    label: &str,
+) -> Result<Vec<u8>, ErrorResponse> {
+    let url = res.url().clone();
+    let too_large = || {
+        warn!("{label} document from {url} exceeds {max_size} bytes");
+        ErrorResponse::new(
+            ErrorResponseType::BadRequest,
+            format!("{label} document exceeds {max_size} bytes"),
+        )
+    };
+    if res
+        .content_length()
+        .is_some_and(|len| len > max_size as u64)
+    {
+        return Err(too_large());
+    }
+
+    // never trust a server-controlled `Content-Length` for more than a small pre-allocation
+    let mut bytes = Vec::with_capacity(min(
+        res.content_length().unwrap_or(4096) as usize,
+        min(max_size, PREALLOC_LIMIT),
+    ));
+    while let Some(chunk) = res.chunk().await.map_err(|err| {
+        warn!("Cannot read {label} document from {url}: {err:?}");
+        ErrorResponse::new(
+            ErrorResponseType::BadRequest,
+            format!("cannot read {label} document"),
+        )
+    })? {
+        if bytes.len() + chunk.len() > max_size {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    Ok(bytes)
 }
 
 /// The global [`GuardedFetcher`] for consent sources.
