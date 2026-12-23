@@ -171,6 +171,15 @@ pub enum EventType {
     ConsentRevoked,
     LdapLogin,
     ConsentGranted,
+    GroupCreated,
+    GroupUpdated,
+    GroupDeleted,
+    RoleCreated,
+    RoleUpdated,
+    RoleDeleted,
+    UserGroupsChanged,
+    UserRolesChanged,
+    UserDeleted,
 }
 
 impl Display for EventType {
@@ -203,6 +212,15 @@ impl Display for EventType {
             Self::ConsentRevoked => write!(f, "User consent revoked"),
             Self::LdapLogin => write!(f, "LDAP login"),
             Self::ConsentGranted => write!(f, "User consent granted"),
+            Self::GroupCreated => write!(f, "Group created"),
+            Self::GroupUpdated => write!(f, "Group updated"),
+            Self::GroupDeleted => write!(f, "Group deleted"),
+            Self::RoleCreated => write!(f, "Role created"),
+            Self::RoleUpdated => write!(f, "Role updated"),
+            Self::RoleDeleted => write!(f, "Role deleted"),
+            Self::UserGroupsChanged => write!(f, "User groups changed"),
+            Self::UserRolesChanged => write!(f, "User roles changed"),
+            Self::UserDeleted => write!(f, "User deleted"),
         }
     }
 }
@@ -239,6 +257,15 @@ impl From<rauthy_api_types::events::EventType> for EventType {
             rauthy_api_types::events::EventType::ConsentRevoked => Self::ConsentRevoked,
             rauthy_api_types::events::EventType::LdapLogin => Self::LdapLogin,
             rauthy_api_types::events::EventType::ConsentGranted => Self::ConsentGranted,
+            rauthy_api_types::events::EventType::GroupCreated => Self::GroupCreated,
+            rauthy_api_types::events::EventType::GroupUpdated => Self::GroupUpdated,
+            rauthy_api_types::events::EventType::GroupDeleted => Self::GroupDeleted,
+            rauthy_api_types::events::EventType::RoleCreated => Self::RoleCreated,
+            rauthy_api_types::events::EventType::RoleUpdated => Self::RoleUpdated,
+            rauthy_api_types::events::EventType::RoleDeleted => Self::RoleDeleted,
+            rauthy_api_types::events::EventType::UserGroupsChanged => Self::UserGroupsChanged,
+            rauthy_api_types::events::EventType::UserRolesChanged => Self::UserRolesChanged,
+            rauthy_api_types::events::EventType::UserDeleted => Self::UserDeleted,
         }
     }
 }
@@ -273,6 +300,15 @@ impl From<EventType> for rauthy_api_types::events::EventType {
             EventType::ConsentRevoked => Self::ConsentRevoked,
             EventType::LdapLogin => Self::LdapLogin,
             EventType::ConsentGranted => Self::ConsentGranted,
+            EventType::GroupCreated => Self::GroupCreated,
+            EventType::GroupUpdated => Self::GroupUpdated,
+            EventType::GroupDeleted => Self::GroupDeleted,
+            EventType::RoleCreated => Self::RoleCreated,
+            EventType::RoleUpdated => Self::RoleUpdated,
+            EventType::RoleDeleted => Self::RoleDeleted,
+            EventType::UserGroupsChanged => Self::UserGroupsChanged,
+            EventType::UserRolesChanged => Self::UserRolesChanged,
+            EventType::UserDeleted => Self::UserDeleted,
         }
     }
 }
@@ -308,6 +344,15 @@ impl EventType {
             Self::ConsentRevoked => "ConsentRevoked",
             Self::LdapLogin => "LdapLogin",
             Self::ConsentGranted => "ConsentGranted",
+            Self::GroupCreated => "GroupCreated",
+            Self::GroupUpdated => "GroupUpdated",
+            Self::GroupDeleted => "GroupDeleted",
+            Self::RoleCreated => "RoleCreated",
+            Self::RoleUpdated => "RoleUpdated",
+            Self::RoleDeleted => "RoleDeleted",
+            Self::UserGroupsChanged => "UserGroupsChanged",
+            Self::UserRolesChanged => "UserRolesChanged",
+            Self::UserDeleted => "UserDeleted",
         }
     }
 
@@ -344,6 +389,15 @@ impl EventType {
             EventType::ConsentRevoked => 24,
             EventType::LdapLogin => 25,
             EventType::ConsentGranted => 26,
+            EventType::GroupCreated => 27,
+            EventType::GroupUpdated => 28,
+            EventType::GroupDeleted => 29,
+            EventType::RoleCreated => 30,
+            EventType::RoleUpdated => 31,
+            EventType::RoleDeleted => 32,
+            EventType::UserGroupsChanged => 33,
+            EventType::UserRolesChanged => 34,
+            EventType::UserDeleted => 35,
         }
     }
 }
@@ -378,6 +432,15 @@ impl From<String> for EventType {
             "ConsentRevoked" => Self::ConsentRevoked,
             "LdapLogin" => Self::LdapLogin,
             "ConsentGranted" => Self::ConsentGranted,
+            "GroupCreated" => Self::GroupCreated,
+            "GroupUpdated" => Self::GroupUpdated,
+            "GroupDeleted" => Self::GroupDeleted,
+            "RoleCreated" => Self::RoleCreated,
+            "RoleUpdated" => Self::RoleUpdated,
+            "RoleDeleted" => Self::RoleDeleted,
+            "UserGroupsChanged" => Self::UserGroupsChanged,
+            "UserRolesChanged" => Self::UserRolesChanged,
+            "UserDeleted" => Self::UserDeleted,
             // just return test to never panic
             s => {
                 error!("EventType::from() for invalid String: {s}");
@@ -424,6 +487,15 @@ impl From<i64> for EventType {
             24 => EventType::ConsentRevoked,
             25 => EventType::LdapLogin,
             26 => EventType::ConsentGranted,
+            27 => EventType::GroupCreated,
+            28 => EventType::GroupUpdated,
+            29 => EventType::GroupDeleted,
+            30 => EventType::RoleCreated,
+            31 => EventType::RoleUpdated,
+            32 => EventType::RoleDeleted,
+            33 => EventType::UserGroupsChanged,
+            34 => EventType::UserRolesChanged,
+            35 => EventType::UserDeleted,
             _ => EventType::Test,
         }
     }
@@ -514,7 +586,16 @@ impl From<&Event> for Notification {
             | EventType::EmailSendError
             | EventType::ConsentRevoked
             | EventType::LdapLogin
-            | EventType::ConsentGranted => value.text.clone(),
+            | EventType::ConsentGranted
+            | EventType::GroupCreated
+            | EventType::GroupUpdated
+            | EventType::GroupDeleted
+            | EventType::RoleCreated
+            | EventType::RoleUpdated
+            | EventType::RoleDeleted
+            | EventType::UserGroupsChanged
+            | EventType::UserRolesChanged
+            | EventType::UserDeleted => value.text.clone(),
             EventType::PossibleBruteForce => Some(format!(
                 "From IP: `{}`",
                 value.ip.as_deref().unwrap_or_default()
@@ -1168,8 +1249,45 @@ impl Event {
             | EventType::EmailSendError
             | EventType::ConsentRevoked
             | EventType::LdapLogin
-            | EventType::ConsentGranted => self.text.clone().unwrap_or_default(),
+            | EventType::ConsentGranted
+            | EventType::GroupCreated
+            | EventType::GroupUpdated
+            | EventType::GroupDeleted
+            | EventType::RoleCreated
+            | EventType::RoleUpdated
+            | EventType::RoleDeleted
+            | EventType::UserGroupsChanged
+            | EventType::UserRolesChanged
+            | EventType::UserDeleted => self.text.clone().unwrap_or_default(),
         }
+    }
+
+    /// Sends a group, role, membership or user deletion event at its configured level.
+    pub async fn emit(typ: EventType, text: String) {
+        let Some(config) = RauthyConfig::try_get() else {
+            return;
+        };
+        let events = &config.vars.events;
+        let level = match typ {
+            EventType::GroupCreated => &events.level_group_created,
+            EventType::GroupUpdated => &events.level_group_updated,
+            EventType::GroupDeleted => &events.level_group_deleted,
+            EventType::RoleCreated => &events.level_role_created,
+            EventType::RoleUpdated => &events.level_role_updated,
+            EventType::RoleDeleted => &events.level_role_deleted,
+            EventType::UserGroupsChanged => &events.level_user_groups_changed,
+            EventType::UserRolesChanged => &events.level_user_roles_changed,
+            EventType::UserDeleted => &events.level_user_deleted,
+            typ => {
+                error!("Event::emit() has no configured level for {typ:?}");
+                return;
+            }
+        };
+
+        // The mutation has committed. Event::send logs delivery failures.
+        let _ = Self::new(level.clone(), typ, None, None, Some(text))
+            .send()
+            .await;
     }
 
     #[inline(always)]
@@ -1256,7 +1374,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
-    fn consent_event_types_round_trip() {
+    fn event_types_round_trip() {
         for (typ, value, name, text) in [
             (
                 EventType::ConsentRevoked,
@@ -1270,6 +1388,25 @@ mod tests {
                 "ConsentGranted",
                 "User consent granted",
             ),
+            (EventType::GroupCreated, 27, "GroupCreated", "Group created"),
+            (EventType::GroupUpdated, 28, "GroupUpdated", "Group updated"),
+            (EventType::GroupDeleted, 29, "GroupDeleted", "Group deleted"),
+            (EventType::RoleCreated, 30, "RoleCreated", "Role created"),
+            (EventType::RoleUpdated, 31, "RoleUpdated", "Role updated"),
+            (EventType::RoleDeleted, 32, "RoleDeleted", "Role deleted"),
+            (
+                EventType::UserGroupsChanged,
+                33,
+                "UserGroupsChanged",
+                "User groups changed",
+            ),
+            (
+                EventType::UserRolesChanged,
+                34,
+                "UserRolesChanged",
+                "User roles changed",
+            ),
+            (EventType::UserDeleted, 35, "UserDeleted", "User deleted"),
         ] {
             assert_eq!(typ.value(), value);
             assert_eq!(EventType::from(typ.value()), typ);
@@ -1277,10 +1414,9 @@ mod tests {
             assert_eq!(typ.as_str(), name);
             assert_eq!(EventType::from(typ.as_str().to_string()), typ);
             assert_eq!(typ.to_string(), text);
-            assert_eq!(
-                EventType::from(rauthy_api_types::events::EventType::from(typ.clone())),
-                typ
-            );
+            let api = rauthy_api_types::events::EventType::from(typ.clone());
+            assert_eq!(serde_json::to_value(&api).unwrap(), name);
+            assert_eq!(EventType::from(api), typ);
         }
     }
 

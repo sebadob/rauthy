@@ -68,6 +68,27 @@ logins are always-deny in regards to auto-linkin.
 
 ### Changes
 
+#### Group and Role Events
+
+`/events/stream` now reports group and role creation, updates and deletion, changes to user
+memberships, and user deletion. Each of these events has its own configurable level, `info` by
+default:
+
+```toml
+[events]
+level_group_created = 'info'
+level_group_updated = 'info'
+level_group_deleted = 'info'
+level_role_created = 'info'
+level_role_updated = 'info'
+level_role_deleted = 'info'
+level_user_groups_changed = 'info'
+level_user_roles_changed = 'info'
+level_user_deleted = 'info'
+```
+
+[#1749](https://github.com/sebadob/rauthy/issues/1749)
+
 #### Reworked I18n Setup
 
 Since Rauthy got more and more translations, the i18n setup for the UI needed a rework. The old

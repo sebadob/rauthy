@@ -19,7 +19,7 @@ use crate::entity::tos_user_accept::ToSUserAccept;
 use crate::entity::users_values::UserValues;
 use crate::entity::webauthn::auth_req::WebauthnServiceReq;
 use crate::entity::webauthn::passkey::PasskeyEntity;
-use crate::events::event::Event;
+use crate::events::event::{Event, EventType};
 use crate::html::templates::{HtmlTemplate, UserEmailChangeConfirmHtml};
 use crate::rauthy_config::RauthyConfig;
 use crate::{MfaMethod, MfaMethods};
@@ -47,6 +47,7 @@ use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 use std::cmp::max;
+use std::collections::BTreeSet;
 use std::default::Default;
 use std::fmt::{Debug, Formatter};
 use std::mem;
@@ -608,6 +609,8 @@ WHERE user_id = $1
             error!(user_id = self.id, ?err, "Error counting a deleted user");
         }
 
+        Event::emit(EventType::UserDeleted, self.email.clone()).await;
+
         // Only once the user is gone: a failed delete keeps the user with its picture. The
         // picture is not referenced anymore, so a failure here leaves an orphan, not an error.
         if let Some(picture_id) = picture_id {
@@ -1037,6 +1040,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
         }
 
         Self::count_inc().await?;
+        new_user.emit_membership_changes("", None).await;
 
         Ok(new_user)
     }
@@ -1907,6 +1911,28 @@ LIMIT $2"
         Ok((upd_req, preferred_username))
     }
 
+    pub(crate) async fn emit_membership_changes(&self, old_roles: &str, old_groups: Option<&str>) {
+        // Provider reconciliation sorts names, while sanitization follows database order.
+        fn members(csv: &str) -> BTreeSet<&str> {
+            csv.split(',').filter(|name| !name.is_empty()).collect()
+        }
+
+        for (typ, old, new) in [
+            (
+                EventType::UserGroupsChanged,
+                old_groups.unwrap_or_default(),
+                self.groups.as_deref().unwrap_or_default(),
+            ),
+            (EventType::UserRolesChanged, old_roles, self.roles.as_str()),
+        ] {
+            if old != new && members(old) != members(new) {
+                let old = if old.is_empty() { "none" } else { old };
+                let new = if new.is_empty() { "none" } else { new };
+                Event::emit(typ, format!("{}: {old} -> {new}", self.email)).await;
+            }
+        }
+    }
+
     pub async fn update(
         id: String,
         mut upd_user: UpdateUserRequest,
@@ -1950,6 +1976,8 @@ LIMIT $2"
         }
 
         let is_admin_before_update = user.is_admin();
+        let old_roles = user.roles.clone();
+        let old_groups = user.groups.clone();
         user.roles = Role::sanitize(upd_user.roles).await?;
         user.groups = Group::sanitize(upd_user.groups).await?;
 
@@ -1958,6 +1986,8 @@ LIMIT $2"
         user.user_expires = upd_user.user_expires;
 
         user.save(old_email.clone()).await?;
+        user.emit_membership_changes(&old_roles, old_groups.as_deref())
+            .await;
 
         if upd_user.password.is_some() && !is_self_update {
             let actor = password_reset_by.unwrap_or("admin");
