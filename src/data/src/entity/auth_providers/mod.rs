@@ -1,10 +1,10 @@
 use crate::database::{Cache, DB};
+use crate::entity::atproto;
 use crate::entity::groups::Group;
 use crate::entity::logos::{Logo, LogoType};
 use crate::entity::roles::Role;
 use crate::entity::users::{SaveOutcome, User};
 use crate::entity::users_values::UserValues;
-use crate::entity::{atproto, auth_provider_cust_impls};
 use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
 use cryptr::EncValue;
@@ -40,6 +40,10 @@ use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
 use tracing::{debug, error, warn};
 use utoipa::ToSchema;
+
+pub mod apple;
+mod custom_data;
+mod github;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, postgres_types::FromSql)]
 #[postgres(rename_all = "lowercase")]
@@ -1011,7 +1015,7 @@ impl AuthProvider {
         })
     }
 
-    pub(crate) fn secret_encrypted(secret: Option<&str>) -> Result<Option<Vec<u8>>, ErrorResponse> {
+    fn secret_encrypted(secret: Option<&str>) -> Result<Option<Vec<u8>>, ErrorResponse> {
         if let Some(secret) = secret {
             Ok(Some(
                 EncValue::encrypt(secret.as_bytes())?.into_bytes().to_vec(),
@@ -1156,21 +1160,21 @@ impl AuthProviderCallback {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct OidcCodeRequestParams<'a> {
-    pub client_id: &'a str,
-    pub client_secret: Option<String>,
-    pub code: &'a str,
-    pub code_verifier: Option<&'a str>,
-    pub grant_type: &'static str,
-    pub redirect_uri: &'a str,
+struct OidcCodeRequestParams<'a> {
+    client_id: &'a str,
+    client_secret: Option<String>,
+    code: &'a str,
+    code_verifier: Option<&'a str>,
+    grant_type: &'static str,
+    redirect_uri: &'a str,
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct AuthProviderTokenSet {
+struct AuthProviderTokenSet {
     access_token: Option<String>,
     // token_type: Option<String>,
-    pub id_token: Option<String>,
-    pub error: Option<String>,
+    id_token: Option<String>,
+    error: Option<String>,
     error_description: Option<String>,
 }
 
@@ -1296,8 +1300,7 @@ impl AuthProviderCallback {
             let mut claims = AuthProviderIdClaims::try_from(res_bytes.as_ref())?;
 
             if claims.email.is_none() && provider.typ == AuthProviderType::GitHub {
-                auth_provider_cust_impls::get_github_private_email(&access_token, &mut claims)
-                    .await?;
+                github::get_github_private_email(&access_token, &mut claims).await?;
             }
 
             claims

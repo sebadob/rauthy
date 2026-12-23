@@ -1,7 +1,7 @@
 use cryptr::utils::secure_random_alnum;
 use rauthy_api_types::auth_providers::ProviderFormPostRequest;
 use rauthy_common::regex::{RE_ALNUM, RE_URI, RE_USER_NAME};
-use rauthy_data::entity::auth_provider_apple::AppleFormPost;
+use rauthy_data::entity::auth_providers::apple::AppleFormPost;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::Deserialize;
 

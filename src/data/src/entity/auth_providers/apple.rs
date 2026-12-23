@@ -7,7 +7,7 @@
 //! - The name of the user is only sent by the browser, and only with the first consent.
 
 use crate::database::{Cache, DB};
-use crate::entity::auth_provider_custom_data::{AppleCustomData, ProviderCustomDataInner};
+use crate::entity::auth_providers::custom_data::{AppleCustomData, ProviderCustomDataInner};
 use crate::entity::auth_providers::{
     AuthProvider, AuthProviderCallback, AuthProviderIdClaims, AuthProviderTokenSet,
     NewFederatedUserCreated, OidcCodeRequestParams, ProviderMfaLogin,
@@ -136,7 +136,7 @@ struct IdTokenClaims {
 
 impl AuthProvider {
     /// `None` for any other type of provider.
-    pub(crate) fn apple_data(&self) -> Result<Option<AppleCustomData>, ErrorResponse> {
+    pub(super) fn apple_data(&self) -> Result<Option<AppleCustomData>, ErrorResponse> {
         self.custom_data
             .as_deref()
             .map(|bytes| {
@@ -149,7 +149,7 @@ impl AuthProvider {
 
     /// Applies the Apple credentials of an admin request. `current` is the stored provider of an
     /// update, whose private key is kept if the request has none.
-    pub(crate) fn apply_apple(
+    pub(super) fn apply_apple(
         &mut self,
         apple: ProviderAppleRequest,
         current: Option<&Self>,

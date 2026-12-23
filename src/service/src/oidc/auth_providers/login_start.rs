@@ -13,7 +13,7 @@ use rauthy_common::sha256;
 use rauthy_common::utils::base64_url_encode;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::atproto;
-use rauthy_data::entity::auth_provider_apple::AppleFormPost;
+use rauthy_data::entity::auth_providers::apple::AppleFormPost;
 use rauthy_data::entity::auth_providers::{
     AuthProvider, AuthProviderCallback, AuthProviderCallbackLink, AuthProviderType,
 };
