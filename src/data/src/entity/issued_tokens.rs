@@ -45,7 +45,9 @@ impl IssuedToken {
         exp: i64,
     ) -> Result<Self, ErrorResponse> {
         // Even though the chance is tiny, we want to handle PK
-        // conflicts here to keep the `jti` somewhat small.
+        // conflicts here to keep the `jti` somewhat small. Retry only on a unique
+        // violation, recognized by the uppercase `UNIQUE` keyword in the error
+        // message, so any other DB error is returned instead of being retried.
         loop {
             let slf = Self {
                 jti: secure_random_alnum(12),
@@ -55,10 +57,13 @@ impl IssuedToken {
                 exp,
                 revoked: None,
             };
-            if slf.insert().await.is_ok() {
-                return Ok(slf);
+            match slf.insert().await {
+                Ok(()) => return Ok(slf),
+                Err(err) if err.message.contains("UNIQUE") => {
+                    debug!("Conflicting `jti` generated - retrying");
+                }
+                Err(err) => return Err(err),
             }
-            debug!("Conflicting `jti` generated");
         }
     }
 

@@ -274,10 +274,12 @@ impl From<tokio_postgres::Error> for ErrorResponse {
         if let Some(code) = e.code() {
             let code = code.code();
             let (typ, msg) = match code {
-                // unique constraint violation
+                // unique constraint violation, the message keeps the uppercase
+                // `UNIQUE` keyword so callers can detect conflicts without leaking
+                // schema details
                 "23505" => (
                     ErrorResponseType::BadRequest,
-                    Cow::from("ID exists already"),
+                    Cow::from("UNIQUE constraint violation"),
                 ),
                 _ => (ErrorResponseType::Database, Cow::from(e.to_string())),
             };
