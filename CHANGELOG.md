@@ -2,6 +2,22 @@
 
 ## UNRELEASED
 
+### Security
+
+#### Auto-Link Requires a Verified Email
+
+With `Auto-Link User` enabled, a login via an upstream provider was linked to an existing local
+account with the same email, even if the provider did not say that this email is verified. It is now
+only linked if the provider sends `email_verified: true`. Otherwise, the login is rejected with the
+same error as without auto-link. Users that are linked already are not affected.
+
+- Some providers, like Microsoft Entra ID, never send `email_verified`. Auto-link does not work with
+  them anymore. Users can still link their account manually after a local login.
+- GitHub does not send it for a public email. With auto-link enabled, Rauthy now looks it up via
+  `/user/emails`, which needs the `user:email` scope. It is part of the GitHub template already.
+
+[#2140](https://github.com/sebadob/rauthy/issues/2140)
+
 ### Changes
 
 #### Delete Removed Bootstrap Entries

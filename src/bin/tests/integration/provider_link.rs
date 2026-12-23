@@ -15,7 +15,7 @@ use std::error::Error;
 /// Links once, logs in with the linked account, and rejects to link it to another user.
 #[tokio::test]
 async fn test_provider_link() -> Result<(), Box<dyn Error>> {
-    let upstream = Upstream::new().await?;
+    let upstream = Upstream::new(false).await?;
     let http = &upstream.http;
     let user = TestUser::new("Link", USER_PASSWORD).await?;
     let other = TestUser::new("Link Other", USER_PASSWORD).await?;
@@ -50,7 +50,7 @@ async fn test_provider_link() -> Result<(), Box<dyn Error>> {
 /// A link must be finished by the user and the session that started it.
 #[tokio::test]
 async fn test_provider_link_session_binding() -> Result<(), Box<dyn Error>> {
-    let upstream = Upstream::new().await?;
+    let upstream = Upstream::new(false).await?;
     let user = TestUser::new("Link", USER_PASSWORD).await?;
     let other = TestUser::new("Link Other", USER_PASSWORD).await?;
     let email = &user.user.email;
@@ -88,7 +88,7 @@ async fn test_provider_link_session_binding() -> Result<(), Box<dyn Error>> {
 /// The provider onboards unknown emails, but never while linking.
 #[tokio::test]
 async fn test_provider_link_other_email() -> Result<(), Box<dyn Error>> {
-    let upstream = Upstream::new().await?;
+    let upstream = Upstream::new(false).await?;
     let user = TestUser::new("Link", USER_PASSWORD).await?;
     let other_email = format!("link-{}@localhost", new_store_id().to_lowercase());
 
@@ -97,6 +97,43 @@ async fn test_provider_link_other_email() -> Result<(), Box<dyn Error>> {
     let code = upstream_code(&new_store_id(), &other_email);
     expect_status!(link.callback(&upstream.http, &code).await?, 400);
     assert!(upstream.user(&other_email).await?.is_none());
+
+    user.delete().await?;
+    upstream.delete().await
+}
+
+/// Auto-link only accepts an email that the provider confirms as verified. A user that is linked
+/// already can log in without it.
+#[tokio::test]
+async fn test_provider_auto_link_email_verified() -> Result<(), Box<dyn Error>> {
+    let upstream = Upstream::new(true).await?;
+    let http = &upstream.http;
+    let user = TestUser::new("Auto Link", USER_PASSWORD).await?;
+    let email = &user.user.email;
+    let sub = new_store_id();
+    let code = upstream_code(&sub, email);
+    let code_unverified = format!("{code}.unverified");
+    let code_missing = format!("{code}.missing");
+
+    for code in [&code_unverified, &code_missing] {
+        let login = UpstreamLogin::start(http, &upstream.id).await?;
+        let res = expect_status!(login.callback(http, code).await?, 403);
+        assert!(res.text().await?.contains("not linked to this provider"));
+        let user = upstream.user(email).await?.expect("the user");
+        assert_eq!(user["auth_provider_id"], Value::Null);
+        assert_eq!(user["federation_uid"], Value::Null);
+    }
+
+    let login = UpstreamLogin::start(http, &upstream.id).await?;
+    expect_status!(login.callback(http, &code).await?, 202);
+    let linked = upstream.user(email).await?.expect("the linked user");
+    assert_eq!(linked["auth_provider_id"], upstream.id);
+    assert_eq!(linked["federation_uid"], sub);
+
+    for code in [&code_unverified, &code_missing] {
+        let login = UpstreamLogin::start(http, &upstream.id).await?;
+        expect_status!(login.callback(http, code).await?, 202);
+    }
 
     user.delete().await?;
     upstream.delete().await
@@ -111,7 +148,7 @@ struct Upstream {
 }
 
 impl Upstream {
-    async fn new() -> Result<Self, Box<dyn Error>> {
+    async fn new(auto_link: bool) -> Result<Self, Box<dyn Error>> {
         serve_mock_idp(upstream_claims);
         let http = reqwest::Client::new();
         let admin = get_auth_headers().await?;
@@ -134,7 +171,7 @@ impl Upstream {
                 "client_secret_basic": false,
                 "client_secret_post": false,
                 "auto_onboarding": true,
-                "auto_link": false,
+                "auto_link": auto_link,
                 "hide_login": false,
                 "client_id": "rauthy",
                 "scope": "openid",
@@ -206,17 +243,22 @@ impl Upstream {
     }
 }
 
-/// The `code` that makes the mock IdP answer with this user
+/// The `code` that makes the mock IdP answer with this user. The email is verified, unless the code
+/// gets a `.unverified` or `.missing` suffix.
 fn upstream_code(sub: &str, email: &str) -> String {
     format!("{sub}.{}", email.trim_end_matches("@localhost"))
 }
 
 fn upstream_claims(code: &str) -> Value {
-    let (sub, email) = code.split_once('.').expect("a code of `upstream_code`");
-    json!({
+    let (sub, rest) = code.split_once('.').expect("a code of `upstream_code`");
+    let (email, suffix) = rest.split_once('.').unwrap_or((rest, ""));
+    let mut claims = json!({
         "sub": sub,
         "email": format!("{email}@localhost"),
-        "email_verified": true,
         "given_name": "Upstream",
-    })
+    });
+    if suffix != "missing" {
+        claims["email_verified"] = (suffix != "unverified").into();
+    }
+    claims
 }
