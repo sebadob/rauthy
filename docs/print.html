@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-9921e60e.js";
+            window.path_to_searchindex_js = "searchindex-4ace3e51.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-bc173cd5.js"></script>
@@ -409,7 +409,7 @@ the <a href="#minimal-production-config">Minimal Production Config</a>.</p>
 <p>For getting a first look at Rauthy, you can start it with docker (or any other container runtime) on
 your localhost. The image contains a basic default config which is sufficient for local testing
 (don’t use it in production, it contains hardcoded secrets).</p>
-<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.4
+<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.5
 </code></pre>
 <blockquote class="blockquote-tag blockquote-tag-warning">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Warning</p>
@@ -443,7 +443,7 @@ a minimal setup that is able to send E-Mails. The easiest way (works on localhos
       - "1080:1080"
 
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.38.4
+    image: ghcr.io/sebadob/rauthy:0.38.5
     environment:
       - LOCAL_TEST=true
       - SMTP_URL=mailcrab
@@ -550,7 +550,7 @@ the <a href="#production-config">Production Config</a> section.</p>
     -v $(pwd)/rauthy/data:/app/data \
     -p 8443:8443 \
     --name rauthy \
-    ghcr.io/sebadob/rauthy:0.38.4
+    ghcr.io/sebadob/rauthy:0.38.5
 </code></pre>
 <ul>
 <li><code>-v $(pwd)/rauthy/config.toml:/app/config.toml</code> mounts the config in the correct place</li>
@@ -792,7 +792,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: rauthy
-          image: ghcr.io/sebadob/rauthy:0.38.4
+          image: ghcr.io/sebadob/rauthy:0.38.5
           securityContext:
             capabilities:
               drop:
@@ -1252,7 +1252,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.4
+    image: ghcr.io/sebadob/rauthy:0.38.5
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -1422,7 +1422,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.4
+    image: ghcr.io/sebadob/rauthy:0.38.5
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -3967,7 +3967,8 @@ every start, and not only against an empty database:</p>
 reconcile = false
 </code></pre>
 <ul>
-<li>Missing entries are created, changed entries are updated, nothing is deleted.</li>
+<li>Missing entries are created, changed entries are updated. Nothing is deleted, unless it is listed
+in <code>managed.json</code> (see below).</li>
 <li>Clients match by <code>id</code>. Groups, roles and scopes match by <code>id</code> if given, otherwise by <code>name</code>, so
 only entries with an <code>id</code> can be renamed. Renames propagate to users and clients.</li>
 <li>Client values not covered by the bootstrap format (custom claims, <code>allowed_resources</code>,
@@ -3980,6 +3981,35 @@ user attributes and auth providers.</li>
 <li>Files are parsed and validated first. A client or scope that refers to a scope or user attribute
 that doesn’t exist stops the startup partway through. Fix the file and restart to finish.</li>
 <li>Only the primary node (<code>node_id = 1</code>) reconciles. Changes need a restart.</li>
+</ul>
+<h4 id="deleting-removed-entries"><a class="header" href="#deleting-removed-entries">Deleting removed entries</a></h4>
+<p>To have an entry deleted once you remove it from its file, list it in a <code>managed.json</code> inside
+<code>bootstrap_dir</code>:</p>
+<pre><code class="language-json">{
+  "clients": ["my-app", "old-app"],
+  "groups": ["admins"],
+  "roles": ["viewer"],
+  "scopes": ["custom"]
+}
+</code></pre>
+<ul>
+<li>On every start with <code>reconcile = true</code>, an entry that is listed here, but no longer in its data
+file (<code>clients.json</code>, <code>groups.json</code>, <code>roles.json</code>, <code>scopes.json</code>), is deleted. Each deletion is
+logged.</li>
+<li>Entries are client ids, and for groups, roles and scopes their <code>id</code> or <code>name</code>. An entry is only
+deleted if neither matches anything in the data file, so a name you listed before you added an
+<code>id</code> never deletes the renamed entry. In the database, it is looked up by <code>id</code> first, then by
+<code>name</code>.</li>
+<li>Anything not listed is never touched, so entries created in the Admin UI and the files can
+coexist. Without <code>managed.json</code>, nothing is ever deleted. There is no extra config switch.</li>
+<li>Rauthy only reads this file and never writes it, so it works with read-only mounts and several
+replicas, and you can generate it in CI.</li>
+<li>Deletions do the same as in the Admin UI: a deleted group or role is removed from all users, a
+deleted scope from all clients, and SCIM clients are told about deleted groups. A deleted client
+gets no backchannel logout, its sessions are just removed.</li>
+<li>The file is checked before the first write. It is rejected if it lists the <code>rauthy</code> client, the
+<code>rauthy_admin</code> role or a default OIDC scope, or an entry type whose data file does not exist. To
+delete all entries of a type, keep its file with an empty array <code>[]</code>.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="database-migrations"><a class="header" href="#database-migrations">Database Migrations</a></h1>
@@ -5293,8 +5323,10 @@ token for that target?</li>
 independent of any <code>resource</code> parameter. This is handy for less capable clients or IoT devices
 that cannot send a <code>resource</code> parameter but still need a fixed audience.</li>
 </ul>
-<p>The final access-token <code>aud</code> is the client id, plus every <code>default_aud</code> entry, plus the granted
-<code>resource</code> (de-duplicated).</p>
+<p>Without a granted <code>resource</code>, the final access-token <code>aud</code> is the client id plus every <code>default_aud</code>
+entry (de-duplicated). When a <code>resource</code> is granted, the client id leaves <code>aud</code> and moves to a
+dedicated <code>client_id</code> claim on the access token, so <code>aud</code> is restricted to every <code>default_aud</code>
+entry plus the granted <code>resource</code> (de-duplicated) and the audience stays exactly what was requested.</p>
 <h2 id="the-aud-claim-shape"><a class="header" href="#the-aud-claim-shape">The <code>aud</code> claim shape</a></h2>
 <p>The <code>aud</code> claim is a single string when there is exactly one audience, and a JSON array when there
 are two or more. Both forms are valid per RFC 7519. Consumers that already read <code>aud</code> as a string
@@ -7005,7 +7037,17 @@ information in this file in an appropriate way. With docker, you can leave them 
 (with proper access rights!), but when deploying with Kubernetes, either extract these values into
 Kubernetes secrets, or simply provide the whole config as one secret (my preferred approach).</p>
 </blockquote>
-<pre><code class="language-toml">[access]
+<pre><code class="language-toml"># If set at the root level, this overwrites the location of the
+# secrets file given via CLI args (`--secrets-file`).
+#
+# Any secret value set to `'$SECRETS'` triggers a lookup in this
+# secrets file instead, e.g. `smtp_password = '$SECRETS'`.
+#
+# default: not set
+# overwritten by: SECRETS_FILE
+#secrets_file = 'secrets.toml'
+
+[access]
 # If set to true, the `/userinfo` endpoint will do additional
 # validations. The non-strict mode will fetch the user by id from
 # the `sub` claim and make sure it still exists and is enabled. The
@@ -7036,6 +7078,16 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 # default: false
 # overwritten by: DANGER_DISABLE_INTROSPECT_AUTH
 #danger_disable_introspect_auth = false
+
+# If set to `true`, loopback redirect URIs (to `localhost`, `127.0.0.1`
+# or `[::1]`) will match on any port, as required by RFC 8252 section 7.3
+# for native / CLI apps that bind an ephemeral loopback port at runtime.
+# Without a port, any will be valid, with a port, only the configured one
+# is accepted.
+#
+# default: false
+# overwritten by: RFC_8252_ENABLE
+#rfc_8252_enable = false
 
 # By default, `refresh_token`s will have an `nbf` claim, making them
 # valid at the earlier of both `access_token.exp -
@@ -7451,6 +7503,23 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 # overwritten by: LOGOUT_TOKEN_ALLOWED_LIFETIME
 #allowed_token_lifetime = '120s'
 
+# CAUTION: Only enable this if you know what you are doing.
+# Allow the backchannel logout endpoint of clients to use plain
+# `http://` instead of only `https://`.
+#
+# default: false
+# overwritten by: BACKCHANNEL_DANGER_ALLOW_HTTP
+#danger_allow_http = false
+
+# CAUTION: Only enable this if you know what you are doing.
+# Disable TLS certificate validation for the backchannel logout
+# endpoint of clients, e.g. for self-signed certificates in
+# internal setups.
+#
+# default: false
+# overwritten by: BACKCHANNEL_DANGER_ALLOW_INSECURE
+#danger_allow_insecure = false
+
 [bootstrap]
 # If set, the email of the default admin will be changed during
 # the initialization of an empty production database.
@@ -7564,9 +7633,10 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 # `roles.json` and `scopes.json` inside `bootstrap_dir` are
 # re-applied on every start, and not only against an empty
 # database. Missing entries are created, changed entries are
-# updated, and nothing is ever deleted. Only the primary node
-# does this. Changes to the files need a restart to be applied.
-# Check the book for the details.
+# updated. Nothing is deleted, unless a `managed.json` in
+# `bootstrap_dir` lists it and it is gone from its file. Only
+# the primary node does this. Changes to the files need a
+# restart to be applied. Check the book for the details.
 #
 # default: false
 # overwritten by: BOOTSTRAP_RECONCILE
@@ -8542,16 +8612,6 @@ smtp_url = 'localhost'
 #-----END CERTIFICATE-----
 #"""
 
-# Configure the number of days when to send a reminder E-Mail
-# before a password expiration for a user password.
-#
-# NOTE: When you change this value for an already running
-# instance, users might receive duplicate emails.
-#
-# default: '10d'
-# overwritten by: EMAIL_PWD_EXP
-#password_exp = '10d'
-
 [email.jobs]
 
 # This section cares about email sending to users, which can
@@ -8593,6 +8653,14 @@ smtp_url = 'localhost'
 # default will handle ~5000 users in 1 hour. Even if it can
 # take a higher load, be careful with sending too quickly to not
 # trigger spam filters. Only increase throughput if needed.
+#
+# Note: If any error comes up during a batch, some users from this
+# very batch may get duplicate emails when it is retried after
+# being marked as orphaned.
+#
+# default: 3
+# overwritten by: EMAIL_JOBS_BATCH_SIZE
+#batch_size = 3
 #
 # Delay between email batches. If you set this to 0, Rauthy will
 # send out emails as fast as possible. This should be avoided,
@@ -8652,6 +8720,9 @@ smtp_url = 'localhost'
 # default: '%d.%m.%Y %T (%Z)'
 # overwritten by: TZ_FMT_NO
 #no = '%d.%m.%Y %T (%Z)'
+# default: '%d.%m.%Y %T (%Z)'
+# overwritten by: TZ_FMT_PL
+#pl = '%d.%m.%Y %T (%Z)'
 # default: '%d/%m/%Y %T (%Z)'
 # overwritten by: TZ_FMT_PT
 #pt = '%d/%m/%Y %T (%Z)'
@@ -9065,6 +9136,12 @@ level_consent_revoked = 'notice'
 # default: critical
 # overwritten by: EVENT_LEVEL_SCIM_TASK_FAILED
 level_scim_task_failed = 'critical'
+# The level for the generated Event after sending an
+# E-Mail failed.
+#
+# default: critical
+# overwritten by: EVENT_LEVEL_EMAIL_SEND_ERROR
+level_email_send_error = 'critical'
 # The level for the generated Event after Rauthy
 # detected a suspicious API scanning request.
 #
@@ -10143,6 +10220,16 @@ swagger_ui_enable = false
 #validity = 'This link is only valid for a short period of time for security reasons.'
 #expires = 'Link expires:'
 #footer = ''
+
+# The text shown on the button of the E-Mail, e.g. to set a new
+# password. Exists only for: password_new, password_reset
+# default: language specific, e.g. 'Set Password'
+#button = 'Set Password'
+
+# A second button to request a new password or registration link.
+# Exists only for password reset E-Mails for initialized accounts
+# or `email_registered_already`
+#button_text_request_new = 'Request New Link'
 
 [tls]
 ## UI + API TLS

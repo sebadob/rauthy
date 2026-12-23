@@ -1,8 +1,82 @@
 # Changelog
 
-## UNRELEASED
+## v0.38.5
+
+### Security
+
+#### Invalidate All Sessions
+
+An admin can trigger a "invalidate everything" via the sessions view in the Admin UI. This was
+broken because of an invalid SQL query, and it failed to invalidate all refresh tokens, which
+resulted in an error instead of success.
+
+[#2125](https://github.com/sebadob/rauthy/pull/2125)
+
+#### Logout Tokens
+
+It was possible to trigger request storms to an upstream provider through Rauthy, as well as unbound
+memory usage via negative caching. An attacker could submit a forged Logout Token to the `/logout`
+endpoint if an upstream provider was configured. Rauthy had a prevention against invalid JWKS URL
+lookups in place, and it did negative caching. However, since we need to fetch JWKS before we can
+validate such a token, many forged tokens could lead to unbound negative caching on Rauthys side.
+
+This was fixed and mitigated with a complete redesign of the mechanism, and it's much more efficient
+and safe now.
+
+[#2130](https://github.com/sebadob/rauthy/pull/2130)
+
+#### `PUT /roles/{id}`
+
+Rauthy had protection in place for role creation and deletion when the target was the `rauthy_admin`
+role. However, such a validation was missing for `PUT`. This means an admin would have been able to
+create a random group, assign multiple users to it, and then later rename it to `rauthy_admin`,
+which would make all users in this group an admin as well.
+
+This is not really a huge issue, since an admin can do anything at any time anyway, but this is
+prevented now.
+
+[#2131](https://github.com/sebadob/rauthy/pull/2131)
+
+#### User Self-Service Race Condigition
+
+It was theoretically possible to race a user self-service update against an admin update, when the
+admin e.g. disabled a user. When an admin was disabling a user and in the exact same `ms`, the user
+would trigger a self-service update via the Account Dashboard, that could have overwritten the
+disabling via the admin.
+
+It was possible to enforce this race in lab tests, but it was very unlikely in the real world, since
+both requests would need to overlap within `ms` even on a very slow host. However, this was fixed
+with a dedicated DB query for self-service updates.
+
+[#2132](https://github.com/sebadob/rauthy/pull/2132)
+
+#### Upstream Provider Auto-Link
+
+When auto-link for an upstream provider is configured, Rauthy now rejects the link and login, if the
+provider sends `email_verified: false` in the claims. Such a provider should never be configured in
+the first place, and the UI shows a clear warning about this setting, but it's an additional defense
+in-depth.
+
+[#2142](https://github.com/sebadob/rauthy/pull/2142)
 
 ### Changes
+
+#### PoW Update
+
+`spow` was updated behind the scenes. It got an improved algorithm. The difficulty level is
+equivalent to the old setting, but p99 was basically cut in half. Also the floor was raised, so that
+all challenges are much closer together.
+
+#### Small UI Improvements
+
+When you allow access for a device via the `device_code` flow, you will see more information on the
+UI like the signed-in user and the client id / name.
+
+Also, the UI for adding a new upstream provider was slightly reworked and is hopefully a bit more
+clear now.
+
+[#2114](https://github.com/sebadob/rauthy/pull/2114)
+[#2122](https://github.com/sebadob/rauthy/pull/2122)
 
 #### Delete Removed Bootstrap Entries
 
@@ -21,7 +95,23 @@ without the file nothing is ever deleted. Rauthy only reads it, so it works with
 }
 ```
 
-[#1848](https://github.com/sebadob/rauthy/issues/1848)
+```toml
+[bootstrap]
+# If set to `true`, the `clients.json`, `groups.json`,
+# `roles.json` and `scopes.json` inside `bootstrap_dir` are
+# re-applied on every start, and not only against an empty
+# database. Missing entries are created, changed entries are
+# updated. Nothing is deleted, unless a `managed.json` in
+# `bootstrap_dir` lists it and it is gone from its file. Only
+# the primary node does this. Changes to the files need a
+# restart to be applied. Check the book for the details.
+#
+# default: false
+# overwritten by: BOOTSTRAP_RECONCILE
+reconcile = false
+```
+
+[#2102](https://github.com/sebadob/rauthy/issues/2102)
 
 #### Optional Userinfo Endpoint for Auth Providers
 
@@ -30,12 +120,16 @@ claims into its ID token does not need one, and a metadata lookup without it no 
 has no ID token and still requires it. In API responses, `userinfo_endpoint` is `null` for a provider
 without one, which includes ATProto.
 
+[#2127](https://github.com/sebadob/rauthy/issues/2127)
+
 #### Access Token `aud` and `client_id` Claims
 
 When a login grants an RFC 8707 `resource`, the access token's `aud` claim no longer contains the
 client id. It is restricted to the granted resource plus any always-on `default_aud` entries, and
 the client id moves to a new, dedicated `client_id` claim on the access token. Without a granted
 `resource`, `aud` stays as before.
+
+[#2143](https://github.com/sebadob/rauthy/issues/2143)
 
 #### Device Name on the Device Authorization Request
 
@@ -44,12 +138,30 @@ an optional `device_name`, validated like a rename of the device. The approval p
 the client and the signed-in user, and the device is created under it. Without a `device_name`, a
 new device is still named after its id.
 
+[#2138](https://github.com/sebadob/rauthy/issues/2138)
+
 ### Bugfix
 
 - Linking an account to an upstream provider was tracked in a separate cookie. After an abandoned
   link, the next upstream login within 5 minutes was treated as a link and never returned to the
   client. An upstream account with another email could also create a new user instead of failing. A
   link is now part of the single-use callback and must be finished by the session that started it.
+  [#2129](https://github.com/sebadob/rauthy/pull/2129)
+- The `IssuedToken::create` internally looped until success. This was not an issue in the real
+  world, since any DB error would fail the request anyway, but it now only retries on index
+  conflicts.
+  [#2142](https://github.com/sebadob/rauthy/pull/2142)
+- The internal check for `not_recently_used` passwords hat a flaw. It was checking one password too
+  few, and when set to only `1` in the password policy, it would panic.
+  [#2142](https://github.com/sebadob/rauthy/pull/2142)
+- The search endpoint for sessions when you reach the SSP threshold was not working correctly, and
+  always returned `null` values.
+  [#2142](https://github.com/sebadob/rauthy/pull/2142)
+- The password hasher had a regression after a somewhat recent rework. It did not allow multiple
+  concurrent password hashes anymore (`hashing.max_hash_threads`) and it did not warn anymore when
+  `hash_await_warn_time` was exceeded, which should help you find proper values for the password
+  hashing config.
+  [#2142](https://github.com/sebadob/rauthy/pull/2142)
 
 ## v0.38.4
 
