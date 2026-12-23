@@ -4288,6 +4288,9 @@ impl Vars {
             if let Some(v) = t_str(&mut table, "templates", "footer", "") {
                 tpl.footer = Some(v);
             }
+            if let Some(v) = t_str(&mut table, "templates", "button", "") {
+                tpl.button = Some(v.into());
+            }
             if let Some(v) = t_str(&mut table, "templates", "button_text_request_new", "") {
                 tpl.button_text_request_new = Some(v.into());
             }
