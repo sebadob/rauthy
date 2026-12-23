@@ -3,7 +3,6 @@ use crate::{expect_status, expect_status_json};
 use pretty_assertions::assert_eq;
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, VARY};
 use serde::Deserialize;
-use serde_json::Value;
 use std::error::Error;
 
 #[tokio::test]
@@ -191,6 +190,20 @@ async fn test_backup_download_is_complete() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Owned mirror of `rauthy_api_types::sessions::SessionResponse`, which borrows and therefore
+/// cannot be deserialized. The session search must answer in the same shape as `GET /sessions`.
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+struct SessionSearchResult {
+    id: String,
+    user_id: Option<String>,
+    is_mfa: bool,
+    state: String,
+    exp: i64,
+    last_seen: i64,
+    remote_ip: Option<String>,
+}
+
 /// The session search idx is `ILIKE` on Postgres and `LIKE` on SQLite, both case-insensitive, and
 /// the admin session of `get_auth_headers` always talks to the local backend.
 #[tokio::test]
@@ -203,11 +216,18 @@ async fn test_search_sessions_by_ip() -> Result<(), Box<dyn Error>> {
         .headers(auth_headers)
         .send()
         .await?;
-    let sessions = expect_status_json!(res, 200, Vec<Value>);
+    let sessions = expect_status_json!(res, 200, Vec<SessionSearchResult>);
     assert!(
         !sessions.is_empty(),
         "the admin session must be found by IP"
     );
+    for session in &sessions {
+        assert_eq!(
+            session.remote_ip.as_deref(),
+            Some("127.0.0.1"),
+            "every result matches the IP query"
+        );
+    }
 
     Ok(())
 }
