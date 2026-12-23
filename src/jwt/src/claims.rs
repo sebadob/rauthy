@@ -126,6 +126,7 @@ pub struct JwtAccessClaims<'a> {
     // pub scope: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_origins: Option<Vec<&'a str>>,
+    pub client_id: &'a str,
     // user part
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<&'a str>,
@@ -276,6 +277,7 @@ pub const RESERVED_ROOT_CLAIMS: &[&str] = &[
     "did",
     "cnf",
     "allowed_origins",
+    "client_id",
     "roles",
     "groups",
     "custom",
@@ -485,6 +487,7 @@ mod tests {
         let claims = JwtAccessClaims {
             common: common(),
             allowed_origins: None,
+            client_id: "client-id",
             email: Some("a@b.c"),
             email_verified: Some(true),
             roles: None,
@@ -522,6 +525,7 @@ mod tests {
         let claims = JwtAccessClaims {
             common: common(),
             allowed_origins: None,
+            client_id: "client-id",
             email: Some("a@b.c"),
             email_verified: Some(true),
             roles: None,
@@ -549,6 +553,7 @@ mod tests {
             "custom",
             "scope",
             "azp",
+            "client_id",
             "typ",
             "auth_time",
             "amr",
@@ -562,6 +567,7 @@ mod tests {
         assert_eq!(c.get("department").unwrap(), &json!("eng"));
         // borrowed fields survived flatten-based deserialization
         assert_eq!(back.email, Some("a@b.c"));
+        assert_eq!(back.client_id, "client-id");
         assert_eq!(back.common.iss, "https://auth.example.com");
     }
 
@@ -654,6 +660,7 @@ mod tests {
         let mut emitted = JwtAccessClaims {
             common: common(),
             allowed_origins: None,
+            client_id: "client-id",
             email: None,
             email_verified: None,
             roles: None,
