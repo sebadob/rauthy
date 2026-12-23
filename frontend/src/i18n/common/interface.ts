@@ -222,6 +222,7 @@ export interface I18n {
         decline: string;
         desc: string;
         descScopes: string;
+        deviceName: string;
         isAccepted: string;
         isDeclined: string;
         signedInAs: string;

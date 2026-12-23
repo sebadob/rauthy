@@ -4920,7 +4920,6 @@ dependencies = [
  "blake2",
  "chrono",
  "cidr",
- "flume",
  "gethostname",
  "hex",
  "pretty_assertions",

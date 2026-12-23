@@ -13,6 +13,7 @@ use rauthy_api_types::generic::{
     LoginTimeResponse, PasswordHashTimesRequest, PasswordPolicyRequest, PasswordPolicyResponse,
     SearchParams, SearchParamsType,
 };
+use rauthy_api_types::sessions::SessionResponse;
 use rauthy_common::constants::{
     APP_START, APPLICATION_JSON, CSRF_HEADER, HEADER_ALLOW_ALL_ORIGINS, IDX_LOGIN_TIME,
     PWD_CSRF_HEADER, RAUTHY_VERSION, VARY_ENCODING,
@@ -421,13 +422,20 @@ pub async fn get_search(
     let limit = i64::from(params.limit.unwrap_or(100));
     match params.ty {
         SearchParamsType::Session => {
-            let res = Session::search(&params.idx, &params.q, limit)
-                .await?
-                .into_iter()
-                // make sure to never leak CSRF tokens
-                .map(|mut s| s.csrf_token = String::default())
+            let sessions = Session::search(&params.idx, &params.q, limit).await?;
+            let resp = sessions
+                .iter()
+                .map(|s| SessionResponse {
+                    id: &s.id,
+                    user_id: s.user_id.as_deref(),
+                    is_mfa: s.is_mfa_completed(),
+                    state: rauthy_api_types::sessions::SessionState::from(s.state().unwrap()),
+                    exp: s.exp,
+                    last_seen: s.last_seen,
+                    remote_ip: s.remote_ip.as_deref(),
+                })
                 .collect::<Vec<_>>();
-            Ok(HttpResponse::Ok().json(res))
+            Ok(HttpResponse::Ok().json(resp))
         }
         SearchParamsType::User => {
             let res = User::search(&params.idx, &params.q, limit).await?;

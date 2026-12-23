@@ -5,8 +5,8 @@ use actix_web::HttpRequest;
 use actix_web::http::header;
 use rauthy_common::constants::PASSWORD_MAX_LEN;
 use rauthy_common::regex::{
-    RE_ALNUM, RE_ALNUM_64, RE_BASE64, RE_CLIENT_ID, RE_CODE_CHALLENGE_METHOD, RE_CODE_VERIFIER,
-    RE_LOWERCASE, RE_RESOURCE, RE_SCOPE_SPACE, RE_URI,
+    RE_ALNUM, RE_ALNUM_64, RE_BASE64, RE_CLIENT_ID, RE_CLIENT_NAME, RE_CODE_CHALLENGE_METHOD,
+    RE_CODE_VERIFIER, RE_LOWERCASE, RE_RESOURCE, RE_SCOPE_SPACE, RE_URI,
 };
 use rauthy_common::utils::base64_decode;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -427,6 +427,15 @@ pub struct DeviceGrantRequest {
     /// Validation: `[a-zA-Z0-9,.:/_-&?=~!$'()*+%@]+$` (no `#`; RFC 8707 forbids a fragment)
     #[validate(regex(path = "*RE_RESOURCE", code = "[a-zA-Z0-9,.:/_-&?=~!$'()*+%@]+$"))]
     pub resource: Option<String>,
+    /// The name the device gives itself. It is shown on the approval page and becomes the first
+    /// name of the device. Without it, the device is named after its id.
+    ///
+    /// Validation: `[\p{L}\p{M}\p{N}\p{Zs}()._-]{2,128}`
+    #[validate(regex(
+        path = "*RE_CLIENT_NAME",
+        code = "[\\p{L}\\p{M}\\p{N}\\p{Zs}()._-]{2,128}"
+    ))]
+    pub device_name: Option<String>,
 }
 
 #[derive(Deserialize, Validate, ToSchema)]
@@ -610,6 +619,9 @@ pub struct DeviceVerifyResponse {
     pub client_name: Option<String>,
     /// The E-Mail of the logged-in user, who would accept the request.
     pub user_email: String,
+    /// The name the device gave itself when it started the flow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]

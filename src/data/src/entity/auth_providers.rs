@@ -1603,6 +1603,16 @@ impl AuthProviderIdClaims<'_> {
         } else {
             match User::find_by_email(email.clone()).await {
                 Ok(mut user) => {
+                    // An unverified upstream email must never auto-link, because anyone can
+                    // register an address upstream without controlling it, and the local match
+                    // would become an account takeover.
+                    if provider.auto_link && self.email_verified == Some(false) {
+                        return Err(ErrorResponse::new(
+                            ErrorResponseType::Forbidden,
+                            "The upstream email is not verified, cannot auto-link the account",
+                        ));
+                    }
+
                     // ATProto can never auto-link: its email comes from a user-hosted document
                     // and cannot be verified, so linking a matching account would be an account
                     // takeover.

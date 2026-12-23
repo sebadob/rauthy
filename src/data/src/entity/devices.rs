@@ -303,6 +303,9 @@ pub struct DeviceAuthCode {
     /// RFC 8707 resource indicator validated at the device authorization request. It becomes
     /// part of the access token `aud`. After `client_created_micros` for the same reason.
     pub resource: Option<String>,
+    /// The name the device gave itself at the device authorization request. It becomes the first
+    /// `DeviceEntity::name`.
+    pub device_name: Option<String>,
 }
 
 impl DeviceAuthCode {
@@ -314,6 +317,7 @@ impl DeviceAuthCode {
         client_secret: Option<String>,
         nonce: Option<String>,
         resource: Option<String>,
+        device_name: Option<String>,
     ) -> Result<Self, ErrorResponse> {
         let now = Utc::now();
         let ttl = RauthyConfig::get().vars.device_grant.code_lifetime;
@@ -330,6 +334,7 @@ impl DeviceAuthCode {
             client_secret,
             warnings: 0,
             resource,
+            device_name,
         };
 
         DB::hql()
@@ -459,6 +464,7 @@ mod tests {
             client_secret: None,
             warnings: 0,
             resource: None,
+            device_name: None,
         };
 
         assert!(code.is_for_client(&client("client_1", Some(1))));

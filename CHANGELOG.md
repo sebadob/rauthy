@@ -37,6 +37,13 @@ client id. It is restricted to the granted resource plus any always-on `default_
 the client id moves to a new, dedicated `client_id` claim on the access token. Without a granted
 `resource`, `aud` stays as before.
 
+#### Device Name on the Device Authorization Request
+
+A device can name itself when it starts the device authorization grant. `POST /oidc/device` accepts
+an optional `device_name`, validated like a rename of the device. The approval page shows it beside
+the client and the signed-in user, and the device is created under it. Without a `device_name`, a
+new device is still named after its id.
+
 ### Bugfix
 
 - Linking an account to an upstream provider was tracked in a separate cookie. After an abandoned
