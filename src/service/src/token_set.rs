@@ -237,10 +237,14 @@ impl TokenSet {
             None
         };
 
-        // RFC 8707: the access token audience is the client itself, plus any always-on
-        // `default_aud` entries, plus the granted `resource` (de-duplicated).
-        let mut auds: Vec<Cow<'_, str>> = Vec::with_capacity(1);
-        auds.push(Cow::Borrowed(client.id.as_str()));
+        // RFC 8707: with a granted `resource`, the audience is restricted to it plus the
+        // always-on `default_aud` entries - the client itself moves to its dedicated
+        // `client_id` claim. Without one, the audience stays the client plus `default_aud`
+        // (de-duplicated).
+        let mut auds: Vec<Cow<'_, str>> = Vec::with_capacity(2);
+        if resource.is_none() {
+            auds.push(Cow::Borrowed(client.id.as_str()));
+        }
         for a in client.default_aud_iter() {
             if !auds.iter().any(|x| x.as_ref() == a) {
                 auds.push(Cow::Borrowed(a));
@@ -273,6 +277,7 @@ impl TokenSet {
                     .map(|jkt| JktClaim { jkt: &jkt.0 }),
             },
             allowed_origins: None,
+            client_id: client.id.as_str(),
             email,
             email_verified,
             roles,

@@ -30,6 +30,13 @@ claims into its ID token does not need one, and a metadata lookup without it no 
 has no ID token and still requires it. In API responses, `userinfo_endpoint` is `null` for a provider
 without one, which includes ATProto.
 
+#### Access Token `aud` and `client_id` Claims
+
+When a login grants an RFC 8707 `resource`, the access token's `aud` claim no longer contains the
+client id. It is restricted to the granted resource plus any always-on `default_aud` entries, and
+the client id moves to a new, dedicated `client_id` claim on the access token. Without a granted
+`resource`, `aud` stays as before.
+
 ### Bugfix
 
 - Linking an account to an upstream provider was tracked in a separate cookie. After an abandoned

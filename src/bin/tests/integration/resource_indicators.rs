@@ -212,7 +212,8 @@ async fn test_resource_indicators() -> Result<(), Box<dyn Error>> {
     assert!(arr.iter().any(|v| v.as_str() == Some(id.as_str())));
     assert!(arr.iter().any(|v| v.as_str() == Some(DEFAULT_AUD)));
 
-    // (2) an allowed `resource` -> it is added to `aud`
+    // (2) an allowed `resource` -> `aud` is the `default_aud` plus the resource, and the
+    // client itself moves to the dedicated `client_id` claim
     token_req.resource = Some(RES_A.to_string());
     let res = http.post(&url_token).form(&token_req).send().await?;
     let ts = expect_status_json!(res, 200, TokenSet);
@@ -220,6 +221,14 @@ async fn test_resource_indicators() -> Result<(), Box<dyn Error>> {
     let arr = aud.as_array().expect("`aud` array");
     assert!(arr.iter().any(|v| v.as_str() == Some(RES_A)));
     assert!(arr.iter().any(|v| v.as_str() == Some(DEFAULT_AUD)));
+    assert!(
+        !arr.iter().any(|v| v.as_str() == Some(id.as_str())),
+        "the client must leave `aud` once a resource is granted: {aud}"
+    );
+    assert_eq!(
+        decode_claims(&ts.access_token)["client_id"],
+        serde_json::json!(id)
+    );
 
     // (3) a disallowed `resource` -> `invalid_target` (HTTP 400)
     token_req.resource = Some(RES_B.to_string());
@@ -344,6 +353,14 @@ async fn test_resource_survives_authorize_refresh() -> Result<(), Box<dyn Error>
     assert!(
         aud_contains(&ts.access_token, RES_REFRESH),
         "initial access token `aud` must contain the requested resource"
+    );
+    assert!(
+        !aud_contains(&ts.access_token, &id),
+        "the client must leave `aud` once a resource is granted"
+    );
+    assert_eq!(
+        decode_claims(&ts.access_token)["client_id"],
+        serde_json::json!(id)
     );
 
     // silent re-auth via `POST /oidc/authorize/refresh` on the SAME session, same `resource`
@@ -478,7 +495,11 @@ async fn test_resource_indicators_device_code() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     let ts = expect_status_json!(res, 200, TokenSet);
-    assert_eq!(decode_aud(&ts.access_token), serde_json::json!([id, RES_A]));
+    assert_eq!(decode_aud(&ts.access_token), serde_json::json!(RES_A));
+    assert_eq!(
+        decode_claims(&ts.access_token)["client_id"],
+        serde_json::json!(id)
+    );
 
     // a refresh without `resource` keeps the audience
     let res = http
@@ -487,7 +508,7 @@ async fn test_resource_indicators_device_code() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     let ts = expect_status_json!(res, 200, TokenSet);
-    assert_eq!(decode_aud(&ts.access_token), serde_json::json!([id, RES_A]));
+    assert_eq!(decode_aud(&ts.access_token), serde_json::json!(RES_A));
 
     // a refresh cannot switch to another `resource`, and the refresh token stays usable
     let refresh_token = ts.refresh_token.unwrap();
@@ -506,7 +527,7 @@ async fn test_resource_indicators_device_code() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     let ts = expect_status_json!(res, 200, TokenSet);
-    assert_eq!(decode_aud(&ts.access_token), serde_json::json!([id, RES_A]));
+    assert_eq!(decode_aud(&ts.access_token), serde_json::json!(RES_A));
 
     // omitting the `resource` on the token request still applies the bound one
     let device_code =
@@ -518,7 +539,7 @@ async fn test_resource_indicators_device_code() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     let ts = expect_status_json!(res, 200, TokenSet);
-    assert_eq!(decode_aud(&ts.access_token), serde_json::json!([id, RES_A]));
+    assert_eq!(decode_aud(&ts.access_token), serde_json::json!(RES_A));
 
     delete_client(&auth_headers, id).await?;
     user.delete().await?;
