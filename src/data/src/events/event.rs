@@ -314,6 +314,26 @@ impl From<EventType> for rauthy_api_types::events::EventType {
 }
 
 impl EventType {
+    fn change_level(&self) -> EventLevel {
+        let events = &RauthyConfig::get().vars.events;
+        let level = match self {
+            Self::GroupCreated => &events.level_group_created,
+            Self::GroupUpdated => &events.level_group_updated,
+            Self::GroupDeleted => &events.level_group_deleted,
+            Self::RoleCreated => &events.level_role_created,
+            Self::RoleUpdated => &events.level_role_updated,
+            Self::RoleDeleted => &events.level_role_deleted,
+            Self::UserGroupsChanged => &events.level_user_groups_changed,
+            Self::UserRolesChanged => &events.level_user_roles_changed,
+            Self::UserDeleted => &events.level_user_deleted,
+            typ => {
+                error!("No configured change event level for {typ:?}");
+                return EventLevel::default();
+            }
+        };
+        level.clone()
+    }
+
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
@@ -1182,6 +1202,88 @@ impl Event {
     }
 
     #[must_use]
+    pub fn group_created(name: String) -> Self {
+        let typ = EventType::GroupCreated;
+        Self::new(typ.change_level(), typ, None, None, Some(name))
+    }
+
+    #[must_use]
+    pub fn group_updated(old_name: &str, new_name: &str) -> Self {
+        let typ = EventType::GroupUpdated;
+        Self::new(
+            typ.change_level(),
+            typ,
+            None,
+            None,
+            Some(format!("{old_name} -> {new_name}")),
+        )
+    }
+
+    #[must_use]
+    pub fn group_deleted(name: String) -> Self {
+        let typ = EventType::GroupDeleted;
+        Self::new(typ.change_level(), typ, None, None, Some(name))
+    }
+
+    #[must_use]
+    pub fn role_created(name: String) -> Self {
+        let typ = EventType::RoleCreated;
+        Self::new(typ.change_level(), typ, None, None, Some(name))
+    }
+
+    #[must_use]
+    pub fn role_updated(old_name: &str, new_name: &str) -> Self {
+        let typ = EventType::RoleUpdated;
+        Self::new(
+            typ.change_level(),
+            typ,
+            None,
+            None,
+            Some(format!("{old_name} -> {new_name}")),
+        )
+    }
+
+    #[must_use]
+    pub fn role_deleted(name: String) -> Self {
+        let typ = EventType::RoleDeleted;
+        Self::new(typ.change_level(), typ, None, None, Some(name))
+    }
+
+    #[must_use]
+    pub fn user_groups_changed(email: &str, old: Option<&str>, new: Option<&str>) -> Self {
+        let old = old.filter(|s| !s.is_empty()).unwrap_or("none");
+        let new = new.filter(|s| !s.is_empty()).unwrap_or("none");
+        let typ = EventType::UserGroupsChanged;
+        Self::new(
+            typ.change_level(),
+            typ,
+            None,
+            None,
+            Some(format!("{email}: {old} -> {new}")),
+        )
+    }
+
+    #[must_use]
+    pub fn user_roles_changed(email: &str, old: &str, new: &str) -> Self {
+        let old = if old.is_empty() { "none" } else { old };
+        let new = if new.is_empty() { "none" } else { new };
+        let typ = EventType::UserRolesChanged;
+        Self::new(
+            typ.change_level(),
+            typ,
+            None,
+            None,
+            Some(format!("{email}: {old} -> {new}")),
+        )
+    }
+
+    #[must_use]
+    pub fn user_deleted(email: String) -> Self {
+        let typ = EventType::UserDeleted;
+        Self::new(typ.change_level(), typ, None, None, Some(email))
+    }
+
+    #[must_use]
     pub fn fmt_data(&self) -> String {
         match self.typ {
             EventType::InvalidLogins => format!("Counter: {}", self.data.unwrap_or_default()),
@@ -1260,34 +1362,6 @@ impl Event {
             | EventType::UserRolesChanged
             | EventType::UserDeleted => self.text.clone().unwrap_or_default(),
         }
-    }
-
-    /// Sends a group, role, membership or user deletion event at its configured level.
-    pub async fn emit(typ: EventType, text: String) {
-        let Some(config) = RauthyConfig::try_get() else {
-            return;
-        };
-        let events = &config.vars.events;
-        let level = match typ {
-            EventType::GroupCreated => &events.level_group_created,
-            EventType::GroupUpdated => &events.level_group_updated,
-            EventType::GroupDeleted => &events.level_group_deleted,
-            EventType::RoleCreated => &events.level_role_created,
-            EventType::RoleUpdated => &events.level_role_updated,
-            EventType::RoleDeleted => &events.level_role_deleted,
-            EventType::UserGroupsChanged => &events.level_user_groups_changed,
-            EventType::UserRolesChanged => &events.level_user_roles_changed,
-            EventType::UserDeleted => &events.level_user_deleted,
-            typ => {
-                error!("Event::emit() has no configured level for {typ:?}");
-                return;
-            }
-        };
-
-        // The mutation has committed. Event::send logs delivery failures.
-        let _ = Self::new(level.clone(), typ, None, None, Some(text))
-            .send()
-            .await;
     }
 
     #[inline(always)]

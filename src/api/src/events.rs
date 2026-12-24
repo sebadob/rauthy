@@ -131,7 +131,6 @@ pub async fn post_event_test(
     #[cfg(debug_assertions)]
     if RauthyConfig::get().vars.dev.dev_mode {
         use rauthy_data::entity::failed_scim_tasks::ScimAction;
-        use rauthy_data::events::event::EventType;
         use std::net::IpAddr;
 
         // in debug + dev mode, we want to generate one event of each type
@@ -185,25 +184,21 @@ pub async fn post_event_test(
         .await?;
         Event::test(ip).send().await?;
 
-        for (typ, text) in [
-            (EventType::GroupCreated, "group"),
-            (EventType::GroupUpdated, "group -> team"),
-            (EventType::GroupDeleted, "team"),
-            (EventType::RoleCreated, "reader"),
-            (EventType::RoleUpdated, "reader -> editor"),
-            (EventType::RoleDeleted, "editor"),
-            (
-                EventType::UserGroupsChanged,
-                "dummy@example.com: none -> group",
-            ),
-            (
-                EventType::UserRolesChanged,
-                "dummy@example.com: none -> reader",
-            ),
-            (EventType::UserDeleted, "dummy@example.com"),
-        ] {
-            Event::emit(typ, text.to_string()).await;
-        }
+        Event::group_created("group".to_string()).send().await?;
+        Event::group_updated("group", "team").send().await?;
+        Event::group_deleted("team".to_string()).send().await?;
+        Event::role_created("reader".to_string()).send().await?;
+        Event::role_updated("reader", "editor").send().await?;
+        Event::role_deleted("editor".to_string()).send().await?;
+        Event::user_groups_changed("dummy@example.com", None, Some("group"))
+            .send()
+            .await?;
+        Event::user_roles_changed("dummy@example.com", "", "reader")
+            .send()
+            .await?;
+        Event::user_deleted("dummy@example.com".to_string())
+            .send()
+            .await?;
 
         let old_email = "old@mail";
         let new_mail = "new@mail";

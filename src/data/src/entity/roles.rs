@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
 use crate::entity::users::User;
-use crate::events::event::{Event, EventType};
+use crate::events::event::Event;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
@@ -60,7 +60,7 @@ impl Role {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
 
-        Event::emit(EventType::RoleCreated, new_role.name.clone()).await;
+        let _ = Event::role_created(new_role.name.clone()).send().await;
         Ok(new_role)
     }
 
@@ -107,7 +107,7 @@ impl Role {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
-        Event::emit(EventType::RoleDeleted, role.name).await;
+        let _ = Event::role_deleted(role.name).send().await;
         Ok(())
     }
 
@@ -170,11 +170,7 @@ impl Role {
             }
 
             DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
-            Event::emit(
-                EventType::RoleUpdated,
-                format!("{} -> {}", role.name, new_role.name),
-            )
-            .await;
+            let _ = Event::role_updated(&role.name, &new_role.name).send().await;
             return Ok(new_role);
         }
 
@@ -215,11 +211,7 @@ impl Role {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
-        Event::emit(
-            EventType::RoleUpdated,
-            format!("{} -> {}", role.name, new_role.name),
-        )
-        .await;
+        let _ = Event::role_updated(&role.name, &new_role.name).send().await;
         Ok(new_role)
     }
 }

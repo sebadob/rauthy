@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
 use crate::entity::users::User;
-use crate::events::event::{Event, EventType};
+use crate::events::event::Event;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
@@ -61,7 +61,7 @@ impl Group {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS))]).await?;
 
-        Event::emit(EventType::GroupCreated, new_group.name.clone()).await;
+        let _ = Event::group_created(new_group.name.clone()).send().await;
         Ok(new_group)
     }
 
@@ -101,7 +101,7 @@ impl Group {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
 
-        Event::emit(EventType::GroupDeleted, group.name).await;
+        let _ = Event::group_deleted(group.name).send().await;
         Ok(())
     }
 
@@ -166,11 +166,9 @@ impl Group {
             }
 
             DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS))]).await?;
-            Event::emit(
-                EventType::GroupUpdated,
-                format!("{} -> {}", group.name, new_group.name),
-            )
-            .await;
+            let _ = Event::group_updated(&group.name, &new_group.name)
+                .send()
+                .await;
             return Ok(new_group);
         }
 
@@ -217,11 +215,9 @@ impl Group {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
 
-        Event::emit(
-            EventType::GroupUpdated,
-            format!("{} -> {}", group.name, new_group.name),
-        )
-        .await;
+        let _ = Event::group_updated(&group.name, &new_group.name)
+            .send()
+            .await;
         Ok(new_group)
     }
 }

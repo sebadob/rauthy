@@ -19,7 +19,7 @@ use crate::entity::tos_user_accept::ToSUserAccept;
 use crate::entity::users_values::UserValues;
 use crate::entity::webauthn::auth_req::WebauthnServiceReq;
 use crate::entity::webauthn::passkey::PasskeyEntity;
-use crate::events::event::{Event, EventType};
+use crate::events::event::Event;
 use crate::html::templates::{HtmlTemplate, UserEmailChangeConfirmHtml};
 use crate::rauthy_config::RauthyConfig;
 use crate::{MfaMethod, MfaMethods};
@@ -609,7 +609,10 @@ WHERE user_id = $1
             error!(user_id = self.id, ?err, "Error counting a deleted user");
         }
 
-        Event::emit(EventType::UserDeleted, self.email.clone()).await;
+        // Unit tests with `init_test_hiqlite` do not initialize `RauthyConfig`.
+        if RauthyConfig::try_get().is_some() {
+            let _ = Event::user_deleted(self.email.clone()).send().await;
+        }
 
         // Only once the user is gone: a failed delete keeps the user with its picture. The
         // picture is not referenced anymore, so a failure here leaves an orphan, not an error.
@@ -1865,19 +1868,22 @@ LIMIT $2"
             csv.split(',').filter(|name| !name.is_empty()).collect()
         }
 
-        for (typ, old, new) in [
-            (
-                EventType::UserGroupsChanged,
-                old_groups.unwrap_or_default(),
-                self.groups.as_deref().unwrap_or_default(),
-            ),
-            (EventType::UserRolesChanged, old_roles, self.roles.as_str()),
-        ] {
-            if old != new && members(old) != members(new) {
-                let old = if old.is_empty() { "none" } else { old };
-                let new = if new.is_empty() { "none" } else { new };
-                Event::emit(typ, format!("{}: {old} -> {new}", self.email)).await;
-            }
+        if RauthyConfig::try_get().is_none() {
+            return;
+        }
+
+        let old_g = old_groups.unwrap_or_default();
+        let new_g = self.groups.as_deref().unwrap_or_default();
+        if old_g != new_g && members(old_g) != members(new_g) {
+            let _ = Event::user_groups_changed(&self.email, old_groups, self.groups.as_deref())
+                .send()
+                .await;
+        }
+
+        if old_roles != self.roles && members(old_roles) != members(&self.roles) {
+            let _ = Event::user_roles_changed(&self.email, old_roles, &self.roles)
+                .send()
+                .await;
         }
     }
 
