@@ -49,6 +49,10 @@ async fn test_ip_blacklist() -> Result<(), Box<dyn Error>> {
     // - wait 1 second
     // - we should have access again
 
+    // Baseline scrape before blacklisting, so the window's effect on the route counters can be
+    // compared afterwards.
+    let metrics_before = scrape_metrics(&client).await?;
+
     // blacklist for 2 seconds
     let exp = Utc::now().add(chrono::Duration::seconds(2)).timestamp();
     let payload = IpBlacklistRequest { ip, exp };
@@ -78,13 +82,53 @@ async fn test_ip_blacklist() -> Result<(), Box<dyn Error>> {
     // - wait 1 second
     tokio::time::sleep(Duration::from_secs(1)).await;
 
-    // - we should have access again
-    let res = client
-        .get(&url)
-        .headers(auth_headers.clone())
-        .send()
-        .await?;
-    expect_status!(res, 200);
+    // - we should have access again; the scrape doubles as the access check
+    let metrics_after = scrape_metrics(&client).await?;
+
+    // The blacklisted request above must not appear in the route counters: the blacklist
+    // middleware runs before the metrics middleware and answers 429 for blacklisted sources.
+    let series = series_line;
+    assert_eq!(
+        series(
+            &metrics_after,
+            "requests_total{group=\"admin\",method=\"get\"}"
+        ),
+        series(
+            &metrics_before,
+            "requests_total{group=\"admin\",method=\"get\"}"
+        ),
+        "a blacklisted request was counted in requests_total"
+    );
+    assert_eq!(
+        series(
+            &metrics_after,
+            "responses_total{group=\"admin\",status_class=\"4xx\"}"
+        ),
+        series(
+            &metrics_before,
+            "responses_total{group=\"admin\",status_class=\"4xx\"}"
+        ),
+        "a blacklisted response was counted in responses_total"
+    );
 
     Ok(())
+}
+
+/// Scrapes `/metrics` with the test bearer token from `config-test.toml`.
+async fn scrape_metrics(client: &reqwest::Client) -> Result<String, Box<dyn Error>> {
+    let url = format!("{}/metrics", get_backend_url().trim_end_matches("/auth/v1"));
+    let res = client
+        .get(&url)
+        .header(
+            reqwest::header::AUTHORIZATION,
+            "Bearer integration_metrics_token",
+        )
+        .send()
+        .await?;
+    let res = expect_status!(res, 200);
+    Ok(res.text().await?)
+}
+
+fn series_line<'a>(body: &'a str, prefix: &str) -> Option<&'a str> {
+    body.lines().find(|line| line.starts_with(prefix))
 }

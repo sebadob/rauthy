@@ -1,5 +1,6 @@
-use crate::database::DB;
+use crate::database::{Cache, DB};
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use rauthy_common::constants::IDX_FAILED_BACKCHANNEL_LOGOUT_COUNT;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;
@@ -16,6 +17,34 @@ pub struct FailedBackchannelLogout {
 }
 
 impl FailedBackchannelLogout {
+    pub async fn count() -> Result<i64, ErrorResponse> {
+        let client = DB::hql();
+
+        if let Some(count) = client
+            .counter_get(Cache::App, IDX_FAILED_BACKCHANNEL_LOGOUT_COUNT)
+            .await?
+        {
+            return Ok(count);
+        }
+
+        let sql = sql!("SELECT COUNT(*) AS count FROM failed_backchannel_logouts");
+        let count: i64 = if is_hiqlite() {
+            client
+                .query_raw(sql, params!())
+                .await?
+                .remove(0)
+                .get("count")
+        } else {
+            DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
+        };
+
+        client
+            .counter_set(Cache::App, IDX_FAILED_BACKCHANNEL_LOGOUT_COUNT, count)
+            .await?;
+
+        Ok(count)
+    }
+
     pub async fn upsert(
         client_id: String,
         sub: Option<String>,

@@ -121,6 +121,15 @@ pub const CACHE_TTL_ATPROTO: Option<i64> = Some(900);
 /// does not trigger a fresh DNS or directory lookup on every attempt. Kept short so a transient
 /// network failure clears quickly instead of locking the identifier out for a minute.
 pub const CACHE_TTL_ATPROTO_NEGATIVE: Option<i64> = Some(30);
+/// Cache TTL for the `/metrics` values that are not backed by distributed counters: the issued
+/// token active count, the active session count, the magic link counts, the blacklisted IP count,
+/// and the TLS certificate expiry. Kept short so a scrape arriving within the TTL reuses one
+/// cached value instead of firing a fresh COUNT or certificate re-read.
+///
+/// Metrics are usually scraped in 30 second intervals, and 29 means we will get fresh data for each
+/// "proper" new scrape without overloading the DB with many queries each time for concurrent
+/// requests for whatever reason.
+pub const CACHE_TTL_METRICS: Option<i64> = Some(29);
 /// The delay a database write waits before it invalidates the cache entries it changed. A
 /// concurrent cache fill reads the database and only then puts its snapshot, and that put can
 /// land after the write has invalidated. The delay orders the write's delete after the put of
@@ -151,6 +160,33 @@ pub const IDX_SESSIONS: &str = "sessions";
 pub const IDX_SMTP_OAUTH_TOKEN: &str = "smtp_oauth_token";
 pub const IDX_USERS: &str = "users_";
 pub const IDX_USER_COUNT: &str = "users_count_total";
+pub const IDX_CLIENT_COUNT: &str = "clients_count_total";
+pub const IDX_GROUP_COUNT: &str = "groups_count_total";
+pub const IDX_ROLE_COUNT: &str = "roles_count_total";
+pub const IDX_SCOPE_COUNT: &str = "scopes_count_total";
+pub const IDX_DEVICE_COUNT: &str = "devices_count_total";
+pub const IDX_PAM_HOST_COUNT: &str = "pam_hosts_count_total";
+pub const IDX_PAM_GROUP_COUNT: &str = "pam_groups_count_total";
+pub const IDX_PAM_USER_COUNT: &str = "pam_users_count_total";
+pub const IDX_FAILED_SCIM_TASK_COUNT: &str = "failed_scim_tasks_count_total";
+pub const IDX_FAILED_BACKCHANNEL_LOGOUT_COUNT: &str = "failed_backchannel_logouts_count_total";
+/// Cache key for the `/metrics` issued token active count, refreshed on a short TTL.
+pub const IDX_ISSUED_TOKEN_ACTIVE_COUNT: &str = "issued_tokens_active_count";
+/// Cache key for the `/metrics` count of expired, never-used magic links, which the cleanup
+/// scheduler removes. Refreshed on a short TTL because the active-to-expired flip is time-based.
+pub const IDX_MAGIC_LINK_EXPIRED_UNUSED_COUNT: &str = "magic_links_expired_unused_count";
+/// Cache key for the `/metrics` count of used magic links. Refreshed on a short TTL.
+pub const IDX_MAGIC_LINK_USED_COUNT: &str = "magic_links_used_count";
+/// Cache key for the `/metrics` active session count. Refreshed on a short TTL because session
+/// churn is high and the count only needs scrape freshness.
+pub const IDX_SESSION_ACTIVE_COUNT: &str = "sessions_active_count";
+/// Cache key for the `/metrics` blacklisted IP count. Refreshed on a short TTL so a scrape does
+/// not deserialize the whole blacklist map on every request.
+pub const IDX_IP_BLACKLIST_COUNT: &str = "ip_blacklist_count";
+
+/// Cache key for the `/metrics` TLS certificate expiry timestamp.
+pub const IDX_TLS_CERT_EXPIRY: &str = "tls_cert_expiry";
+
 pub const IDX_USERS_VALUES: &str = "users_values_";
 pub const IDX_USER_ATTR_CONFIG: &str = "user_attrs_";
 pub const IDX_WEBAUTHN: &str = "webauthn_";

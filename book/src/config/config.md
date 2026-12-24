@@ -3061,28 +3061,14 @@ proxy_mode = false
 # overwritten by: ADDITIONAL_ALLOWED_ORIGIN_SCHEMES - single String, \n separated values
 #additional_allowed_origin_schemes = ['tauri', 'myapp']
 
-# To enable or disable the additional HTTP server to expose
-# the /metrics endpoint.
+# A bearer token that authorizes `/metrics` scrapes. A scrape can also
+# authenticate with an admin session or an API key with `Events` read
+# rights. When unset, Rauthy generates a random token at startup and logs
+# it. Set it to `$SECRETS` to read the value from the secrets file.
 #
-# default: false
-# overwritten by: METRICS_ENABLE
-metrics_enable = false
-
-# The IP address to listen on for the /metrics endpoint.
-# You do not want to expose your metrics on a publicly
-# reachable endpoint!
-#
-# default: '0.0.0.0'
-# overwritten by: METRICS_ADDR
-#metrics_addr = '0.0.0.0'
-
-# The port to listen on for the /metrics endpoint.
-# You do not want to expose your metrics on a publicly
-# reachable endpoint!
-#
-# default: 9090
-# overwritten by: METRICS_PORT
-#metrics_port = 9090
+# default: generated
+# overwritten by: METRICS_TOKEN
+#metrics_token = '$SECRETS'
 
 # Can be set to `true` to enable the Swagger UI.
 # This will consume ~13mb of additional memory.

@@ -19,7 +19,8 @@ use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::generic::SearchParamsIdx;
 use rauthy_common::constants::{
-    CACHE_TTL_SESSION, COOKIE_SESSION, COOKIE_SESSION_FED_CM, CSRF_HEADER,
+    CACHE_TTL_METRICS, CACHE_TTL_SESSION, COOKIE_SESSION, COOKIE_SESSION_FED_CM, CSRF_HEADER,
+    IDX_SESSION_ACTIVE_COUNT,
 };
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::get_rand;
@@ -158,6 +159,36 @@ impl MfaAssurance {
 
 // CRUD
 impl Session {
+    pub async fn find_active_count() -> Result<i64, ErrorResponse> {
+        let client = DB::hql();
+        if let Some(count) = client.get(Cache::App, IDX_SESSION_ACTIVE_COUNT).await? {
+            return Ok(count);
+        }
+        let sql = sql!("SELECT COUNT(*) AS count FROM sessions WHERE state = 'auth' AND exp > $1");
+        let now = Utc::now().timestamp();
+        let count: i64 = if is_hiqlite() {
+            client
+                .query_raw(sql, params!(now))
+                .await?
+                .remove(0)
+                .get("count")
+        } else {
+            DB::pg_query_rows(sql, &[&now], 1)
+                .await?
+                .remove(0)
+                .get("count")
+        };
+        client
+            .put(
+                Cache::App,
+                IDX_SESSION_ACTIVE_COUNT,
+                &count,
+                CACHE_TTL_METRICS,
+            )
+            .await?;
+        Ok(count)
+    }
+
     pub async fn delete(self) -> Result<(), ErrorResponse> {
         let sql = sql!("DELETE FROM sessions WHERE id = $1");
         if is_hiqlite() {

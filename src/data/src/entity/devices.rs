@@ -4,14 +4,14 @@ use crate::rauthy_config::RauthyConfig;
 use chrono::{DateTime, Utc};
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::users::DeviceResponse;
-use rauthy_common::constants::DEVICE_KEY_LENGTH;
+use rauthy_common::constants::{DEVICE_KEY_LENGTH, IDX_DEVICE_COUNT};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::get_rand;
 use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};
 use std::ops::{Add, Sub};
-use tracing::info;
+use tracing::{error, info};
 
 /// The statements of [`DeviceEntity::delete_refresh_tokens`], in the order its diagram draws them:
 /// [`DeviceEntity::update_exp`] may only move a device's expiries forward while that reset has not
@@ -42,6 +42,54 @@ pub struct DeviceEntity {
 }
 
 impl DeviceEntity {
+    pub async fn count() -> Result<i64, ErrorResponse> {
+        let client = DB::hql();
+
+        if let Some(count) = client.counter_get(Cache::App, IDX_DEVICE_COUNT).await? {
+            return Ok(count);
+        }
+
+        let sql = sql!("SELECT COUNT(*) AS count FROM devices");
+        let count: i64 = if is_hiqlite() {
+            client
+                .query_raw(sql, params!())
+                .await?
+                .remove(0)
+                .get("count")
+        } else {
+            DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
+        };
+
+        client
+            .counter_set(Cache::App, IDX_DEVICE_COUNT, count)
+            .await?;
+
+        Ok(count)
+    }
+
+    // `counter_add` starts from the delta on a missing key, so `count` initializes the counter
+    // from the database first. Counter errors only log, the reconcile scheduler bounds drift.
+    async fn count_inc() {
+        if let Err(err) = Self::count().await {
+            error!(?err, "Error initializing the device count");
+        }
+        if let Err(err) = DB::hql().counter_add(Cache::App, IDX_DEVICE_COUNT, 1).await {
+            error!(?err, "Error incrementing the device count");
+        }
+    }
+
+    async fn count_dec_batch(rows: i64) {
+        if let Err(err) = Self::count().await {
+            error!(?err, "Error initializing the device count");
+        }
+        if let Err(err) = DB::hql()
+            .counter_add(Cache::App, IDX_DEVICE_COUNT, -rows)
+            .await
+        {
+            error!(?err, "Error decrementing the device count");
+        }
+    }
+
     /// `false` if `client` was deleted and recreated since the device was authorized.
     #[must_use]
     pub fn is_for_client(&self, client: &Client) -> bool {
@@ -108,6 +156,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
             .await?;
         }
 
+        Self::count_inc().await;
+
         Ok(())
     }
 
@@ -149,16 +199,22 @@ WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)"
             DB::pg_execute(sql, &[&exp]).await?
         };
         info!("Cleaned up {} expires devices", rows_affected);
+        if rows_affected > 0 {
+            Self::count_dec_batch(rows_affected as i64).await;
+        }
 
         Ok(())
     }
 
     pub async fn invalidate(id: &str) -> Result<(), ErrorResponse> {
         let sql = sql!("DELETE FROM devices WHERE id = $1");
-        if is_hiqlite() {
-            DB::hql().execute(sql, params!(id)).await?;
+        let rows_affected = if is_hiqlite() {
+            DB::hql().execute(sql, params!(id)).await?
         } else {
-            DB::pg_execute(sql, &[&id]).await?;
+            DB::pg_execute(sql, &[&id]).await?
+        };
+        if rows_affected > 0 {
+            Self::count_dec_batch(rows_affected as i64).await;
         }
 
         // we don't need to manually clean up refresh_tokens because of FK cascades

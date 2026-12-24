@@ -1,12 +1,9 @@
 use crate::logging::setup_logging;
 use crate::{init_static_vars, logging, tls, version_migration};
-use actix_web::rt::System;
 use actix_web::{App, HttpServer, middleware, web};
-use actix_web_prom::PrometheusMetricsBuilder;
-use prometheus::Registry;
 use rauthy_common::constants::{BUILD_TIME, RAUTHY_VERSION};
 use rauthy_common::is_hiqlite;
-use rauthy_common::utils::UseDummyAddress;
+use rauthy_common::utils::{UseDummyAddress, get_rand};
 use rauthy_data::database::{Cache, DB};
 use rauthy_data::email::mailer;
 use rauthy_data::email::mailer::EMail;
@@ -22,29 +19,24 @@ use rauthy_handlers::openapi::ApiDoc;
 use rauthy_handlers::swagger_ui::{OPENAPI_CONFIG, OPENAPI_JSON};
 use rauthy_handlers::{
     api_keys, atproto, auth_providers, backup, blacklist, clients, cors_preflight, dev_only, email,
-    events, fed_cm, generic, groups, html, i18n, kv, oidc, pam, roles, scopes, sessions,
+    events, fed_cm, generic, groups, html, i18n, kv, metrics, oidc, pam, roles, scopes, sessions,
     swagger_ui, themes, tos, users,
 };
 use rauthy_middlewares::csrf_protection::CsrfProtectionMiddleware;
 use rauthy_middlewares::ip_blacklist::RauthyIpBlacklistMiddleware;
 use rauthy_middlewares::logging::RauthyLoggingMiddleware;
+use rauthy_middlewares::metrics::RauthyMetricsMiddleware;
 use rauthy_middlewares::principal::RauthyPrincipalMiddleware;
 use std::cmp::max;
 use std::error::Error;
-use std::net::Ipv4Addr;
-#[cfg(not(target_os = "windows"))]
-use std::os::unix::fs::PermissionsExt;
+use std::fs;
 use std::path::Path;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
-use std::{fs, thread};
 use tokio::sync::mpsc;
 use tokio::time;
 use tracing::{debug, error, info, warn};
 
-/// The ASCII art startup banner. It goes to stdout, and into the app log file when
-/// `logging.log_file` is set.
 const BANNER: &str = r#"
                                                   88
                                             ,d    88
@@ -58,14 +50,9 @@ const BANNER: &str = r#"
                                                                  d8'
             "#;
 
-/// Idle timeout for client connections outside proxy mode, matching common reverse proxy
-/// defaults so pooled connections survive between requests, and more importantly during the
-/// redirect dance for the auth code flow.
 const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(75);
-
-/// Idle timeout for client connections behind a reverse proxy, where connections come from
-/// long-lived pools and stay warm much longer.
 const CONNECTION_IDLE_TIMEOUT_PROXY: Duration = Duration::from_secs(600);
+const METRICS_TOKEN_GENERATED_LEN: usize = 24;
 
 pub async fn run(
     config_file: String,
@@ -77,7 +64,7 @@ pub async fn run(
     let (tx_events_router, rx_events_router) = flume::unbounded();
 
     info!("Initializing Config");
-    let (rauthy_config, node_config) = RauthyConfig::build(
+    let (mut rauthy_config, node_config) = RauthyConfig::build(
         config_file,
         secrets_file,
         tx_email.clone(),
@@ -85,10 +72,21 @@ pub async fn run(
         tx_events_router.clone(),
     )
     .await?;
+    let generated_metrics_token = if rauthy_config.vars.server.metrics_token.is_none() {
+        let token = get_rand(METRICS_TOKEN_GENERATED_LEN);
+        rauthy_config.vars.server.metrics_token = Some(token.clone());
+        Some(token)
+    } else {
+        None
+    };
     rauthy_config.init_static();
     init_static_vars::trigger().await;
 
     let log_level = setup_logging();
+
+    if let Some(token) = generated_metrics_token {
+        info!("Generated a random `server.metrics_token` for `/metrics` scrapes: {token}");
+    }
 
     if !logging::is_log_fmt_json() {
         if RauthyConfig::get().vars.logging.log_file.is_some() {
@@ -240,71 +238,16 @@ pub async fn run(
         tokio::spawn(rauthy_ldap::run(tls.map(Arc::new)));
     }
 
-    if RauthyConfig::get().vars.server.metrics_enable {
-        server_with_metrics().await?;
-    } else {
-        server_without_metrics().await?;
-    }
+    run_server().await?;
 
     DB::hql().shutdown().await?;
 
     Ok(())
 }
 
-// TODO Currently, we have some duplicated code in here for building the HttpServer.
-// This is due to the strict typing from actix_web. We want to be able to conditionally `.wrap`
-// the server with an optional prometheus metrics collector.
-// The issue here is, that any additional `.wrap()` changes the auto-derived type for
-// `actix_web::App` and we can't make it "pretty" easily, as we can do it for additional services.
-//
-// There is most probably a way to do this when we wrap it inside something like
-// `Box<dyn ServiceFactory<_>>`, but I have not figured out the correct type for that yet.
-
-async fn server_with_metrics() -> std::io::Result<()> {
+async fn run_server() -> std::io::Result<()> {
     let listen_scheme = RauthyConfig::get().listen_scheme.clone();
     let listen_addr = RauthyConfig::get().vars.server.listen_address.to_string();
-
-    let shared_registry = Registry::new();
-    let metrics = PrometheusMetricsBuilder::new("api")
-        .registry(shared_registry.clone())
-        .endpoint("/metrics")
-        .exclude("/favicon.ico")
-        .exclude("/metrics")
-        .build()
-        .unwrap();
-
-    thread::spawn(move || {
-        let vars = &RauthyConfig::get().vars.server;
-        if let Err(err) = Ipv4Addr::from_str(&vars.metrics_addr) {
-            shutdown::trigger(format!("Error parsing METRICS_ADDR: {err}"));
-            return;
-        }
-        let addr_full = format!("{}:{}", vars.metrics_addr, vars.metrics_port);
-
-        info!("Metrics available on: http://{addr_full}/metrics");
-        // TODO create single threaded runtime specifically -> probably use tokio
-        let res = System::new().block_on(async move {
-            HttpServer::new(move || App::new().wrap(metrics.clone()))
-                .workers(1)
-                .bind(addr_full)?
-                .run()
-                .await
-        });
-        if let Err(err) = res {
-            shutdown::trigger(format!("Metrics server error: {err}"));
-        }
-    });
-
-    let metrics_collector = PrometheusMetricsBuilder::new("rauthy")
-        .registry(shared_registry)
-        // no endpoint means it will not expose one, only collect data
-        .exclude("/favicon.ico")
-        .exclude("/metrics")
-        // Requests that match no route (scans) as one label value, not
-        // one series per path.
-        .mask_unmatched_patterns("UNKNOWN")
-        .build()
-        .unwrap();
 
     let connection_idle_timeout = if RauthyConfig::get().vars.server.proxy_mode {
         CONNECTION_IDLE_TIMEOUT_PROXY
@@ -318,15 +261,6 @@ async fn server_with_metrics() -> std::io::Result<()> {
             .wrap(RauthyPrincipalMiddleware)
             .wrap(CsrfProtectionMiddleware)
             .wrap(default_headers())
-            // TODO currently, there is no nice way to conditionally add the public metrics
-            // collecting, apart from specifying the whole server builder twice at this point.
-            // This is due to the very strict typing. Maybe we can extract most builders into
-            // separate functions somehow to get rid of it with disabled metrics.
-            //
-            // It is most probably possible to define `app` with some form of `Box<dyn ...>` to be
-            // able to build 2 different versions of `app` at this point, but I have not figured
-            // out the correct type yet.
-            .wrap(metrics_collector.clone())
             // The mock ATProto server documents for the integration tests. Registered before the
             // well-known services, because the AS metadata route shadows rauthy's own document
             // in dev mode and serves that document whenever dev mode is off.
@@ -339,8 +273,10 @@ async fn server_with_metrics() -> std::io::Result<()> {
             .service(oidc::get_well_known_oauth_rfc8414)
             .service(oidc::get_well_known_oauth_rfc8414_trailing)
             .service(fed_cm::get_fed_cm_well_known)
+            .service(metrics::get_metrics)
             // Important: Do not move this middleware do need the least amount of computing
             // for blacklisted IPs -> middlewares are executed in reverse order -> this one first
+            .wrap(RauthyMetricsMiddleware)
             .wrap(RauthyIpBlacklistMiddleware)
             .service(api_services())
             // Register the catch-all for every standard HTTP method, so that non-GET scan
@@ -416,125 +352,8 @@ async fn server_with_metrics() -> std::io::Result<()> {
 
         #[cfg(not(target_os = "windows"))]
         ListenScheme::UnixHttp | ListenScheme::UnixHttps => {
-            prepare_uds_dir(&listen_addr).await?;
+            use std::os::unix::fs::PermissionsExt;
 
-            let perms = RauthyConfig::get().vars.server.uds_permissions;
-            let server = server.bind_uds(&listen_addr)?;
-            tokio::fs::set_permissions(
-                listen_addr,
-                fs::Permissions::from_mode(perms.socket_mode()),
-            )
-            .await?;
-            server.run().await
-        }
-    }
-}
-
-async fn server_without_metrics() -> std::io::Result<()> {
-    let listen_scheme = RauthyConfig::get().listen_scheme.clone();
-    let listen_addr = RauthyConfig::get().vars.server.listen_address.to_string();
-
-    let connection_idle_timeout = if RauthyConfig::get().vars.server.proxy_mode {
-        CONNECTION_IDLE_TIMEOUT_PROXY
-    } else {
-        CONNECTION_IDLE_TIMEOUT
-    };
-
-    let server = HttpServer::new(move || {
-        let mut app = App::new()
-            .wrap(RauthyLoggingMiddleware)
-            .wrap(RauthyPrincipalMiddleware)
-            .wrap(CsrfProtectionMiddleware)
-            .wrap(default_headers())
-            // The mock ATProto server documents for the integration tests. Registered before the
-            // well-known services, because the AS metadata route shadows rauthy's own document
-            // in dev mode and serves that document whenever dev mode is off.
-            .service(dev_only::get_did_json)
-            .service(dev_only::get_oauth_protected_resource)
-            .service(dev_only::get_oauth_authorization_server)
-            .service(dev_only::get_get_session)
-            .service(oidc::get_well_known)
-            .service(oidc::get_well_known_oauth)
-            .service(oidc::get_well_known_oauth_rfc8414)
-            .service(oidc::get_well_known_oauth_rfc8414_trailing)
-            .service(fed_cm::get_fed_cm_well_known)
-            // Important: Do not move this middleware do need the least amount of computing
-            // for blacklisted IPs -> middlewares are executed in reverse order -> this one first
-            .wrap(RauthyIpBlacklistMiddleware)
-            .service(api_services())
-            // Register the catch-all for every standard HTTP method, so that non-GET scan
-            // requests (POST/PUT/...) are also caught by the pre-blacklisting in `catch_all`
-            // instead of just receiving a 405 Method Not Allowed.
-            .service(
-                web::resource("/{_:.*}")
-                    .route(web::get().to(generic::catch_all))
-                    .route(web::post().to(generic::catch_all))
-                    .route(web::put().to(generic::catch_all))
-                    .route(web::delete().to(generic::catch_all))
-                    .route(web::head().to(generic::catch_all))
-                    // no `web::options()` helper exists in actix-web, use the generic method route
-                    .route(web::method(actix_web::http::Method::OPTIONS).to(generic::catch_all))
-                    .route(web::patch().to(generic::catch_all)),
-            );
-
-        #[cfg(not(target_os = "windows"))]
-        if matches!(
-            &RauthyConfig::get().listen_scheme,
-            ListenScheme::UnixHttp | ListenScheme::UnixHttps
-        ) {
-            app = app.app_data(UseDummyAddress);
-        }
-
-        app
-    })
-    // overwrites the number of worker threads -> default == available cpu cores
-    .workers(workers())
-    .shutdown_timeout(10)
-    .keep_alive(connection_idle_timeout);
-
-    match listen_scheme {
-        ListenScheme::Http => {
-            server
-                .bind(format!(
-                    "{listen_addr}:{}",
-                    RauthyConfig::get().vars.server.port_http
-                ))?
-                .run()
-                .await
-        }
-
-        ListenScheme::Https => {
-            server
-                .bind_rustls_0_23(
-                    format!(
-                        "{listen_addr}:{}",
-                        RauthyConfig::get().vars.server.port_https
-                    ),
-                    tls::load_tls().await,
-                )?
-                .run()
-                .await
-        }
-
-        ListenScheme::HttpHttps => {
-            server
-                .bind(format!(
-                    "{listen_addr}:{}",
-                    RauthyConfig::get().vars.server.port_http
-                ))?
-                .bind_rustls_0_23(
-                    format!(
-                        "{listen_addr}:{}",
-                        RauthyConfig::get().vars.server.port_https
-                    ),
-                    tls::load_tls().await,
-                )?
-                .run()
-                .await
-        }
-
-        #[cfg(not(target_os = "windows"))]
-        ListenScheme::UnixHttp | ListenScheme::UnixHttps => {
             prepare_uds_dir(&listen_addr).await?;
 
             let perms = RauthyConfig::get().vars.server.uds_permissions;
@@ -553,6 +372,8 @@ async fn server_without_metrics() -> std::io::Result<()> {
 /// configured `uds_permissions` preset to it.
 #[cfg(not(target_os = "windows"))]
 async fn prepare_uds_dir(path: impl AsRef<Path>) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
     let path = path.as_ref();
     let perms = RauthyConfig::get().vars.server.uds_permissions;
 

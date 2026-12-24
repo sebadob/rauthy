@@ -36,15 +36,14 @@ use rauthy_api_types::users::{
     UpdateUserSelfRequest, UserAccountTypeResponse, UserResponse, UserResponseSimple,
     UserValuesRequest, UserValuesResponse,
 };
-use rauthy_common::constants::{
-    CACHE_TTL_APP, CACHE_TTL_USER, IDX_USER_COUNT, IDX_USERS, RAUTHY_ADMIN_ROLE,
-};
+use rauthy_common::constants::{CACHE_TTL_USER, IDX_USER_COUNT, IDX_USERS, RAUTHY_ADMIN_ROLE};
 use rauthy_common::is_hiqlite;
 use rauthy_common::language::Language;
 use rauthy_common::password_hasher::{compare_passwords, hash_password};
 use rauthy_common::utils::{csv_remove, csv_rename, new_store_id, real_ip_from_req};
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::PASSWORD_INVALID;
 use serde::{Deserialize, Serialize};
 use std::cmp::max;
 use std::default::Default;
@@ -52,6 +51,7 @@ use std::fmt::{Debug, Formatter};
 use std::mem;
 use std::ops::Add;
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use time::OffsetDateTime;
 use tracing::{debug, error, trace};
@@ -301,8 +301,7 @@ impl User {
     pub async fn count() -> Result<i64, ErrorResponse> {
         let client = DB::hql();
 
-        // TODO migrate to the new distributed counter from hiqlite
-        if let Some(count) = client.get(Cache::App, IDX_USER_COUNT).await? {
+        if let Some(count) = client.counter_get(Cache::App, IDX_USER_COUNT).await? {
             return Ok(count);
         }
 
@@ -318,32 +317,30 @@ impl User {
         };
 
         client
-            .put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP)
+            .counter_set(Cache::App, IDX_USER_COUNT, count)
             .await?;
 
         Ok(count)
     }
 
-    async fn count_inc() -> Result<(), ErrorResponse> {
-        let mut count = Self::count().await?;
-        // theoretically, we could have overlaps here, but we don't really care
-        // -> used for dynamic pagination only
-        count += 1;
-        DB::hql()
-            .put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP)
-            .await?;
-        Ok(())
+    // `counter_add` starts from the delta on a missing key, so `count` initializes the counter
+    // from the database first. Counter errors only log, the reconcile scheduler bounds drift.
+    async fn count_inc() {
+        if let Err(err) = Self::count().await {
+            error!(?err, "Error initializing the user count");
+        }
+        if let Err(err) = DB::hql().counter_add(Cache::App, IDX_USER_COUNT, 1).await {
+            error!(?err, "Error incrementing the user count");
+        }
     }
 
-    pub async fn count_dec() -> Result<(), ErrorResponse> {
-        let mut count = Self::count().await?;
-        // theoretically, we could have overlaps here, but we don't really care
-        // -> used for dynamic pagination only
-        count -= 1;
-        DB::hql()
-            .put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP)
-            .await?;
-        Ok(())
+    pub async fn count_dec() {
+        if let Err(err) = Self::count().await {
+            error!(?err, "Error initializing the user count");
+        }
+        if let Err(err) = DB::hql().counter_add(Cache::App, IDX_USER_COUNT, -1).await {
+            error!(?err, "Error decrementing the user count");
+        }
     }
 
     pub async fn create(
@@ -604,9 +601,7 @@ WHERE user_id = $1
                 "Error clearing the cache of a deleted user"
             );
         }
-        if let Err(err) = Self::count_dec().await {
-            error!(user_id = self.id, ?err, "Error counting a deleted user");
-        }
+        Self::count_dec().await;
 
         // Only once the user is gone: a failed delete keeps the user with its picture. The
         // picture is not referenced anymore, so a failure here leaves an orphan, not an error.
@@ -1036,7 +1031,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
             })?;
         }
 
-        Self::count_inc().await?;
+        Self::count_inc().await;
 
         Ok(new_user)
     }
@@ -2683,7 +2678,11 @@ impl User {
             ));
         }
         let hash = self.password.as_ref().unwrap().to_owned();
-        compare_passwords(plain, hash).await
+        let is_match = compare_passwords(plain, hash).await?;
+        if !is_match {
+            PASSWORD_INVALID.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(is_match)
     }
 
     /// Checks if this user needs to accept a updated ToS

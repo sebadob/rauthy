@@ -752,9 +752,7 @@ impl Default for Vars {
                 proxy_mode: false,
                 trusted_proxies: Vec::default(),
                 additional_allowed_origin_schemes: Vec::default(),
-                metrics_enable: false,
-                metrics_addr: "0.0.0.0".into(),
-                metrics_port: 9090,
+                metrics_token: None,
                 swagger_ui_enable: false,
                 swagger_ui_public: false,
                 see_keep_alive: Duration::from_secs(30),
@@ -1744,7 +1742,7 @@ impl Vars {
         slf.parse_pam(&mut table);
         slf.parse_pow(&mut table);
         slf.parse_scim(&mut table);
-        slf.parse_server(&mut table);
+        slf.parse_server(&mut table, &mut secrets);
         slf.parse_sponsor(&mut table);
         slf.parse_suspicious_requests(&mut table);
         slf.parse_templates(&mut table);
@@ -4009,7 +4007,7 @@ impl Vars {
         check_table_empty(&table, "scim");
     }
 
-    fn parse_server(&mut self, table: &mut toml::Table) {
+    fn parse_server(&mut self, table: &mut toml::Table, secrets: &mut RauthySecrets) {
         let mut table = t_table(table, "server");
 
         if let Some(v) = t_str(&mut table, "server", "listen_address", "LISTEN_ADDRESS") {
@@ -4052,14 +4050,12 @@ impl Vars {
             self.server.additional_allowed_origin_schemes = v;
         }
 
-        if let Some(v) = t_bool(&mut table, "server", "metrics_enable", "METRICS_ENABLE") {
-            self.server.metrics_enable = v;
-        }
-        if let Some(v) = t_str(&mut table, "server", "metrics_addr", "METRICS_ADDR") {
-            self.server.metrics_addr = v.into();
-        }
-        if let Some(v) = t_u16(&mut table, "server", "metrics_port", "METRICS_PORT") {
-            self.server.metrics_port = v;
+        if let Some(v) = t_str(&mut table, "server", "metrics_token", "METRICS_TOKEN") {
+            if v == FROM_SECRETS {
+                self.server.metrics_token = mem::take(&mut secrets.server.metrics_token);
+            } else {
+                self.server.metrics_token = Some(v);
+            }
         }
 
         if let Some(v) = t_bool(
@@ -5766,9 +5762,7 @@ pub struct VarsServer {
     pub proxy_mode: bool,
     pub trusted_proxies: Vec<String>,
     pub additional_allowed_origin_schemes: Vec<String>,
-    pub metrics_enable: bool,
-    pub metrics_addr: Cow<'static, str>,
-    pub metrics_port: u16,
+    pub metrics_token: Option<String>,
     pub swagger_ui_enable: bool,
     pub swagger_ui_public: bool,
     pub see_keep_alive: Duration,
@@ -7530,7 +7524,7 @@ alg = 'ML-DSA-65'
         assert_eq!(vars.server.uds_permissions, UdsPermissions::Public);
 
         let mut table: toml::Table = toml::from_str("[server]\nuds_permissions = 'owner'").unwrap();
-        vars.parse_server(&mut table);
+        vars.parse_server(&mut table, &mut RauthySecrets::default());
         assert_eq!(vars.server.uds_permissions, UdsPermissions::Owner);
     }
 }

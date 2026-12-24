@@ -2,8 +2,10 @@ use rauthy_data::entity::ca_self_signed::SelfSignedCA;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_data::shutdown;
 use rauthy_error::ErrorResponse;
+use rauthy_metrics::TLS_CERT_PATH;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use std::path::PathBuf;
 use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::{fs, task};
@@ -44,6 +46,8 @@ pub async fn load_tls() -> rustls::ServerConfig {
             (key_path, cert_path)
         }
     };
+
+    let _ = TLS_CERT_PATH.set(PathBuf::from(cert_path.clone()));
 
     load_server_config(key_path, cert_path).await
 }

@@ -274,21 +274,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "actix-web-prom"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7eb266b4c692a4a7e68429fcbe4eb3bd55c053f6d84c0522dc83df22395edf6"
-dependencies = [
- "actix-web",
- "futures-core",
- "log",
- "pin-project-lite",
- "prometheus",
- "regex",
- "strfmt",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4602,41 +4587,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "prometheus"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ca5326d8d0b950a9acd87e6a3f94745394f62e4dae1b1ee22b2bc0c394af43a"
-dependencies = [
- "cfg-if",
- "fnv",
- "lazy_static",
- "memchr",
- "parking_lot 0.12.5",
- "protobuf",
- "thiserror 2.0.23",
-]
-
-[[package]]
-name = "protobuf"
-version = "3.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d65a1d4ddae7d8b5de68153b48f6aa3bba8cb002b243dbdbc55a5afbc98f99f4"
-dependencies = [
- "once_cell",
- "protobuf-support",
- "thiserror 1.0.69",
-]
-
-[[package]]
-name = "protobuf-support"
-version = "3.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e36c2f31e0a47f9280fb347ef5e461ffcd2c52dd520d8e216b52f93b0b0d7d6"
-dependencies = [
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "pulldown-cmark"
 version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4880,7 +4830,6 @@ name = "rauthy"
 version = "0.38.5"
 dependencies = [
  "actix-web",
- "actix-web-prom",
  "argon2",
  "aws-lc-rs",
  "chrono",
@@ -4896,7 +4845,6 @@ dependencies = [
  "futures",
  "num_cpus",
  "pretty_assertions",
- "prometheus",
  "rauthy-api-types",
  "rauthy-common",
  "rauthy-data",
@@ -4905,6 +4853,7 @@ dependencies = [
  "rauthy-i18n-prep",
  "rauthy-jwt",
  "rauthy-ldap",
+ "rauthy-metrics",
  "rauthy-middlewares",
  "rauthy-schedulers",
  "rauthy-service",
@@ -4968,6 +4917,7 @@ dependencies = [
  "rand 0.10.5",
  "rand_core 0.10.1",
  "rauthy-error",
+ "rauthy-metrics",
  "regex",
  "reqwest",
  "serde",
@@ -5032,6 +4982,7 @@ dependencies = [
  "rauthy-derive",
  "rauthy-error",
  "rauthy-i18n",
+ "rauthy-metrics",
  "rauthy-notify",
  "rcgen",
  "refinery",
@@ -5130,6 +5081,7 @@ dependencies = [
  "rauthy-error",
  "rauthy-i18n",
  "rauthy-jwt",
+ "rauthy-metrics",
  "rauthy-service",
  "rust-embed",
  "semver",
@@ -5143,6 +5095,7 @@ dependencies = [
  "utoipa",
  "utoipa-swagger-ui",
  "validator",
+ "x509-parser",
  "zeroize",
 ]
 
@@ -5195,6 +5148,7 @@ dependencies = [
  "rauthy-api-types",
  "rauthy-data",
  "rauthy-error",
+ "rauthy-metrics",
  "rauthy-service",
  "rustls",
  "tokio",
@@ -5203,6 +5157,10 @@ dependencies = [
  "tracing",
  "zeroize",
 ]
+
+[[package]]
+name = "rauthy-metrics"
+version = "0.38.5"
 
 [[package]]
 name = "rauthy-middlewares"
@@ -5214,6 +5172,7 @@ dependencies = [
  "rauthy-common",
  "rauthy-data",
  "rauthy-error",
+ "rauthy-metrics",
  "tokio",
  "tracing",
 ]
@@ -5267,6 +5226,7 @@ dependencies = [
  "rauthy-data",
  "rauthy-error",
  "rauthy-jwt",
+ "rauthy-metrics",
  "reqwest",
  "serde",
  "serde_json",
@@ -6472,12 +6432,6 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
-
-[[package]]
-name = "strfmt"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "046d549b88a663d317cd04d39696fca5f77db4db44e1db65bfb9dee7f9e680bd"
 
 [[package]]
 name = "string_cache"

@@ -59,6 +59,7 @@ use rauthy_data::rauthy_config::{RauthyConfig, UserValueConfigValue, VarsUserVal
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{JwtCommonClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
+use rauthy_metrics::{LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod};
 use rauthy_service::oidc::helpers::get_bearer_token_from_header;
 use rauthy_service::oidc::logout;
 use rauthy_service::password_reset;
@@ -68,6 +69,7 @@ use std::cmp::max;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::task;
 use tracing::{debug, error, info, warn};
@@ -1997,6 +1999,8 @@ pub async fn post_otp_auth_finish_login(
 
     let principal = principal.into_inner();
     let res = one_time_password::auth_finish(&req, browser_id, principal.session, payload).await?;
+    LOGIN_SUCCESS[LoginMethod::Otp as usize].fetch_add(1, Ordering::Relaxed);
+    LOGIN_COMPLETE[LoginMethod::Otp as usize].fetch_add(1, Ordering::Relaxed);
     Ok(res.into_response())
 }
 
@@ -2268,6 +2272,8 @@ pub async fn post_webauthn_auth_finish_login(
                 )
             }
         })?;
+    LOGIN_SUCCESS[LoginMethod::Webauthn as usize].fetch_add(1, Ordering::Relaxed);
+    LOGIN_COMPLETE[LoginMethod::Webauthn as usize].fetch_add(1, Ordering::Relaxed);
     Ok(res.into_response())
 }
 

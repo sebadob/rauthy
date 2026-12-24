@@ -33,11 +33,13 @@ use rauthy_data::events::event::Event;
 use rauthy_data::ipgeo;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{POW_SERVED, SUSPICIOUS_REQUESTS};
 use rauthy_service::{encryption, suspicious_request_block};
 use semver::Version;
 use std::fmt::Write;
 use std::ops::{Add, Sub};
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, OnceLock};
 use tracing::{error, info, warn};
 use validator::Validate;
@@ -393,6 +395,7 @@ pub async fn post_pow() -> Result<HttpResponse, ErrorResponse> {
     //  aps as well, which is another reason to vote against an IP. If an external backend creates
     //  lots of them and forwards to the UI, we will see the same IP all the time.
     let pow = PowEntity::create().await?;
+    POW_SERVED.fetch_add(1, Ordering::Relaxed);
     Ok(HttpResponse::Ok()
         .insert_header(HEADER_ALLOW_ALL_ORIGINS)
         .body(pow.to_string()))
@@ -579,6 +582,10 @@ pub async fn catch_all(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> 
     if vars.log && path.len() > 1 {
         // TODO create a new event type for these? maybe too many events ...?
         warn!("Suspicious request path '{}' from {}", path, ip);
+    }
+
+    if path.len() > 1 && suspicious_request_block::is_scan_target(path) {
+        SUSPICIOUS_REQUESTS.fetch_add(1, Ordering::Relaxed);
     }
 
     if !vars.blacklist.is_zero()

@@ -26,6 +26,7 @@ use rauthy_common::constants::{
 use rauthy_common::language::Language;
 use rauthy_common::sha256;
 use rauthy_common::utils::{base64_encode, real_ip_from_req};
+use rauthy_data::AuthStep;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::auth_codes::authorization_redirect;
@@ -50,6 +51,7 @@ use rauthy_data::html::templates::{
 };
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod, RATE_LIMITED};
 use rauthy_service::forward_auth::auth_header;
 use rauthy_service::oidc::auth_providers::login_start::{
     IdpHintLoginStart, login_start_idp_hint, resolve_idp_hint,
@@ -63,6 +65,7 @@ use std::borrow::Cow;
 use std::mem;
 use std::ops::Add;
 use std::sync::LazyLock;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 use validator::Validate;
@@ -553,6 +556,7 @@ pub async fn post_authorize_handle(
     }
 
     let uses_password_form = payload.email.is_some() && payload.resident_key_token.is_none();
+    let uses_resident_key = payload.resident_key_token.is_some();
     let has_password = payload.password.is_some();
 
     let mut has_password_been_hashed = false;
@@ -573,7 +577,21 @@ pub async fn post_authorize_handle(
     )
     .await
     {
-        Ok(auth_step) => map_auth_step(auth_step, &req, NewFederatedUserCreated::No).await,
+        Ok(auth_step) => {
+            if uses_password_form {
+                LOGIN_SUCCESS[LoginMethod::Password as usize].fetch_add(1, Ordering::Relaxed);
+                if matches!(auth_step, AuthStep::LoggedIn(_)) {
+                    LOGIN_COMPLETE[LoginMethod::Password as usize].fetch_add(1, Ordering::Relaxed);
+                }
+            } else if uses_resident_key {
+                // Resident key logins complete inline here and never reach the webauthn finish.
+                LOGIN_SUCCESS[LoginMethod::Webauthn as usize].fetch_add(1, Ordering::Relaxed);
+                if matches!(auth_step, AuthStep::LoggedIn(_)) {
+                    LOGIN_COMPLETE[LoginMethod::Webauthn as usize].fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            map_auth_step(auth_step, &req, NewFederatedUserCreated::No).await
+        }
         Err(err) if is_consent_error(&err) => {
             // Only returned after the user checks: the consent content to ask for, which is not
             // logged and carries the user's grant only once a factor proved the user, or the
@@ -858,6 +876,7 @@ pub async fn post_device_auth(
                 match DeviceIpRateLimit::is_limited(ip.to_string()).await {
                     Ok(dt) => {
                         if let Some(dt) = dt {
+                            RATE_LIMITED.fetch_add(1, Ordering::Relaxed);
                             return HttpResponse::TooManyRequests()
                                 .insert_header((HEADER_RETRY_NOT_BEFORE, dt.timestamp()))
                                 .json(OAuth2ErrorResponse {

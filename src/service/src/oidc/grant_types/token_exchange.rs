@@ -15,8 +15,10 @@ use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{JwtAccessClaims, JwtAmrValue, JwtIdClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
+use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::iter;
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 /// The maximum number of actors in an `act` chain. Each actor adds about 55 characters to the
@@ -326,6 +328,8 @@ pub async fn grant_type_token_exchange(
     )
     .await?;
 
+    TOKENS_ISSUED[TokenFlow::TokenExchange as usize].fetch_add(1, Ordering::Relaxed);
+
     if RauthyConfig::get().vars.events.generate_token_issued {
         Event::token_issued(
             GrantType::TokenExchange.as_str(),
@@ -510,6 +514,8 @@ async fn exchange_id_jag(
         req_data.scope.as_deref(),
     )
     .await?;
+
+    TOKENS_ISSUED[TokenFlow::TokenExchange as usize].fetch_add(1, Ordering::Relaxed);
 
     if RauthyConfig::get().vars.events.generate_token_issued {
         Event::token_issued(

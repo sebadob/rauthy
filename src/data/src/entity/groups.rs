@@ -4,12 +4,13 @@ use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::groups::{GroupRequest, GroupResponse};
-use rauthy_common::constants::{CACHE_TTL_APP, IDX_GROUPS};
+use rauthy_common::constants::{CACHE_TTL_APP, IDX_GROUP_COUNT, IDX_GROUPS};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::new_store_id;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
+use tracing::error;
 use utoipa::ToSchema;
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow, FromPgRow, ToSchema)]
@@ -23,6 +24,51 @@ pub struct Group {
 
 // CRUD
 impl Group {
+    pub async fn count() -> Result<i64, ErrorResponse> {
+        let client = DB::hql();
+
+        if let Some(count) = client.counter_get(Cache::App, IDX_GROUP_COUNT).await? {
+            return Ok(count);
+        }
+
+        let sql = sql!("SELECT COUNT(*) AS count FROM groups");
+        let count: i64 = if is_hiqlite() {
+            client
+                .query_raw(sql, params!())
+                .await?
+                .remove(0)
+                .get("count")
+        } else {
+            DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
+        };
+
+        client
+            .counter_set(Cache::App, IDX_GROUP_COUNT, count)
+            .await?;
+
+        Ok(count)
+    }
+
+    // `counter_add` starts from the delta on a missing key, so `count` initializes the counter
+    // from the database first. Counter errors only log, the reconcile scheduler bounds drift.
+    async fn count_inc() {
+        if let Err(err) = Self::count().await {
+            error!(?err, "Error initializing the group count");
+        }
+        if let Err(err) = DB::hql().counter_add(Cache::App, IDX_GROUP_COUNT, 1).await {
+            error!(?err, "Error incrementing the group count");
+        }
+    }
+
+    async fn count_dec() {
+        if let Err(err) = Self::count().await {
+            error!(?err, "Error initializing the group count");
+        }
+        if let Err(err) = DB::hql().counter_add(Cache::App, IDX_GROUP_COUNT, -1).await {
+            error!(?err, "Error decrementing the group count");
+        }
+    }
+
     // Inserts a new group into the database
     pub async fn create(group_req: GroupRequest) -> Result<Self, ErrorResponse> {
         for group in Group::find_all().await? {
@@ -59,6 +105,7 @@ impl Group {
         }
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS))]).await?;
+        Self::count_inc().await;
 
         Ok(new_group)
     }
@@ -98,6 +145,7 @@ impl Group {
         }
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
+        Self::count_dec().await;
 
         Ok(())
     }

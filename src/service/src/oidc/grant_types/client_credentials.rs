@@ -9,7 +9,9 @@ use rauthy_data::entity::dpop_proof::DPoPProof;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 
 #[tracing::instrument(skip_all, fields(client_id = req_data.client_id, username = req_data.username))]
 pub async fn grant_type_credentials(
@@ -67,6 +69,8 @@ pub async fn grant_type_credentials(
     let ts =
         TokenSet::for_client_credentials(&client, dpop_fingerprint, req_data.resource.as_deref())
             .await?;
+
+    TOKENS_ISSUED[TokenFlow::ClientCredentials as usize].fetch_add(1, Ordering::Relaxed);
 
     if RauthyConfig::get().vars.events.generate_token_issued {
         Event::token_issued("client_credentials", &client.id, None)

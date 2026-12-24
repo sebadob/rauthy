@@ -34,7 +34,6 @@ accept-language = "3"
 actix-multipart = "0.8"
 actix-web = { version = "4.24", features = ["rustls-0_23"] }
 actix-sse = "0.4"
-actix-web-prom = "0.10"
 ahash = "0.8.12"
 ammonia = "4.1"
 arc-swap = "1.7"
@@ -114,7 +113,6 @@ percent-encoding = "2"
 phf = { version = "0.14.0", features = [] }
 phf_codegen = { version = "0.14.0", features = [] }
 postgres-types = { version = "0.2.6", features = ["derive"] }
-prometheus = "0.14"
 pulldown-cmark = "0.13"
 rand = "0.10"
 rand_core = { version = "0.10", features = [] }
@@ -191,6 +189,7 @@ webauthn-rs = { version = "0.6", features = [
 ] }
 webauthn-rs-proto = "0.6"
 webpki-roots = "1"
+x509-parser = { version = "0.18", default-features = false }
 zeroize = "1.8"
 
 [workspace.lints.rust]

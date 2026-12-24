@@ -119,6 +119,7 @@ port_https = 8444
 pub_url = 'localhost:8081'
 scheme = 'http'
 http_workers = 1
+metrics_token = 'integration_metrics_token'
 
 [tls]
 cert_path = 'tls/cert-chain.pem'
