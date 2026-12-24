@@ -2,7 +2,7 @@
 
 ## UNRELEASED
 
-### Changes
+### Breaking
 
 #### Cron Schedules Use Standard Weekday Numbers
 
@@ -20,7 +20,25 @@ schedule for `geo.maxmind_update_cron`, `lifetimes.jwk_autorotate_cron` or
 
 The seconds are optional now, which means the usual 5-field cron syntax works as well.
 
-[#2088](https://github.com/sebadob/rauthy/issues/2088)
+[#2148](https://github.com/sebadob/rauthy/issues/2148)
+
+### Changes
+
+#### Sign in with Apple
+
+Apple can be used as an upstream auth provider. It has no static client secret, so you configure the
+Team ID, Key ID and the `.p8` key from your Apple developer account, and Rauthy signs a new secret
+for each login. The key is stored encrypted and never returned by the API. The Return URL to
+register at Apple is `https://<your-domain>/auth/v1/providers/form_post`.
+
+Apple sends the name of a user only with the very first login, and may leave out the email or send a
+private relay address. Linking an existing account only works with its real address.
+
+During a rolling upgrade of a cluster, do not change auth providers until all nodes run the new
+version. Before a downgrade, delete all Apple providers, because older versions would show the key as
+a client secret.
+
+[#2119](https://github.com/sebadob/rauthy/issues/2119)
 
 ## v0.38.5
 
