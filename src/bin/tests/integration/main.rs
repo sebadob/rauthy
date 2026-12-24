@@ -5,6 +5,7 @@
 mod common;
 
 mod api_keys;
+mod apple;
 mod atproto;
 mod auth_flow;
 mod backchannel_logout;
