@@ -20,6 +20,13 @@ commands inside manually; you can get away with excluding the Postgres tests for
 custom queries were modified to speed up the check) before a push, especially when the PR is already
 set to "Ready for Review", to not waste worker time during CI.
 
+Every PR MUST also update [CHANGELOG.md](./CHANGELOG.md) BEFORE you push — the changelog entry is
+part of the PR itself, never a later one. Add your entry under `## UNRELEASED` in the fitting
+section (`Breaking`, `Changes`, `Security`, ...), and end every section with a link to the PR that
+did the actual change, exactly like all existing entries already do:
+`[#2149](https://github.com/sebadob/rauthy/pull/2149)`. That link MUST be the link to the PR only —
+never to an issue, and never to anything unrelated.
+
 ## Repository layout
 
 - `src/` — Rust workspace (all backend crates)

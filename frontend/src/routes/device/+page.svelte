@@ -70,7 +70,8 @@
         }
         isLoading = true;
 
-        let pow = (await fetchSolvePow()).pow;
+        let solved = await fetchSolvePow();
+        let pow = solved.pow;
         if (!pow) {
             err = 'PoW error - please contact your administrator';
             return;
@@ -78,6 +79,7 @@
         let payload: DeviceVerifyRequest = {
             user_code: userCode,
             pow,
+            pow_solve_dur_ms: solved.durMs,
             device_accepted: deviceAccepted,
         };
         let res = await fetchPost<DeviceVerifyResponse>('/auth/v1/oidc/device/verify', payload);

@@ -683,9 +683,14 @@
         }
         err = '';
         isLoading = true;
-        let pow = (await fetchSolvePow()).pow || '';
+        let solved = await fetchSolvePow();
+        let pow = solved.pow || '';
 
-        let payload: RequestResetRequest = { email, pow };
+        let payload: RequestResetRequest = {
+            email,
+            pow,
+            pow_solve_dur_ms: solved.durMs,
+        };
         // We don't want a redirect for Rauthy directly. Instead, leave it blank,
         // so that the UI after a successful reset will use a relative redirect to
         // the Account dashboard instead.

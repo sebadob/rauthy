@@ -1045,6 +1045,7 @@ pub async fn create_pwd_reset_link(
             email: email.to_string(),
             redirect_uri: None,
             pow: get_solved_pow().await,
+            pow_solve_dur_ms: None,
         })
         .send()
         .await?;
@@ -1232,6 +1233,7 @@ impl UpstreamLogin {
                     code_challenge_method: Some("S256".to_string()),
                     resource: None,
                     pow: get_solved_pow().await,
+                    pow_solve_dur_ms: None,
                     provider_id: provider_id.to_string(),
                     pkce_challenge: challenge.clone(),
                     handle: None,

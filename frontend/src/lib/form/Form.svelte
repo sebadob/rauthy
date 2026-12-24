@@ -58,8 +58,11 @@
         }
 
         if (withPowAs) {
-            let pow = (await fetchSolvePow()).pow;
-            formData.set(withPowAs, pow || '');
+            let solved = await fetchSolvePow();
+            formData.set(withPowAs, solved.pow || '');
+            if (solved.durMs !== undefined) {
+                formData.set(`${withPowAs}_solve_dur_ms`, solved.durMs.toString());
+            }
         }
 
         let resp;

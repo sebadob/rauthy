@@ -29,8 +29,13 @@
             console.error('email is empty');
             return;
         }
-        let pow = (await fetchSolvePow()).pow || '';
-        let payload: RequestResetRequest = { email, pow };
+        let solved = await fetchSolvePow();
+        let pow = solved.pow || '';
+        let payload: RequestResetRequest = {
+            email,
+            pow,
+            pow_solve_dur_ms: solved.durMs,
+        };
 
         let res = await fetchPost(form.action, payload);
         if (res.error) {

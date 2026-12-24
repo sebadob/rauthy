@@ -309,6 +309,7 @@ async fn test_password_reset_always_ok() -> Result<(), Box<dyn Error>> {
         email: user.user.email.clone(),
         redirect_uri: None,
         pow: get_solved_pow().await,
+        pow_solve_dur_ms: None,
     };
     let url = format!("{}/users/request_reset", get_backend_url());
     let res = client

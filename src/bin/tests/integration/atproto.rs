@@ -210,6 +210,7 @@ async fn atproto_login_start(
                 code_challenge_method: Some("S256".to_string()),
                 resource: None,
                 pow: get_solved_pow().await,
+                pow_solve_dur_ms: None,
                 provider_id: provider_id.clone(),
                 pkce_challenge: pkce_challenge.clone(),
                 handle: Some(DID.to_string()),

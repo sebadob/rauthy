@@ -1045,6 +1045,11 @@ pub async fn post_device_verify(
     payload.validate()?;
 
     let challenge = Pow::validate(&payload.pow)?;
+    if let Some(dur_ms) = payload.pow_solve_dur_ms
+        && dur_ms >= 0
+    {
+        POW_SOLVE_DURATION.record(u64::try_from(dur_ms).unwrap_or(u64::MAX));
+    }
     PowEntity::check_prevent_reuse(challenge.to_string()).await?;
 
     let mut device_code = DeviceAuthCode::find_pending(payload.user_code.clone())

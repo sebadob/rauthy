@@ -2627,6 +2627,11 @@ pub async fn post_user_password_request_reset(
         real_ip_from_req(&req)?
     );
     let challenge = Pow::validate(&payload.pow)?;
+    if let Some(dur_ms) = payload.pow_solve_dur_ms
+        && dur_ms >= 0
+    {
+        POW_SOLVE_DURATION.record(u64::try_from(dur_ms).unwrap_or(u64::MAX));
+    }
     PowEntity::check_prevent_reuse(challenge.to_string()).await?;
 
     // Keep password-reset redirects on the configured client allow-list.

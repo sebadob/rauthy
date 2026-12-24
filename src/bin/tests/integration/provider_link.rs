@@ -181,6 +181,7 @@ impl Upstream {
                 code_challenge_method: None,
                 resource: None,
                 pow: get_solved_pow().await,
+                pow_solve_dur_ms: None,
                 provider_id: self.id.clone(),
                 pkce_challenge: base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes())),
                 handle: None,
