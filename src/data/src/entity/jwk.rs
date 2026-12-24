@@ -1,7 +1,6 @@
 use crate::database::{Cache, DB};
 use crate::entity::auth_providers::AuthProvider;
 use crate::events::event::Event;
-use crate::http_client::read_bounded;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::web;
 use aws_lc_rs::encoding::AsDer;
@@ -28,8 +27,8 @@ use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use reqwest::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 use std::borrow::Cow;
+use std::cmp::min;
 use std::default::Default;
 use std::fmt::{Debug, Display, Formatter};
 use std::str::FromStr;
@@ -299,24 +298,27 @@ impl JWKS {
     ///
     /// If `body` is not a key set at all, or does not contain a single usable key.
     fn from_remote(body: &[u8], url: &str) -> Result<Self, ErrorResponse> {
-        #[derive(Deserialize)]
-        struct RawJwks<'a> {
-            #[serde(borrow)]
-            keys: Vec<&'a RawValue>,
-        }
-
-        let raw = serde_json::from_slice::<RawJwks>(body).map_err(|err| {
+        let mut jwks = serde_json::from_slice::<serde_json::Value>(body).map_err(|err| {
             error!(?err, url, "decoding remote JWKS");
             ErrorResponse::new(
                 ErrorResponseType::Connection,
                 format!("Error decoding JWKS from {url}"),
             )
         })?;
+        let Some(serde_json::Value::Array(raw_keys)) =
+            jwks.get_mut("keys").map(serde_json::Value::take)
+        else {
+            error!(url, "No `keys` array in remote JWKS");
+            return Err(ErrorResponse::new(
+                ErrorResponseType::Connection,
+                format!("Error decoding JWKS from {url}"),
+            ));
+        };
 
-        // no pre-allocation, the number of keys is controlled by the remote server
-        let mut keys = Vec::new();
-        for raw_key in raw.keys {
-            let key = match serde_json::from_str::<JWKSPublicKey>(raw_key.get()) {
+        // clamped, the number of keys is controlled by the remote server
+        let mut keys = Vec::with_capacity(min(raw_keys.len(), 16));
+        for raw_key in raw_keys {
+            let key = match serde_json::from_value::<JWKSPublicKey>(raw_key) {
                 Ok(key) => key,
                 Err(err) => {
                     debug!(?err, url, "Skipping unsupported key in remote JWKS");
@@ -632,6 +634,8 @@ impl JWKSPublicKey {
     /// claim instead of fetching again and time out with a Connection error if the kid never
     /// appears. Failures are never cached, gating an outage to one retry per claim TTL.
     pub async fn fetch_remote(remote: &RemoteJwks<'_>, kid: &str) -> Result<Self, ErrorResponse> {
+        use crate::http_client::ReqwestResponseExt;
+
         let client = DB::hql();
         let url = remote.url;
 
@@ -680,7 +684,8 @@ impl JWKSPublicKey {
             }
         };
 
-        let body = read_bounded(res, REMOTE_JWKS_MAX_BYTES, "remote JWKS")
+        let body = res
+            .body_collect(url, REMOTE_JWKS_MAX_BYTES, "remote JWKS")
             .await
             .map_err(|err| ErrorResponse::new(ErrorResponseType::Connection, err.message))?;
         let jwks = JWKS::from_remote(&body, url)?;
@@ -1448,8 +1453,6 @@ mod tests {
             &REMOTE_RSA.replace("RS256", "RSA-OAEP"),
             &REMOTE_RSA.replace("RS256", "EdDSA"),
             &REMOTE_RSA.replace(r#""alg":"RS256","#, ""),
-            // ambiguous
-            &REMOTE_RSA.replace(r#""kid":"rsa""#, r#""kid":"rsa","kid":"rsa2""#),
             // malformed
             &REMOTE_RSA.replace(r#""AQAB""#, "65537"),
             "42",
@@ -1468,6 +1471,10 @@ mod tests {
             );
             assert!(remote_kids(&[unusable]).is_err(), "{unusable}");
         }
+
+        // the last one of a duplicate member is used
+        let duplicate = REMOTE_RSA.replace(r#""kid":"rsa""#, r#""kid":"rsa","kid":"rsa2""#);
+        assert_eq!(remote_kids(&[&duplicate]).unwrap(), ["rsa2"]);
     }
 
     #[test]
