@@ -134,9 +134,6 @@ fn unauthorized() -> HttpResponse {
 /// Collects every gauge. Any failing data source fails the whole scrape instead of silently
 /// omitting series.
 async fn collect_gauges() -> Result<Gauges, ErrorResponse> {
-    // The cache check gates the whole scrape, so reaching the gauge below proves the cache healthy.
-    DB::hql().is_healthy_cache().await?;
-
     Ok(Gauges {
         users: User::count().await?,
         clients: Client::count().await?,
@@ -155,7 +152,7 @@ async fn collect_gauges() -> Result<Gauges, ErrorResponse> {
         magic_links_used: MagicLink::find_used_count().await?,
         tls_cert_expiry_timestamp_seconds: tls_cert_expiry(),
         db_healthy: i64::from(is_db_alive().await),
-        cache_healthy: 1,
+        cache_healthy: i64::from(DB::hql().is_healthy_cache().await.is_ok()),
     })
 }
 
