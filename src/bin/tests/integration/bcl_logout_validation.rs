@@ -123,7 +123,10 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
         "the failed fetch must be attempted exactly once"
     );
     // The endpoint is unauthenticated, and the URL may contain credentials.
-    assert!(!body.contains(&jwks_url(port)), "{body}");
+    assert!(
+        !body.contains(&format!("http://127.0.0.1:{port}/jwks")),
+        "{body}"
+    );
     let res = post_logout(&http, &unknown_token).await?;
     expect_status!(res, 500);
     assert_eq!(
@@ -146,7 +149,10 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
     .unwrap();
     let res = post_logout(&http, &token).await?;
     let body = expect_status!(res, 500).text().await?;
-    assert!(!body.contains(&jwks_url(closed_port)), "{body}");
+    assert!(
+        !body.contains(&format!("http://127.0.0.1:{closed_port}/jwks")),
+        "{body}"
+    );
     assert!(body.contains("Error fetching remote JWKS"), "{body}");
 
     // Cleanup: providers, client, user.
@@ -327,10 +333,6 @@ async fn mock_jwks(state: web::Data<Arc<MockJwks>>) -> HttpResponse {
         .body(state.body.clone())
 }
 
-fn jwks_url(port: u16) -> String {
-    format!("http://127.0.0.1:{port}/jwks")
-}
-
 fn ed25519_key_pair(kid: String) -> JwkKeyPair {
     JwkKeyPair {
         kid,
@@ -366,7 +368,7 @@ async fn create_provider(
             "authorization_endpoint": format!("{base}/authorize"),
             "token_endpoint": format!("{base}/token"),
             "userinfo_endpoint": format!("{base}/userinfo"),
-            "jwks_endpoint": jwks_url(port),
+            "jwks_endpoint": format!("{base}/jwks"),
             "use_pkce": true,
             "client_secret_basic": false,
             "client_secret_post": false,
