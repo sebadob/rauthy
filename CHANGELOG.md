@@ -44,8 +44,9 @@ a client secret.
 
 #### Custom `/metrics` Endpoint
 
-Rauthy now serves a custom Prometheus endpoint at `/metrics` on the main server. It is authenticated
-with a bearer token from `server.metrics_token`, or with an admin session / API key that has
+Rauthy now serves a custom Prometheus endpoint at `/metrics` on the main server, and the same
+exposition under `/auth/v1/metrics`. It is authenticated with a bearer token from
+`server.metrics_token`, or with an admin session / API key that has
 `Events` read rights. When `server.metrics_token` is not set, Rauthy generates a random one at
 startup and logs it. This endpoint is never unprotected. It replaces the previous per-route
 `actix-web-prom` series and the separate unauthenticated metrics server. Both are removed with this
@@ -59,8 +60,9 @@ completely, since they are public and static anyway.
 
 The new output adds bounded latency histograms for normal and hash-capable requests, password
 hashing and verification counters with duration and queue histograms, login and token flow counters,
-security rejection counters for blacklisting, CSRF, PoW and rate limits, and DB-backed gauges for
-users, clients, sessions, tokens and more, collected at scrape time.
+security rejection counters for blacklisting, CSRF, PoW and rate limits, DB-backed gauges for
+users, clients, sessions, tokens and more, and DB / cache health gauges, all collected at
+scrape time.
 
 ```toml
 [server]

@@ -176,11 +176,13 @@ mod tests {
 
     #[test]
     fn untracked_routes_return_false() {
-        // Health probes, instance metadata, dev-only endpoints, static-data endpoints, frontend
-        // pages, and any unmatched path are excluded from route metrics.
+        // Health probes, metrics scrapes, instance metadata, dev-only endpoints, static-data
+        // endpoints, frontend pages, and any unmatched path are excluded from route metrics.
         let paths = [
             "/auth/v1/health",
             "/auth/v1/ready",
+            "/metrics",
+            "/auth/v1/metrics",
             "/auth/v1/ping",
             "/auth/v1/version",
             "/auth/v1/keep_alive",

@@ -4,7 +4,7 @@ use crate::common::{
 use crate::expect_status;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 
-/// The scrape endpoint lives at the host root, not under the `/auth/v1` API scope.
+/// The scrape endpoint at the host root, next to the same exposition under `/auth/v1/metrics`.
 fn metrics_url() -> String {
     format!("{}/metrics", get_backend_url().trim_end_matches("/auth/v1"))
 }
@@ -49,6 +49,43 @@ async fn metrics_bearer_token_ok() -> Result<(), Box<dyn std::error::Error>> {
     let body = res.text().await?;
     assert!(body.contains("build_info"), "missing build info");
     assert!(body.contains("# TYPE"), "missing any metric family");
+    assert_eq!(
+        metric_value(&body, "db_healthy"),
+        1,
+        "the db health gauge is missing or reports unhealthy"
+    );
+    assert_eq!(
+        metric_value(&body, "cache_healthy"),
+        1,
+        "the cache health gauge is missing or reports unhealthy"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn metrics_scoped_path_requires_auth() -> Result<(), Box<dyn std::error::Error>> {
+    let res = reqwest::Client::new()
+        .get(format!("{}/metrics", get_backend_url()))
+        .send()
+        .await?;
+    expect_status!(res, 401);
+    Ok(())
+}
+
+#[tokio::test]
+async fn metrics_scoped_path_serves_the_exposition() -> Result<(), Box<dyn std::error::Error>> {
+    let res = reqwest::Client::new()
+        .get(format!("{}/metrics", get_backend_url()))
+        .header(AUTHORIZATION, "Bearer integration_metrics_token")
+        .send()
+        .await?;
+    let res = expect_status!(res, 200);
+    let body = res.text().await?;
+    assert!(body.contains("build_info"), "missing build info");
+    assert!(
+        body.contains("# TYPE db_healthy gauge"),
+        "missing db health gauge"
+    );
     Ok(())
 }
 
@@ -121,10 +158,10 @@ async fn metrics_records_client_errors_in_their_status_class()
     expect_status!(res, 401);
 
     let after = scrape_body(&client).await?;
-    let series = "responses_total{group=\"admin\",status_class=\"4xx\"}";
+    let series = "responses_total{status_class=\"4xx\"}";
     assert!(
         metric_value(&after, series) > metric_value(&before, series),
-        "the 401 was not recorded in the admin 4xx class"
+        "the 401 was not recorded in the 4xx response class"
     );
     Ok(())
 }

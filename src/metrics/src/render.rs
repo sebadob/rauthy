@@ -35,6 +35,8 @@ pub struct Gauges {
     pub magic_links_expired_unused: Option<i64>,
     pub magic_links_used: Option<i64>,
     pub tls_cert_expiry_timestamp_seconds: Option<i64>,
+    pub db_healthy: Option<i64>,
+    pub cache_healthy: Option<i64>,
 }
 
 /// Renders the full Prometheus text exposition. Zero-valued counter series and empty histogram
@@ -391,6 +393,18 @@ fn write_gauges(s: &mut String, gauges: &Gauges) {
         "tls_cert_expiry_timestamp_seconds",
         "TLS leaf certificate expiry as a Unix timestamp.",
         gauges.tls_cert_expiry_timestamp_seconds,
+    );
+    write_gauge(
+        s,
+        "db_healthy",
+        "Database health as 1 for healthy and 0 for unhealthy.",
+        gauges.db_healthy,
+    );
+    write_gauge(
+        s,
+        "cache_healthy",
+        "Cache health as 1 for healthy and 0 for unhealthy.",
+        gauges.cache_healthy,
     );
 }
 

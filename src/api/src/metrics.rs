@@ -1,4 +1,4 @@
-use actix_web::{HttpMessage, HttpRequest, HttpResponse, get};
+use actix_web::{HttpMessage, HttpRequest, HttpResponse};
 use rauthy_common::constants::{CACHE_TTL_METRICS, IDX_TLS_CERT_EXPIRY, RAUTHY_VERSION};
 use rauthy_data::database::{Cache, DB};
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
@@ -8,6 +8,7 @@ use rauthy_data::entity::failed_backchannel_logout::FailedBackchannelLogout;
 use rauthy_data::entity::failed_scim_tasks::FailedScimTask;
 use rauthy_data::entity::groups::Group;
 use rauthy_data::entity::ip_blacklist::IpBlacklist;
+use rauthy_data::entity::is_db_alive;
 use rauthy_data::entity::issued_tokens::IssuedToken;
 use rauthy_data::entity::magic_links::MagicLink;
 use rauthy_data::entity::pam::groups::PamGroup;
@@ -26,7 +27,6 @@ use std::fs;
 use std::io::Cursor;
 use x509_parser::pem::Pem;
 
-#[get("/metrics")]
 pub async fn get_metrics(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
     if !is_authorized(&req) {
         return Ok(HttpResponse::Unauthorized().finish());
@@ -92,6 +92,8 @@ async fn collect_gauges() -> Gauges {
         magic_links_expired_unused: MagicLink::find_expired_unused_count().await.ok(),
         magic_links_used: MagicLink::find_used_count().await.ok(),
         tls_cert_expiry_timestamp_seconds: tls_cert_expiry().await,
+        db_healthy: is_db_alive().await.then_some(1),
+        cache_healthy: DB::hql().is_healthy_cache().await.is_ok().then_some(1),
     }
 }
 

@@ -273,7 +273,7 @@ async fn run_server() -> std::io::Result<()> {
             .service(oidc::get_well_known_oauth_rfc8414)
             .service(oidc::get_well_known_oauth_rfc8414_trailing)
             .service(fed_cm::get_fed_cm_well_known)
-            .service(metrics::get_metrics)
+            .service(web::resource("/metrics").route(web::get().to(metrics::get_metrics)))
             // Important: Do not move this middleware do need the least amount of computing
             // for blacklisted IPs -> middlewares are executed in reverse order -> this one first
             .wrap(RauthyMetricsMiddleware)
@@ -686,6 +686,7 @@ fn api_services() -> actix_web::Scope {
                 .service(oidc::get_well_known)
                 .service(oidc::get_well_known_oauth)
                 .service(generic::get_health)
+                .service(web::resource("/metrics").route(web::get().to(metrics::get_metrics)))
                 .service(generic::get_i18n_config)
                 .service(i18n::get_i18n_common)
                 .service(i18n::get_i18n_admin)
