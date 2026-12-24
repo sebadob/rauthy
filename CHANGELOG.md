@@ -18,7 +18,16 @@ During a rolling upgrade of a cluster, do not change auth providers until all no
 version. Before a downgrade, delete all Apple providers, because older versions would show the key as
 a client secret.
 
-[#2119](https://github.com/sebadob/rauthy/issues/2119)
+[#2128](https://github.com/sebadob/rauthy/issues/2128)
+
+### Bugfix
+
+- The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm
+  Rauthy does not support, like an `ES256` or `RSA-OAEP` key beside the `RS256` one, made all keys
+  unusable and each backchannel logout from that provider failed. Such keys are now skipped, and it
+  is only an error if no usable key is left. In addition, the size of the JWKS document is limited
+  to 1 MiB.
+  [#2145](https://github.com/sebadob/rauthy/issues/2145)
 
 ## v0.38.5
 

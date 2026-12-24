@@ -12,7 +12,7 @@ use crate::entity::auth_providers::{
     AuthProvider, AuthProviderCallback, AuthProviderIdClaims, AuthProviderTokenSet,
     NewFederatedUserCreated, OidcCodeRequestParams, ProviderMfaLogin,
 };
-use crate::entity::jwk::{JWKSPublicKey, JwkKeyPairAlg};
+use crate::entity::jwk::{JWKSPublicKey, JwkKeyPairAlg, RemoteJwks};
 use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
 use aws_lc_rs::rand::SystemRandom;
@@ -269,7 +269,7 @@ impl AuthProvider {
         let header = serde_json::from_slice::<IdTokenHeader>(&header)?;
         let claims_bytes = base64_url_no_pad_decode(parts.next().unwrap_or_default())?;
 
-        let jwk = JWKSPublicKey::fetch_remote(self, &header.kid).await?;
+        let jwk = JWKSPublicKey::fetch_remote(&RemoteJwks::try_from(self)?, &header.kid).await?;
         if header.alg != "RS256" || jwk.alg != Some(JwkKeyPairAlg::RS256) {
             return Err(invalid("alg"));
         }
