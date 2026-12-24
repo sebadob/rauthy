@@ -614,6 +614,7 @@ impl Default for Vars {
                 maxmind_db_dir: "data".into(),
                 maxmind_db_type: "GeoLite2-Country".into(),
                 maxmind_update_cron: "0 0 5 * * * *".into(),
+                ip2location_db_path: None,
             },
             hashing: VarsHashing {
                 argon2_m_cost: 131_072,
@@ -3426,6 +3427,13 @@ impl Vars {
             self.geo.maxmind_update_cron = v.into();
         }
 
+        self.geo.ip2location_db_path = t_str(
+            &mut table,
+            "geolocation",
+            "ip2location_db_path",
+            "GEO_IP2LOCATION_DB_PATH",
+        );
+
         check_table_empty(&table, "geolocation");
     }
 
@@ -5589,6 +5597,7 @@ pub struct ConfigVarsGeo {
     pub maxmind_db_dir: Cow<'static, str>,
     pub maxmind_db_type: Cow<'static, str>,
     pub maxmind_update_cron: Cow<'static, str>,
+    pub ip2location_db_path: Option<String>,
 }
 
 #[derive(Debug)]

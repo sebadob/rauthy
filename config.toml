@@ -2291,6 +2291,31 @@ block_unknown = false
 # overwritten by: GEO_MAXMIND_UPDATE_CRON
 maxmind_update_cron = "0 0 5 * * * *"
 
+# As an alternative to a Maxmind account, you can use an IP2Location
+# database in the MMDB format. Point this value to the extracted
+# '.mmdb' file, and Rauthy will load it at startup and use it for
+# geolocating IPs. Both the free IP2Location LITE DB1 (country) and
+# DB11 (country + city) databases, as well as the commercial
+# IP2Location MMDB databases, use the same layout as the Maxmind
+# GeoLite2 Country and City databases.
+#
+# The IP2Location LITE databases can be downloaded for free. Signing up at
+# https://www.ip2location.com/register?id=lite is recommended, and they are updated on
+# the 1st and 15th of each month. Rauthy does not download or
+# update this file by itself, so replace it and restart Rauthy
+# to pick up a new version.
+#
+# If you use the free LITE database, please add the following
+# attribution to your documentation or about page:
+# "This site or product includes IP2Location LITE data available
+# from https://www.ip2location.com."
+#
+# If a Maxmind account is configured as well, Maxmind will be used.
+#
+# default: not set
+# overwritten by: GEO_IP2LOCATION_DB_PATH
+#ip2location_db_path = 'data/IP2LOCATION-LITE-DB1.MMDB'
+
 [hashing]
 # Argon2ID hashing parameters. Take a look at the documentation
 # for more information:

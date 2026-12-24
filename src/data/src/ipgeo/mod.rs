@@ -5,6 +5,7 @@ use rauthy_error::ErrorResponse;
 use std::fmt::{Display, Formatter};
 use std::net::IpAddr;
 
+pub mod ip2location;
 pub mod maxmind;
 
 #[derive(Debug)]
@@ -35,6 +36,10 @@ pub async fn init_geo() {
         maxmind::init(geo.maxmind_db_dir.as_ref(), acc, key)
             .await
             .expect("Error initializing Maxmind IP Geolocation Database");
+    } else if let Some(db_path) = geo.ip2location_db_path.as_deref() {
+        ip2location::init(db_path)
+            .await
+            .expect("Error initializing IP2Location IP Geolocation Database");
     }
 }
 
@@ -48,6 +53,11 @@ pub fn get_location(req: &HttpRequest, ip: IpAddr) -> Result<Option<String>, Err
 
     if maxmind::is_configured() {
         let data = maxmind::get_location(ip)?;
+        return Ok(data.map(|d| d.to_string()));
+    }
+
+    if ip2location::is_configured() {
+        let data = ip2location::get_location(ip)?;
         return Ok(data.map(|d| d.to_string()));
     }
 
@@ -72,6 +82,11 @@ pub fn get_location_alpha2(
         return Ok(data.map(|d| d.alpha_2_code));
     }
 
+    if ip2location::is_configured() {
+        let data = ip2location::get_location(ip)?;
+        return Ok(data.map(|d| d.alpha_2_code));
+    }
+
     Ok(None)
 }
 
@@ -79,6 +94,11 @@ pub fn get_location_alpha2(
 pub fn get_location_from_db(ip: IpAddr) -> Result<Option<String>, ErrorResponse> {
     if maxmind::is_configured() {
         let data = maxmind::get_location(ip)?;
+        return Ok(data.map(|d| d.to_string()));
+    }
+
+    if ip2location::is_configured() {
+        let data = ip2location::get_location(ip)?;
         return Ok(data.map(|d| d.to_string()));
     }
 
