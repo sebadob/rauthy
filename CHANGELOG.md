@@ -2,22 +2,27 @@
 
 ## UNRELEASED
 
-### Features
+### Breaking
 
-#### Custom `/metrics` Endpoint
+#### Metrics Config
 
-Rauthy now serves a custom Prometheus endpoint at `/metrics` on the main server. It is authenticated
-with a bearer token from `server.metrics_token`, or with an admin session / API key that has `Events`
-read rights. When `server.metrics_token` is not set, Rauthy generates a random one at startup and logs
-it. The endpoint replaces the previous per-route `actix-web-prom` series and the separate
-unauthenticated metrics server. Both are removed with this release, together with the
-`metrics_enable`, `metrics_addr` and `metrics_port` config keys. Existing configs carrying those
-keys will fail to parse until they are removed.
+The metrics have been fully reworked. The old solution was just the default metrics pushed onto the
+web stack. It had quite a bit of idle memory overhead, and did not give us enough control in terms
+of authentication, which is why we even spawned a 2nd internal server for them to make it fit.
 
-The new output adds bounded latency histograms for normal and hash-capable requests,
-password hashing and verification counters with duration and queue histograms, login and token flow
-counters, security rejection counters for blacklisting, CSRF, PoW and rate limits, and DB-backed
-gauges for users, clients, sessions, tokens and more, collected at scrape time.
+All of this is gone, and everything has been reworked into a fully custom metrics that are
+always-on, and don't cost any measurable performance. For more information, see below. The only
+important part here is, all these config values are gone:
+
+- `server.metrics_enable`
+- `server.metrics_addr`
+- `server.metrics_port`
+
+> Existing configs carrying those keys will fail to parse until they are removed. If you are
+> collecting Rauthy metrics, you also need to change the scrape endpoint, and then authentication of
+> course.
+
+[#2149](https://github.com/sebadob/rauthy/pull/2149)
 
 ### Changes
 
@@ -36,6 +41,40 @@ version. Before a downgrade, delete all Apple providers, because older versions 
 a client secret.
 
 [#2119](https://github.com/sebadob/rauthy/issues/2119)
+
+#### Custom `/metrics` Endpoint
+
+Rauthy now serves a custom Prometheus endpoint at `/metrics` on the main server. It is authenticated
+with a bearer token from `server.metrics_token`, or with an admin session / API key that has
+`Events` read rights. When `server.metrics_token` is not set, Rauthy generates a random one at
+startup and logs it. This endpoint is never unprotected. It replaces the previous per-route
+`actix-web-prom` series and the separate unauthenticated metrics server. Both are removed with this
+release, together with the `metrics_enable`, `metrics_addr` and `metrics_port` config keys. Existing
+configs carrying those keys will fail to parse until they are removed.
+
+A lot of the old route-specific metrics have been dropped, because you usually don't really care
+about each individual route, especially since every metric will blow up your database. API endpoints
+are grouped in a way that makes more sense, and others like for static assets are dropped
+completely, since they are public and static anyway.
+
+The new output adds bounded latency histograms for normal and hash-capable requests, password
+hashing and verification counters with duration and queue histograms, login and token flow counters,
+security rejection counters for blacklisting, CSRF, PoW and rate limits, and DB-backed gauges for
+users, clients, sessions, tokens and more, collected at scrape time.
+
+```toml
+[server]
+# A bearer token that authorizes `/metrics` scrapes. A scrape can also
+# authenticate with an admin session or an API key with `Events` read
+# rights. When unset, Rauthy generates a random token at startup and logs
+# it. Set it to `$SECRETS` to read the value from the secrets file.
+#
+# default: generated
+# overwritten by: METRICS_TOKEN
+metrics_token = '123SuperSafeToken'
+```
+
+[#2149](https://github.com/sebadob/rauthy/pull/2149)
 
 ## v0.38.5
 
