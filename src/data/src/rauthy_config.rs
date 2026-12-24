@@ -614,6 +614,12 @@ impl Default for Vars {
                 maxmind_db_dir: "data".into(),
                 maxmind_db_type: "GeoLite2-Country".into(),
                 maxmind_update_cron: "0 0 5 * * * *".into(),
+                db_type: None,
+                ip2location_db_path: None,
+                ip2location_db_dir: "data".into(),
+                ip2location_db_code: "DB1LITEMMDB".into(),
+                ip2location_download_token: None,
+                ip2location_update_cron: "0 0 5 * * * *".into(),
             },
             hashing: VarsHashing {
                 argon2_m_cost: 131_072,
@@ -3426,6 +3432,57 @@ impl Vars {
             self.geo.maxmind_update_cron = v.into();
         }
 
+        self.geo.db_type = t_str(&mut table, "geolocation", "db_type", "GEO_DB_TYPE");
+
+        self.geo.ip2location_db_path = t_str(
+            &mut table,
+            "geolocation",
+            "ip2location_db_path",
+            "GEO_IP2LOCATION_DB_PATH",
+        );
+
+        if let Some(v) = t_str(
+            &mut table,
+            "geolocation",
+            "ip2location_db_dir",
+            "GEO_IP2LOCATION_DIR",
+        ) {
+            self.geo.ip2location_db_dir = v.into();
+        }
+        let db_code = t_str(
+            &mut table,
+            "geolocation",
+            "ip2location_db_code",
+            "GEO_IP2LOCATION_DB_CODE",
+        );
+        if let Some(v) = db_code {
+            self.geo.ip2location_db_code = v.into();
+        } else if self.geo.db_type.as_deref() == Some("ip2location") {
+            // commercial DB1 by default, LITE DB1 for `ip2location_lite`
+            self.geo.ip2location_db_code = "DB1MMDB".into();
+        }
+        if let Some(v) = t_str(
+            &mut table,
+            "geolocation",
+            "ip2location_download_token",
+            "GEO_IP2LOCATION_DOWNLOAD_TOKEN",
+        ) {
+            if v == FROM_SECRETS {
+                self.geo.ip2location_download_token =
+                    mem::take(&mut secrets.geo.ip2location_download_token);
+            } else {
+                self.geo.ip2location_download_token = Some(v);
+            }
+        }
+        if let Some(v) = t_str(
+            &mut table,
+            "geolocation",
+            "ip2location_update_cron",
+            "GEO_IP2LOCATION_UPDATE_CRON",
+        ) {
+            self.geo.ip2location_update_cron = v.into();
+        }
+
         check_table_empty(&table, "geolocation");
     }
 
@@ -4864,6 +4921,11 @@ impl Vars {
 
         validate_cron("geo.maxmind_update_cron", &self.geo.maxmind_update_cron);
         validate_cron(
+            "geo.ip2location_update_cron",
+            &self.geo.ip2location_update_cron,
+        );
+        self.validate_geo();
+        validate_cron(
             "lifetimes.jwk_autorotate_cron",
             &self.lifetimes.jwk_autorotate_cron,
         );
@@ -5069,6 +5131,50 @@ impl Vars {
                 .build_rustls()
             {
                 panic!("Cannot use `email.root_ca` for `email.smtp_url` '{smtp_url}': {err}");
+            }
+        }
+    }
+
+    fn validate_geo(&self) {
+        let geo = &self.geo;
+        let ip2location_configured = geo.ip2location_db_path.is_some()
+            || geo
+                .ip2location_download_token
+                .as_deref()
+                .is_some_and(|t| !t.is_empty());
+
+        match geo.db_type.as_deref() {
+            None => {
+                if ip2location_configured {
+                    panic!(
+                        "`geolocation.db_type` must be set to `ip2location_lite` or `ip2location` to use an IP2Location database"
+                    );
+                }
+            }
+            Some("maxmind") => {
+                if geo.maxmind_account_id.is_none() || geo.maxmind_license_key.is_none() {
+                    panic!(
+                        "`geolocation.maxmind_account_id` and `geolocation.maxmind_license_key` must be set when `db_type` is `maxmind`"
+                    );
+                }
+            }
+            Some(db_type @ ("ip2location_lite" | "ip2location")) => {
+                let code = geo.ip2location_db_code.as_ref();
+                let valid = match db_type {
+                    "ip2location_lite" => ["DB1LITEMMDB", "DB11LITEMMDB"],
+                    _ => ["DB1MMDB", "DB11MMDB"],
+                };
+                if !valid.contains(&code) {
+                    panic!(
+                        "Invalid `geolocation.ip2location_db_code` '{code}' for `db_type` '{db_type}': must be `{}` or `{}`",
+                        valid[0], valid[1]
+                    );
+                }
+            }
+            Some(other) => {
+                panic!(
+                    "Invalid `geolocation.db_type` '{other}': must be `maxmind`, `ip2location_lite` or `ip2location`"
+                )
             }
         }
     }
@@ -5589,6 +5695,12 @@ pub struct ConfigVarsGeo {
     pub maxmind_db_dir: Cow<'static, str>,
     pub maxmind_db_type: Cow<'static, str>,
     pub maxmind_update_cron: Cow<'static, str>,
+    pub db_type: Option<String>,
+    pub ip2location_db_path: Option<String>,
+    pub ip2location_db_dir: Cow<'static, str>,
+    pub ip2location_db_code: Cow<'static, str>,
+    pub ip2location_download_token: Option<String>,
+    pub ip2location_update_cron: Cow<'static, str>,
 }
 
 #[derive(Debug)]

@@ -5,6 +5,7 @@ use rauthy_error::ErrorResponse;
 use std::fmt::{Display, Formatter};
 use std::net::IpAddr;
 
+pub mod ip2location;
 pub mod maxmind;
 
 #[derive(Debug)]
@@ -28,13 +29,44 @@ impl Display for LookupResponse {
 
 pub async fn init_geo() {
     let geo = &RauthyConfig::get().vars.geo;
-    if geo.maxmind_account_id.is_some() && geo.maxmind_license_key.is_some() {
-        let acc = geo.maxmind_account_id.clone().unwrap();
-        let key = geo.maxmind_license_key.clone().unwrap();
+    match geo.db_type.as_deref() {
+        Some("maxmind") => {
+            let acc = geo
+                .maxmind_account_id
+                .clone()
+                .expect("`geolocation.maxmind_account_id` must be set when `db_type` is `maxmind`");
+            let key = geo.maxmind_license_key.clone().expect(
+                "`geolocation.maxmind_license_key` must be set when `db_type` is `maxmind`",
+            );
 
-        maxmind::init(geo.maxmind_db_dir.as_ref(), acc, key)
-            .await
-            .expect("Error initializing Maxmind IP Geolocation Database");
+            maxmind::init(geo.maxmind_db_dir.as_ref(), acc, key)
+                .await
+                .expect("Error initializing Maxmind IP Geolocation Database");
+        }
+        Some("ip2location_lite" | "ip2location") => {
+            let res = if let Some(db_path) = geo.ip2location_db_path.as_deref() {
+                ip2location::init_from_path(db_path).await
+            } else {
+                ip2location::init_auto().await
+            };
+            res.expect("Error initializing IP2Location IP Geolocation Database");
+        }
+        Some(other) => {
+            panic!(
+                "Invalid `geolocation.db_type` '{other}': must be `maxmind`, `ip2location_lite` or `ip2location`"
+            )
+        }
+        None => {
+            // Without an explicit `db_type`, Maxmind is used when an account is configured.
+            if geo.maxmind_account_id.is_some() && geo.maxmind_license_key.is_some() {
+                let acc = geo.maxmind_account_id.clone().unwrap();
+                let key = geo.maxmind_license_key.clone().unwrap();
+
+                maxmind::init(geo.maxmind_db_dir.as_ref(), acc, key)
+                    .await
+                    .expect("Error initializing Maxmind IP Geolocation Database");
+            }
+        }
     }
 }
 
@@ -51,7 +83,8 @@ pub fn get_location(req: &HttpRequest, ip: IpAddr) -> Result<Option<String>, Err
         return Ok(data.map(|d| d.to_string()));
     }
 
-    Ok(None)
+    let data = ip2location::get_location(ip)?;
+    Ok(data.map(|d| d.to_string()))
 }
 
 /// Returns only the Alpha2-ISO code for the country, or the raw value from the configured
@@ -72,7 +105,8 @@ pub fn get_location_alpha2(
         return Ok(data.map(|d| d.alpha_2_code));
     }
 
-    Ok(None)
+    let data = ip2location::get_location(ip)?;
+    Ok(data.map(|d| d.alpha_2_code))
 }
 
 #[inline]
@@ -82,7 +116,8 @@ pub fn get_location_from_db(ip: IpAddr) -> Result<Option<String>, ErrorResponse>
         return Ok(data.map(|d| d.to_string()));
     }
 
-    Ok(None)
+    let data = ip2location::get_location(ip)?;
+    Ok(data.map(|d| d.to_string()))
 }
 
 #[inline]

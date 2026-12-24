@@ -53,6 +53,7 @@ pub struct VarsEvents {
 pub struct ConfigVarsGeo {
     pub maxmind_account_id: Option<String>,
     pub maxmind_license_key: Option<String>,
+    pub ip2location_download_token: Option<String>,
 }
 
 #[derive(Default)]
@@ -192,6 +193,12 @@ impl RauthySecrets {
             "geolocation",
             "maxmind_license_key",
             "GEO_MAXMIND_LICENSE",
+        );
+        self.geo.ip2location_download_token = t_str(
+            &mut table,
+            "geolocation",
+            "ip2location_download_token",
+            "GEO_IP2LOCATION_DOWNLOAD_TOKEN",
         );
 
         check_table_empty(&table, "secrets: geolocation");

@@ -2308,6 +2308,93 @@ level_failed_login = 'info'
 # overwritten by: GEO_MAXMIND_UPDATE_CRON
 #maxmind_update_cron = "0 0 5 * * * *"
 
+# Selects which IP geolocation database Rauthy uses. If this is not set,
+# Maxmind is used when `maxmind_account_id` and `maxmind_license_key` are
+# configured, which keeps existing setups working.
+#
+# Possible Values (case-sensitive):
+# - maxmind: use a Maxmind database, configured with the options above.
+# - ip2location_lite: use a free IP2Location LITE database in MMDB format.
+# - ip2location: use a commercial IP2Location database in MMDB format.
+#
+# default: not set
+# overwritten by: GEO_DB_TYPE
+#db_type = 'ip2location_lite'
+
+# The options below are used when `db_type` is `ip2location_lite` or
+# `ip2location`.
+#
+# IP2Location databases in the MMDB format use the same layout as the
+# Maxmind GeoLite2 databases: DB1 (country) matches GeoLite2 Country,
+# and DB11 (country + city) matches GeoLite2 City. Like the Maxmind
+# database, the file is loaded fully into memory. The sizes below are
+# from the LITE release of 15 Dec 2026:
+# - IP2Location LITE DB1 MMDB: 16,830,566 bytes (~17 MB)
+# - IP2Location LITE DB11 MMDB: 91,996,012 bytes (~92 MB)
+#
+# By default, Rauthy downloads the database itself and keeps it updated,
+# similar to the Maxmind database. The downloaded file is stored in
+# `<ip2location_db_dir>/ipgeo/db.mmdb`. If `ip2location_db_path` is set,
+# that local file is used instead and nothing is downloaded.
+#
+# If you use the free LITE database, please add the following
+# attribution to your documentation or about page:
+# "This site or product includes IP2Location LITE data available
+# from https://www.ip2location.com."
+# The commercial databases do not require this attribution.
+
+# Path to an IP2Location database in MMDB format that you manage
+# yourself. If this is set, Rauthy loads this file at startup and does
+# not download or update it, so restart Rauthy after replacing it.
+#
+# default: not set
+# overwritten by: GEO_IP2LOCATION_DB_PATH
+#ip2location_db_path = 'data/IP2LOCATION-LITE-DB1.MMDB'
+
+# Directory used for the automatic IP2Location DB download and storage,
+# if `ip2location_db_path` is not set.
+#
+# default: 'data'
+# overwritten by: GEO_IP2LOCATION_DIR
+#ip2location_db_dir = 'data'
+
+# The IP2Location database to download.
+#
+# Possible Values (case-sensitive):
+# - with `db_type = 'ip2location_lite'`: DB1LITEMMDB, DB11LITEMMDB
+# - with `db_type = 'ip2location'`: DB1MMDB, DB11MMDB
+#
+# default: 'DB1LITEMMDB' for `ip2location_lite`, 'DB1MMDB' for `ip2location`
+# overwritten by: GEO_IP2LOCATION_DB_CODE
+#ip2location_db_code = 'DB1LITEMMDB'
+
+# Download token from your IP2Location account. You get a free token when
+# you sign up at https://www.ip2location.com/register?id=lite . With a
+# token, the database is downloaded from
+# `https://www.ip2location.com/download?token=...&file=<ip2location_db_code>`.
+# A commercial database always needs a token.
+#
+# Without a token, the LITE databases are downloaded directly from
+# https://download.ip2location.com/lite/ instead.
+#
+# You can set this to '$SECRETS' to read it from the secrets file.
+#
+# default: not set
+# overwritten by: GEO_IP2LOCATION_DOWNLOAD_TOKEN
+#ip2location_download_token = ''
+
+# If the IP2Location database is downloaded automatically, this is the
+# time when the update job runs. By default, it runs every night at
+# 05:00. It checks if a new version is available and downloads it if so.
+# The LITE databases are updated on the 1st and 15th of each month.
+#
+# Accepts cron syntax:
+# "sec min hour day_of_month month day_of_week year"
+#
+# default: "0 0 5 * * * *"
+# overwritten by: GEO_IP2LOCATION_UPDATE_CRON
+#ip2location_update_cron = "0 0 5 * * * *"
+
 [hashing]
 # Argon2ID hashing parameters. Take a look at the documentation
 # for more information:
