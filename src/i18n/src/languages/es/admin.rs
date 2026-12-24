@@ -369,6 +369,12 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     claims: "Mapeo de claims",
                 },
                 allow_insecure_tls: "Permitir TLS no seguro",
+                apple: ProvidersApple {
+                    key: "Clave privada (.p8)",
+                    key_desc: "Contenido del archivo .p8 de Apple. Se guarda cifrado y no se vuelve a mostrar. Déjalo vacío para conservar la clave guardada.",
+                    key_file: "Elegir archivo .p8",
+                    return_url_desc: "Registrar esta URL en Apple como Return URL del Services ID.",
+                },
                 auto_link: "Vincular usuario automáticamente",
                 auto_link_desc1: "Si se activa 'Vincular usuario automáticamente', el inicio de sesión mediante este proveedor vinculará automáticamente a este proveedor un usuario que ya exista y que aún no esté vinculado.".into(),
                 auto_link_desc2: "ATENCIÓN: Esta opción puede ser muy peligrosa y permitir el robo de cuentas si el proveedor no valida por completo las direcciones de correo electrónico de los usuarios y, por tanto, permite añadir a un usuario una dirección ajena. ¡NUNCA debe usarse en ese caso!".into(),
@@ -410,6 +416,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 lookup: "Buscar",
                 mode: ProvidersMode {
                     label: "Tipo de proveedor",
+                    apple_desc: "Plantilla para Sign in with Apple: se necesitan el Services ID, el Team ID, el Key ID y la clave .p8.",
                     auto: "Metadatos",
                     auto_desc: "Documento discovery en una ubicación no estándar: pega la URL completa de .well-known/openid-configuration.",
                     custom: "Personalizado",

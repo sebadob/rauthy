@@ -369,6 +369,12 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     claims: "클레임 매핑",
                 },
                 allow_insecure_tls: "안전하지 않은 TLS 허용",
+                apple: ProvidersApple {
+                    key: "개인 키 (.p8)",
+                    key_desc: "Apple에서 받은 .p8 파일의 내용입니다. 암호화되어 저장되며 다시 표시되지 않습니다. 저장된 키를 유지하려면 비워 두세요.",
+                    key_file: ".p8 파일 선택",
+                    return_url_desc: "이 URL을 Apple에서 Services ID의 Return URL로 등록합니다.",
+                },
                 auto_link: "Auto-Link User",
                 auto_link_desc1: "If Auto-Link User is activated, the login via this provider will automatically link a possibly existing, non-linked user to this provider.".into(),
                 auto_link_desc2: "CAUTION: This option can be very dangerous and lead to account takeover if the provider does not fully validate E-Mail addresses for users and therefore makes it possible to add a foreign address for a user! MUST NEVER be used in such a case!".into(),
@@ -410,6 +416,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 lookup: "조회",
                 mode: ProvidersMode {
                     label: "공급자 유형",
+                    apple_desc: "Sign in with Apple용 프리셋: Services ID, Team ID, Key ID와 .p8 키가 필요합니다.",
                     auto: "메타데이터",
                     auto_desc: "표준이 아닌 위치에 있는 Discovery 문서: 전체 .well-known/openid-configuration URL을 붙여 넣으세요.",
                     custom: "사용자 지정",

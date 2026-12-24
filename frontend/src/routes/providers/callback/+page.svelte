@@ -38,7 +38,7 @@
         if (pErr) {
             // if we have any error, do not proceed like normal and only show the error
             let desc = useParam('error_description').get();
-            error = `${pErr}: ${desc}`;
+            error = desc ? `${pErr}: ${desc}` : pErr;
             return;
         }
 

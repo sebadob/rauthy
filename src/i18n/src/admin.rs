@@ -513,6 +513,7 @@ pub struct Providers<'a> {
 pub struct ProvidersConfig<'a> {
     pub sections: Sections<'a>,
     pub allow_insecure_tls: &'a str,
+    pub apple: ProvidersApple<'a>,
     pub auto_link: &'a str,
     pub auto_link_desc1: Cow<'a, str>,
     pub auto_link_desc2: Cow<'a, str>,
@@ -574,8 +575,18 @@ pub struct ProvidersJsonPath<'a> {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProvidersApple<'a> {
+    pub key: &'a str,
+    pub key_desc: &'a str,
+    pub key_file: &'a str,
+    pub return_url_desc: &'a str,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProvidersMode<'a> {
     pub label: &'a str,
+    pub apple_desc: &'a str,
     pub auto: &'a str,
     pub auto_desc: &'a str,
     pub custom: &'a str,

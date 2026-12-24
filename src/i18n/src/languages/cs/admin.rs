@@ -369,6 +369,12 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     claims: "Mapování claims",
                 },
                 allow_insecure_tls: "Povolit nezabezpečené TLS",
+                apple: ProvidersApple {
+                    key: "Soukromý klíč (.p8)",
+                    key_desc: "Obsah souboru .p8 od Apple. Ukládá se šifrovaně a už se nikdy nezobrazí. Ponechte prázdné, chcete-li uložený klíč zachovat.",
+                    key_file: "Vybrat soubor .p8",
+                    return_url_desc: "Tuto URL zaregistrujte u Apple jako Return URL pro Services ID.",
+                },
                 auto_link: "Automaticky propojit uživatele",
                 auto_link_desc1: "Je-li zapnuté automatické propojení, přihlášení přes tohoto poskytovatele automaticky propojí případného existujícího, dosud nepropojeného uživatele.".into(),
                 auto_link_desc2: "POZOR: Tato volba může být velmi nebezpečná a vést k převzetí účtu, pokud poskytovatel plně neověřuje e-mailové adresy uživatelů, a umožňuje tak přidat cizí adresu! V takovém případě ji NIKDY nepoužívejte!".into(),
@@ -410,6 +416,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 lookup: "Vyhledat",
                 mode: ProvidersMode {
                     label: "Typ poskytovatele",
+                    apple_desc: "Předvolba pro Sign in with Apple: potřeba je Services ID, Team ID, Key ID a klíč .p8.",
                     auto: "Metadata",
                     auto_desc: "Dokument discovery na nestandardním umístění: vložte celou URL .well-known/openid-configuration.",
                     custom: "Vlastní",

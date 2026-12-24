@@ -358,6 +358,12 @@ export interface I18nAdmin {
         config: {
             addMapping: string;
             allowInsecureTls: string;
+            apple: {
+                key: string;
+                keyDesc: string;
+                keyFile: string;
+                returnUrlDesc: string;
+            };
             autoLink: string;
             autoLinkDesc1: string;
             autoLinkDesc2: string;
@@ -390,6 +396,7 @@ export interface I18nAdmin {
             mappingTyp: string;
             maxMappings: string;
             mode: {
+                appleDesc: string;
                 auto: string;
                 autoDesc: string;
                 custom: string;
