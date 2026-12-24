@@ -161,9 +161,7 @@ time = { version = "0.3.47", features = [
   "parsing",
   "serde",
 ] }
-tls-hot-reload = { version = "0.4.1", default-features = false, features = [
-  "aws_lc_rs",
-] }
+tls-hot-reload = { version = "0.5.0", features = ["metadata"] }
 toml = "1"
 tracing = { version = "0.1", features = ["attributes"] }
 tracing-appender = "0.2.4"
@@ -190,7 +188,6 @@ webauthn-rs = { version = "0.6", features = [
 ] }
 webauthn-rs-proto = "0.6"
 webpki-roots = "1"
-x509-parser = { version = "0.18", default-features = false }
 zeroize = "1.8"
 
 [workspace.lints.rust]

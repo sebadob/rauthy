@@ -42,7 +42,6 @@ tokio = { workspace = true }
 utoipa = { workspace = true }
 utoipa-swagger-ui = { workspace = true }
 validator = { workspace = true }
-x509-parser = { workspace = true }
 zeroize = { workspace = true }
 
 [lints]

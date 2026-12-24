@@ -3755,9 +3755,9 @@ dependencies = [
 
 [[package]]
 name = "notify"
-version = "8.2.2"
+version = "9.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c41a04a5f59df9322cc657286dd2d79f90816119b22c5f847607c850110205ab"
+checksum = "e881f5cf1b314c98756a76a7e169f7108228ab74654c749b1c7bcf9127ce257f"
 dependencies = [
  "bitflags",
  "inotify",
@@ -3769,7 +3769,8 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-services",
  "walkdir",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -5104,7 +5105,6 @@ dependencies = [
  "utoipa",
  "utoipa-swagger-ui",
  "validator",
- "x509-parser",
  "zeroize",
 ]
 
@@ -5171,6 +5171,7 @@ dependencies = [
 name = "rauthy-metrics"
 version = "0.38.5"
 dependencies = [
+ "tls-hot-reload",
  "url",
 ]
 
@@ -6503,7 +6504,7 @@ version = "0.9.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e690409a034dc81758d2986dcc0e01ffe4a77c65902a120777f5182dd40b1f7f"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "data-url",
  "quick-error",
  "url",
@@ -6762,9 +6763,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tls-hot-reload"
-version = "0.4.1"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38af2c8ef0e069da0bd19d6f6433ebc7200b4207d2cc2a6e7704fc9ddfab3108"
+checksum = "2c31653047fd944aae8cb8fb45b6d4210ee5e3457bf20bac07cf5c0f60622dea"
 dependencies = [
  "arc-swap",
  "notify",
@@ -6773,6 +6774,7 @@ dependencies = [
  "thiserror 2.0.23",
  "tokio",
  "tracing",
+ "x509-parser",
 ]
 
 [[package]]
@@ -8031,6 +8033,12 @@ name = "xml"
 version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2f45bb2c13fec6a6cb4c0f76a7e94839e110a14ec803ec2940777a94c347bc52"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yansi"

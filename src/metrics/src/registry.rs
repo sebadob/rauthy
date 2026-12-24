@@ -1,12 +1,16 @@
-use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, OnceLock};
+use tls_hot_reload::CertifiedKeyMetadata;
 use url::Url;
 
-/// Path of the currently configured main-server TLS certificate, set once during TLS setup and
-/// read at scrape time so the cert expiry gauge always reflects hot reloads and renewals.
-pub static TLS_CERT_PATH: OnceLock<PathBuf> = OnceLock::new();
+/// Metadata handle of the currently configured main-server TLS certificate, set once during TLS
+/// setup and read at scrape time so the cert expiry gauge always reflects hot reloads and renewals.
+pub static TLS_CERT_METADATA: OnceLock<CertifiedKeyMetadata> = OnceLock::new();
+
+/// Metadata handle of the LDAP server's dedicated TLS certificate, set once during TLS setup and
+/// read at scrape time so the expiry gauge always reflects hot reloads and renewals.
+pub static TLS_CERT_LDAP_METADATA: OnceLock<CertifiedKeyMetadata> = OnceLock::new();
 
 /// Route metrics for all tracked routes.
 pub static ROUTES: LazyLock<RouteMetrics> = LazyLock::new(Default::default);

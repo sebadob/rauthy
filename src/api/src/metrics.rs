@@ -23,11 +23,8 @@ use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::ErrorResponse;
-use rauthy_metrics::{BuildInfo, Gauges, TLS_CERT_PATH, render};
-use std::fs;
-use std::io::Cursor;
+use rauthy_metrics::{BuildInfo, Gauges, TLS_CERT_LDAP_METADATA, TLS_CERT_METADATA, render};
 use tracing::error;
-use x509_parser::pem::Pem;
 
 const BASIC_CHALLENGE: &str = "Basic realm=\"rauthy metrics\"";
 const BEARER_CHALLENGE: &str = "Bearer realm=\"rauthy metrics\"";
@@ -150,19 +147,17 @@ async fn collect_gauges() -> Result<Gauges, ErrorResponse> {
         active_sessions: Session::find_active_count().await?,
         magic_links_expired_unused: MagicLink::find_expired_unused_count().await?,
         magic_links_used: MagicLink::find_used_count().await?,
-        tls_cert_expiry_timestamp_seconds: tls_cert_expiry(),
+        tls_cert_exp: TLS_CERT_METADATA
+            .get()
+            .and_then(|metadata| metadata.next_expiry().ok())
+            .flatten()
+            .map(|cert| cert.not_after),
+        tls_cert_ldap_exp: TLS_CERT_LDAP_METADATA
+            .get()
+            .and_then(|metadata| metadata.next_expiry().ok())
+            .flatten()
+            .map(|cert| cert.not_after),
         db_healthy: i64::from(is_db_alive().await),
         cache_healthy: i64::from(DB::hql().is_healthy_cache().await.is_ok()),
     })
-}
-
-/// Reads the main server certificate registered in [`TLS_CERT_PATH`] and returns the expiry of the
-/// first chain element as a unix timestamp. `None` when TLS is off or the cert is unreadable.
-fn tls_cert_expiry() -> Option<i64> {
-    let path = TLS_CERT_PATH.get()?;
-    let buf = fs::read(path).ok()?;
-    let mut cursor = Cursor::new(buf);
-    let (pem, _) = Pem::read(&mut cursor).ok()?;
-    let cert = pem.parse_x509().ok()?;
-    Some(cert.validity().not_after.timestamp())
 }

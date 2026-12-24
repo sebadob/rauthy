@@ -218,9 +218,7 @@ pub async fn run(
         let ldap = &RauthyConfig::get().vars.ldap;
         let tls = match (&ldap.key_path, &ldap.cert_path) {
             _ if ldap.plain_text => None,
-            (Some(key), Some(cert)) => {
-                Some(tls::load_server_config(key.clone(), cert.clone()).await)
-            }
+            (Some(key), Some(cert)) => Some(tls::load_ldap_server_config(key, cert).await),
             _ => Some(tls::load_tls().await),
         };
         tokio::spawn(rauthy_ldap::run(tls.map(Arc::new)));

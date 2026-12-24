@@ -9,15 +9,11 @@ use crate::registry::{
 use std::fmt::Write;
 use std::sync::atomic::Ordering;
 
-/// Static build info labels attached to the scrape output.
 pub struct BuildInfo<'a> {
     pub version: &'a str,
     pub instance_label: Option<&'a str>,
 }
 
-/// DB-backed and runtime gauges collected at scrape time. A failing data source fails the whole
-/// scrape instead of silently omitting series. The failure gauges render one series per static
-/// client, plus one summed placeholder series each for dynamic and ephemeral clients.
 #[derive(Default)]
 pub struct Gauges {
     pub users: i64,
@@ -35,9 +31,8 @@ pub struct Gauges {
     pub active_sessions: i64,
     pub magic_links_expired_unused: i64,
     pub magic_links_used: i64,
-    /// `None` while TLS is off or the certificate is unreadable, which is absence rather than a
-    /// failing data source.
-    pub tls_cert_expiry_timestamp_seconds: Option<i64>,
+    pub tls_cert_exp: Option<i64>,
+    pub tls_cert_ldap_exp: Option<i64>,
     pub db_healthy: i64,
     pub cache_healthy: i64,
 }
@@ -105,8 +100,6 @@ fn write_origin(s: &mut String) {
     }
 }
 
-/// `le` labels for one histogram in milliseconds: every edge converted from µs plus the final
-/// `+Inf`.
 fn le_labels_ms<const N: usize>(hist: &CumulativeHistogram<N>) -> Vec<String> {
     let mut labels: Vec<String> = hist
         .edges
@@ -141,7 +134,6 @@ fn write_histograms(s: &mut String) {
     write_global_histogram(s, "pow_solve_dur_ms", &POW_SOLVE_DURATION);
 }
 
-/// Writes bucket lines and sum in milliseconds for a latency family collected in µs.
 fn write_latency_ms<const N: usize>(s: &mut String, family: &str, hist: &CumulativeHistogram<N>) {
     if hist.count.load(Ordering::Relaxed) == 0 {
         return;
@@ -267,8 +259,11 @@ fn write_gauges(s: &mut String, gauges: &Gauges) {
         gauges.magic_links_expired_unused,
     );
     write_gauge(s, "magic_links_used", gauges.magic_links_used);
-    if let Some(expiry) = gauges.tls_cert_expiry_timestamp_seconds {
-        write_gauge(s, "tls_cert_expiry_timestamp_seconds", expiry);
+    if let Some(expiry) = gauges.tls_cert_exp {
+        write_gauge(s, "tls_cert_exp", expiry);
+    }
+    if let Some(expiry) = gauges.tls_cert_ldap_exp {
+        write_gauge(s, "tls_cert_ldap_exp", expiry);
     }
     write_gauge(s, "db_healthy", gauges.db_healthy);
     write_gauge(s, "cache_healthy", gauges.cache_healthy);
@@ -369,19 +364,21 @@ mod tests {
     }
 
     #[test]
-    fn gauges_always_render_and_tls_only_when_present() {
+    fn gauges_always_render_and_cert_exp_only_when_present() {
         let out = render(&Gauges::default(), &empty_info());
         assert!(out.contains("\nusers 0"));
-        assert!(!out.contains("tls_cert_expiry_timestamp_seconds"));
+        assert!(!out.contains("tls_cert_exp"));
 
         let gauges = Gauges {
             users: 42,
-            tls_cert_expiry_timestamp_seconds: Some(123),
+            tls_cert_exp: Some(123),
+            tls_cert_ldap_exp: Some(456),
             ..Gauges::default()
         };
         let out = render(&gauges, &empty_info());
         assert!(out.contains("users 42"));
-        assert!(out.contains("tls_cert_expiry_timestamp_seconds 123"));
+        assert!(out.contains("tls_cert_exp 123"));
+        assert!(out.contains("tls_cert_ldap_exp 456"));
     }
 
     #[test]
