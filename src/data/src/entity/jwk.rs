@@ -479,7 +479,8 @@ pub struct RemoteJwks<'a> {
     /// with, because different issuers may use the same `kid`.
     cache_prefix: &'a str,
     key_ttl: Duration,
-    /// Names the JWKS in logs and errors.
+    /// The URL to fetch or the location of the file, also for logs. It may contain credentials and
+    /// must not be put into a returned error.
     url: &'a str,
     source: JwksSource<'a>,
 }
@@ -577,6 +578,10 @@ impl<'a> RemoteJwks<'a> {
         let url = self.url;
         let body = match self.source {
             JwksSource::Http => {
+                let cannot_fetch = || {
+                    ErrorResponse::new(ErrorResponseType::Connection, "Error fetching remote JWKS")
+                };
+
                 // With the global HTTP client, plain HTTP and invalid certificates are accepted if
                 // `http_client.danger_unencrypted` and `http_client.danger_insecure` say so.
                 let res = match http_client()
@@ -586,18 +591,13 @@ impl<'a> RemoteJwks<'a> {
                     .await
                 {
                     Ok(res) if res.status().is_success() => res,
-                    Ok(_) => {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::Connection,
-                            format!("Error connecting to {url}"),
-                        ));
+                    Ok(res) => {
+                        error!(status = ?res.status(), url, "fetching remote JWKS");
+                        return Err(cannot_fetch());
                     }
                     Err(err) => {
-                        error!("{err}");
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::Connection,
-                            format!("Error connecting to {url}"),
-                        ));
+                        error!(?err, url, "fetching remote JWKS");
+                        return Err(cannot_fetch());
                     }
                 };
 
@@ -1530,6 +1530,7 @@ mod tests {
     };
     use aws_lc_rs::rsa::KeySize;
     use rauthy_common::utils::{base64_url_encode, get_rand};
+    use rauthy_error::ErrorResponseType;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
     use std::{env, fs};
@@ -1679,6 +1680,8 @@ mod tests {
             "https://\t/jwks",
             "https://\n/jwks",
             "https://\r/jwks",
+            "https://issuer\t.example/jwks",
+            "https://issuer.example/jw\nks",
             "https://:443/jwks",
             "https://s3cr3t-t0ken@issuer.example/jwks",
             "https://user:s3cr3t-t0ken@issuer.example/jwks",
@@ -1692,6 +1695,7 @@ mod tests {
             "file:///etc/jwks.json",
         ] {
             let err = RemoteJwks::from_location(location, TTL).expect_err(location);
+            assert_eq!(err.error, ErrorResponseType::BadRequest, "{location:?}");
             assert!(!err.message.contains(SECRET), "{err}");
         }
     }
@@ -1726,8 +1730,10 @@ mod tests {
         assert_eq!(err, "No usable key in remote JWKS");
 
         fs::remove_file(&file.0).unwrap();
-        let err = fetch_kid(&location).await.unwrap_err();
-        assert_eq!(err, "Cannot read the JWKS file");
+        let remote = RemoteJwks::from_location(&location, TTL).unwrap();
+        let err = remote.fetch().await.unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::Connection);
+        assert_eq!(err.message, "Cannot read the JWKS file");
     }
 
     #[test]

@@ -11,6 +11,7 @@ use rauthy_data::entity::jwk::{JWKS, JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg};
 use rauthy_service::oidc::bcl_logout_token::LogoutToken;
 use reqwest::header::HeaderMap;
 use std::error::Error;
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -115,12 +116,14 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
     tokio::time::sleep(CLAIM_TTL + Duration::from_secs(1)).await;
     let requests_before = state.count.load(Ordering::SeqCst);
     let res = post_logout(&http, &unknown_token).await?;
-    expect_status!(res, 500);
+    let body = expect_status!(res, 500).text().await?;
     assert_eq!(
         state.count.load(Ordering::SeqCst),
         requests_before + 1,
         "the failed fetch must be attempted exactly once"
     );
+    // The endpoint is unauthenticated, and the URL may contain credentials.
+    assert!(!body.contains(&jwks_url(port)), "{body}");
     let res = post_logout(&http, &unknown_token).await?;
     expect_status!(res, 500);
     assert_eq!(
@@ -129,13 +132,32 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
         "the claim must gate the retry within its TTL"
     );
 
-    // Cleanup: provider, client, user.
-    let res = http
-        .delete(format!("{}/providers/{}", backend, provider.id))
-        .headers(admin.clone())
-        .send()
-        .await?;
-    expect_status!(res, 200);
+    // The same for a JWKS server that cannot be reached, here on a port that was free just now.
+    let closed_port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
+    let unreachable = create_provider(&http, &admin, closed_port, &test_client.id).await?;
+    let token = LogoutToken::new(
+        &unreachable.issuer,
+        &test_client.id,
+        Some(&user.id),
+        None,
+        120,
+    )
+    .into_token_with_kp(&key_pair)
+    .unwrap();
+    let res = post_logout(&http, &token).await?;
+    let body = expect_status!(res, 500).text().await?;
+    assert!(!body.contains(&jwks_url(closed_port)), "{body}");
+    assert!(body.contains("Error fetching remote JWKS"), "{body}");
+
+    // Cleanup: providers, client, user.
+    for provider in [provider, unreachable] {
+        let res = http
+            .delete(format!("{}/providers/{}", backend, provider.id))
+            .headers(admin.clone())
+            .send()
+            .await?;
+        expect_status!(res, 200);
+    }
     delete_test_client(&test_client.id).await?;
     delete_user(&admin, &email).await?;
 
@@ -305,6 +327,10 @@ async fn mock_jwks(state: web::Data<Arc<MockJwks>>) -> HttpResponse {
         .body(state.body.clone())
 }
 
+fn jwks_url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/jwks")
+}
+
 fn ed25519_key_pair(kid: String) -> JwkKeyPair {
     JwkKeyPair {
         kid,
@@ -340,7 +366,7 @@ async fn create_provider(
             "authorization_endpoint": format!("{base}/authorize"),
             "token_endpoint": format!("{base}/token"),
             "userinfo_endpoint": format!("{base}/userinfo"),
-            "jwks_endpoint": format!("{base}/jwks"),
+            "jwks_endpoint": jwks_url(port),
             "use_pkce": true,
             "client_secret_basic": false,
             "client_secret_post": false,
