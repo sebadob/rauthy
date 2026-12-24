@@ -15,7 +15,7 @@ mod ip_geo_db;
 mod issued_tokens;
 mod jwks;
 mod magic_links;
-mod metrics_counters;
+
 mod passwords;
 mod scim_tasks;
 mod sessions;
@@ -48,7 +48,6 @@ pub fn spawn() {
     tokio::spawn(app_version::app_version_check());
     tokio::spawn(fido_mds::fido_mds_updater());
     tokio::spawn(sponsor::run_sponsor_reminder());
-    tokio::spawn(metrics_counters::reconcile_metrics_counters());
 }
 
 /// sleeps until the next scheduled event

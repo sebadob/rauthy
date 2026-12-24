@@ -29,7 +29,7 @@
             console.error('email is empty');
             return;
         }
-        let pow = (await fetchSolvePow()) || '';
+        let pow = (await fetchSolvePow()).pow || '';
         let payload: RequestResetRequest = { email, pow };
 
         let res = await fetchPost(form.action, payload);

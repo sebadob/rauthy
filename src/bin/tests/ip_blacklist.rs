@@ -1,4 +1,4 @@
-use crate::common::{get_auth_headers, get_backend_url};
+use crate::common::{get_auth_headers, get_backend_url, invalidate_metrics_cache};
 use chrono::Utc;
 use rauthy_api_types::blacklist::IpBlacklistRequest;
 use reqwest::StatusCode;
@@ -51,6 +51,7 @@ async fn test_ip_blacklist() -> Result<(), Box<dyn Error>> {
 
     // Baseline scrape before blacklisting, so the window's effect on the route counters can be
     // compared afterwards.
+    invalidate_metrics_cache().await?;
     let metrics_before = scrape_metrics(&client).await?;
 
     // blacklist for 2 seconds
@@ -83,32 +84,23 @@ async fn test_ip_blacklist() -> Result<(), Box<dyn Error>> {
     tokio::time::sleep(Duration::from_secs(1)).await;
 
     // - we should have access again; the scrape doubles as the access check
+    invalidate_metrics_cache().await?;
     let metrics_after = scrape_metrics(&client).await?;
 
     // The blacklisted request above must not appear in the route counters: the blacklist
     // middleware runs before the metrics middleware and answers 429 for blacklisted sources.
     let series = series_line;
+    let req_series = "requests{method=\"get\"}";
+    let resp_series = "responses{code=\"401\"}";
     assert_eq!(
-        series(
-            &metrics_after,
-            "requests_total{group=\"admin\",method=\"get\"}"
-        ),
-        series(
-            &metrics_before,
-            "requests_total{group=\"admin\",method=\"get\"}"
-        ),
-        "a blacklisted request was counted in requests_total"
+        series(&metrics_after, req_series),
+        series(&metrics_before, req_series),
+        "a blacklisted request was counted in requests"
     );
     assert_eq!(
-        series(
-            &metrics_after,
-            "responses_total{group=\"admin\",status_class=\"4xx\"}"
-        ),
-        series(
-            &metrics_before,
-            "responses_total{group=\"admin\",status_class=\"4xx\"}"
-        ),
-        "a blacklisted response was counted in responses_total"
+        series(&metrics_after, resp_series),
+        series(&metrics_before, resp_series),
+        "a blacklisted response was counted in responses"
     );
 
     Ok(())

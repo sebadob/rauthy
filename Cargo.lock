@@ -1064,10 +1064,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -1343,6 +1341,17 @@ dependencies = [
  "once_cell",
  "phf 0.11.3",
  "winnow 0.7.15",
+]
+
+[[package]]
+name = "croner"
+version = "5.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ce2669da8c43cfc155b0dd009b7e179e9b38ced20406300f5fe109e7f62d0c1"
+dependencies = [
+ "chrono",
+ "jiff 1.1.1",
+ "serde",
 ]
 
 [[package]]
@@ -2554,8 +2563,7 @@ dependencies = [
 [[package]]
 name = "hiqlite"
 version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a0c84b351616f2730781391704284a384d243002c2b98d9628924e7a22392a0"
+source = "git+https://github.com/sebadob/hiqlite.git?branch=main#cb6d44de708fc8d8a693713ef7fc8e391d4df56f"
 dependencies = [
  "argon2",
  "axum",
@@ -2563,9 +2571,8 @@ dependencies = [
  "axum-server",
  "bincode-next",
  "bytes",
- "chrono",
  "constant_time_eq",
- "cron",
+ "croner",
  "crossbeam",
  "cryptr",
  "dotenvy",
@@ -2580,6 +2587,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "jiff 1.1.1",
  "mime_guess",
  "openraft",
  "phf 0.14.0",
@@ -2596,7 +2604,7 @@ dependencies = [
  "serde_rusqlite",
  "sha2 0.11.3",
  "socket2",
- "spow 0.7.0",
+ "spow",
  "thiserror 2.0.23",
  "thread-priority",
  "time",
@@ -2613,8 +2621,7 @@ dependencies = [
 [[package]]
 name = "hiqlite-derive"
 version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "482822a94160d9fd65840e33bbc56c1419312d3ac04da2fa68068da05e093f12"
+source = "git+https://github.com/sebadob/hiqlite.git?branch=main#cb6d44de708fc8d8a693713ef7fc8e391d4df56f"
 dependencies = [
  "hex",
  "phf_generator 0.14.0",
@@ -2628,8 +2635,7 @@ dependencies = [
 [[package]]
 name = "hiqlite-wal"
 version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "caa1872cb6bfb9ef7f3ef69ec4d8e839ce0835283d35393081acf705324d9d90"
+source = "git+https://github.com/sebadob/hiqlite.git?branch=main#cb6d44de708fc8d8a693713ef7fc8e391d4df56f"
 dependencies = [
  "bincode-next",
  "byteorder",
@@ -3127,10 +3133,12 @@ dependencies = [
  "jiff-core 1.1.1",
  "jiff-static 1.1.1",
  "jiff-tzdb-platform 1.0.0",
+ "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -3432,12 +3440,13 @@ dependencies = [
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.40.0"
+version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+checksum = "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
 dependencies = [
  "cc",
  "pkg-config",
+ "sqlite-wasm-rs",
  "vcpkg",
 ]
 
@@ -4865,7 +4874,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "spow 0.8.2",
+ "spow",
  "tikv-jemallocator",
  "time",
  "tls-hot-reload",
@@ -4995,7 +5004,7 @@ dependencies = [
  "serde",
  "serde_cbor_2",
  "serde_json",
- "spow 0.8.2",
+ "spow",
  "strum",
  "svg-hush",
  "tar",
@@ -5048,7 +5057,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_urlencoded",
- "spow 0.8.2",
+ "spow",
  "svg-hush",
  "time",
  "tokio-postgres",
@@ -5088,7 +5097,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_urlencoded",
- "spow 0.8.2",
+ "spow",
  "time",
  "tokio",
  "tracing",
@@ -5161,6 +5170,9 @@ dependencies = [
 [[package]]
 name = "rauthy-metrics"
 version = "0.38.5"
+dependencies = [
+ "url",
+]
 
 [[package]]
 name = "rauthy-middlewares"
@@ -5244,7 +5256,7 @@ dependencies = [
  "ammonia",
  "console_error_panic_hook",
  "pulldown-cmark",
- "spow 0.8.2",
+ "spow",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -5694,20 +5706,19 @@ dependencies = [
 
 [[package]]
 name = "rusqlite"
-version = "0.43.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
+checksum = "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9"
 dependencies = [
  "bitflags",
- "chrono",
  "csv",
  "fallible-iterator 0.3.0",
  "fallible-streaming-iterator",
  "hashlink",
+ "jiff 1.1.1",
  "libsqlite3-sys",
  "serde_json",
  "smallvec",
- "sqlite-wasm-rs",
  "url",
  "uuid",
 ]
@@ -6136,9 +6147,9 @@ dependencies = [
 
 [[package]]
 name = "serde_rusqlite"
-version = "0.45.0"
+version = "0.46.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97802a13b286a23838e5d4ce495ad82c98be4756e40ff0608596399bc0b2f625"
+checksum = "35fe381472ba073f83b6aa63d8ea09378876c0045b2d4de2fdb33345ebb87a7c"
 dependencies = [
  "rusqlite",
  "serde_core",
@@ -6390,21 +6401,6 @@ dependencies = [
 
 [[package]]
 name = "spow"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14f1356bcfe656e68369fdca8e2eace6a7b86d45889221f2ab7c028d31b933b0"
-dependencies = [
- "base64 0.23.1",
- "chrono",
- "getrandom 0.4.4",
- "nom 8.0.0",
- "serde",
- "sha2 0.11.3",
- "thiserror 2.0.23",
-]
-
-[[package]]
-name = "spow"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7061fe3a80e9e2398c77fd660636ce4118afc0a1711ec14fe6eca5d86a6c242c"
@@ -6419,9 +6415,9 @@ dependencies = [
 
 [[package]]
 name = "sqlite-wasm-rs"
-version = "0.6.3"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
+checksum = "96a699020b511fe064f00451f05c8730f19da4d06a1c979e601737569e8ab468"
 dependencies = [
  "cc",
  "rsqlite-vfs",
@@ -6507,7 +6503,7 @@ version = "0.9.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e690409a034dc81758d2986dcc0e01ffe4a77c65902a120777f5182dd40b1f7f"
 dependencies = [
- "base64 0.23.1",
+ "base64 0.22.1",
  "data-url",
  "quick-error",
  "url",

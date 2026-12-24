@@ -12,10 +12,11 @@ mod render;
 
 pub use classify::{classify_origin, classify_route, is_hash_capable_path};
 pub use registry::{
-    BlacklistReason, CSRF_REJECTED, HttpMethod, IP_BLACKLISTED, LOGIN_COMPLETE, LOGIN_FAILED,
-    LOGIN_SUCCESS, LatencyFamily, LoginMethod, ORIGIN_CLASS, OriginClass, PASSWORD_HASH_AWAIT_WARN,
-    PASSWORD_HASH_DURATION, PASSWORD_HASH_QUEUE, PASSWORD_HASHED, PASSWORD_INVALID,
-    PASSWORD_VERIFIED, POW_SERVED, POW_SOLVED, RATE_LIMITED, ROUTES, RouteMetrics,
-    SUSPICIOUS_REQUESTS, StatusClass, TLS_CERT_PATH, TOKENS_ISSUED, TOKENS_REVOKED, TokenFlow,
+    AuthFlow, BlacklistReason, CSRF_REJECTED, HttpMethod, IP_BLACKLISTED, LOGIN_COMPLETE,
+    LOGIN_FAILED, LOGIN_SUCCESS, LatencyFamily, LoginMethod, ORIGIN_CLASS, OriginClass,
+    PASSWORD_HASH_AWAIT_WARN, PASSWORD_HASH_DURATION, PASSWORD_HASHED, PASSWORD_INVALID,
+    PASSWORD_VERIFIED, POW_SERVED, POW_SOLVE_DURATION, POW_SOLVED, RATE_LIMITED, ROUTES,
+    RouteMetrics, SUSPICIOUS_REQUESTS, StatusClass, StatusCode, TLS_CERT_PATH, TOKENS_ISSUED,
+    TOKENS_REVOKED, TokenFlow, client_metrics_label,
 };
 pub use render::{BuildInfo, Gauges, render};

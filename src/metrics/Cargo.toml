@@ -6,5 +6,8 @@ authors.workspace = true
 license.workspace = true
 description.workspace = true
 
+[dependencies]
+url = { workspace = true }
+
 [lints]
 workspace = true

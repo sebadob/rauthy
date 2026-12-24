@@ -1,4 +1,4 @@
-use crate::database::{Cache, DB};
+use crate::database::DB;
 use crate::entity::pam::users::PamUser;
 use cryptr::EncValue;
 use cryptr::utils::secure_random_alnum;
@@ -7,9 +7,7 @@ use rauthy_api_types::pam::{
     PamGroupMembersResponse, PamGroupType, PamHostAccessResponse, PamHostDetailsResponse,
     PamHostSimpleResponse, PamHostUpdateRequest,
 };
-use rauthy_common::constants::{
-    IDX_PAM_HOST_COUNT, PAM_WHEEL_ID, PAM_WHEEL_NAME, SECRET_LEN_CLIENTS,
-};
+use rauthy_common::constants::{PAM_WHEEL_ID, PAM_WHEEL_NAME, SECRET_LEN_CLIENTS};
 use rauthy_common::is_hiqlite;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
@@ -51,11 +49,6 @@ impl From<tokio_postgres::Row> for PamHost {
 impl PamHost {
     pub async fn count() -> Result<i64, ErrorResponse> {
         let client = DB::hql();
-
-        if let Some(count) = client.counter_get(Cache::App, IDX_PAM_HOST_COUNT).await? {
-            return Ok(count);
-        }
-
         let sql = sql!("SELECT COUNT(*) AS count FROM pam_hosts");
         let count: i64 = if is_hiqlite() {
             client
@@ -66,11 +59,6 @@ impl PamHost {
         } else {
             DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
         };
-
-        client
-            .counter_set(Cache::App, IDX_PAM_HOST_COUNT, count)
-            .await?;
-
         Ok(count)
     }
 

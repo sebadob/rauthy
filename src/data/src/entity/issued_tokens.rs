@@ -1,8 +1,7 @@
-use crate::database::{Cache, DB};
+use crate::database::DB;
 use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
-use rauthy_common::constants::{CACHE_TTL_METRICS, IDX_ISSUED_TOKEN_ACTIVE_COUNT};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -19,44 +18,6 @@ pub struct IssuedToken {
 }
 
 impl IssuedToken {
-    pub async fn find_active_count() -> Result<i64, ErrorResponse> {
-        let client = DB::hql();
-
-        if let Some(count) = client
-            .get(Cache::App, IDX_ISSUED_TOKEN_ACTIVE_COUNT)
-            .await?
-        {
-            return Ok(count);
-        }
-
-        let sql =
-            sql!("SELECT COUNT(*) AS count FROM issued_tokens WHERE exp > $1 AND revoked IS NULL");
-        let now = Utc::now().timestamp();
-        let count: i64 = if is_hiqlite() {
-            client
-                .query_raw(sql, params!(now))
-                .await?
-                .remove(0)
-                .get("count")
-        } else {
-            DB::pg_query_rows(sql, &[&now], 1)
-                .await?
-                .remove(0)
-                .get("count")
-        };
-
-        client
-            .put(
-                Cache::App,
-                IDX_ISSUED_TOKEN_ACTIVE_COUNT,
-                &count,
-                CACHE_TTL_METRICS,
-            )
-            .await?;
-
-        Ok(count)
-    }
-
     pub async fn cleanup_expired() -> Result<(), ErrorResponse> {
         let sql = "DELETE FROM issued_tokens WHERE exp < $1";
         // Only a 1s clock-skew margin: `validate_not_revoked` rejects tokens whose

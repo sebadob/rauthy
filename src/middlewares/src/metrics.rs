@@ -5,8 +5,8 @@ use actix_web::http::header::HeaderMap;
 use futures::future::LocalBoxFuture;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_metrics::{
-    HttpMethod, LatencyFamily, ORIGIN_CLASS, OriginClass, ROUTES, StatusClass, classify_origin,
-    classify_route, is_hash_capable_path,
+    HttpMethod, LatencyFamily, ORIGIN_CLASS, OriginClass, ROUTES, classify_origin, classify_route,
+    is_hash_capable_path,
 };
 use std::future::{Ready, ready};
 use std::rc::Rc;
@@ -63,9 +63,9 @@ where
         Box::pin(async move {
             let resp = service.call(req).await;
             if let Some((method, hashing)) = classification {
-                let class = match &resp {
-                    Ok(r) => status_class(r.status().as_u16()),
-                    Err(e) => status_class(e.as_response_error().status_code().as_u16()),
+                let status = match &resp {
+                    Ok(r) => r.status().as_u16(),
+                    Err(e) => e.as_response_error().status_code().as_u16(),
                 };
                 let latency_us =
                     u64::try_from(time_taken.elapsed().as_micros()).unwrap_or(u64::MAX);
@@ -74,9 +74,11 @@ where
                 } else {
                     LatencyFamily::Normal
                 };
-                ROUTES.record(method, class, latency_us, family);
-                if let Some(origin) = origin_class {
-                    ORIGIN_CLASS[origin as usize].fetch_add(1, Ordering::Relaxed);
+                ROUTES.record(method, status, latency_us, family);
+                // Only cross-site requests are collected, because same-origin traffic carries no
+                // additional browser security signal worth a series.
+                if origin_class == Some(OriginClass::CrossSite) {
+                    ORIGIN_CLASS[OriginClass::CrossSite as usize].fetch_add(1, Ordering::Relaxed);
                 }
             }
             resp
@@ -121,16 +123,6 @@ fn http_method(method: &Method) -> HttpMethod {
     }
 }
 
-#[inline]
-fn status_class(code: u16) -> StatusClass {
-    match code {
-        200..=299 => StatusClass::C2xx,
-        300..=399 => StatusClass::C3xx,
-        400..=499 => StatusClass::C4xx,
-        _ => StatusClass::C5xx,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,20 +145,9 @@ mod tests {
     }
 
     #[test]
-    fn status_class_mapping() {
-        assert_eq!(status_class(200), StatusClass::C2xx);
-        assert_eq!(status_class(301), StatusClass::C3xx);
-        assert_eq!(status_class(404), StatusClass::C4xx);
-        assert_eq!(status_class(500), StatusClass::C5xx);
-    }
-
-    #[test]
     fn error_status_uses_the_response_error_status() {
         let err =
             actix_web::Error::from(ErrorResponse::new(ErrorResponseType::NotFound, "not found"));
-        assert_eq!(
-            status_class(err.as_response_error().status_code().as_u16()),
-            StatusClass::C4xx
-        );
+        assert_eq!(err.as_response_error().status_code().as_u16(), 404);
     }
 }

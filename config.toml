@@ -2774,6 +2774,27 @@ level_access = 'verbose'
 # overwritten by: MATRIX_SUPPORT_ENABLE
 msc3861_enable = false
 
+[metrics]
+# A bearer token that authorizes `/metrics` scrapes. A scrape can also
+# authenticate with the Basic Auth credentials from `basic_auth` below, or
+# with an admin session or an API key with `Events` read rights. When
+# unset, Rauthy generates a random token at startup and logs it. Set it to
+# `$SECRETS` to read the value from the secrets file.
+#
+# default: generated
+# overwritten by: METRICS_BEARER_TOKEN
+bearer_token = '$SECRETS'
+
+# Basic Auth credentials for `/metrics` scrapes in the form of
+# `<username>:<password>`, handy for debugging the endpoint in the browser.
+# Rauthy stores it base64 encoded and compares it as-is on every scrape,
+# without hashing, since metrics are not sensitive data and a scrape must
+# stay fast. Set it to `$SECRETS` to read the value from the secrets file.
+#
+# default: unset
+# overwritten by: METRICS_BASIC_AUTH
+basic_auth = 'admin:123SuperSafe'
+
 [mfa]
 # If 'true', MFA for an account must be enabled to access the
 # rauthy admin UI.
@@ -3091,15 +3112,6 @@ trusted_proxies = ['127.0.0.1/32']
 # default: []
 # overwritten by: ADDITIONAL_ALLOWED_ORIGIN_SCHEMES - single String, \n separated values
 #additional_allowed_origin_schemes = ['tauri', 'myapp']
-
-# A bearer token that authorizes `/metrics` scrapes. A scrape can also
-# authenticate with an admin session or an API key with `Events` read
-# rights. When unset, Rauthy generates a random token at startup and logs
-# it. Set it to `$SECRETS` to read the value from the secrets file.
-#
-# default: generated
-# overwritten by: METRICS_TOKEN
-#metrics_token = '$SECRETS'
 
 # Can be set to `true` to enable the Swagger UI.
 # This will consume ~13mb of additional memory.

@@ -17,7 +17,9 @@ use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
-use rauthy_metrics::{LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod, TOKENS_ISSUED, TokenFlow};
+use rauthy_metrics::{
+    AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod, TOKENS_ISSUED, TokenFlow,
+};
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
 
@@ -87,8 +89,8 @@ pub async fn grant_type_password(
     let ip = real_ip_from_req(&req)?;
 
     let user = password_login(&client, email, password, ip, user_failed_logins, true).await?;
-    LOGIN_SUCCESS[LoginMethod::Password as usize].fetch_add(1, Ordering::Relaxed);
-    LOGIN_COMPLETE[LoginMethod::Password as usize].fetch_add(1, Ordering::Relaxed);
+    LOGIN_SUCCESS.fetch_add(LoginMethod::Password, AuthFlow::Password);
+    LOGIN_COMPLETE.fetch_add(LoginMethod::Password, AuthFlow::Password);
 
     let ts = TokenSet::from_user(
         &user,

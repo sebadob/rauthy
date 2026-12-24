@@ -113,13 +113,16 @@ admin_force_mfa = false
 [pow]
 difficulty = 10
 
+[metrics]
+bearer_token = 'integration_metrics_token'
+basic_auth = 'integration:123SuperSafe'
+
 [server]
 port_http = 8081
 port_https = 8444
 pub_url = 'localhost:8081'
 scheme = 'http'
 http_workers = 1
-metrics_token = 'integration_metrics_token'
 
 [tls]
 cert_path = 'tls/cert-chain.pem'

@@ -233,6 +233,7 @@ async fn test_authorize_rejects_reserved_query_key_in_redirect_uri() -> Result<(
     let url_auth = format!("{}/oidc/authorize", get_backend_url());
 
     let login = |password: &str, redirect_uri: &str| LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(USERNAME.to_string()),
         password: Some(password.to_string()),
         pow: String::new(),
@@ -310,6 +311,7 @@ async fn test_authorize_post_marks_expired_session() -> Result<(), Box<dyn Error
     let headers = cookie_csrf_headers_from_res(res).await?;
 
     let login = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(USERNAME.to_string()),
         password: Some("IAmSoWrong1337".to_string()),
         pow: get_solved_pow().await,
@@ -504,6 +506,7 @@ async fn test_authorization_code_flow() -> Result<(), Box<dyn Error>> {
     // Step 2: POST /authorize with CSRF token cookie
     let nonce = get_rand(32);
     let mut req_login = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(USERNAME.to_string()),
         password: Some("IAmSoWrong1337".to_string()),
         pow: get_solved_pow().await,
@@ -940,6 +943,7 @@ async fn test_concurrent_logins() -> Result<(), Box<dyn Error>> {
 
     // Step 2: POST /authorize with CSRF token cookie
     let req_login = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(USERNAME.to_string()),
         password: Some("IAmSoWrong1337".to_string()),
         pow: get_solved_pow().await,
@@ -1386,6 +1390,7 @@ async fn test_auth_code_flow_ephemeral_client() -> Result<(), Box<dyn Error>> {
     // login and get an authorization code
     let nonce = get_rand(32);
     let mut req_login = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(USERNAME.to_string()),
         password: Some("wrong password".to_string()),
         pow: get_solved_pow().await,

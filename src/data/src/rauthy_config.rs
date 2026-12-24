@@ -16,6 +16,7 @@ use hiqlite::NodeConfig;
 use rauthy_common::constants::{CookieMode, DEFAULT_CONFIG_PATH};
 use rauthy_common::logging::LogLevelAccess;
 use rauthy_common::regex::{RE_LINUX_USERNAME, RE_PREFERRED_USERNAME, RE_RESOURCE};
+use rauthy_common::utils::{base64_encode, get_rand};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use regex::Regex;
 use serde::Serialize;
@@ -290,7 +291,7 @@ impl RauthyConfig {
         }
     }
 
-    pub fn init_static(self) {
+    pub fn init_static(mut self) {
         let Ok(enc_keys) = EncKeys::try_parse(
             self.vars.encryption.key_active.clone(),
             self.vars.encryption.keys.clone(),
@@ -303,6 +304,12 @@ impl RauthyConfig {
 
         Pow::init_bytes(enc_keys.get_key(&enc_keys.enc_key_active).unwrap());
         enc_keys.init().unwrap();
+
+        if self.vars.metrics.bearer_token.is_none() {
+            let token = get_rand(24);
+            info!("Generated a random `metrics.bearer_token` for `/metrics` scrapes: {token}");
+            self.vars.metrics.bearer_token = Some(token);
+        }
 
         CONFIG.set(self).unwrap();
     }
@@ -342,6 +349,7 @@ pub struct Vars {
     pub ldap: VarsLdap,
     pub logging: VarsLogging,
     pub matrix: VarsMatrix,
+    pub metrics: VarsMetrics,
     pub mfa: VarsMfa,
     pub otp: VarsOtp,
     pub pam: VarsPam,
@@ -694,6 +702,10 @@ impl Default for Vars {
             matrix: VarsMatrix {
                 msc3861_enable: false,
             },
+            metrics: VarsMetrics {
+                bearer_token: None,
+                basic_auth: None,
+            },
             mfa: VarsMfa {
                 admin_force_mfa: true,
                 optional_select_mfa: false,
@@ -752,7 +764,6 @@ impl Default for Vars {
                 proxy_mode: false,
                 trusted_proxies: Vec::default(),
                 additional_allowed_origin_schemes: Vec::default(),
-                metrics_token: None,
                 swagger_ui_enable: false,
                 swagger_ui_public: false,
                 see_keep_alive: Duration::from_secs(30),
@@ -1738,11 +1749,12 @@ impl Vars {
         slf.parse_ldap(&mut table);
         slf.parse_logging(&mut table);
         slf.parse_matrix(&mut table);
+        slf.parse_metrics(&mut table, &mut secrets);
         slf.parse_mfa(&mut table);
         slf.parse_pam(&mut table);
         slf.parse_pow(&mut table);
         slf.parse_scim(&mut table);
-        slf.parse_server(&mut table, &mut secrets);
+        slf.parse_server(&mut table);
         slf.parse_sponsor(&mut table);
         slf.parse_suspicious_requests(&mut table);
         slf.parse_templates(&mut table);
@@ -3811,6 +3823,36 @@ impl Vars {
         check_table_empty(&table, "matrix");
     }
 
+    fn parse_metrics(&mut self, table: &mut toml::Table, secrets: &mut RauthySecrets) {
+        let mut table = t_table(table, "metrics");
+
+        if let Some(v) = t_str(
+            &mut table,
+            "metrics",
+            "bearer_token",
+            "METRICS_BEARER_TOKEN",
+        ) {
+            if v == FROM_SECRETS {
+                self.metrics.bearer_token = mem::take(&mut secrets.metrics.bearer_token);
+            } else {
+                self.metrics.bearer_token = Some(v);
+            }
+        }
+
+        if let Some(v) = t_str(&mut table, "metrics", "basic_auth", "METRICS_BASIC_AUTH") {
+            let value = if v == FROM_SECRETS {
+                mem::take(&mut secrets.metrics.basic_auth)
+            } else {
+                Some(v)
+            };
+            // Store the credentials base64 encoded, so the endpoint only needs a
+            // constant-time string compare against the incoming header.
+            self.metrics.basic_auth = value.map(|v| base64_encode(v.as_bytes()));
+        }
+
+        check_table_empty(&table, "metrics");
+    }
+
     fn parse_mfa(&mut self, table: &mut toml::Table) {
         let mut table = t_table(table, "mfa");
 
@@ -4007,7 +4049,7 @@ impl Vars {
         check_table_empty(&table, "scim");
     }
 
-    fn parse_server(&mut self, table: &mut toml::Table, secrets: &mut RauthySecrets) {
+    fn parse_server(&mut self, table: &mut toml::Table) {
         let mut table = t_table(table, "server");
 
         if let Some(v) = t_str(&mut table, "server", "listen_address", "LISTEN_ADDRESS") {
@@ -4048,14 +4090,6 @@ impl Vars {
             "ADDITIONAL_ALLOWED_ORIGIN_SCHEMES",
         ) {
             self.server.additional_allowed_origin_schemes = v;
-        }
-
-        if let Some(v) = t_str(&mut table, "server", "metrics_token", "METRICS_TOKEN") {
-            if v == FROM_SECRETS {
-                self.server.metrics_token = mem::take(&mut secrets.server.metrics_token);
-            } else {
-                self.server.metrics_token = Some(v);
-            }
         }
 
         if let Some(v) = t_bool(
@@ -5681,6 +5715,12 @@ pub struct VarsMatrix {
 }
 
 #[derive(Debug)]
+pub struct VarsMetrics {
+    pub bearer_token: Option<String>,
+    pub basic_auth: Option<String>,
+}
+
+#[derive(Debug)]
 pub struct VarsMfa {
     pub admin_force_mfa: bool,
     pub optional_select_mfa: bool,
@@ -5762,7 +5802,6 @@ pub struct VarsServer {
     pub proxy_mode: bool,
     pub trusted_proxies: Vec<String>,
     pub additional_allowed_origin_schemes: Vec<String>,
-    pub metrics_token: Option<String>,
     pub swagger_ui_enable: bool,
     pub swagger_ui_public: bool,
     pub see_keep_alive: Duration,
@@ -7524,7 +7563,7 @@ alg = 'ML-DSA-65'
         assert_eq!(vars.server.uds_permissions, UdsPermissions::Public);
 
         let mut table: toml::Table = toml::from_str("[server]\nuds_permissions = 'owner'").unwrap();
-        vars.parse_server(&mut table, &mut RauthySecrets::default());
+        vars.parse_server(&mut table);
         assert_eq!(vars.server.uds_permissions, UdsPermissions::Owner);
     }
 }

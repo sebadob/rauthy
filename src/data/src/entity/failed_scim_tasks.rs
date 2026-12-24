@@ -1,6 +1,5 @@
-use crate::database::{Cache, DB};
+use crate::database::DB;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
-use rauthy_common::constants::IDX_FAILED_SCIM_TASK_COUNT;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;
@@ -75,32 +74,24 @@ pub struct FailedScimTask {
 }
 
 impl FailedScimTask {
-    pub async fn count() -> Result<i64, ErrorResponse> {
-        let client = DB::hql();
-
-        if let Some(count) = client
-            .counter_get(Cache::App, IDX_FAILED_SCIM_TASK_COUNT)
-            .await?
-        {
-            return Ok(count);
-        }
-
-        let sql = sql!("SELECT COUNT(*) AS count FROM failed_scim_tasks");
-        let count: i64 = if is_hiqlite() {
-            client
+    pub async fn find_count_grouped_by_client() -> Result<Vec<(String, i64)>, ErrorResponse> {
+        let sql =
+            sql!("SELECT client_id, COUNT(*) AS count FROM failed_scim_tasks GROUP BY client_id");
+        let counts = if is_hiqlite() {
+            DB::hql()
                 .query_raw(sql, params!())
                 .await?
-                .remove(0)
-                .get("count")
+                .into_iter()
+                .map(|mut row| (row.get("client_id"), row.get("count")))
+                .collect()
         } else {
-            DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
+            DB::pg_query_rows(sql, &[], 10)
+                .await?
+                .into_iter()
+                .map(|row| (row.get("client_id"), row.get("count")))
+                .collect()
         };
-
-        client
-            .counter_set(Cache::App, IDX_FAILED_SCIM_TASK_COUNT, count)
-            .await?;
-
-        Ok(count)
+        Ok(counts)
     }
 
     pub async fn upsert(action: &ScimAction, client_id: &str) -> Result<(), ErrorResponse> {

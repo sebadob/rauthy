@@ -1,13 +1,10 @@
 use crate::api_cookie::ApiCookie;
-use crate::database::{Cache, DB};
+use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::HttpRequest;
 use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
-use rauthy_common::constants::{
-    CACHE_TTL_METRICS, IDX_MAGIC_LINK_EXPIRED_UNUSED_COUNT, IDX_MAGIC_LINK_USED_COUNT,
-    PWD_CSRF_HEADER, PWD_RESET_COOKIE,
-};
+use rauthy_common::constants::{PWD_CSRF_HEADER, PWD_RESET_COOKIE};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{get_rand, real_ip_from_req};
 use rauthy_derive::FromPgRow;
@@ -125,14 +122,6 @@ impl Debug for MagicLink {
 impl MagicLink {
     pub async fn find_expired_unused_count() -> Result<i64, ErrorResponse> {
         let client = DB::hql();
-
-        if let Some(count) = client
-            .get(Cache::App, IDX_MAGIC_LINK_EXPIRED_UNUSED_COUNT)
-            .await?
-        {
-            return Ok(count);
-        }
-
         let sql = sql!("SELECT COUNT(*) AS count FROM magic_links WHERE exp <= $1 AND used = $2");
         let now = Utc::now().timestamp();
         let count: i64 = if is_hiqlite() {
@@ -147,26 +136,11 @@ impl MagicLink {
                 .remove(0)
                 .get("count")
         };
-
-        client
-            .put(
-                Cache::App,
-                IDX_MAGIC_LINK_EXPIRED_UNUSED_COUNT,
-                &count,
-                CACHE_TTL_METRICS,
-            )
-            .await?;
-
         Ok(count)
     }
 
     pub async fn find_used_count() -> Result<i64, ErrorResponse> {
         let client = DB::hql();
-
-        if let Some(count) = client.get(Cache::App, IDX_MAGIC_LINK_USED_COUNT).await? {
-            return Ok(count);
-        }
-
         let sql = sql!("SELECT COUNT(*) AS count FROM magic_links WHERE used = $1");
         let count: i64 = if is_hiqlite() {
             client
@@ -180,16 +154,6 @@ impl MagicLink {
                 .remove(0)
                 .get("count")
         };
-
-        client
-            .put(
-                Cache::App,
-                IDX_MAGIC_LINK_USED_COUNT,
-                &count,
-                CACHE_TTL_METRICS,
-            )
-            .await?;
-
         Ok(count)
     }
 

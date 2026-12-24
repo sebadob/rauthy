@@ -1,6 +1,5 @@
 use crate::database::{Cache, DB};
 use chrono::{DateTime, Utc};
-use rauthy_common::constants::{CACHE_TTL_METRICS, IDX_IP_BLACKLIST_COUNT};
 use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -38,24 +37,8 @@ impl IpBlacklist {
         Ok(DB::hql().get_snapshot(Cache::IpBlacklist).await?)
     }
 
-    /// Number of blacklisted IPs, cached on a short TTL so a scrape does not deserialize the
-    /// whole map on every request.
     pub async fn count() -> Result<i64, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(count) = client.get(Cache::App, IDX_IP_BLACKLIST_COUNT).await? {
-            return Ok(count);
-        }
-        let all: BTreeMap<String, Self> = DB::hql().get_snapshot(Cache::IpBlacklist).await?;
-        let count = all.len() as i64;
-        client
-            .put(
-                Cache::App,
-                IDX_IP_BLACKLIST_COUNT,
-                &count,
-                CACHE_TTL_METRICS,
-            )
-            .await?;
-        Ok(count)
+        Ok(DB::hql().cache_len(Cache::IpBlacklist).await? as i64)
     }
 
     pub async fn delete(ip: String) -> Result<(), ErrorResponse> {

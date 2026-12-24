@@ -51,7 +51,9 @@ use rauthy_data::html::templates::{
 };
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
-use rauthy_metrics::{LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod, RATE_LIMITED};
+use rauthy_metrics::{
+    AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod, POW_SOLVE_DURATION, RATE_LIMITED,
+};
 use rauthy_service::forward_auth::auth_header;
 use rauthy_service::oidc::auth_providers::login_start::{
     IdpHintLoginStart, login_start_idp_hint, resolve_idp_hint,
@@ -540,6 +542,11 @@ pub async fn post_authorize_handle(
     let session = principal.get_session()?;
 
     let challenge = Pow::validate(&payload.pow)?;
+    if let Some(dur_ms) = payload.pow_solve_dur_ms
+        && dur_ms >= 0
+    {
+        POW_SOLVE_DURATION.record(u64::try_from(dur_ms).unwrap_or(u64::MAX));
+    }
     PowEntity::check_prevent_reuse(challenge.to_string()).await?;
 
     // Before the user checks, so that neither error reveals anything about the credentials.
@@ -578,16 +585,19 @@ pub async fn post_authorize_handle(
     .await
     {
         Ok(auth_step) => {
-            if uses_password_form {
-                LOGIN_SUCCESS[LoginMethod::Password as usize].fetch_add(1, Ordering::Relaxed);
+            // Record only when a password was actually presented and verified, because the
+            // request shape alone cannot tell a password login from a session reuse or any
+            // other credential-free authorize that still carries an email.
+            if has_password_been_hashed {
+                LOGIN_SUCCESS.fetch_add(LoginMethod::Password, AuthFlow::AuthorizationCode);
                 if matches!(auth_step, AuthStep::LoggedIn(_)) {
-                    LOGIN_COMPLETE[LoginMethod::Password as usize].fetch_add(1, Ordering::Relaxed);
+                    LOGIN_COMPLETE.fetch_add(LoginMethod::Password, AuthFlow::AuthorizationCode);
                 }
             } else if uses_resident_key {
                 // Resident key logins complete inline here and never reach the webauthn finish.
-                LOGIN_SUCCESS[LoginMethod::Webauthn as usize].fetch_add(1, Ordering::Relaxed);
+                LOGIN_SUCCESS.fetch_add(LoginMethod::Webauthn, AuthFlow::AuthorizationCode);
                 if matches!(auth_step, AuthStep::LoggedIn(_)) {
-                    LOGIN_COMPLETE[LoginMethod::Webauthn as usize].fetch_add(1, Ordering::Relaxed);
+                    LOGIN_COMPLETE.fetch_add(LoginMethod::Webauthn, AuthFlow::AuthorizationCode);
                 }
             }
             map_auth_step(auth_step, &req, NewFederatedUserCreated::No).await

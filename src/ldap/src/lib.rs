@@ -20,12 +20,11 @@ use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
-use rauthy_metrics::{LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod};
+use rauthy_metrics::{AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod};
 use rauthy_service::login_delay::handle_login_delay;
 use rauthy_service::password_login::password_login;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -232,10 +231,13 @@ async fn bind(mut req: SimpleBindRequest, ip: IpAddr) -> (LdapMsg, Session) {
 
     match res {
         Ok((client_id, user_id)) => {
-            if is_user_bind {
-                LOGIN_SUCCESS[LoginMethod::Ldap as usize].fetch_add(1, Ordering::Relaxed);
-                LOGIN_COMPLETE[LoginMethod::Ldap as usize].fetch_add(1, Ordering::Relaxed);
-            }
+            let flow = if is_user_bind {
+                AuthFlow::PamUser
+            } else {
+                AuthFlow::PamService
+            };
+            LOGIN_SUCCESS.fetch_add(LoginMethod::Ldap, flow);
+            LOGIN_COMPLETE.fetch_add(LoginMethod::Ldap, flow);
             (
                 req.gen_success(),
                 Session::Bound {

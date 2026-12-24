@@ -345,11 +345,13 @@
 
         isLoading = true;
 
-        let pow = (await fetchSolvePow()) || '';
+        let solved = await fetchSolvePow();
+        let pow = solved.pow || '';
 
         const payload: LoginRequest = {
             email: email || undefined,
             pow,
+            pow_solve_dur_ms: solved.durMs,
             client_id: clientId,
             redirect_uri: redirectUri,
             state: stateParam,
@@ -681,7 +683,7 @@
         }
         err = '';
         isLoading = true;
-        let pow = (await fetchSolvePow()) || '';
+        let pow = (await fetchSolvePow()).pow || '';
 
         let payload: RequestResetRequest = { email, pow };
         // We don't want a redirect for Rauthy directly. Instead, leave it blank,

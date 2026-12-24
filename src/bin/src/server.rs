@@ -3,7 +3,7 @@ use crate::{init_static_vars, logging, tls, version_migration};
 use actix_web::{App, HttpServer, middleware, web};
 use rauthy_common::constants::{BUILD_TIME, RAUTHY_VERSION};
 use rauthy_common::is_hiqlite;
-use rauthy_common::utils::{UseDummyAddress, get_rand};
+use rauthy_common::utils::UseDummyAddress;
 use rauthy_data::database::{Cache, DB};
 use rauthy_data::email::mailer;
 use rauthy_data::email::mailer::EMail;
@@ -52,7 +52,6 @@ const BANNER: &str = r#"
 
 const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(75);
 const CONNECTION_IDLE_TIMEOUT_PROXY: Duration = Duration::from_secs(600);
-const METRICS_TOKEN_GENERATED_LEN: usize = 24;
 
 pub async fn run(
     config_file: String,
@@ -64,7 +63,7 @@ pub async fn run(
     let (tx_events_router, rx_events_router) = flume::unbounded();
 
     info!("Initializing Config");
-    let (mut rauthy_config, node_config) = RauthyConfig::build(
+    let (rauthy_config, node_config) = RauthyConfig::build(
         config_file,
         secrets_file,
         tx_email.clone(),
@@ -72,21 +71,10 @@ pub async fn run(
         tx_events_router.clone(),
     )
     .await?;
-    let generated_metrics_token = if rauthy_config.vars.server.metrics_token.is_none() {
-        let token = get_rand(METRICS_TOKEN_GENERATED_LEN);
-        rauthy_config.vars.server.metrics_token = Some(token.clone());
-        Some(token)
-    } else {
-        None
-    };
     rauthy_config.init_static();
     init_static_vars::trigger().await;
 
     let log_level = setup_logging();
-
-    if let Some(token) = generated_metrics_token {
-        info!("Generated a random `server.metrics_token` for `/metrics` scrapes: {token}");
-    }
 
     if !logging::is_log_fmt_json() {
         if RauthyConfig::get().vars.logging.log_file.is_some() {

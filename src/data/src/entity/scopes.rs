@@ -6,7 +6,7 @@ use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::scopes::{ScopeRequest, ScopeResponse};
-use rauthy_common::constants::{CACHE_TTL_APP, IDX_CLIENTS, IDX_SCOPE_COUNT, IDX_SCOPES};
+use rauthy_common::constants::{CACHE_TTL_APP, IDX_CLIENTS, IDX_SCOPES};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{csv_rename, new_store_id};
 use rauthy_derive::FromPgRow;
@@ -14,7 +14,7 @@ use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashSet;
-use tracing::{debug, error};
+use tracing::debug;
 use utoipa::ToSchema;
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, FromRow, FromPgRow)]
@@ -35,11 +35,6 @@ pub struct Scope {
 impl Scope {
     pub async fn count() -> Result<i64, ErrorResponse> {
         let client = DB::hql();
-
-        if let Some(count) = client.counter_get(Cache::App, IDX_SCOPE_COUNT).await? {
-            return Ok(count);
-        }
-
         let sql = sql!("SELECT COUNT(*) AS count FROM scopes");
         let count: i64 = if is_hiqlite() {
             client
@@ -50,32 +45,7 @@ impl Scope {
         } else {
             DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
         };
-
-        client
-            .counter_set(Cache::App, IDX_SCOPE_COUNT, count)
-            .await?;
-
         Ok(count)
-    }
-
-    // `counter_add` starts from the delta on a missing key, so `count` initializes the counter
-    // from the database first. Counter errors only log, the reconcile scheduler bounds drift.
-    async fn count_inc() {
-        if let Err(err) = Self::count().await {
-            error!(?err, "Error initializing the scope count");
-        }
-        if let Err(err) = DB::hql().counter_add(Cache::App, IDX_SCOPE_COUNT, 1).await {
-            error!(?err, "Error incrementing the scope count");
-        }
-    }
-
-    async fn count_dec() {
-        if let Err(err) = Self::count().await {
-            error!(?err, "Error initializing the scope count");
-        }
-        if let Err(err) = DB::hql().counter_add(Cache::App, IDX_SCOPE_COUNT, -1).await {
-            error!(?err, "Error decrementing the scope count");
-        }
     }
 
     pub async fn clear_cache() -> Result<(), ErrorResponse> {
@@ -160,7 +130,6 @@ VALUES ($1, $2, $3, $4, $5)"
             .await?;
 
         WellKnown::rebuild().await?;
-        Self::count_inc().await;
 
         Ok(new_scope)
     }
@@ -231,7 +200,6 @@ VALUES ($1, $2, $3, $4, $5)"
             .await?;
 
         WellKnown::rebuild().await?;
-        Self::count_dec().await;
 
         Ok(())
     }

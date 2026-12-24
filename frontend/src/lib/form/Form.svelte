@@ -58,7 +58,7 @@
         }
 
         if (withPowAs) {
-            let pow = await fetchSolvePow();
+            let pow = (await fetchSolvePow()).pow;
             formData.set(withPowAs, pow || '');
         }
 

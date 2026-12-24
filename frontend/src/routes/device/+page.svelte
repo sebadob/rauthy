@@ -70,7 +70,7 @@
         }
         isLoading = true;
 
-        let pow = await fetchSolvePow();
+        let pow = (await fetchSolvePow()).pow;
         if (!pow) {
             err = 'PoW error - please contact your administrator';
             return;

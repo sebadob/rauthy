@@ -11,7 +11,7 @@ pub struct RauthySecrets {
     pub encryption: VarsEncryption,
     pub events: VarsEvents,
     pub geo: ConfigVarsGeo,
-    pub server: VarsServer,
+    pub metrics: VarsMetrics,
     pub user_pictures: VarsUserPictures,
 }
 
@@ -63,8 +63,9 @@ pub struct VarsUserPictures {
 }
 
 #[derive(Default)]
-pub struct VarsServer {
-    pub metrics_token: Option<String>,
+pub struct VarsMetrics {
+    pub bearer_token: Option<String>,
+    pub basic_auth: Option<String>,
 }
 
 impl RauthySecrets {
@@ -86,7 +87,7 @@ impl RauthySecrets {
         slf.parse_encryption(&mut table);
         slf.parse_events(&mut table);
         slf.parse_geo(&mut table);
-        slf.parse_server(&mut table);
+        slf.parse_metrics(&mut table);
         slf.parse_user_pictures(&mut table);
 
         slf.cluster = t_table(&mut table, "cluster");
@@ -124,12 +125,18 @@ impl RauthySecrets {
         check_table_empty(&table, "secrets: dynamic_clients");
     }
 
-    fn parse_server(&mut self, table: &mut toml::Table) {
-        let mut table = t_table(table, "server");
+    fn parse_metrics(&mut self, table: &mut toml::Table) {
+        let mut table = t_table(table, "metrics");
 
-        self.server.metrics_token = t_str(&mut table, "server", "metrics_token", "METRICS_TOKEN");
+        self.metrics.bearer_token = t_str(
+            &mut table,
+            "metrics",
+            "bearer_token",
+            "METRICS_BEARER_TOKEN",
+        );
+        self.metrics.basic_auth = t_str(&mut table, "metrics", "basic_auth", "METRICS_BASIC_AUTH");
 
-        check_table_empty(&table, "secrets: server");
+        check_table_empty(&table, "secrets: metrics");
     }
 
     fn parse_email(&mut self, table: &mut toml::Table) {
