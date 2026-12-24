@@ -1,8 +1,9 @@
 <script module lang="ts">
-    export type ProviderMode = 'OIDC' | 'Auto' | 'Custom' | 'GitHub' | 'Google';
+    export type ProviderMode = 'OIDC' | 'Auto' | 'Custom' | 'Apple' | 'GitHub' | 'Google';
 </script>
 
 <script lang="ts">
+    import IconBrandApple from '#icons/IconBrandApple.svelte';
     import IconBrandGitHub from '#icons/IconBrandGitHub.svelte';
     import IconBrandGoogle from '#icons/IconBrandGoogle.svelte';
     import Button from '#lib/button/Button.svelte';
@@ -24,6 +25,7 @@
     let presets = $derived([
         { mode: 'GitHub', desc: t.githubDesc, Icon: IconBrandGitHub },
         { mode: 'Google', desc: t.googleDesc, Icon: IconBrandGoogle },
+        { mode: 'Apple', desc: t.appleDesc, Icon: IconBrandApple },
     ] as const);
 
     let isPreset = $derived(presets.some(p => p.mode === value));

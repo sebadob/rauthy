@@ -3,7 +3,7 @@ use cryptr::utils::secure_random_alnum;
 use rauthy_api_types::oidc::Audience;
 use rauthy_common::utils::{base64_url_no_pad_decode, base64_url_no_pad_decode_buf};
 use rauthy_data::entity::auth_providers::AuthProvider;
-use rauthy_data::entity::jwk::{JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg};
+use rauthy_data::entity::jwk::{JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, RemoteJwks};
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{JwtCommonClaims, JwtLogoutClaims, JwtTokenType};
@@ -142,7 +142,7 @@ impl LogoutToken<'_> {
         // would be a waste of resources at this point.
 
         // validates signature
-        let jwk = JWKSPublicKey::fetch_remote(&provider, &kid).await?;
+        let jwk = JWKSPublicKey::fetch_remote(&RemoteJwks::try_from(&provider)?, &kid).await?;
         // EdDSA (RFC 8812) and Ed25519 (RFC 9864) name the same OKP key family, so both
         // spellings must validate against JWKs of that family.
         if !jwk.alg.as_ref().is_some_and(|a| a.is_compatible_with(&alg)) {

@@ -1,6 +1,6 @@
 import type { CodeChallengeMethod, LoginConsent } from '#api/types/authorize.ts';
 
-export type AuthProviderType = 'auto' | 'custom' | 'github' | 'google' | 'oidc';
+export type AuthProviderType = 'apple' | 'auto' | 'custom' | 'github' | 'google' | 'oidc';
 
 export type ClaimMappingTyp = 'role' | 'group';
 
@@ -12,6 +12,15 @@ export interface ClaimMapping {
     typ: ClaimMappingTyp;
     /// Validation: PATTERN_CLAIM_TARGET_ROLE for `role`, PATTERN_CLAIM_TARGET_GROUP for `group`
     target: string;
+}
+
+export interface ProviderAppleRequest {
+    /// Validation: PATTERN_ALNUM, max 48
+    team_id: string;
+    /// Validation: PATTERN_ALNUM, max 48
+    key_id: string;
+    /// Write-only. Leave it out on an update to keep the stored key.
+    private_key?: string;
 }
 
 export interface ProviderRequest {
@@ -41,6 +50,7 @@ export interface ProviderRequest {
     client_id: string;
     /// Validation: max 256
     client_secret?: string;
+    apple?: ProviderAppleRequest;
     /// Validation: PATTERN_SCOPE_SPACE
     scope: string;
 
@@ -125,6 +135,7 @@ export interface ProviderResponse {
     userinfo_endpoint?: string;
     client_id: string;
     client_secret?: string;
+    apple?: ProviderAppleRequest;
     scope: string;
     admin_claim_path?: string;
     admin_claim_value?: string;

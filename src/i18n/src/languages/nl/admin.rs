@@ -369,6 +369,12 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     claims: "Claim-mapping",
                 },
                 allow_insecure_tls: "Onveilige TLS toestaan",
+                apple: ProvidersApple {
+                    key: "Privésleutel (.p8)",
+                    key_desc: "Inhoud van het .p8-bestand van Apple. Deze wordt versleuteld opgeslagen en nooit meer getoond. Laat leeg om een opgeslagen sleutel te behouden.",
+                    key_file: ".p8-bestand kiezen",
+                    return_url_desc: "Registreer deze URL bij Apple als Return URL van de Services ID.",
+                },
                 auto_link: "Gebruiker automatisch koppelen",
                 auto_link_desc1: "Als Gebruiker automatisch koppelen is geactiveerd, wordt bij inloggen via deze provider automatisch een mogelijk bestaande, niet-gekoppelde gebruiker aan deze provider gekoppeld.".into(),
                 auto_link_desc2: "LET OP: Deze optie kan zeer gevaarlijk zijn en leiden tot accountovername als de provider e-mailadressen niet volledig valideert voor gebruikers en het daardoor mogelijk maakt een vreemd adres voor een gebruiker toe te voegen! MAG NOOIT in zo'n geval worden gebruikt!".into(),
@@ -410,6 +416,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 lookup: "Opzoeken",
                 mode: ProvidersMode {
                     label: "Providertype",
+                    apple_desc: "Voorinstelling voor Sign in with Apple: nodig zijn een Services ID, Team ID, Key ID en de .p8-sleutel.",
                     auto: "Metadata",
                     auto_desc: "Discovery-document op een afwijkende locatie: plak de volledige .well-known/openid-configuration URL.",
                     custom: "Aangepast",

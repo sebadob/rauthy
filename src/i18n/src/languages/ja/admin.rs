@@ -369,6 +369,12 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     claims: "クレームマッピング",
                 },
                 allow_insecure_tls: "安全でない TLS を許可する",
+                apple: ProvidersApple {
+                    key: "秘密鍵 (.p8)",
+                    key_desc: "Apple の .p8 ファイルの内容です。暗号化して保存され、再表示されることはありません。保存済みのキーを維持する場合は空のままにしてください。",
+                    key_file: ".p8 ファイルを選択",
+                    return_url_desc: "この URL を Apple の Services ID の Return URL として登録します。",
+                },
                 auto_link: "ユーザーを自動で連携",
                 auto_link_desc1: "「ユーザーを自動で連携」を有効にすると、このプロバイダーでログインしたときに、まだ連携していない既存のユーザーがいれば自動でこのプロバイダーと連携します。".into(),
                 auto_link_desc2: "注意: プロバイダーがユーザーのメールアドレスを十分に確認せず、他人のアドレスを追加できてしまう場合、このオプションは非常に危険で、アカウントの乗っ取りにつながります！そのような場合は絶対に使わないでください！".into(),
@@ -410,6 +416,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 lookup: "照会",
                 mode: ProvidersMode {
                     label: "プロバイダーの種類",
+                    apple_desc: "Sign in with Apple 用プリセット: Services ID、Team ID、Key ID、.p8 キーが必要です。",
                     auto: "メタデータ",
                     auto_desc: "標準以外の場所にある Discovery ドキュメント: .well-known/openid-configuration の完全な URL を貼り付けます。",
                     custom: "カスタム",

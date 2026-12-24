@@ -369,6 +369,12 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                     claims: "Claim-Mapping",
                 },
                 allow_insecure_tls: "Erlaube unsicheres TLS",
+                apple: ProvidersApple {
+                    key: "Privater Schlüssel (.p8)",
+                    key_desc: "Inhalt der .p8 Datei von Apple. Er wird verschlüsselt gespeichert und nie wieder angezeigt. Leer lassen, um einen gespeicherten Schlüssel zu behalten.",
+                    key_file: ".p8 Datei wählen",
+                    return_url_desc: "Diese URL bei Apple als Return URL der Services ID eintragen.",
+                },
                 auto_link: "Auto-Link Benutzer",
                 auto_link_desc1: "Wenn Auto-Link Benutzer aktiviert ist, wird beim Login über diesen Provider automatisch ein eventuell existierender, nicht-verlinkter Benutzer mit diesem Provider verbunden.".into(),
                 auto_link_desc2: "ACHTUNG: Diese Option kann sehr gefährlich sein und zur Account-Übernahme führen, wenn der Provider keine vollständige E-Mail Überprüfung durchführt und es möglich macht eine fremde Adresse für einen Benutzer einzutragen! Darf in einem solchen Fall NIEMALS verwendet werden!".into(),
@@ -410,6 +416,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 lookup: "Prüfen",
                 mode: ProvidersMode {
                     label: "Provider-Typ",
+                    apple_desc: "Vorlage für Sign in with Apple: benötigt werden Services ID, Team ID, Key ID und der .p8 Schlüssel.",
                     auto: "Metadaten",
                     auto_desc: "Discovery-Dokument an einem abweichenden Ort: die vollständige .well-known/openid-configuration URL einfügen.",
                     custom: "Manuell",
