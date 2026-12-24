@@ -31,9 +31,13 @@ use std::borrow::Cow;
 use std::cmp::min;
 use std::default::Default;
 use std::fmt::{Debug, Display, Formatter};
+use std::io;
+use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 use time::OffsetDateTime;
+use tokio::fs;
+use tokio::io::AsyncReadExt;
 use tracing::{debug, error, info, warn};
 
 /// The `Accept-Encoding` values `/oidc/certs` keeps a cached body for.
@@ -470,16 +474,23 @@ impl JWKS {
     }
 }
 
-/// The JWKS endpoint of another issuer and how its keys are cached.
+/// The JWKS of another issuer and how its keys are cached.
 #[derive(Debug)]
 pub struct RemoteJwks<'a> {
     /// Must be unique per issuer: a cached key is only ever returned for the prefix it was fetched
     /// with, because different issuers may use the same `kid`.
     cache_prefix: &'a str,
     key_ttl: Duration,
-    /// Fetched with the global HTTP client: whether plain HTTP or invalid certificates are
-    /// accepted is up to `http_client.danger_unencrypted` and `http_client.danger_insecure`.
+    /// Names the JWKS in logs and errors.
     url: &'a str,
+    source: JwksSource<'a>,
+}
+
+#[derive(Debug)]
+enum JwksSource<'a> {
+    /// Fetched from the `url` of the [`RemoteJwks`].
+    Http,
+    File(&'a Path),
 }
 
 impl<'a> TryFrom<&'a AuthProvider> for RemoteJwks<'a> {
@@ -496,7 +507,95 @@ impl<'a> TryFrom<&'a AuthProvider> for RemoteJwks<'a> {
             cache_prefix: &provider.id,
             key_ttl: PROVIDER_JWKS_KEY_TTL,
             url,
+            source: JwksSource::Http,
         })
+    }
+}
+
+impl<'a> RemoteJwks<'a> {
+    /// The JWKS of a trusted issuer, either `https://...` or `file:` with an absolute path. The
+    /// path is taken literally, and `file:/path` is its only notation: in `file://path`, the first
+    /// segment would be a host.
+    ///
+    /// # Errors
+    ///
+    /// If `location` is anything else or contains a username or password. The message does not
+    /// contain `location`, because it may contain a password.
+    pub fn from_location(location: &'a str, key_ttl: Duration) -> Result<Self, ErrorResponse> {
+        let invalid = |msg: &'static str| ErrorResponse::new(ErrorResponseType::BadRequest, msg);
+
+        let source = if let Some(path) = location.strip_prefix("file:") {
+            if !path.starts_with('/') || path.starts_with("//") {
+                return Err(invalid(
+                    "A JWKS file must be given with its absolute path: `file:/path/to/jwks.json`",
+                ));
+            }
+            JwksSource::File(Path::new(path))
+        } else if let Some(rest) = location.strip_prefix("https://") {
+            // the URL parser skips additional slashes and takes the first path segment as the host
+            if rest.starts_with(['/', '\\']) {
+                return Err(invalid("The JWKS URL has no host"));
+            }
+            let url = reqwest::Url::parse(location)
+                .map_err(|_| invalid("The JWKS URL is not a valid `https://` URL"))?;
+            if !url.username().is_empty() || url.password().is_some() {
+                return Err(invalid(
+                    "The JWKS URL must not contain a username or password",
+                ));
+            }
+            JwksSource::Http
+        } else {
+            return Err(invalid(
+                "The JWKS location must start with `https://` or `file:`",
+            ));
+        };
+
+        Ok(Self {
+            cache_prefix: location,
+            key_ttl,
+            url: location,
+            source,
+        })
+    }
+
+    async fn fetch(&self) -> Result<JWKS, ErrorResponse> {
+        use crate::http_client::ReqwestResponseExt;
+
+        let url = self.url;
+        if let JwksSource::File(path) = self.source {
+            let body = read_file_bounded(path, REMOTE_JWKS_MAX_BYTES).await?;
+            return JWKS::from_remote(&body, url);
+        }
+
+        // With the global HTTP client, plain HTTP and invalid certificates are accepted if
+        // `http_client.danger_unencrypted` and `http_client.danger_insecure` say so.
+        let res = match http_client()
+            .get(url)
+            .header(CONTENT_TYPE, APPLICATION_JSON)
+            .send()
+            .await
+        {
+            Ok(res) if res.status().is_success() => res,
+            Ok(_) => {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::Connection,
+                    format!("Error connecting to {url}"),
+                ));
+            }
+            Err(err) => {
+                error!("{err}");
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::Connection,
+                    format!("Error connecting to {url}"),
+                ));
+            }
+        };
+
+        let body = res
+            .body_collect(url, REMOTE_JWKS_MAX_BYTES, "remote JWKS")
+            .await
+            .map_err(|err| ErrorResponse::new(ErrorResponseType::Connection, err.message))?;
+        JWKS::from_remote(&body, url)
     }
 }
 
@@ -629,15 +728,12 @@ impl JWKSPublicKey {
         Ok(slf)
     }
 
-    /// Returns the JWK with `kid` from the JWKS endpoint of `remote`, caching every valid key of
+    /// Returns the JWK with `kid` from the JWKS of `remote`, caching every valid key of
     /// a fetched set per kid. Concurrent requests that miss the kid cache wait on an inflight
     /// claim instead of fetching again and time out with a Connection error if the kid never
     /// appears. Failures are never cached, gating an outage to one retry per claim TTL.
     pub async fn fetch_remote(remote: &RemoteJwks<'_>, kid: &str) -> Result<Self, ErrorResponse> {
-        use crate::http_client::ReqwestResponseExt;
-
         let client = DB::hql();
-        let url = remote.url;
 
         let kid_key = format!("{}_kid_{}", remote.cache_prefix, kid);
         if let Some(key) = client
@@ -662,33 +758,7 @@ impl JWKSPublicKey {
 
         // This request owns the fetch. A failure writes nothing and leaves the claim to its
         // expiry, which gates outage retries to one takeover attempt per claim TTL.
-        let res = match http_client()
-            .get(url)
-            .header(CONTENT_TYPE, APPLICATION_JSON)
-            .send()
-            .await
-        {
-            Ok(res) if res.status().is_success() => res,
-            Ok(_) => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Connection,
-                    format!("Error connecting to {url}"),
-                ));
-            }
-            Err(err) => {
-                error!("{err}");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Connection,
-                    format!("Error connecting to {url}"),
-                ));
-            }
-        };
-
-        let body = res
-            .body_collect(url, REMOTE_JWKS_MAX_BYTES, "remote JWKS")
-            .await
-            .map_err(|err| ErrorResponse::new(ErrorResponseType::Connection, err.message))?;
-        let jwks = JWKS::from_remote(&body, url)?;
+        let jwks = remote.fetch().await?;
 
         let mut key_resp = None;
         for key in jwks.keys {
@@ -1272,6 +1342,29 @@ impl From<JwkKeyPairAlg> for rauthy_api_types::oidc::JwkKeyPairAlg {
     }
 }
 
+async fn read_file_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>, ErrorResponse> {
+    let cannot_read = |err: io::Error| {
+        ErrorResponse::new(
+            ErrorResponseType::Connection,
+            format!("Cannot read {}: {err}", path.display()),
+        )
+    };
+
+    let file = fs::File::open(path).await.map_err(cannot_read)?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(cannot_read)?;
+    if bytes.len() > max_bytes {
+        return Err(ErrorResponse::new(
+            ErrorResponseType::Connection,
+            format!("{} exceeds {max_bytes} bytes", path.display()),
+        ));
+    }
+    Ok(bytes)
+}
+
 /// Generates a new RSA private key, PKCS#8 DER encoded.
 pub(crate) fn generate_rsa_pkcs8(size: KeySize) -> Result<Vec<u8>, ErrorResponse> {
     let key = RsaKeyPair::generate(size)?;
@@ -1424,13 +1517,18 @@ where
 mod tests {
     use crate::entity::auth_providers::AuthProvider;
     use crate::entity::jwk::{
-        JWKS, JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, JwkKeyPairType, RemoteJwks,
+        JWKS, JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, JwkKeyPairType, JwksSource,
+        REMOTE_JWKS_MAX_BYTES, RemoteJwks,
     };
     use aws_lc_rs::rsa::KeySize;
-    use rauthy_common::utils::base64_url_encode;
+    use rauthy_common::utils::{base64_url_encode, get_rand};
+    use std::path::{Path, PathBuf};
     use std::time::Duration;
+    use std::{env, fs};
 
     const REMOTE_URL: &str = "https://issuer.example/jwks";
+    const TTL: Duration = Duration::from_mins(5);
+    const SECRET: &str = "s3cr3t-t0ken";
     const REMOTE_EC: &str = r#"{"kty":"EC","use":"sig","alg":"ES256","kid":"ec","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}"#;
     const REMOTE_RSA: &str = r#"{"kty":"RSA","use":"sig","alg":"RS256","kid":"rsa","n":"r5Xn8yuwc7ekL5NLFnBw76cRUiYbIQqNgPq6XYw6_Mgle3BSJ-UTKTWjGLDoTSlFC7k2xCZNOt8pqix2R_qoGwlNo8kYXlgMpAEo00rSKoG1RO1PMj1M_--swijR8l1bnb-VfIPgT_kM3zv7RLPLEEjYHMuT7N5liFVq1Xh-So8i3X1UeWGHyJPHjF5koB_XO1vleYQCZQeGFaomJgrFJsxdmtFueJaMEMQ1-mPwuPjvSwOtMMAu0nO9DJm3-xwkygPqGmEbbDHLeEO1dEOlDdEYlYle5Pa70FGinCBqaAl7lDaJ1umAvpcLBUHtFOM7VBmt-xUjzOU7VDPareR6Ww","e":"AQAB"}"#;
     const REMOTE_OKP: &str = r#"{"kty":"OKP","use":"sig","alg":"EdDSA","crv":"Ed25519","kid":"okp","x":"suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ"}"#;
@@ -1504,9 +1602,109 @@ mod tests {
         assert_eq!(remote.cache_prefix, "provider_id");
         assert_eq!(remote.url, REMOTE_URL);
         assert_eq!(remote.key_ttl, Duration::from_hours(3));
+        assert!(matches!(remote.source, JwksSource::Http));
+
+        // the location rules of a trusted issuer do not apply, and a provider never reads a file
+        for url in ["http://issuer.example/jwks", "file:/etc/jwks.json"] {
+            provider.jwks_endpoint = Some(url.to_string());
+            let remote = RemoteJwks::try_from(&provider).unwrap();
+            assert_eq!(remote.url, url);
+            assert!(matches!(remote.source, JwksSource::Http), "{url}");
+        }
 
         provider.jwks_endpoint = None;
         assert!(RemoteJwks::try_from(&provider).is_err());
+    }
+
+    /// A file in the temp dir, deleted on drop.
+    struct TestFile(PathBuf);
+
+    impl TestFile {
+        fn new(content: &str) -> Self {
+            let path = env::temp_dir().join(format!("rauthy-jwks-{}", get_rand(16)));
+            fs::write(&path, content).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestFile {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    async fn fetch_kid(location: &str) -> Result<String, String> {
+        let remote = RemoteJwks::from_location(location, TTL).unwrap();
+        match remote.fetch().await {
+            Ok(jwks) => Ok(jwks.keys[0].kid.clone().unwrap()),
+            Err(err) => Err(err.message.to_string()),
+        }
+    }
+
+    #[test]
+    fn test_remote_jwks_from_location() {
+        for url in [REMOTE_URL, "https://10.0.0.1:6443/openid/v1/jwks"] {
+            let remote = RemoteJwks::from_location(url, TTL).unwrap();
+            assert_eq!((remote.url, remote.cache_prefix), (url, url));
+            assert_eq!(remote.key_ttl, TTL);
+            assert!(matches!(remote.source, JwksSource::Http), "{url}");
+        }
+
+        let remote = RemoteJwks::from_location("file:/etc/my jwks%20.json", TTL).unwrap();
+        let JwksSource::File(path) = remote.source else {
+            panic!("expected a file: {remote:?}");
+        };
+        assert_eq!(path, Path::new("/etc/my jwks%20.json"));
+
+        for location in [
+            "",
+            "/etc/jwks.json",
+            "issuer.example/jwks",
+            "http://issuer.example/jwks",
+            " https://issuer.example/jwks",
+            "https://",
+            "https:///jwks",
+            "https://:443/jwks",
+            "https://s3cr3t-t0ken@issuer.example/jwks",
+            "https://user:s3cr3t-t0ken@issuer.example/jwks",
+            "https://user:s3cr3t-t0ken@",
+            "http://user:s3cr3t-t0ken@issuer.example/jwks",
+            "file:",
+            "file:jwks.json",
+            "file://etc/jwks.json",
+            "file:///etc/jwks.json",
+        ] {
+            let err = RemoteJwks::from_location(location, TTL).expect_err(location);
+            assert!(!err.message.contains(SECRET), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_remote_jwks_from_file() {
+        let file = TestFile::new(&format!(r#"{{"keys":[{REMOTE_EC},{REMOTE_RSA}]}}"#));
+        let location = format!("file:{}", file.0.display());
+        assert_eq!(fetch_kid(&location).await.unwrap(), "rsa");
+
+        // each fetch reads the file again
+        let mut body = format!(r#"{{"keys":[{REMOTE_OKP}]}}"#);
+        fs::write(&file.0, &body).unwrap();
+        assert_eq!(fetch_kid(&location).await.unwrap(), "okp");
+
+        body.push_str(&" ".repeat(REMOTE_JWKS_MAX_BYTES - body.len()));
+        fs::write(&file.0, &body).unwrap();
+        assert_eq!(fetch_kid(&location).await.unwrap(), "okp");
+        body.push(' ');
+        fs::write(&file.0, &body).unwrap();
+        let err = fetch_kid(&location).await.unwrap_err();
+        assert!(err.contains("exceeds 1048576 bytes"), "{err}");
+
+        fs::write(&file.0, "{").unwrap();
+        let err = fetch_kid(&location).await.unwrap_err();
+        assert_eq!(err, format!("Error decoding JWKS from {location}"));
+
+        fs::remove_file(&file.0).unwrap();
+        let err = fetch_kid(&location).await.unwrap_err();
+        assert!(err.contains(file.0.to_str().unwrap()), "{err}");
     }
 
     #[test]
