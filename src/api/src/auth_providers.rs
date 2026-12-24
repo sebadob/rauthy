@@ -1,11 +1,12 @@
 use crate::{ReqPrincipal, content_len_limit, map_auth_step};
 use actix_web::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
-use actix_web::web::{Json, Query};
+use actix_web::web::{Form, Json, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put, web};
 use futures::StreamExt;
 use rauthy_api_types::auth_providers::{
-    ProviderCallbackRequest, ProviderLinkedUserResponse, ProviderLoginRequest,
-    ProviderLookupRequest, ProviderLookupResponse, ProviderRequest, ProviderResponse,
+    ProviderCallbackRequest, ProviderFormPostRequest, ProviderLinkedUserResponse,
+    ProviderLoginRequest, ProviderLookupRequest, ProviderLookupResponse, ProviderRequest,
+    ProviderResponse,
 };
 use rauthy_api_types::generic::LogoParams;
 use rauthy_api_types::users::{LoginResponse, UserResponse};
@@ -85,7 +86,7 @@ pub async fn post_provider(
         ));
     }
 
-    if !payload.use_pkce && payload.client_secret.is_none() {
+    if !payload.use_pkce && payload.client_secret.is_none() && payload.apple.is_none() {
         return Err(ErrorResponse::new(
             ErrorResponseType::BadRequest,
             "Must at least be a confidential client or use PKCE",
@@ -167,6 +168,33 @@ pub async fn post_provider_login(
         .insert_header((LOCATION, location))
         .cookie(cookie)
         .body(xsrf_token))
+}
+
+/// Return URL for Sign in with Apple
+///
+/// Apple answers with a cross-site `form_post` instead of a redirect. This only forwards the
+/// response to the callback page, which finishes the login.
+#[utoipa::path(
+    post,
+    path = "/providers/form_post",
+    tag = "providers",
+    request_body(
+        content = ProviderFormPostRequest,
+        content_type = "application/x-www-form-urlencoded"
+    ),
+    responses(
+        (status = 303, description = "SeeOther"),
+        (status = 400, description = "BadRequest", body = ErrorResponse),
+    ),
+)]
+#[post("/providers/form_post")]
+pub async fn post_provider_form_post(
+    Form(payload): Form<ProviderFormPostRequest>,
+) -> Result<HttpResponse, ErrorResponse> {
+    let location = auth_providers::form_post::form_post(payload).await?;
+    Ok(HttpResponse::SeeOther()
+        .insert_header((LOCATION, location))
+        .finish())
 }
 
 #[get("/providers/callback")]
@@ -320,7 +348,7 @@ pub async fn put_provider(
         ));
     }
 
-    if !payload.use_pkce && payload.client_secret.is_none() {
+    if !payload.use_pkce && payload.client_secret.is_none() && payload.apple.is_none() {
         return Err(ErrorResponse::new(
             ErrorResponseType::BadRequest,
             "Must at least be a confidential client or use PKCE",

@@ -141,6 +141,8 @@ fn is_path_csrf_exception(path: &str) -> bool {
                 // make it possible to fetch public keys from browsers / SPAs
                 || path.starts_with("/oidc/certs")
                 || path == "/atproto/client_metadata"
+                // Sign in with Apple answers with a cross-site `form_post`
+                || path == "/providers/form_post"
                 // FedCM has its own validation mechanisms
                 || path.starts_with("/fed_cm/")
                 // Client Logos
@@ -163,6 +165,7 @@ mod tests {
         assert!(is_path_csrf_exception("/auth/v1/oidc/token"));
         assert!(is_path_csrf_exception("/auth/v1/oidc/certs"));
         assert!(is_path_csrf_exception("/auth/v1/oidc/certs/123"));
+        assert!(is_path_csrf_exception("/auth/v1/providers/form_post"));
         assert!(is_path_csrf_exception("/.well-known/openid-configuration"));
         assert!(is_path_csrf_exception(
             "/auth/v1/.well-known/openid-configuration"

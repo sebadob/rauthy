@@ -2,6 +2,24 @@
 
 ## UNRELEASED
 
+### Changes
+
+#### Sign in with Apple
+
+Apple can be used as an upstream auth provider. It has no static client secret, so you configure the
+Team ID, Key ID and the `.p8` key from your Apple developer account, and Rauthy signs a new secret
+for each login. The key is stored encrypted and never returned by the API. The Return URL to
+register at Apple is `https://<your-domain>/auth/v1/providers/form_post`.
+
+Apple sends the name of a user only with the very first login, and may leave out the email or send a
+private relay address. Linking an existing account only works with its real address.
+
+During a rolling upgrade of a cluster, do not change auth providers until all nodes run the new
+version. Before a downgrade, delete all Apple providers, because older versions would show the key as
+a client secret.
+
+[#2128](https://github.com/sebadob/rauthy/issues/2128)
+
 ### Bugfix
 
 - The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm
@@ -9,7 +27,7 @@
   unusable and each backchannel logout from that provider failed. Such keys are now skipped, and it
   is only an error if no usable key is left. In addition, the size of the JWKS document is limited
   to 1 MiB.
-  [#2139](https://github.com/sebadob/rauthy/issues/2139)
+  [#2145](https://github.com/sebadob/rauthy/issues/2145)
 
 ## v0.38.5
 
