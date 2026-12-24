@@ -11,7 +11,6 @@ use rauthy_data::entity::jwk::{JWKS, JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg};
 use rauthy_service::oidc::bcl_logout_token::LogoutToken;
 use reqwest::header::HeaderMap;
 use std::error::Error;
-use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -127,6 +126,7 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
         !body.contains(&format!("http://127.0.0.1:{port}/jwks")),
         "{body}"
     );
+    assert!(body.contains("Error fetching remote JWKS"), "{body}");
     let res = post_logout(&http, &unknown_token).await?;
     expect_status!(res, 500);
     assert_eq!(
@@ -135,8 +135,8 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
         "the claim must gate the retry within its TTL"
     );
 
-    // The same for a JWKS server that cannot be reached, here on a port that was free just now.
-    let closed_port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
+    // The same for a JWKS server that cannot be reached: nothing listens on the reserved port 1.
+    let closed_port = 1;
     let unreachable = create_provider(&http, &admin, closed_port, &test_client.id).await?;
     let token = LogoutToken::new(
         &unreachable.issuer,
@@ -257,7 +257,14 @@ async fn test_bcl_logout_remote_key_sets() -> Result<(), Box<dyn Error>> {
                     .into_token_with_kp(signer)
                     .unwrap();
             let res = post_logout(&http, &token).await?;
-            assert_eq!(res.status(), status, "{name}: {}", res.text().await?);
+            let res_status = res.status();
+            let body = res.text().await?;
+            assert_eq!(res_status, status, "{name}: {body}");
+            // The endpoint is unauthenticated, and the URL may contain credentials.
+            assert!(
+                !body.contains(&format!("http://127.0.0.1:{port}/jwks")),
+                "{name}: {body}"
+            );
         }
         assert_eq!(state.count.load(Ordering::SeqCst), 1, "{name}");
         providers.push(provider);

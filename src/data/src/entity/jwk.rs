@@ -592,11 +592,15 @@ impl<'a> RemoteJwks<'a> {
                 {
                     Ok(res) if res.status().is_success() => res,
                     Ok(res) => {
-                        error!(status = ?res.status(), url, "fetching remote JWKS");
+                        error!(
+                            status = ?res.status(),
+                            url = res.url().as_str(),
+                            "fetching remote JWKS"
+                        );
                         return Err(cannot_fetch());
                     }
                     Err(err) => {
-                        error!(?err, url, "fetching remote JWKS");
+                        error!(?err, "fetching remote JWKS");
                         return Err(cannot_fetch());
                     }
                 };
