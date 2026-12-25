@@ -5468,15 +5468,12 @@ pub fn validate_max_document_bytes(v: u32) -> Result<(), String> {
 }
 
 /// `sec min hour day_of_month month day_of_week [year]`, or a plain 5-field expression without the
-/// seconds. Day-of-week numbers follow standard cron: `0` and `7` are Sunday, `1` is Monday.
+/// seconds. Day-of-week numbers follow standard cron: `0` and `7` are Sunday, `1` is Monday. If
+/// both day fields are restricted, a match in either one is enough.
 pub fn parse_cron(v: &str) -> Result<Cron, CronError> {
     CronParser::builder()
         .seconds(Seconds::Optional)
         .year(Year::Optional)
-        // `0 0 3 1-7 * Sun` is the first Sunday of a month, not "day 1-7 or any Sunday"
-        .dom_and_dow(true)
-        // steps with a single start value, like `0/15`
-        .sloppy_ranges(true)
         .build()
         .parse(v)
 }
@@ -7162,6 +7159,13 @@ default_scopes = ['profile']
     }
 
     #[test]
+    fn parse_cron_is_strict() {
+        for expr in ["0 0/15 * * * * *", "0 0 3 * * Monday *"] {
+            assert!(parse_cron(expr).is_err(), "{expr}");
+        }
+    }
+
+    #[test]
     fn parse_cron_next_occurrence() {
         // Tuesday
         let now: ZonedDateTime = "2026-12-22T10:00:00+00:00[UTC]".parse().unwrap();
@@ -7172,9 +7176,10 @@ default_scopes = ['profile']
             ("30 3 1 * *", "2027-01-01T03:30:00+00:00[UTC]"),
             ("0 0 5 * * * *", "2026-12-23T05:00:00+00:00[UTC]"),
             ("0 0 3 1 * * 2028", "2028-01-01T03:00:00+00:00[UTC]"),
-            ("0 5/20 * * * * *", "2026-12-22T10:05:00+00:00[UTC]"),
-            // both day fields must match
-            ("0 0 3 1-7 * Sun *", "2027-01-03T03:00:00+00:00[UTC]"),
+            ("0 5-59/20 * * * * *", "2026-12-22T10:05:00+00:00[UTC]"),
+            // either day field may match, unless the weekday is marked with a `+`
+            ("0 0 3 1-7 * Sun *", "2026-12-27T03:00:00+00:00[UTC]"),
+            ("0 0 3 1-7 * +Sun *", "2027-01-03T03:00:00+00:00[UTC]"),
             // standard cron weekday numbers
             ("0 0 3 * * Mon *", "2026-12-28T03:00:00+00:00[UTC]"),
             ("0 0 3 * * 1 *", "2026-12-28T03:00:00+00:00[UTC]"),

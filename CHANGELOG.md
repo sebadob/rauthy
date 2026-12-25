@@ -14,6 +14,10 @@ schedule for `geo.maxmind_update_cron`, `lifetimes.jwk_autorotate_cron` or
 - Numeric weekdays follow standard cron: `0` and `7` are Sunday, `1` is Monday. Before, `1` was
   Sunday and `7` was Saturday, so a schedule with a numeric weekday would now run one day later. Use
   names like `Sun` or `Mon-Fri` to be independent of the numbering.
+- If both the day of the month and the weekday are restricted, a match in either one is enough.
+  Before, both had to match. Put a `+` in front of the weekday to get this back, like
+  `0 0 3 1-7 * +Sun *`. For the first Sunday of each month, you can also use `0 0 3 * * Sun#1 *`.
+- Steps need a range. `*/15` and `5-59/15` work, `0/15` is rejected at startup.
 - Months and weekdays only accept the short names. `Mon` works, `Monday` is rejected at startup.
 - A job at a fixed time inside a daylight saving switch runs exactly once. Before, it was skipped
   when the clock moved forward and ran twice when it moved back.
