@@ -3,7 +3,7 @@ export type SessionState = 'Init' | 'Auth' | 'LoggedOut' | 'Unknown';
 export interface SessionResponse {
     id: string;
     user_id?: string;
-    is_mfa: boolean;
+    acr: number;
     state: SessionState;
     exp: number;
     last_seen: number;

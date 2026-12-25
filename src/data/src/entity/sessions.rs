@@ -1,12 +1,13 @@
-//! The `Session` entity and the MFA assurance of a session.
+//! The `Session` entity and the assurance level of a session.
 //!
-//! `Session::is_mfa` means: a second factor has completed on this exact session, for this exact
-//! session's principal. It is only ever written together with an [`MfaAssurance`] —
+//! `Session::acr` is the authentication assurance level (1-6) of this exact session, for this
+//! exact session's principal. It is only ever written together with an [`Acr`] level —
 //! [`Session::set_authenticated`] at the end of a login, [`Session::set_mfa`] when a ceremony
-//! completes outside of it — and it is read via [`Session::is_mfa_completed`]. `NoFactor` resets
-//! it, `Ceremony` and `Provider` set it, `SamePrincipal` keeps what the session has earned.
+//! completes outside of it — and read via [`Session::acr`] / [`Session::is_mfa_completed`]. A
+//! re-authentication of the session's own principal keeps what the session has earned.
 //! Lifetime and state rules live in [`Session::is_valid`] and [`Session::set_authenticated`].
 
+use crate::acr::Acr;
 use crate::api_cookie::ApiCookie;
 use crate::database::{Cache, DB};
 use crate::entity::continuation_token::ContinuationToken;
@@ -42,10 +43,11 @@ pub struct Session {
     pub user_id: Option<String>,
     pub roles: Option<String>,
     pub groups: Option<String>,
-    /// A second factor has completed on this exact session, for this exact principal. Only
-    /// [`Session::set_mfa`] and the `MfaAssurance` of a [`Session::set_authenticated`] ever write
-    /// it, read it via [`Session::is_mfa_completed`].
-    pub is_mfa: bool,
+    /// The authentication assurance level of this session at the database boundary: 0 means no
+    /// level yet, an unauthenticated init session. A completed ceremony writes 1-6, readable as
+    /// an [`Acr`] via [`Session::acr`]. Only [`Session::set_mfa`] and the level of a
+    /// [`Session::set_authenticated`] ever write it.
+    pub acr: i32,
     #[column(parse)]
     pub state: SessionState,
     pub exp: i64,
@@ -58,13 +60,13 @@ impl Debug for Session {
         write!(
             f,
             "Session {{ id: {}(...), csrf_token: {}(...), user_id: {:?}, roles: {:?}, groups: {:?}, \
-        is_mfa: {}, state: {}, exp: {}, last_seen: {}, remote_ip: {:?} }}",
+        acr: {}, state: {}, exp: {}, last_seen: {}, remote_ip: {:?} }}",
             &self.id[..5],
             &self.csrf_token[..5],
             self.user_id,
             self.roles,
             self.groups,
-            self.is_mfa,
+            self.acr,
             self.state.as_str(),
             self.exp,
             self.last_seen,
@@ -125,33 +127,6 @@ impl SessionState {
             SessionState::Auth => "auth",
             SessionState::LoggedOut => "logged_out",
             SessionState::Unknown => "unknown",
-        }
-    }
-}
-
-/// The provenance of the `is_mfa` flag that gets written when a session is authenticated.
-///
-/// `Session::is_mfa` means: a second factor has completed on this exact session, for this exact
-/// session's principal. Only `Ceremony` and `Provider` ever set it, and `SamePrincipal` carries
-/// over an assurance that the session has already earned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MfaAssurance {
-    /// No second factor was involved: the flag is reset to `false`, always.
-    NoFactor,
-    /// An OTP / Webauthn / passkey ceremony completed on this session.
-    Ceremony,
-    /// A trusted upstream IdP asserted MFA for this login (`ProviderMfaLogin::Yes`).
-    Provider,
-    /// Re-authentication of the session's own principal: keep the current value.
-    SamePrincipal,
-}
-
-impl MfaAssurance {
-    fn apply_to(self, current: bool) -> bool {
-        match self {
-            MfaAssurance::NoFactor => false,
-            MfaAssurance::Ceremony | MfaAssurance::Provider => true,
-            MfaAssurance::SamePrincipal => current,
         }
     }
 }
@@ -434,10 +409,10 @@ OFFSET $3"
         let sql = sql!(
             r"
 INSERT INTO
-sessions (id, csrf_token, user_id, roles, groups, is_mfa, state, exp, last_seen, remote_ip)
+sessions (id, csrf_token, user_id, roles, groups, acr, state, exp, last_seen, remote_ip)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT(id) DO UPDATE
-SET user_id = $3, roles = $4, groups = $5, is_mfa = $6, state = $7, exp = $8, last_seen = $9,
+SET user_id = $3, roles = $4, groups = $5, acr = $6, state = $7, exp = $8, last_seen = $9,
     remote_ip = $10
 WHERE sessions.exp > $11"
         );
@@ -452,7 +427,7 @@ WHERE sessions.exp > $11"
                         &self.user_id,
                         &self.roles,
                         &self.groups,
-                        self.is_mfa,
+                        self.acr,
                         self.state.as_str(),
                         self.exp,
                         self.last_seen,
@@ -470,7 +445,7 @@ WHERE sessions.exp > $11"
                     &self.user_id,
                     &self.roles,
                     &self.groups,
-                    &self.is_mfa,
+                    &self.acr,
                     &self.state.as_str(),
                     &self.exp,
                     &self.last_seen,
@@ -558,11 +533,7 @@ WHERE sessions.exp > $11"
     }
 
     #[inline]
-    pub async fn set_authenticated(
-        &mut self,
-        user: &User,
-        assurance: MfaAssurance,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn set_authenticated(&mut self, user: &User, acr: Acr) -> Result<(), ErrorResponse> {
         let now = Utc::now().timestamp();
         // An expired session must never be resurrected
         if self.exp <= now {
@@ -584,14 +555,17 @@ WHERE sessions.exp > $11"
         self.user_id = Some(user.id.clone());
         self.roles = Some(user.roles.clone());
         self.groups.clone_from(&user.groups);
-        self.is_mfa = assurance.apply_to(self.is_mfa);
+        // The level is overwritten, never raised to what the session earned before: a re-auth
+        // with a weaker authentication MUST downgrade `acr`, because the tokens have to reflect
+        // the strength of this authentication, not the strongest one this session ever proved.
+        self.acr = acr.as_i32();
 
         // This function MUST NOT use `self.upsert()`, because it might insert
         // a new session during a race-condition.
         let sql = sql!(
             r"
 UPDATE sessions
-SET last_seen = $1, state = $2, user_id = $3, roles = $4, groups = $5, is_mfa = $6
+SET last_seen = $1, state = $2, user_id = $3, roles = $4, groups = $5, acr = $6
 WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
         );
 
@@ -605,7 +579,7 @@ WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
                         &self.user_id,
                         &self.roles,
                         &self.groups,
-                        self.is_mfa,
+                        self.acr,
                         &self.id,
                         self.last_seen,
                         SessionState::Init.as_str(),
@@ -622,7 +596,7 @@ WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
                     &self.user_id,
                     &self.roles,
                     &self.groups,
-                    &self.is_mfa,
+                    &self.acr,
                     &self.id,
                     &self.last_seen,
                     &SessionState::Init.as_str(),
@@ -661,7 +635,7 @@ impl Session {
             user_id: None,
             roles: None,
             groups: None,
-            is_mfa: false, // cannot be known during creation
+            acr: 0, // no level until a ceremony authenticates the session
             state: SessionState::Init,
             exp: now.add(exp_in).timestamp(),
             last_seen: now.timestamp(),
@@ -706,7 +680,7 @@ impl Session {
             user_id,
             roles,
             groups,
-            is_mfa: false, // cannot be known during creation
+            acr: 0, // no level until a ceremony authenticates the session
             state: SessionState::Init,
             exp,
             last_seen: now.timestamp(),
@@ -907,9 +881,23 @@ impl Session {
             .collect())
     }
 
+    /// The assurance level of this session, from the `acr` column. An unauthenticated init
+    /// session carries 0 and therefore no level yet.
     #[inline]
-    pub async fn set_mfa(&mut self, assurance: MfaAssurance) -> Result<(), ErrorResponse> {
-        self.is_mfa = assurance.apply_to(self.is_mfa);
+    #[must_use]
+    pub fn acr(&self) -> Option<Acr> {
+        let level = Acr::try_from(self.acr).ok();
+        debug_assert!(
+            level.is_some() || self.acr == 0,
+            "invalid acr level '{}' in DB",
+            self.acr
+        );
+        level
+    }
+
+    #[inline]
+    pub async fn set_mfa(&mut self, level: Acr) -> Result<(), ErrorResponse> {
+        self.acr = level.as_i32();
         self.upsert().await
     }
 
@@ -917,7 +905,7 @@ impl Session {
     #[inline]
     #[must_use]
     pub fn is_mfa_completed(&self) -> bool {
-        self.is_mfa
+        self.acr >= 2
     }
 
     #[inline(always)]
@@ -970,12 +958,24 @@ pub fn get_header_value<'a>(
 
 #[cfg(test)]
 mod tests {
+    use crate::acr::Acr;
     use crate::entity::sessions::{Session, SessionState};
     use actix_web::test::TestRequest;
     use rauthy_common::constants::CSRF_HEADER;
     use std::net::IpAddr;
     use std::str::FromStr;
     use std::time::Duration;
+
+    /// An init session carries no level yet, and a completed ceremony reads its level back.
+    #[test]
+    fn test_acr_accessor_maps_zero_to_none() {
+        let s = Session::new(Duration::from_hours(1), None);
+        assert_eq!(s.acr(), None, "an init session has no level");
+
+        let mut s = s;
+        s.acr = Acr::Two.as_i32();
+        assert_eq!(s.acr(), Some(Acr::Two));
+    }
 
     #[test]
     fn test_validate_csrf() {

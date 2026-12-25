@@ -88,6 +88,7 @@ I used the `rauthy` client in this example (which you should not mess with when 
   "nonce": "Fars0wPqrm9f6XimDKD08CPl",
   "azp": "rauthy",
   "typ": "Id",
+  "acr": 1,
   "amr": [
     "pwd"
   ],

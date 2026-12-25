@@ -14,7 +14,9 @@ pub struct SessionResponse<'a> {
     pub id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_id: Option<&'a str>,
-    pub is_mfa: bool,
+    /// The authentication assurance level of this session: 0 is an unauthenticated init session,
+    /// 1-6 are the levels the OIDC `acr` claim carries.
+    pub acr: i32,
     pub state: SessionState,
     /// Unix timestamp in seconds
     pub exp: i64,

@@ -58,10 +58,6 @@ export interface ProviderRequest {
     admin_claim_path?: string;
     /// Validation: PATTERN_CLAIM_VALUE
     admin_claim_value?: string;
-    /// Validation: PATTERN_JSON_PATH
-    mfa_claim_path?: string;
-    /// Validation: PATTERN_CLAIM_VALUE
-    mfa_claim_value?: string;
 
     /// Max 32 rules per provider, validated by the backend at save.
     claim_mappings?: ClaimMapping[];
@@ -137,8 +133,6 @@ export interface ProviderResponse {
     scope: string;
     admin_claim_path?: string;
     admin_claim_value?: string;
-    mfa_claim_path?: string;
-    mfa_claim_value?: string;
     claim_mappings: ClaimMapping[];
     use_pkce: boolean;
     client_secret_basic: boolean;

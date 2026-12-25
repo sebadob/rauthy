@@ -1,7 +1,6 @@
 <script lang="ts">
     import { formatDateFromTs } from '#utils/helpers.ts';
     import type { SessionResponse } from '#api/types/session.ts';
-    import CheckIcon from '#lib/CheckIcon.svelte';
     import Expandable from '#lib/Expandable.svelte';
     import Tooltip from '#lib/Tooltip.svelte';
     import { useI18n } from '#state/i18n.svelte.ts';
@@ -10,6 +9,17 @@
     import LabeledValue from '#lib/LabeledValue.svelte';
     import EntityDelete from '#lib/admin/EntityDelete.svelte';
     import { useSession } from '#state/session.svelte.ts';
+
+    // Security related values stay in plain English and are never translated, like the OIDC
+    // `amr` values they describe
+    const ACR_DESCRIPTIONS: Record<number, string> = {
+        1: 'Password',
+        2: 'Oassword + One-Time Code',
+        3: 'Passkey',
+        4: 'Passkey with user verification',
+        5: 'Verified Hardware Key',
+        6: 'Verified Hardware Key with user verification',
+    };
 
     let {
         session,
@@ -112,8 +122,8 @@
                     {session.remote_ip}
                 </LabeledValue>
 
-                <LabeledValue label="MFA">
-                    <CheckIcon checked={session.is_mfa} />
+                <LabeledValue label="ACR">
+                    {session.acr > 0 ? `${session.acr} - ${ACR_DESCRIPTIONS[session.acr]}` : '-'}
                 </LabeledValue>
             </div>
         {/snippet}

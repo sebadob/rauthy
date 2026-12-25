@@ -8,9 +8,9 @@ use rauthy_common::constants::COOKIE_MFA;
 use rauthy_common::language::Language;
 use rauthy_common::sha256;
 use rauthy_common::utils::{get_rand, real_ip_from_req};
+use rauthy_data::acr::Acr;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::auth_codes::{AuthCode, AuthCodeToSAwait};
-use rauthy_data::entity::auth_providers::ProviderMfaLogin;
 use rauthy_data::entity::browser_id::BrowserId;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::consent_sources::ConsentContent;
@@ -19,7 +19,7 @@ use rauthy_data::entity::forward_auth::ForwardAuthCallbackState;
 use rauthy_data::entity::login_locations::LoginLocation;
 use rauthy_data::entity::mfa_cookie::MfaCookie;
 use rauthy_data::entity::one_time_password::{OtpLoginReq, OtpToSAwaitData};
-use rauthy_data::entity::sessions::{MfaAssurance, Session};
+use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::user_consents::{PendingConsent, UserConsent};
 use rauthy_data::entity::users::{AccountType, User};
 use rauthy_data::entity::webauthn::auth_req::{WebauthnLoginReq, WebauthnToSAwaitData};
@@ -355,21 +355,24 @@ pub(crate) async fn finish_authorize(
     session: &mut Session,
     data: AuthorizeData,
     user_needs_mfa: Option<&mut bool>,
-    provider_mfa_login: Option<ProviderMfaLogin>,
+    provider_level: Option<Acr>,
 ) -> Result<AuthStep, ErrorResponse> {
-    // The MFA assurance this login can prove, computed before `provider_mfa_login` gets consumed by
-    // the client validation below.
-    let mfa_assurance = if provider_mfa_login == Some(ProviderMfaLogin::Yes) {
-        MfaAssurance::Provider
+    // The assurance level this login proves, computed before `provider_level` is consumed by the
+    // client validation below.
+    let level = if let Some(level) = provider_level {
+        level
     } else if session.user_id.as_deref() == Some(user.id.as_str()) {
-        MfaAssurance::SamePrincipal
+        // a session bound to this user has completed a ceremony, so it carries its level
+        session
+            .acr()
+            .expect("a session bound to this user always carries its assurance level")
     } else {
-        MfaAssurance::NoFactor
+        Acr::One
     };
 
     client.validate_enabled()?;
     client
-        .validate_mfa(&user, provider_mfa_login)
+        .validate_mfa(&user, provider_level)
         .await
         .inspect_err(|_| {
             // in this case, we do not want to add a login delay
@@ -613,7 +616,7 @@ pub(crate) async fn finish_authorize(
         Ok(AuthStep::AwaitMfa(step))
     } else {
         // password only account
-        session.set_authenticated(&user, mfa_assurance).await?;
+        session.set_authenticated(&user, level).await?;
 
         if need_tos_accept {
             let code_await = AuthCodeToSAwait {

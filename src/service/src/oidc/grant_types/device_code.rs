@@ -223,6 +223,7 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
             AuthTime::now(),
             None,
             None,
+            None,
             code.nonce.map(TokenNonce),
             code.scopes.map(TokenScopes::new),
             None,

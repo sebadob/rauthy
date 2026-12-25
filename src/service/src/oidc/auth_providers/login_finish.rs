@@ -76,7 +76,7 @@ pub async fn login_finish<'a>(
     // request is valid -> fetch token for the user
 
     // deserialize payload and validate the information
-    let (user, provider_mfa_login, is_new_user) = if provider.issuer == PROVIDER_ATPROTO {
+    let (user, provider_level, is_new_user) = if provider.issuer == PROVIDER_ATPROTO {
         slf.extract_user_at_proto(&provider, payload).await?
     } else if provider.typ == AuthProviderType::Apple {
         provider.load_apple_endpoints().await?;
@@ -125,7 +125,7 @@ pub async fn login_finish<'a>(
             is_forward_auth: slf.is_forward_auth,
         },
         None,
-        Some(provider_mfa_login),
+        provider_level,
     )
     .await
     .map_err(|err| {

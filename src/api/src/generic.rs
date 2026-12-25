@@ -428,7 +428,7 @@ pub async fn get_search(
                 .map(|s| SessionResponse {
                     id: &s.id,
                     user_id: s.user_id.as_deref(),
-                    is_mfa: s.is_mfa_completed(),
+                    acr: s.acr,
                     state: rauthy_api_types::sessions::SessionState::from(s.state().unwrap()),
                     exp: s.exp,
                     last_seen: s.last_seen,

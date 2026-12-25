@@ -140,18 +140,6 @@ pub struct ProviderRequest {
         code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%@^ ]{1,128}"
     ))]
     pub admin_claim_value: Option<String>,
-    /// Validation: `[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%@[]{}<>"|; ]{1,256}`
-    #[validate(regex(
-        path = "*RE_JSON_PATH",
-        code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%@[]{}<>\"|; ]{1,256}"
-    ))]
-    pub mfa_claim_path: Option<String>,
-    /// Validation: `[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%@^ ]{1,128}`
-    #[validate(regex(
-        path = "*RE_CLAIM_VALUE",
-        code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%@^ ]{1,128}"
-    ))]
-    pub mfa_claim_value: Option<String>,
 
     /// Claim mappings to local roles and groups. Each rule is validated with its own rules; the
     /// rule cap is `CLAIM_MAPPINGS_MAX_RULES` and is checked at config save, where the message
@@ -299,8 +287,6 @@ pub struct ProviderResponse {
 
     pub admin_claim_path: Option<String>,
     pub admin_claim_value: Option<String>,
-    pub mfa_claim_path: Option<String>,
-    pub mfa_claim_value: Option<String>,
     /// Claim mappings to local roles and groups.
     pub claim_mappings: Vec<ClaimMapping>,
 

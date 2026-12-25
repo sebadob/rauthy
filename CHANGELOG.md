@@ -20,6 +20,22 @@ a client secret.
 
 [#2128](https://github.com/sebadob/rauthy/issues/2128)
 
+#### Authentication Assurance Level
+
+Sessions now carry an authentication assurance level, issued as the OIDC `acr` claim on access,
+ID and refresh tokens, replacing the old `is_mfa` boolean. An unauthenticated session carries no
+level (0) until a ceremony authenticates it. The level is 1 for a password-only login, 2 adds a
+one-time password, and 3 to 6 are passkey levels that user verification and MDS-verified hardware
+keys raise further. Levels 5 and 6 additionally require the
+`webauthn.optimistic_attestation` gate. The `amr` claim values are derived from the level.
+
+The `mfa_claim_path` and `mfa_claim_value` config of upstream auth providers is removed. A
+federated login derives its level from the `amr` claim of the upstream ID token instead, under the
+same gate: with `webauthn.optimistic_attestation` disabled, a federated login never reaches level 5
+or 6.
+
+The migration empties the sessions table, so every user signs in again after the upgrade.
+
 ### Bugfix
 
 - The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm

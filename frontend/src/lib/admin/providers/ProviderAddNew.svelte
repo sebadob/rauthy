@@ -64,8 +64,6 @@
 
         admin_claim_path: '',
         admin_claim_value: '',
-        mfa_claim_path: '',
-        mfa_claim_value: '',
         claim_mappings: [],
         // maybe additional ones in the future like client_logo
     });
@@ -130,8 +128,6 @@
                         scope: 'name email',
                         admin_claim_path: '',
                         admin_claim_value: '',
-                        mfa_claim_path: '',
-                        mfa_claim_value: '',
                         claim_mappings: [],
                     };
                     configLookup = {
@@ -168,8 +164,6 @@
 
                         admin_claim_path: '',
                         admin_claim_value: '',
-                        mfa_claim_path: '$.two_factor_authentication',
-                        mfa_claim_value: 'true',
                         claim_mappings: [],
                         // maybe additional ones in the future like client_logo
                     };
@@ -197,8 +191,6 @@
                         scope: '',
                         admin_claim_path: '',
                         admin_claim_value: '',
-                        mfa_claim_path: '',
-                        mfa_claim_value: '',
                         claim_mappings: [],
                     };
                     configLookup = {
@@ -234,8 +226,6 @@
 
                         admin_claim_path: '',
                         admin_claim_value: '',
-                        mfa_claim_path: '',
-                        mfa_claim_value: '',
                         claim_mappings: [],
                         // maybe additional ones in the future like client_logo
                     };
@@ -301,8 +291,6 @@
 
             admin_claim_path: config.admin_claim_path || undefined,
             admin_claim_value: config.admin_claim_value || undefined,
-            mfa_claim_path: config.mfa_claim_path || undefined,
-            mfa_claim_value: config.mfa_claim_value || undefined,
             claim_mappings: config.claim_mappings?.length ? config.claim_mappings : undefined,
         };
         let res = await fetchPost(url, payload);
@@ -389,8 +377,6 @@
             scope: '',
             admin_claim_path: '',
             admin_claim_value: '',
-            mfa_claim_path: '',
-            mfa_claim_value: '',
         };
         success = false;
         lookupSuccess = false;
@@ -457,8 +443,6 @@
                 bind:clientSecretPost={config.client_secret_post}
                 bind:adminClaimPath={config.admin_claim_path}
                 bind:adminClaimValue={config.admin_claim_value}
-                bind:mfaClaimPath={config.mfa_claim_path}
-                bind:mfaClaimValue={config.mfa_claim_value}
                 bind:claimMappings={config.claim_mappings}
                 usePKCE={config.use_pkce}
                 {inputWidth}

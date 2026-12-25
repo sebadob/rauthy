@@ -4,6 +4,7 @@
 #[allow(dead_code)]
 mod common;
 
+mod acr;
 mod api_keys;
 mod apple;
 mod atproto;

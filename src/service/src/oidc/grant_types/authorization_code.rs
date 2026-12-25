@@ -16,7 +16,7 @@ use rauthy_data::entity::auth_codes::AuthCode;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::clients_dyn::ClientDyn;
 use rauthy_data::entity::dpop_proof::DPoPProof;
-use rauthy_data::entity::sessions::{MfaAssurance, Session};
+use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
@@ -188,10 +188,19 @@ pub async fn grant_type_authorization_code(
     user.check_enabled()?;
     user.check_expired()?;
 
+    // The session is loaded before issuance so the tokens carry its assurance level.
+    let session = if let Some(sid) = code.session_id.clone() {
+        Some(Session::find(sid).await?)
+    } else {
+        None
+    };
+    let acr = session.as_ref().and_then(Session::acr);
+
     let token_set = TokenSet::from_user(
         &user,
         &client,
         AuthTime::given(user.last_login.unwrap_or_else(|| Utc::now().timestamp())),
+        acr,
         None,
         dpop_fingerprint,
         code.nonce.clone().map(TokenNonce),
@@ -207,12 +216,13 @@ pub async fn grant_type_authorization_code(
     .map_err(consent_as_invalid_grant)?;
 
     // update session metadata
-    if let Some(sid) = code.session_id.clone() {
-        let mut session = Session::find(sid).await?;
-        // The auth code was issued for this exact user, so this is a re-auth of the same principal.
-        session
-            .set_authenticated(&user, MfaAssurance::SamePrincipal)
-            .await?;
+    if let Some(mut slf) = session {
+        // The auth code was issued for this exact user, so this is a re-auth of the same
+        // principal: the session keeps the assurance level it has.
+        let level = slf
+            .acr()
+            .expect("the session of an issued auth code always carries its assurance level");
+        slf.set_authenticated(&user, level).await?;
     }
 
     if client.is_dynamic() {

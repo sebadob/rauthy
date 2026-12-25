@@ -1,9 +1,10 @@
+use crate::acr::{Acr, CeremonyContext};
 use crate::database::{Cache, DB};
 use crate::entity::users::User;
 use crate::entity::webauthn::aaguid::attested_aaguid;
 use crate::entity::webauthn::ceremony::{RegistrationState, requires_uv};
 use crate::entity::webauthn::passkey::PasskeyEntity;
-use crate::entity::webauthn::{force_mds_attestation, verify_attestation};
+use crate::entity::webauthn::{force_mds_attestation, mds_verified, verify_attestation};
 use crate::fido_mds::authenticator::MdsAuthenticator;
 use crate::rauthy_config::RauthyConfig;
 use rauthy_api_types::users::{WebauthnRegFinishRequest, WebauthnRegStartRequest};
@@ -98,11 +99,12 @@ pub async fn reg_start(
     }
 }
 
+/// Finishes the registration ceremony and returns the [`Acr`] level of the registered key.
 pub async fn reg_finish(
     id: String,
     payload: WebauthnRegFinishRequest,
     is_new_user: bool,
-) -> Result<(), ErrorResponse> {
+) -> Result<Acr, ErrorResponse> {
     let mut user = User::find(id).await?;
 
     let idx = format!("reg_{:?}_{}", payload.passkey_name, user.id);
@@ -260,17 +262,23 @@ pub async fn reg_finish(
             .await?;
 
             info!(user_id, "New PasskeyEntity saved successfully");
+
+            let level = Acr::from_ceremony(CeremonyContext {
+                user_verified: cred.user_verified,
+                hardware_key: aaguid.is_some(),
+                mds_verified: mds_verified(aaguid.as_ref().map(|a| &a[..])).await,
+                optimistic_attestation: cfg.optimistic_attestation,
+            });
+            Ok(level)
         }
         Err(err) => {
             error!(?err, "Webauthn Reg Finish");
-            return Err(ErrorResponse::new(
+            Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
                 format!("{err}"),
-            ));
+            ))
         }
     }
-
-    Ok(())
 }
 
 fn is_attestation_error(err: &WebauthnError) -> bool {

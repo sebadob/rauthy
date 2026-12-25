@@ -1,11 +1,12 @@
+use crate::acr::{Acr, CeremonyContext};
 use crate::entity::browser_id::BrowserId;
 use crate::entity::login_locations::LoginLocation;
-use crate::entity::sessions::{MfaAssurance, Session};
+use crate::entity::sessions::Session;
 use crate::entity::users::User;
 use crate::entity::webauthn::auth_data::{WebauthnAdditionalData, WebauthnData};
 use crate::entity::webauthn::passkey::PasskeyEntity;
 use crate::entity::webauthn::rk_token::ResidentKeyToken;
-use crate::entity::webauthn::verify_attestation;
+use crate::entity::webauthn::{mds_verified, verify_attestation};
 use crate::rauthy_config::RauthyConfig;
 use actix_web::HttpRequest;
 use chrono::Utc;
@@ -170,9 +171,13 @@ pub async fn auth_finish_discover(
                 ));
             }
 
-            session
-                .set_authenticated(&user, MfaAssurance::Ceremony)
-                .await?;
+            let level = Acr::from_ceremony(CeremonyContext {
+                user_verified: auth_result.user_verified(),
+                hardware_key: pk_entity.aaguid.is_some(),
+                mds_verified: mds_verified(pk_entity.aaguid.as_deref()).await,
+                optimistic_attestation: RauthyConfig::get().vars.webauthn.optimistic_attestation,
+            });
+            session.set_authenticated(&user, level).await?;
             user.save_login_success().await?;
 
             LoginLocation::spawn_background_check(user.clone(), req, browser_id.clone())?;
