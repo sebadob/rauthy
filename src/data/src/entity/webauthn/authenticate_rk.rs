@@ -171,10 +171,9 @@ pub async fn auth_finish_discover(
                 ));
             }
 
-            let level =
-                Acr::from_webauthn(auth_result.user_verified(), pk_entity.aaguid.as_deref())
-                    .await?;
-            session.set_authenticated(&user, level).await?;
+            let acr = Acr::from_webauthn(auth_result.user_verified(), pk_entity.aaguid.as_deref())
+                .await?;
+            session.set_authenticated(&user, acr).await?;
             user.save_login_success().await?;
 
             LoginLocation::spawn_background_check(user.clone(), req, browser_id.clone())?;

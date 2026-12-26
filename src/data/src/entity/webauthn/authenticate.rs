@@ -211,10 +211,10 @@ pub async fn auth_finish(
                     ));
                 }
 
-                let level =
+                let acr =
                     Acr::from_webauthn(auth_result.user_verified(), pk_entity.aaguid.as_deref())
                         .await?;
-                session.set_authenticated(&user, level).await?;
+                session.set_authenticated(&user, acr).await?;
                 user.save_login_success().await?;
                 if let Some(pending) = &data.pending_consent {
                     pending.upsert_for_unchanged_client(&user, req).await?;

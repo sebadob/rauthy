@@ -946,9 +946,9 @@ impl TokenSet {
         // proved, and the claims must never exceed that weakest path. The ceiling is applied at
         // every issuance and revalidated on every refresh - a refresh never upgrades `acr`, it
         // can only downgrade it.
-        let allow_select_mfa = !(user.is_admin()
-            && RauthyConfig::get().vars.mfa.admin_passkey_only)
-            && RauthyConfig::get().vars.mfa.optional_select_mfa;
+        let vars = &RauthyConfig::get().vars.mfa;
+        let allow_select_mfa =
+            !(user.is_admin() && vars.admin_passkey_only) && vars.optional_select_mfa;
         let should_cap_acr = allow_select_mfa && user.has_otp_enabled().await;
         let acr: Option<Acr> = if should_cap_acr {
             acr.map(|level| level.min(Acr::otp()))
@@ -975,13 +975,19 @@ impl TokenSet {
                     .collect::<Vec<_>>(),
                 None => {
                     if auth_code_flow == AuthCodeFlow::Yes {
-                        if user.has_webauthn_enabled() {
-                            vec![JwtAmrValue::Mfa]
-                        } else if user.has_otp_enabled().await {
-                            vec![JwtAmrValue::Otp]
+                        let has_otp = user.has_otp_enabled().await;
+                        let amr = if vars.optional_select_mfa && has_otp {
+                            // Account security is capped by OTP in that case, even when a passkey
+                            // exists.
+                            JwtAmrValue::Otp
+                        } else if user.has_webauthn_enabled() {
+                            JwtAmrValue::Passkey
+                        } else if has_otp {
+                            JwtAmrValue::Otp
                         } else {
-                            vec![JwtAmrValue::Pwd]
-                        }
+                            JwtAmrValue::Pwd
+                        };
+                        vec![amr]
                     } else {
                         vec![JwtAmrValue::Pwd]
                     }
