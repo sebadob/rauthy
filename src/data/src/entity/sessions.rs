@@ -171,10 +171,6 @@ impl Session {
         Ok(())
     }
 
-    pub async fn delete_by_user(user_id: &str) -> Result<(), ErrorResponse> {
-        Self::delete_for_user(user_id).await
-    }
-
     pub(crate) async fn delete_for_user(user_id: &str) -> Result<(), ErrorResponse> {
         let sql = sql!("DELETE FROM sessions WHERE user_id = $1");
         if is_hiqlite() {

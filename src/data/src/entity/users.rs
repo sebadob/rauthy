@@ -497,7 +497,7 @@ impl User {
             user.delete().await?;
         }
 
-        Session::delete_by_user(&self.id).await?;
+        Session::delete_for_user(&self.id).await?;
 
         // The stored `picture_id`, not the one of `self`, which may be an older copy. Postgres
         // takes it from the deleted row (RETURNING), hiqlite from a read just before the delete.
