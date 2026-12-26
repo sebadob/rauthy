@@ -32,8 +32,8 @@ pub async fn validate_auth_code_req_params(
     req: &HttpRequest,
     client_id: &str,
     redirect_uri: &str,
-    code_challenge: &Option<String>,
-    code_challenge_method: &Option<String>,
+    code_challenge: Option<&str>,
+    code_challenge_method: Option<&str>,
 ) -> Result<(Client, Option<(HeaderName, HeaderValue)>), ErrorResponse> {
     let client = Client::find_maybe_ephemeral(String::from(client_id))
         .await
@@ -47,24 +47,8 @@ pub async fn validate_auth_code_req_params(
     client.validate_enabled()?;
     client.validate_redirect_uri(redirect_uri)?;
     client.validate_flow(GrantType::AuthorizationCode)?;
+    client.validate_code_challenge(code_challenge, code_challenge_method)?;
     let header = client.get_validated_origin_header(req)?;
-
-    if client.challenge.is_some() {
-        if code_challenge.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'code_challenge' is missing",
-            ));
-        }
-        // 'plain' is the default method to be assumed by the OAuth specification when it is not
-        // further specified.
-        let method = if let Some(m) = code_challenge_method {
-            m.to_owned()
-        } else {
-            String::from("plain")
-        };
-        client.validate_challenge_method(&method)?;
-    }
 
     Ok((client, header))
 }

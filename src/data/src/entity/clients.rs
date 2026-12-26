@@ -1693,14 +1693,20 @@ impl Client {
         ))
     }
 
-    #[inline]
     pub fn validate_code_challenge(
         &self,
-        code_challenge: &Option<String>,
-        code_challenge_method: &Option<String>,
+        code_challenge: Option<&str>,
+        code_challenge_method: Option<&str>,
     ) -> Result<(), ErrorResponse> {
-        if let Some(methods_allowed) = &self.challenge {
-            if code_challenge.is_none() {
+        // Public clients must always use PKCE; if a misconfigured public client has no
+        // `challenge` stored, fail closed and enforce `S256`.
+        let required_methods = self
+            .challenge
+            .as_deref()
+            .or_else(|| (!self.confidential).then_some("S256"));
+
+        if let Some(methods_allowed) = required_methods {
+            if code_challenge.is_none_or(str::is_empty) {
                 trace!("'code_challenge' is missing");
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
@@ -1708,15 +1714,10 @@ impl Client {
                 ));
             }
 
-            let Some(method) = code_challenge_method else {
-                trace!("'code_challenge_method' is missing");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "'code_challenge_method' is missing",
-                ));
-            };
+            // RFC 7636 §4.3: an omitted `code_challenge_method` defaults to `plain`.
+            let method = code_challenge_method.unwrap_or("plain");
 
-            if methods_allowed.contains(method) {
+            if !method.is_empty() && methods_allowed.split(',').any(|m| m.trim() == method) {
                 Ok(())
             } else {
                 trace!("given code_challenge_method is not allowed");
@@ -1726,16 +1727,15 @@ impl Client {
                 ))
             }
         } else if code_challenge.is_some() || code_challenge_method.is_some() {
-            // A dynamic client cannot say at registration time whether it is going to use
-            // PKCE, which is why confidential dynamic clients have no `challenge` configured.
-            // When such a client decides to send one anyway, it is accepted as an optional
-            // addon instead of being rejected: the challenge is saved with the auth code and
-            // the `code_verifier` is validated during the token exchange as usual. It is
-            // still not required - a confidential dynamic client without a challenge keeps
-            // working like before.
-            if self.is_dynamic()
-                && code_challenge.is_some()
-                && code_challenge_method.as_deref() == Some("S256")
+            // Confidential clients configured without mandatory PKCE still authenticate with
+            // their client secret at the token endpoint. Because discovery advertises `S256`
+            // support, OIDC clients may send an `S256` challenge opportunistically; accept it
+            // as an optional addon so the challenge is bound to the auth code and verified at
+            // the token endpoint, while clients that omit PKCE keep working unchanged. `plain`
+            // and omitted methods stay rejected because `plain` adds nothing for a confidential
+            // client.
+            if code_challenge.is_some_and(|c| !c.is_empty())
+                && code_challenge_method == Some("S256")
             {
                 return Ok(());
             }
@@ -1748,32 +1748,6 @@ impl Client {
         } else {
             Ok(())
         }
-    }
-
-    #[inline]
-    pub fn validate_challenge_method(
-        &self,
-        code_challenge_method: &str,
-    ) -> Result<(), ErrorResponse> {
-        if self.challenge.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'code_challenge' not allowed",
-            ));
-        }
-        if code_challenge_method.is_empty()
-            || !self
-                .challenge
-                .as_ref()
-                .unwrap()
-                .contains(code_challenge_method)
-        {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("code_challenge_method '{code_challenge_method}' is not allowed"),
-            ));
-        }
-        Ok(())
     }
 
     /// `true` if the given flow is listed in `flows_enabled`. Matches on whole CSV entries, so a
@@ -2911,44 +2885,123 @@ VALUES ('j_c1', 'u1', 2), ('j_legacy', 'u1', 2), ('j_c2', 'u1', 2),
     }
 
     #[test]
-    fn validate_code_challenge_optional_for_dynamic_clients() {
-        // A confidential dynamic client registers without a `challenge`, but one it sends
-        // on its own is accepted as an optional addon (S256 only) instead of being
-        // rejected with "'code_challenge' not enabled for this client".
-        let client = Client {
-            id: "dyn$WdCH3aeUpM5NDF8fDBHTLTqLLLZ8gwWl".to_string(),
-            confidential: true,
+    fn validate_code_challenge_optional_for_confidential_clients() {
+        let challenge = Some("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        let s256 = Some("S256");
+        let plain = Some("plain");
+
+        // Confidential clients without mandatory PKCE accept optional `S256` (both static and
+        // dynamic), still allow omitting PKCE, and reject `plain`, omitted method, empty
+        // challenges, and a method without a challenge.
+        for id in [
+            "static_confidential",
+            "dyn$WdCH3aeUpM5NDF8fDBHTLTqLLLZ8gwWl",
+        ] {
+            let client = Client {
+                id: id.to_string(),
+                confidential: true,
+                challenge: None,
+                ..Default::default()
+            };
+
+            assert!(
+                client.validate_code_challenge(challenge, s256).is_ok(),
+                "confidential client {id} should accept optional S256"
+            );
+            assert!(
+                client.validate_code_challenge(None, None).is_ok(),
+                "confidential client {id} should still work without PKCE"
+            );
+            assert!(
+                client.validate_code_challenge(challenge, plain).is_err(),
+                "confidential client {id} must reject optional plain"
+            );
+            assert!(
+                client.validate_code_challenge(challenge, None).is_err(),
+                "confidential client {id} must reject challenge without method"
+            );
+            assert!(
+                client.validate_code_challenge(None, s256).is_err(),
+                "confidential client {id} must reject method without challenge"
+            );
+            assert!(
+                client.validate_code_challenge(Some(""), s256).is_err(),
+                "confidential client {id} must reject empty challenge"
+            );
+        }
+
+        // Public clients fail closed and always require `S256` even if `challenge` is `None`.
+        let public_no_pkce = Client {
+            id: "public_client".to_string(),
+            confidential: false,
             challenge: None,
             ..Default::default()
         };
-
-        let challenge = Some("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string());
+        assert!(public_no_pkce.validate_code_challenge(None, None).is_err());
         assert!(
-            client
-                .validate_code_challenge(&challenge, &Some("S256".to_string()))
+            public_no_pkce
+                .validate_code_challenge(challenge, s256)
                 .is_ok()
         );
-        // still not required
-        assert!(client.validate_code_challenge(&None, &None).is_ok());
-        // `plain` adds nothing for a confidential client and stays rejected, as does
-        // a challenge without a method (which implies `plain`)
         assert!(
-            client
-                .validate_code_challenge(&challenge, &Some("plain".to_string()))
+            public_no_pkce
+                .validate_code_challenge(challenge, plain)
                 .is_err()
         );
-        assert!(client.validate_code_challenge(&challenge, &None).is_err());
+        assert!(
+            public_no_pkce
+                .validate_code_challenge(challenge, None)
+                .is_err()
+        );
+        assert!(
+            public_no_pkce
+                .validate_code_challenge(Some(""), s256)
+                .is_err()
+        );
 
-        // any other client without a configured challenge keeps the strict behaviour
-        let client = Client {
-            id: "not_dynamic".to_string(),
+        // Configured PKCE remains strictly required, matches whole CSV entries (no substrings),
+        // rejects empty values, and defaults an omitted method to `plain` per RFC 7636 §4.3.
+        let s256_only = Client {
+            id: "s256_only".to_string(),
             confidential: true,
-            challenge: None,
+            challenge: Some("S256".to_string()),
+            ..Default::default()
+        };
+        assert!(s256_only.validate_code_challenge(None, None).is_err());
+        assert!(s256_only.validate_code_challenge(Some(""), s256).is_err());
+        assert!(s256_only.validate_code_challenge(challenge, s256).is_ok());
+        assert!(s256_only.validate_code_challenge(challenge, plain).is_err());
+        assert!(s256_only.validate_code_challenge(challenge, None).is_err());
+        assert!(
+            s256_only
+                .validate_code_challenge(challenge, Some("S"))
+                .is_err()
+        );
+
+        let s256_and_plain = Client {
+            id: "s256_and_plain".to_string(),
+            confidential: true,
+            challenge: Some("S256, plain".to_string()),
             ..Default::default()
         };
         assert!(
-            client
-                .validate_code_challenge(&challenge, &Some("S256".to_string()))
+            s256_and_plain
+                .validate_code_challenge(challenge, None)
+                .is_ok()
+        );
+        assert!(
+            s256_and_plain
+                .validate_code_challenge(challenge, plain)
+                .is_ok()
+        );
+        assert!(
+            s256_and_plain
+                .validate_code_challenge(challenge, Some(""))
+                .is_err()
+        );
+        assert!(
+            s256_and_plain
+                .validate_code_challenge(challenge, Some("256"))
                 .is_err()
         );
     }
@@ -3146,10 +3199,21 @@ VALUES ('j_c1', 'u1', 2), ('j_legacy', 'u1', 2), ('j_c2', 'u1', 2),
         assert_eq!(client.get_scope_as_str(), "profile".to_string());
         assert_eq!(client.get_default_scopes(), vec!["profile".to_string(),]);
 
-        assert_eq!(client.validate_challenge_method("S256"), Ok(()));
-        assert_eq!(client.validate_challenge_method("plain"), Ok(()));
-        assert!(client.validate_challenge_method("blabla").is_err());
-        assert!(client.validate_challenge_method("").is_err());
+        let challenge = Some("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        assert_eq!(
+            client.validate_code_challenge(challenge, Some("S256")),
+            Ok(())
+        );
+        assert_eq!(
+            client.validate_code_challenge(challenge, Some("plain")),
+            Ok(())
+        );
+        assert!(
+            client
+                .validate_code_challenge(challenge, Some("blabla"))
+                .is_err()
+        );
+        assert!(client.validate_code_challenge(challenge, Some("")).is_err());
 
         assert_eq!(client.validate_flow(GrantType::AuthorizationCode), Ok(()));
         assert_eq!(client.validate_flow(GrantType::Password), Ok(()));
