@@ -108,8 +108,6 @@ impl Client {
             scope: String::new(),
             admin_claim_path: None,
             admin_claim_value: None,
-            mfa_claim_path: None,
-            mfa_claim_value: None,
             claim_mappings: None,
         };
 

@@ -35,8 +35,6 @@
             provider.client_secret = provider.client_secret || '';
             provider.admin_claim_path = provider.admin_claim_path || '';
             provider.admin_claim_value = provider.admin_claim_value || '';
-            provider.mfa_claim_path = provider.mfa_claim_path || '';
-            provider.mfa_claim_value = provider.mfa_claim_value || '';
             provider.claim_mappings = provider.claim_mappings ?? [];
         }
     });
@@ -89,8 +87,6 @@
 
             admin_claim_path: provider.admin_claim_path || undefined,
             admin_claim_value: provider.admin_claim_value || undefined,
-            mfa_claim_path: provider.mfa_claim_path || undefined,
-            mfa_claim_value: provider.mfa_claim_value || undefined,
             claim_mappings: provider.claim_mappings.length ? provider.claim_mappings : undefined,
         };
 
@@ -173,8 +169,6 @@
                 bind:clientSecretPost={provider.client_secret_post}
                 bind:adminClaimPath={provider.admin_claim_path}
                 bind:adminClaimValue={provider.admin_claim_value}
-                bind:mfaClaimPath={provider.mfa_claim_path}
-                bind:mfaClaimValue={provider.mfa_claim_value}
                 bind:claimMappings={provider.claim_mappings}
                 usePKCE={provider.use_pkce}
                 {inputWidth}

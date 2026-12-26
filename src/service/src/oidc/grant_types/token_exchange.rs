@@ -4,6 +4,7 @@ use actix_web::http::header::{HeaderName, HeaderValue};
 use chrono::Utc;
 use rauthy_api_types::oidc::{ActClaim, GrantType, TokenRequest, TokenType};
 use rauthy_common::constants::HEADER_DPOP_NONCE;
+use rauthy_data::acr::Acr;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::dpop_proof::DPoPProof;
 use rauthy_data::entity::issued_tokens::IssuedToken;
@@ -120,7 +121,7 @@ pub async fn grant_type_token_exchange(
     };
     // The claims borrow from this buffer, so a single one is enough as long as the subject claims
     // are dropped before it is re-used for the `actor_token`. Everything needed afterwards is
-    // extracted here; `sub`, `scope` and `amr` are allocated into owned `String`s anyway, so
+    // extracted here; `sub`, `scope` and `amr` are allocated into owned values anyway, so
     // extracting them costs nothing extra and saves a second 512 byte buffer.
     let mut buf = Vec::with_capacity(512);
 
@@ -132,6 +133,7 @@ pub async fn grant_type_token_exchange(
         subject_exp,
         subject_auth_time,
         subject_amr,
+        subject_acr,
         subject_act,
         subject_issued,
     ) = {
@@ -150,6 +152,15 @@ pub async fn grant_type_token_exchange(
                     amr.into_iter()
                         .map(JwtAmrValue::from_str)
                         .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?,
+            subject_claims
+                .common
+                .acr
+                .map(|value| {
+                    Acr::try_from(i32::from(value)).map_err(|err| {
+                        ErrorResponse::new(ErrorResponseType::BadRequest, format!("{err}"))
+                    })
                 })
                 .transpose()?,
             act_chain_subs(subject_claims.act.as_ref()),
@@ -325,6 +336,7 @@ pub async fn grant_type_token_exchange(
         act,
         subject_auth_time,
         subject_amr,
+        subject_acr,
     )
     .await?;
 

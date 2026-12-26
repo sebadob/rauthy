@@ -1716,23 +1716,22 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
             .unwrap();
     }
 
-    /// The number of statements of the Postgres transaction of `Client::delete` with
-    /// `consent.enable`: `pg_delete_statements`, then the revoke of the access tokens
+    /// The number of statements of the Postgres transaction of `Client::delete`:
+    /// `pg_delete_statements`, then the revoke of the access tokens.
     fn pg_client_delete_len() -> usize {
-        pg_delete_statements(true).len() + 1
+        pg_delete_statements().len() + 1
     }
 
-    /// Runs the statements `range` of `Client::delete` of c1 (with `consent.enable`) in `txn`.
+    /// Runs the statements `range` of `Client::delete` of c1 in `txn`.
     async fn pg_client_delete(
         txn: &deadpool_postgres::Transaction<'_>,
         range: std::ops::Range<usize>,
         jtis: &mut PgDeletedJtis,
     ) -> Result<(), ErrorResponse> {
-        let stmts = pg_delete_statements(true);
+        let stmts = pg_delete_statements();
         for i in range {
             match stmts.get(i) {
-                Some((sql, true)) => jtis.delete(txn, sql, &[&"c1"]).await?,
-                Some((sql, false)) => jtis.delete(txn, sql, &[]).await?,
+                Some(sql) => jtis.delete(txn, sql, &[&"c1"]).await?,
                 None => jtis.revoke(txn).await?,
             }
         }
