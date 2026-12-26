@@ -913,7 +913,7 @@ impl Session {
     #[inline]
     #[must_use]
     pub fn is_mfa_completed(&self) -> bool {
-        self.acr >= 2
+        self.acr().is_some_and(Acr::is_mfa)
     }
 
     #[inline(always)]

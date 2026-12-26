@@ -442,8 +442,7 @@ $21, $22)"
     ) -> Result<Vec<ProviderLinkedUserResponse>, ErrorResponse> {
         let sql = sql_map!(
             ProviderLinkedUserResponse,
-            r"
-SELECT id, email FROM users WHERE auth_provider_id = $1"
+            "SELECT id, email FROM users WHERE auth_provider_id = $1"
         );
 
         let users = if is_hiqlite() {
@@ -1726,20 +1725,11 @@ impl AuthProviderIdClaims<'_> {
 
         // The assurance level of a provider login derives from the upstream `amr` claim,
         // independently of the claim rules below.
-        // the optimistic attestation gate applies to the federated derivation exactly like it
-        // applies to the local ceremonies: with it disabled, levels 5 and 6 never appear.
         let provider_level = self
             .amr
             .as_ref()
             .and_then(|amr| serde_json::from_value::<Vec<String>>(amr.clone()).ok())
-            .and_then(|values| Acr::from_provider_amr(&values))
-            .map(|level| {
-                if RauthyConfig::get().vars.webauthn.optimistic_attestation {
-                    level
-                } else {
-                    level.cap_software()
-                }
-            });
+            .and_then(|values| Acr::from_provider_amr(&values));
 
         if let Some(claims) = &claims {
             let mut nodes = ClaimNodes::with_capacity(16);

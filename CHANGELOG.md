@@ -50,7 +50,8 @@ and it should make a potential mapping pretty simple. The levels are the followi
 | 5   | Hardware Passkey without UV | mfa, passkey, hwk     |
 | 6   | Hardware Passkey with UV    | mfa, passkey, hwk, uv |
 
-> Levels 5 and 6 can only be reached if you enable FIDO device attestation.
+> For local passkey logins, levels 5 and 6 require successful registration attestation and MDS
+> hardware classification.
 >
 > The `mfa` value for `amr` will only exist for a smoother migration. This is the current one. There
 > is a new Draft RFC that propoeses `otp`, `passkey` and `hwk` as addons, and it's pretty stable
@@ -58,8 +59,9 @@ and it should make a potential mapping pretty simple. The levels are the followi
 > `mfa`, only the other ones.
 
 While dropping the simple `is_mfa` mapping, the upstream provider mfa claim mapping was completely
-removed as well. It will now do this automatically derive from the `amr` claim in a more clever way,
-and it will check various different levels, mostly depending on the new RFC.
+removed as well. Federated logins now derive their level from the upstream `amr` claim. `pwd` with
+`otp`, `mfa` or `2fa` maps to level 2, and `passkey` starts at level 3 with `uv` and `hwk` raising
+it further.
 
 [#2157](https://github.com/sebadob/rauthy/pull/2157)
 
@@ -129,14 +131,11 @@ a client secret.
 Sessions now carry an authentication assurance level, issued as the OIDC `acr` claim on access,
 ID and refresh tokens, replacing the old `is_mfa` boolean. An unauthenticated session carries no
 level (0) until a ceremony authenticates it. The level is 1 for a password-only login, 2 adds a
-one-time password, and 3 to 6 are passkey levels that user verification and MDS-verified hardware
-keys raise further. Levels 5 and 6 additionally require the
-`webauthn.optimistic_attestation` gate. The `amr` claim values are derived from the level.
+one-time password, and 3 to 6 are passkey levels that user verification and hardware
+authentication raise further. The `amr` claim values are derived from the level.
 
 The `mfa_claim_path` and `mfa_claim_value` config of upstream auth providers is removed. A
-federated login derives its level from the `amr` claim of the upstream ID token instead, under the
-same gate: with `webauthn.optimistic_attestation` disabled, a federated login never reaches level 5
-or 6.
+federated login derives its level from the `amr` claim of the upstream ID token instead.
 
 The migration empties the sessions table, so every user signs in again after the upgrade.
 

@@ -116,9 +116,7 @@ config save and names the rule.
 ## Assurance Level of a Federated Login
 
 The tokens of a federated login carry its assurance level as the `acr` claim. Rauthy derives it
-from the `amr` claim of the upstream ID token. `pwd` only is level 1, `pwd` together with `otp` is
-level 2, and `passkey`, `mfa` or `2fa` starts at level 3, which `uv` and `hwk` raise further. The
-same `webauthn.optimistic_attestation` gate applies as for local passkey logins: with it disabled,
-no federated login reaches level 5 or 6. An upstream `amr` without any of these values contributes
-nothing, and the login keeps the assurance level of the session it continues. A session that has
-not authenticated yet carries no level (0).
+from the `amr` claim of the upstream ID token. `pwd` only is level 1, `pwd` together with `otp`,
+`mfa` or `2fa` is level 2, and `passkey` starts at level 3, which `uv` and `hwk` raise further.
+An upstream `amr` with neither `pwd` nor `passkey` contributes nothing, and the login keeps the
+assurance level of the session it continues. A session not authenticated yet carries no level (0).
