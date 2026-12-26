@@ -315,6 +315,7 @@ async fn test_resource_survives_authorize_refresh() -> Result<(), Box<dyn Error>
     );
     let url_auth = format!("{backend_url}/oidc/authorize?{query_pkce}");
     let req_login = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(user_email.clone()),
         password: Some(USER_PASSWORD.to_string()),
         pow: get_solved_pow().await,

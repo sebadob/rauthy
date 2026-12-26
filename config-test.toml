@@ -113,6 +113,10 @@ admin_force_mfa = false
 [pow]
 difficulty = 10
 
+[metrics]
+bearer_token = 'integration_metrics_token'
+basic_auth = 'integration:123SuperSafe'
+
 [server]
 port_http = 8081
 port_https = 8444

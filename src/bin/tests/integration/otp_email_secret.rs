@@ -122,6 +122,7 @@ async fn login_request(
     consent: Option<LoginConsent>,
 ) -> LoginRequest {
     LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(email.to_string()),
         password: password.map(String::from),
         pow: get_solved_pow().await,

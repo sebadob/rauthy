@@ -233,22 +233,6 @@ would want Rauthy to use.
 http_workers = 1
 ```
 
-### `metrics_enable`
-
-In newer versions, the `metrics_enable` is `false` by default and opt-in. You can enable prometheus
-metrics with it. An independent HTTP server will be spawned, it will consume additional memory and
-CPU. Leave it to `false` if not needed.
-
-```toml
-[server]
-# To enable or disable the additional HTTP server to expose
-# the /metrics endpoint.
-#
-# default: false
-# overwritten by: METRICS_ENABLE
-metrics_enable = false
-```
-
 ### `swagger_ui_enable`
 
 If enable `swagger_ui_enable` and set it to `true`, it will consume ~13 MB of additional memory. To

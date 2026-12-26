@@ -7,9 +7,11 @@ use rauthy_data::events::event::Event;
 use rauthy_data::html::templates::TooManyRequestsHtml;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::LOGIN_FAILED;
 use std::cmp::{max, min};
 use std::net::IpAddr;
 use std::ops::Add;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 
@@ -54,6 +56,7 @@ pub async fn handle_login_delay<T>(
             Ok(resp)
         }
         Err(err) => {
+            LOGIN_FAILED.fetch_add(1, Ordering::Relaxed);
             let counter = if ip_checks {
                 FailedLoginCounter::increase(peer_ip.to_string()).await?
             } else {

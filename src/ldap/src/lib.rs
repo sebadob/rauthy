@@ -20,6 +20,7 @@ use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod};
 use rauthy_service::login_delay::handle_login_delay;
 use rauthy_service::password_login::password_login;
 use std::net::IpAddr;
@@ -229,14 +230,23 @@ async fn bind(mut req: SimpleBindRequest, ip: IpAddr) -> (LdapMsg, Session) {
     };
 
     match res {
-        Ok((client_id, user_id)) => (
-            req.gen_success(),
-            Session::Bound {
-                client_id,
-                dn: req.dn,
-                user_id,
-            },
-        ),
+        Ok((client_id, user_id)) => {
+            let flow = if is_user_bind {
+                AuthFlow::PamUser
+            } else {
+                AuthFlow::PamService
+            };
+            LOGIN_SUCCESS.fetch_add(LoginMethod::Ldap, flow);
+            LOGIN_COMPLETE.fetch_add(LoginMethod::Ldap, flow);
+            (
+                req.gen_success(),
+                Session::Bound {
+                    client_id,
+                    dn: req.dn,
+                    user_id,
+                },
+            )
+        }
         Err(err) => {
             info!(
                 "LDAP bind for '{}' from {ip} failed: {}",

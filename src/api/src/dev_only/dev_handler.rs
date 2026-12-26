@@ -4,6 +4,8 @@ use futures::StreamExt;
 use rauthy_api_types::auth_providers::ProviderCallbackRequest;
 use rauthy_api_types::oidc::{LoginRequest, LogoutRequest};
 use rauthy_api_types::users::NewUserRegistrationRequest;
+use rauthy_common::constants::IDX_METRICS_RESPONSE;
+use rauthy_data::database::{Cache, DB};
 use rauthy_data::entity::browser_id::{BrowserId, BrowserIdSetNew};
 use rauthy_data::entity::magic_links::MagicLink;
 use rauthy_data::entity::one_time_password::OneTimePassword;
@@ -226,6 +228,13 @@ pub async fn post_dev_only_endpoints(
             };
 
             Ok(HttpResponse::Ok().body(otp.dev_current_code()?))
+        }
+        "metrics_cache" => {
+            // Dev-only helper for integration tests: the rendered `/metrics` response is cached
+            // for a few seconds, so a test asserting a counter moved between two scrapes has to
+            // drop the cached exposition first.
+            DB::hql().delete(Cache::App, IDX_METRICS_RESPONSE).await?;
+            Ok(HttpResponse::Ok().finish())
         }
         "register" => {
             let payload = serde_json::from_slice::<NewUserRegistrationRequest>(bytes)?;

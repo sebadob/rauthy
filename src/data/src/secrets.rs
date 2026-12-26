@@ -11,6 +11,7 @@ pub struct RauthySecrets {
     pub encryption: VarsEncryption,
     pub events: VarsEvents,
     pub geo: ConfigVarsGeo,
+    pub metrics: VarsMetrics,
     pub user_pictures: VarsUserPictures,
 }
 
@@ -61,6 +62,12 @@ pub struct VarsUserPictures {
     pub s3_secret: Option<String>,
 }
 
+#[derive(Default)]
+pub struct VarsMetrics {
+    pub bearer_token: Option<String>,
+    pub basic_auth: Option<String>,
+}
+
 impl RauthySecrets {
     pub fn read_or_default<P: AsRef<Path>>(path: P) -> Self {
         // The secrets file is optional, so we don't want to panic if it does not exist.
@@ -80,6 +87,7 @@ impl RauthySecrets {
         slf.parse_encryption(&mut table);
         slf.parse_events(&mut table);
         slf.parse_geo(&mut table);
+        slf.parse_metrics(&mut table);
         slf.parse_user_pictures(&mut table);
 
         slf.cluster = t_table(&mut table, "cluster");
@@ -115,6 +123,20 @@ impl RauthySecrets {
         );
 
         check_table_empty(&table, "secrets: dynamic_clients");
+    }
+
+    fn parse_metrics(&mut self, table: &mut toml::Table) {
+        let mut table = t_table(table, "metrics");
+
+        self.metrics.bearer_token = t_str(
+            &mut table,
+            "metrics",
+            "bearer_token",
+            "METRICS_BEARER_TOKEN",
+        );
+        self.metrics.basic_auth = t_str(&mut table, "metrics", "basic_auth", "METRICS_BASIC_AUTH");
+
+        check_table_empty(&table, "secrets: metrics");
     }
 
     fn parse_email(&mut self, table: &mut toml::Table) {

@@ -1,6 +1,10 @@
 use argon2::{Algorithm, Argon2, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{
+    PASSWORD_HASH_AWAIT_WARN, PASSWORD_HASH_DURATION, PASSWORD_HASHED, PASSWORD_VERIFIED,
+};
 use std::sync::OnceLock;
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -46,6 +50,7 @@ async fn acquire_hash_permit() -> SemaphorePermit<'static> {
 
     let elapsed = start.elapsed();
     if elapsed >= *HASH_AWAIT_WARN_TIME.get().unwrap() {
+        PASSWORD_HASH_AWAIT_WARN.fetch_add(1, Ordering::Relaxed);
         warn!(
             "Password hash permit await time of {} ms exceeded. You may need to adjust your password hashing settings.",
             elapsed.as_millis()
@@ -57,6 +62,7 @@ async fn acquire_hash_permit() -> SemaphorePermit<'static> {
 fn hash_password_blocking(mut plain_text: String) -> String {
     debug!("Starting password hash on {:?}", thread::current());
 
+    let start = Instant::now();
     let argon2 = Argon2::new(
         Algorithm::Argon2id,
         Version::V0x13,
@@ -66,6 +72,8 @@ fn hash_password_blocking(mut plain_text: String) -> String {
         .hash_password(plain_text.as_bytes())
         .expect("Error hashing the Password")
         .to_string();
+    PASSWORD_HASH_DURATION.record(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
+    PASSWORD_HASHED.fetch_add(1, Ordering::Relaxed);
 
     plain_text.as_mut().zeroize();
 
@@ -80,9 +88,17 @@ fn compare_passwords_blocking(mut plain_text: String, hash: &str) -> bool {
 
     match PasswordHash::new(hash) {
         Ok(parsed_hash) => {
+            let start = Instant::now();
             is_match = Argon2::default()
                 .verify_password(plain_text.as_bytes(), &parsed_hash)
                 .is_ok();
+            PASSWORD_HASH_DURATION
+                .record(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
+            // Verification recomputes the hash internally, so it counts as hashing work too.
+            PASSWORD_HASHED.fetch_add(1, Ordering::Relaxed);
+            if is_match {
+                PASSWORD_VERIFIED.fetch_add(1, Ordering::Relaxed);
+            }
             plain_text.as_mut().zeroize();
         }
         Err(err) => {
