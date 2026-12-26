@@ -12,9 +12,11 @@ use futures::{StreamExt, stream};
 use pretty_assertions::assert_eq;
 use rauthy_api_types::api_keys::{AccessGroup, AccessRights, ApiKeyAccess, ApiKeyRequest};
 use rauthy_api_types::clients::{NewClientRequest, UpdateClientRequest};
+use rauthy_api_types::groups::GroupRequest;
 use rauthy_api_types::oidc::{
     GrantType, JwkKeyPairAlg, LoginConsent, LoginRefreshRequest, LoginRequest, TokenRequest,
 };
+use rauthy_api_types::roles::RoleRequest;
 use rauthy_api_types::users::{
     NewUserRequest, RequestResetRequest, UpdateUserRequest, UpdateUserSelfRequest,
     UserConsentDeleteResponse, UserConsentResponse, UserConsentsDeleteResponse, UserResponse,
@@ -24,6 +26,8 @@ use rauthy_common::constants::RAUTHY_ADMIN_ROLE;
 use rauthy_common::language::Language;
 use rauthy_common::utils::new_store_id;
 use rauthy_data::entity::consent_sources::{ConsentContent, ConsentSourceType};
+use rauthy_data::entity::groups::Group;
+use rauthy_data::entity::roles::Role;
 use rauthy_service::oidc::bcl_logout_token::LogoutToken;
 use rauthy_service::token_set::TokenSet;
 use reqwest::header::{ACCEPT_LANGUAGE, AUTHORIZATION, HeaderMap, LOCATION, USER_AGENT};
@@ -888,6 +892,225 @@ async fn test_save_disabled_user_drops_sessions_and_refresh_tokens() -> Result<(
     for user in [&user, &other] {
         user.delete().await?;
     }
+
+    Ok(())
+}
+
+async fn wait_for_session_status(headers: &HeaderMap, expected: StatusCode) -> StatusCode {
+    for _ in 0..100 {
+        let status = session_status(headers).await;
+        if status == expected {
+            return status;
+        }
+        time::sleep(Duration::from_millis(100)).await;
+    }
+    session_status(headers).await
+}
+
+#[tokio::test]
+async fn test_admin_role_removal_deletes_sessions() -> Result<(), Box<dyn Error>> {
+    let admin = get_auth_headers().await?;
+    let backend = get_backend_url();
+    let client = Client::new();
+
+    let full = TestUser::new("Full admin revoke", USER_PASSWORD).await?;
+    let full_url = format!("{backend}/users/{}", full.user.id);
+    let res = client
+        .put(&full_url)
+        .headers(admin.clone())
+        .json(
+            &UserUpdate::new(&full.user)
+                .roles(vec![RAUTHY_ADMIN_ROLE.to_string(), "user".to_string()])
+                .build(),
+        )
+        .send()
+        .await?;
+    expect_status!(res, 200);
+
+    let full_session = session_headers_with(&full.user.email, USER_PASSWORD).await;
+    let full_refresh = password_token_set(&client, &full.user.email, USER_PASSWORD)
+        .await
+        .refresh_token
+        .unwrap();
+    let res = client
+        .get(format!("{backend}/auth_check_admin"))
+        .headers(full_session.clone())
+        .send()
+        .await?;
+    expect_status!(res, 200);
+
+    let res = client
+        .put(&full_url)
+        .headers(admin.clone())
+        .json(
+            &UserUpdate::new(&full.user)
+                .roles(vec!["user".to_string()])
+                .build(),
+        )
+        .send()
+        .await?;
+    expect_status!(res, 200);
+    assert_eq!(
+        wait_for_session_status(&full_session, StatusCode::UNAUTHORIZED).await,
+        StatusCode::UNAUTHORIZED,
+        "removing the full admin role must delete the session",
+    );
+    assert_refresh_invalid_grant(
+        refresh(&client, full_refresh).await,
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
+    full.delete().await?;
+
+    let suffix = new_store_id().to_lowercase();
+    let group_name = format!("revoke{suffix}");
+    let role_name = format!("rauthy_admin:{group_name}");
+    let res = client
+        .post(format!("{backend}/groups"))
+        .headers(admin.clone())
+        .json(&GroupRequest {
+            group: group_name.clone(),
+            meta: None,
+        })
+        .send()
+        .await?;
+    let group = expect_status_json!(res, 200, Group);
+    let res = client
+        .post(format!("{backend}/roles"))
+        .headers(admin.clone())
+        .json(&RoleRequest {
+            role: role_name.clone(),
+            meta: None,
+        })
+        .send()
+        .await?;
+    let role = expect_status_json!(res, 200, Role);
+
+    let delegated = TestUser::new("Group admin revoke", USER_PASSWORD).await?;
+    let delegated_url = format!("{backend}/users/{}", delegated.user.id);
+    let mut grant = UserUpdate::new(&delegated.user)
+        .roles(vec![role_name.clone(), "user".to_string()])
+        .build();
+    grant.groups = Some(vec![group_name.clone()]);
+    let res = client
+        .put(&delegated_url)
+        .headers(admin.clone())
+        .json(&grant)
+        .send()
+        .await?;
+    let current = expect_status_json!(res, 200, UserResponse);
+
+    let delegated_session = session_headers_with(&delegated.user.email, USER_PASSWORD).await;
+    let delegated_refresh = password_token_set(&client, &delegated.user.email, USER_PASSWORD)
+        .await
+        .refresh_token
+        .unwrap();
+    let res = client
+        .get(format!("{backend}/users"))
+        .headers(delegated_session.clone())
+        .send()
+        .await?;
+    expect_status!(res, 200);
+
+    let res = client
+        .put(&delegated_url)
+        .headers(admin.clone())
+        .json(
+            &UserUpdate::new(&current)
+                .roles(vec!["user".to_string()])
+                .build(),
+        )
+        .send()
+        .await?;
+    let current = expect_status_json!(res, 200, UserResponse);
+    assert_eq!(
+        wait_for_session_status(&delegated_session, StatusCode::UNAUTHORIZED).await,
+        StatusCode::UNAUTHORIZED,
+        "removing a group admin role must delete the session",
+    );
+    assert_refresh_invalid_grant(
+        refresh(&client, delegated_refresh).await,
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
+
+    let res = client
+        .put(&delegated_url)
+        .headers(admin.clone())
+        .json(
+            &UserUpdate::new(&current)
+                .roles(vec![role_name, "user".to_string()])
+                .build(),
+        )
+        .send()
+        .await?;
+    expect_status!(res, 200);
+    let renamed_session = session_headers_with(&delegated.user.email, USER_PASSWORD).await;
+    let renamed_refresh = password_token_set(&client, &delegated.user.email, USER_PASSWORD)
+        .await
+        .refresh_token
+        .unwrap();
+    assert_eq!(
+        session_status(&renamed_session).await,
+        StatusCode::OK,
+        "the delegated admin session must be valid before renaming its role",
+    );
+
+    let res = client
+        .put(format!("{backend}/roles/{}", role.id))
+        .headers(admin.clone())
+        .json(&RoleRequest {
+            role: format!("rauthy_admin:{group_name}*"),
+            meta: None,
+        })
+        .send()
+        .await?;
+    let renamed_role = expect_status_json!(res, 200, Role);
+    assert_eq!(
+        wait_for_session_status(&renamed_session, StatusCode::UNAUTHORIZED).await,
+        StatusCode::UNAUTHORIZED,
+        "renaming a group admin role must delete the session",
+    );
+    assert_refresh_invalid_grant(
+        refresh(&client, renamed_refresh).await,
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
+
+    let deleted_session = session_headers_with(&delegated.user.email, USER_PASSWORD).await;
+    let deleted_refresh = password_token_set(&client, &delegated.user.email, USER_PASSWORD)
+        .await
+        .refresh_token
+        .unwrap();
+    assert_eq!(
+        session_status(&deleted_session).await,
+        StatusCode::OK,
+        "the delegated admin session must be valid before deleting its role",
+    );
+    let res = client
+        .delete(format!("{backend}/roles/{}", renamed_role.id))
+        .headers(admin.clone())
+        .send()
+        .await?;
+    expect_status!(res, 200);
+    assert_eq!(
+        wait_for_session_status(&deleted_session, StatusCode::UNAUTHORIZED).await,
+        StatusCode::UNAUTHORIZED,
+        "deleting a group admin role must delete the session",
+    );
+    assert_refresh_invalid_grant(
+        refresh(&client, deleted_refresh).await,
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
+
+    delegated.delete().await?;
+    let res = client
+        .delete(format!("{backend}/groups/{}", group.id))
+        .headers(admin)
+        .send()
+        .await?;
+    expect_status!(res, 200);
 
     Ok(())
 }

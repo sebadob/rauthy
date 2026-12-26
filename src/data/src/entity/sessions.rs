@@ -165,26 +165,15 @@ impl Session {
         Ok(())
     }
 
-    pub async fn delete_by_user(user_id: &str) -> Result<(), ErrorResponse> {
-        let sql = sql!("DELETE FROM sessions WHERE user_id = $1 RETURNING id");
-        let sids: Vec<String> = if is_hiqlite() {
-            let rows = DB::hql().execute_returning(sql, params!(user_id)).await?;
-
-            let mut ids = Vec::with_capacity(rows.len());
-            for row in rows {
-                ids.push(row?.get("id"));
-            }
-            ids
+    pub(crate) async fn delete_for_user(user_id: &str) -> Result<(), ErrorResponse> {
+        let sql = sql!("DELETE FROM sessions WHERE user_id = $1");
+        if is_hiqlite() {
+            DB::hql().execute(sql, params!(user_id)).await?;
         } else {
-            let rows = DB::pg_query_rows(sql, &[&user_id], 2).await?;
-            let mut ids = Vec::with_capacity(rows.len());
-            for row in rows {
-                ids.push(row.get::<_, String>("id"));
-            }
-            ids
-        };
+            DB::pg_execute(sql, &[&user_id]).await?;
+        }
 
-        DB::cache_delete_delayed(sids.into_iter().map(|id| (Cache::Session, Some(id)))).await?;
+        DB::cache_delete_delayed([(Cache::Session, None::<String>)]).await?;
 
         Ok(())
     }
