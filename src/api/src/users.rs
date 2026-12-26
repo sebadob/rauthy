@@ -2453,7 +2453,7 @@ pub async fn post_webauthn_reg_finish(
         let id = id.into_inner();
         principal.is_user(&id)?;
 
-        let level = webauthn::register::reg_finish(id, payload, false).await?;
+        let acr = webauthn::register::reg_finish(id, payload, false).await?;
 
         // The registration ceremony is a fresh proof of possession for this very session, and
         // starting it already required an `MfaModToken`. Upgrade the session in place so the user
@@ -2465,7 +2465,7 @@ pub async fn post_webauthn_reg_finish(
         if let Some(mut session) = principal.into_inner().session
             && !session.is_mfa_completed()
         {
-            session.set_mfa(level).await?;
+            session.set_acr(acr).await?;
         }
 
         Ok(HttpResponse::Created().finish())

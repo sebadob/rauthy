@@ -25,12 +25,8 @@ pub struct JwtCommonClaims<'a> {
     pub auth_time: Option<i64>,
     #[serde(borrow, skip_serializing_if = "Option::is_none")]
     pub amr: Option<Vec<&'a str>>,
-    /// The OIDC `acr` claim, the authentication assurance level of this login, as its integer
-    /// form - the claim boundary is the only place the integer exists. `default` keeps tokens
-    /// issued by an older version readable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acr: Option<u8>,
-    // pub nonce: Option<&'a str>,
     pub typ: JwtTokenType,
     pub azp: &'a str,
     #[serde(borrow, skip_serializing_if = "Option::is_none")]
@@ -48,7 +44,6 @@ pub struct AddressClaim<'a> {
     pub street_address: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locality: Option<&'a str>,
-    // pub region: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub postal_code: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]

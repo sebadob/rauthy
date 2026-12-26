@@ -98,7 +98,7 @@ pub async fn grant_type_password(
         &user,
         &client,
         AuthTime::now(),
-        Some(Acr::One),
+        Some(Acr::password()),
         None,
         dpop_fingerprint,
         None,

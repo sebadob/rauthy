@@ -904,8 +904,8 @@ impl Session {
     }
 
     #[inline]
-    pub async fn set_mfa(&mut self, level: Acr) -> Result<(), ErrorResponse> {
-        self.acr = level.as_i32();
+    pub async fn set_acr(&mut self, acr: Acr) -> Result<(), ErrorResponse> {
+        self.acr = acr.as_i32();
         self.upsert().await
     }
 
@@ -933,6 +933,18 @@ impl Session {
             ErrorResponseType::CSRFTokenError,
             "CSRF Token is not correct",
         ))
+    }
+
+    #[inline]
+    pub fn validate_user(&self, user_id: &str) -> Result<(), ErrorResponse> {
+        if self.user_id.as_deref() == Some(user_id) {
+            Ok(())
+        } else {
+            Err(ErrorResponse::new(
+                ErrorResponseType::Unauthorized,
+                "Invalid session <-> user_id link",
+            ))
+        }
     }
 
     pub fn validate_user_expiry(&mut self, user: &User) -> Result<(), ErrorResponse> {

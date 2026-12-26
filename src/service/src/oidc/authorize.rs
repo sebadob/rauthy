@@ -355,24 +355,24 @@ pub(crate) async fn finish_authorize(
     session: &mut Session,
     data: AuthorizeData,
     user_needs_mfa: Option<&mut bool>,
-    provider_level: Option<Acr>,
+    acr: Option<Acr>,
 ) -> Result<AuthStep, ErrorResponse> {
     // The assurance level this login proves, computed before `provider_level` is consumed by the
     // client validation below.
-    let level = if let Some(level) = provider_level {
-        level
+    let acr = if let Some(acr) = acr {
+        acr
     } else if session.user_id.as_deref() == Some(user.id.as_str()) {
         // a session bound to this user has completed a ceremony, so it carries its level
         session
             .acr()
             .expect("a session bound to this user always carries its assurance level")
     } else {
-        Acr::One
+        Acr::password()
     };
 
     client.validate_enabled()?;
     client
-        .validate_mfa(&user, provider_level)
+        .validate_mfa(&user, Some(acr))
         .await
         .inspect_err(|_| {
             // in this case, we do not want to add a login delay
@@ -616,7 +616,7 @@ pub(crate) async fn finish_authorize(
         Ok(AuthStep::AwaitMfa(step))
     } else {
         // password only account
-        session.set_authenticated(&user, level).await?;
+        session.set_authenticated(&user, acr).await?;
 
         if need_tos_accept {
             let code_await = AuthCodeToSAwait {

@@ -99,6 +99,18 @@ impl Acr {
             None
         }
     }
+
+    /// Returns the correct `Acr` for OTP.
+    #[must_use]
+    pub fn otp() -> Self {
+        Self::Two
+    }
+
+    /// Returns the correct `Acr` for Password-only accounts.
+    #[must_use]
+    pub fn password() -> Self {
+        Self::One
+    }
 }
 
 impl TryFrom<i32> for Acr {

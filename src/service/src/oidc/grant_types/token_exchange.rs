@@ -148,11 +148,10 @@ pub async fn grant_type_token_exchange(
             subject_claims
                 .common
                 .amr
-                .as_ref()
                 .map(|amr| {
-                    amr.iter()
-                        .map(|value| JwtAmrValue::from_str(value).map(|v| v.as_str()))
-                        .collect::<Result<Vec<&'static str>, _>>()
+                    amr.into_iter()
+                        .map(JwtAmrValue::from_str)
+                        .collect::<Result<Vec<_>, _>>()
                 })
                 .transpose()?,
             subject_claims
@@ -336,7 +335,7 @@ pub async fn grant_type_token_exchange(
         target,
         act,
         subject_auth_time,
-        subject_amr.as_deref(),
+        subject_amr,
         subject_acr,
     )
     .await?;

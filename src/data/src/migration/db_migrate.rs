@@ -333,8 +333,6 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
                 user_id: row.get("user_id")?,
                 roles: row.get("roles")?,
                 groups: row.get("groups")?,
-                // the migration only supports the same DB version, so the row carries its own
-                // level already
                 acr: row.get("acr")?,
                 state,
                 exp: row.get("exp")?,

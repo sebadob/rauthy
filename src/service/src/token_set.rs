@@ -198,7 +198,7 @@ impl TokenSet {
         act: Option<ActClaim<'_>>,
         device_code_flow: DeviceCodeFlow,
         auth_time: Option<i64>,
-        amr: Option<&[&str]>,
+        amr: Option<&[JwtAmrValue]>,
         acr: Option<Acr>,
     ) -> Result<(AccessTokenJti, String), ErrorResponse> {
         let did = match device_code_flow {
@@ -269,7 +269,7 @@ impl TokenSet {
                 aud,
                 sub,
                 auth_time,
-                amr: amr.map(<[_]>::to_vec),
+                amr: amr.map(|amr| amr.iter().map(JwtAmrValue::as_str).collect()),
                 acr: acr.map(Acr::as_u8),
                 typ: JwtTokenType::Bearer,
                 azp: &client.id,
@@ -375,7 +375,7 @@ impl TokenSet {
         scope: &str,
         scope_customs: Option<(Vec<&Scope>, &Option<HashMap<String, Vec<u8>>>)>,
         sid: Option<SessionId>,
-        amr: &[&str],
+        amr: &[JwtAmrValue],
         acr: Option<Acr>,
     ) -> Result<String, ErrorResponse> {
         let config = RauthyConfig::get();
@@ -406,7 +406,7 @@ impl TokenSet {
                 aud,
                 sub: Some(user.id.as_str()),
                 auth_time: Some(auth_time.get()),
-                amr: Some(amr.to_vec()),
+                amr: Some(amr.iter().map(JwtAmrValue::as_str).collect()),
                 acr: acr.map(Acr::as_u8),
                 typ: JwtTokenType::Id,
                 azp: &client.id,
@@ -540,7 +540,7 @@ impl TokenSet {
         dpop_fingerprint: Option<DpopFingerprint>,
         client: &Client,
         auth_time: AuthTime,
-        amr: &[&str],
+        amr: &[JwtAmrValue],
         acr: Option<Acr>,
         access_token_lifetime: Duration,
         scope: Option<TokenScopes<'_>>,
@@ -591,7 +591,7 @@ impl TokenSet {
                     aud: Audience::single(client.id.as_str()),
                     sub: None,
                     auth_time: Some(auth_time.get()),
-                    amr: Some(amr.to_vec()),
+                    amr: Some(amr.iter().map(JwtAmrValue::as_str).collect()),
                     acr: acr.map(Acr::as_u8),
                     typ: JwtTokenType::Refresh,
                     azp: &client.id,
@@ -703,7 +703,7 @@ impl TokenSet {
         resource: Option<&str>,
         act: Option<ActClaim<'_>>,
         auth_time: Option<i64>,
-        amr: Option<&[&str]>,
+        amr: Option<Vec<JwtAmrValue>>,
         acr: Option<Acr>,
     ) -> Result<Self, ErrorResponse> {
         let token_type = if dpop_fingerprint.is_some() {
@@ -762,7 +762,7 @@ impl TokenSet {
             act,
             DeviceCodeFlow::No,
             auth_time,
-            amr,
+            amr.as_deref(),
             acr,
         )
         .await?;
@@ -850,7 +850,7 @@ impl TokenSet {
         client: &Client,
         auth_time: AuthTime,
         acr: Option<Acr>,
-        amr: Option<&[&str]>,
+        amr: Option<Vec<JwtAmrValue>>,
         dpop_fingerprint: Option<DpopFingerprint>,
         nonce: Option<TokenNonce>,
         scopes: Option<TokenScopes<'_>>,
@@ -949,30 +949,35 @@ impl TokenSet {
         let allow_select_mfa = !(user.is_admin()
             && RauthyConfig::get().vars.mfa.admin_passkey_only)
             && RauthyConfig::get().vars.mfa.optional_select_mfa;
-        let acr = if allow_select_mfa && user.has_otp_enabled().await {
-            acr.map(|level| level.min(Acr::Two))
+        let acr: Option<Acr> = if allow_select_mfa && user.has_otp_enabled().await {
+            acr.map(|level| level.min(Acr::otp()))
         } else {
             acr
         };
 
-        // Both tokens share the same authentication context, so `amr` is resolved once here. A
-        // refresh forwards the `amr` of the token it rotates whenever no level is known, the way
-        // it forwards `auth_time`. Deriving them without a session means checking for an enabled
-        // OTP, which is a database query that must not run twice per login.
-        let derived_amr: Vec<&str> = if auth_code_flow == AuthCodeFlow::Yes {
-            if user.has_webauthn_enabled() {
-                vec![JwtAmrValue::Mfa.as_str()]
-            } else if user.has_otp_enabled().await {
-                vec![JwtAmrValue::Otp.as_str()]
-            } else {
-                vec![JwtAmrValue::Pwd.as_str()]
-            }
+        let amr = if let Some(amr) = amr {
+            amr
         } else {
-            vec![JwtAmrValue::Pwd.as_str()]
-        };
-        let amr: &[&str] = match acr {
-            Some(level) => level.amr(),
-            None => amr.unwrap_or(&derived_amr),
+            match acr {
+                Some(acr) => acr
+                    .amr()
+                    .iter()
+                    .map(|v| JwtAmrValue::from_str(v).unwrap())
+                    .collect::<Vec<_>>(),
+                None => {
+                    if auth_code_flow == AuthCodeFlow::Yes {
+                        if user.has_webauthn_enabled() {
+                            vec![JwtAmrValue::Mfa]
+                        } else if user.has_otp_enabled().await {
+                            vec![JwtAmrValue::Otp]
+                        } else {
+                            vec![JwtAmrValue::Pwd]
+                        }
+                    } else {
+                        vec![JwtAmrValue::Pwd]
+                    }
+                }
+            }
         };
 
         let (jti, access_token) = Self::build_access_token(
@@ -987,7 +992,7 @@ impl TokenSet {
             None,
             device_code_flow.clone(),
             Some(auth_time.get()),
-            Some(amr),
+            Some(&amr),
             acr,
         )
         .await?;
@@ -1004,7 +1009,7 @@ impl TokenSet {
             &scope,
             customs_id,
             sid.clone(),
-            amr,
+            &amr,
             acr,
         )
         .await?;
@@ -1016,7 +1021,7 @@ impl TokenSet {
                     dpop_fingerprint,
                     client,
                     auth_time,
-                    amr,
+                    &amr,
                     acr,
                     Duration::from_secs(lifetime as u64),
                     scopes.map(TokenScopes::new),

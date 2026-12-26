@@ -263,9 +263,7 @@ pub async fn reg_finish(
 
             info!(user_id, "New PasskeyEntity saved successfully");
 
-            let level =
-                Acr::from_webauthn(cred.user_verified, aaguid.as_ref().map(|a| &a[..])).await?;
-            Ok(level)
+            Acr::from_webauthn(cred.user_verified, aaguid.as_ref().map(|a| &a[..])).await
         }
         Err(err) => {
             error!(?err, "Webauthn Reg Finish");

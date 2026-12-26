@@ -1494,14 +1494,10 @@ impl Client {
     /// possible without MFA. The force MFA for the Rauthy admin UI is done in
     /// Principal::validate_admin_session() depending on the `ADMIN_FORCE_MFA` config variable.
     #[inline]
-    pub async fn validate_mfa(
-        &self,
-        user: &User,
-        provider_level: Option<Acr>,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn validate_mfa(&self, user: &User, acr: Option<Acr>) -> Result<(), ErrorResponse> {
         let force_mfa = self.id != "rauthy" && self.force_mfa;
         let has_mfa = user.has_webauthn_enabled()
-            || provider_level.is_some_and(|level| level >= Acr::Two)
+            || acr.is_some_and(Acr::is_mfa)
             || user.has_otp_enabled().await;
 
         if force_mfa && !has_mfa {
