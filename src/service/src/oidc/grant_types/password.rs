@@ -18,7 +18,11 @@ use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{
+    AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod, TOKENS_ISSUED, TokenFlow,
+};
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 
 #[tracing::instrument(skip_all, fields(client_id = req_data.client_id, username = req_data.username))]
 pub async fn grant_type_password(
@@ -86,6 +90,8 @@ pub async fn grant_type_password(
     let ip = real_ip_from_req(&req)?;
 
     let user = password_login(&client, email, password, ip, user_failed_logins, true).await?;
+    LOGIN_SUCCESS.fetch_add(LoginMethod::Password, AuthFlow::Password);
+    LOGIN_COMPLETE.fetch_add(LoginMethod::Password, AuthFlow::Password);
 
     // a password grant login is password-only by definition, so it sits at level one
     let ts = TokenSet::from_user(
@@ -106,6 +112,8 @@ pub async fn grant_type_password(
         ConsentCheck::Exempt,
     )
     .await?;
+
+    TOKENS_ISSUED[TokenFlow::Password as usize].fetch_add(1, Ordering::Relaxed);
 
     if RauthyConfig::get().vars.events.generate_token_issued {
         Event::token_issued("password", &client.id, Some(&user.email))

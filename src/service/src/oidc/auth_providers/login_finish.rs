@@ -14,6 +14,7 @@ use rauthy_data::entity::auth_providers::{
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::sessions::{Session, SessionState};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod};
 use tracing::error;
 
 /// The callback is single-use: it is atomically taken out of the cache before anything is
@@ -139,6 +140,9 @@ pub async fn login_finish<'a>(
             err
         }
     })?;
+
+    LOGIN_SUCCESS.fetch_add(LoginMethod::Provider, AuthFlow::AuthorizationCode);
+    LOGIN_COMPLETE.fetch_add(LoginMethod::Provider, AuthFlow::AuthorizationCode);
 
     Ok((auth_step, cookie, is_new_user))
 }

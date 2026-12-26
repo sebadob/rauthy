@@ -253,6 +253,7 @@ pub async fn login_start_idp_hint<'a>(
         code_challenge_method: params.code_challenge_method.clone(),
         resource: params.resource.clone(),
         pow: String::default(),
+        pow_solve_dur_ms: None,
         provider_id: provider.id,
         pkce_challenge: base64_url_encode(sha256!(pkce_verifier.as_bytes())),
         handle: None,

@@ -11,11 +11,16 @@ use crate::secrets::RauthySecrets;
 use crate::vault_config::VaultConfig;
 use crate::{ListenScheme, UdsPermissions};
 use chrono::{DateTime, Utc};
+use croner::Cron;
+use croner::errors::CronError;
+use croner::parser::{CronParser, Seconds, Year};
 use cryptr::EncKeys;
 use hiqlite::NodeConfig;
+use jiff::ZonedDateTime;
 use rauthy_common::constants::{CookieMode, DEFAULT_CONFIG_PATH};
 use rauthy_common::logging::LogLevelAccess;
 use rauthy_common::regex::{RE_LINUX_USERNAME, RE_PREFERRED_USERNAME, RE_RESOURCE};
+use rauthy_common::utils::{base64_encode, get_rand};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use regex::Regex;
 use serde::Serialize;
@@ -290,7 +295,7 @@ impl RauthyConfig {
         }
     }
 
-    pub fn init_static(self) {
+    pub fn init_static(mut self) {
         let Ok(enc_keys) = EncKeys::try_parse(
             self.vars.encryption.key_active.clone(),
             self.vars.encryption.keys.clone(),
@@ -303,6 +308,12 @@ impl RauthyConfig {
 
         Pow::init_bytes(enc_keys.get_key(&enc_keys.enc_key_active).unwrap());
         enc_keys.init().unwrap();
+
+        if self.vars.metrics.bearer_token.is_none() {
+            let token = get_rand(24);
+            info!("Generated a random `metrics.bearer_token` for `/metrics` scrapes: {token}");
+            self.vars.metrics.bearer_token = Some(token);
+        }
 
         CONFIG.set(self).unwrap();
     }
@@ -342,6 +353,7 @@ pub struct Vars {
     pub ldap: VarsLdap,
     pub logging: VarsLogging,
     pub matrix: VarsMatrix,
+    pub metrics: VarsMetrics,
     pub mfa: VarsMfa,
     pub otp: VarsOtp,
     pub pam: VarsPam,
@@ -694,6 +706,10 @@ impl Default for Vars {
             matrix: VarsMatrix {
                 msc3861_enable: false,
             },
+            metrics: VarsMetrics {
+                bearer_token: None,
+                basic_auth: None,
+            },
             mfa: VarsMfa {
                 admin_force_mfa: true,
                 optional_select_mfa: false,
@@ -752,9 +768,6 @@ impl Default for Vars {
                 proxy_mode: false,
                 trusted_proxies: Vec::default(),
                 additional_allowed_origin_schemes: Vec::default(),
-                metrics_enable: false,
-                metrics_addr: "0.0.0.0".into(),
-                metrics_port: 9090,
                 swagger_ui_enable: false,
                 swagger_ui_public: false,
                 see_keep_alive: Duration::from_secs(30),
@@ -1740,6 +1753,7 @@ impl Vars {
         slf.parse_ldap(&mut table);
         slf.parse_logging(&mut table);
         slf.parse_matrix(&mut table);
+        slf.parse_metrics(&mut table, &mut secrets);
         slf.parse_mfa(&mut table);
         slf.parse_pam(&mut table);
         slf.parse_pow(&mut table);
@@ -3813,6 +3827,36 @@ impl Vars {
         check_table_empty(&table, "matrix");
     }
 
+    fn parse_metrics(&mut self, table: &mut toml::Table, secrets: &mut RauthySecrets) {
+        let mut table = t_table(table, "metrics");
+
+        if let Some(v) = t_str(
+            &mut table,
+            "metrics",
+            "bearer_token",
+            "METRICS_BEARER_TOKEN",
+        ) {
+            if v == FROM_SECRETS {
+                self.metrics.bearer_token = mem::take(&mut secrets.metrics.bearer_token);
+            } else {
+                self.metrics.bearer_token = Some(v);
+            }
+        }
+
+        if let Some(v) = t_str(&mut table, "metrics", "basic_auth", "METRICS_BASIC_AUTH") {
+            let value = if v == FROM_SECRETS {
+                mem::take(&mut secrets.metrics.basic_auth)
+            } else {
+                Some(v)
+            };
+            // Store the credentials base64 encoded, so the endpoint only needs a
+            // constant-time string compare against the incoming header.
+            self.metrics.basic_auth = value.map(|v| base64_encode(v.as_bytes()));
+        }
+
+        check_table_empty(&table, "metrics");
+    }
+
     fn parse_mfa(&mut self, table: &mut toml::Table) {
         let mut table = t_table(table, "mfa");
 
@@ -4050,16 +4094,6 @@ impl Vars {
             "ADDITIONAL_ALLOWED_ORIGIN_SCHEMES",
         ) {
             self.server.additional_allowed_origin_schemes = v;
-        }
-
-        if let Some(v) = t_bool(&mut table, "server", "metrics_enable", "METRICS_ENABLE") {
-            self.server.metrics_enable = v;
-        }
-        if let Some(v) = t_str(&mut table, "server", "metrics_addr", "METRICS_ADDR") {
-            self.server.metrics_addr = v.into();
-        }
-        if let Some(v) = t_u16(&mut table, "server", "metrics_port", "METRICS_PORT") {
-            self.server.metrics_port = v;
         }
 
         if let Some(v) = t_bool(
@@ -5463,13 +5497,24 @@ pub fn validate_max_document_bytes(v: u32) -> Result<(), String> {
     }
 }
 
+/// `sec min hour day_of_month month day_of_week [year]`, or a plain 5-field expression without the
+/// seconds. Day-of-week numbers follow standard cron: `0` and `7` are Sunday, `1` is Monday. If
+/// both day fields are restricted, a match in either one is enough.
+pub fn parse_cron(v: &str) -> Result<Cron, CronError> {
+    CronParser::builder()
+        .seconds(Seconds::Optional)
+        .year(Year::Optional)
+        .build()
+        .parse(v)
+}
+
 /// Schedulers `.unwrap()` the parsed cron and its next occurrence inside a spawned task, where a
 /// panic would only be logged and silently stop the job - so reject such values at startup.
 pub fn validate_cron(key: &str, v: &str) {
-    let schedule = cron::Schedule::from_str(v)
-        .unwrap_or_else(|err| panic!("Invalid cron expression for `{key}`: {err}"));
-    if schedule.upcoming(chrono::Utc).next().is_none() {
-        panic!("`{key}` has no future occurrence: {v}");
+    let schedule =
+        parse_cron(v).unwrap_or_else(|err| panic!("Invalid cron expression for `{key}`: {err}"));
+    if let Err(err) = schedule.find_next_occurrence(&ZonedDateTime::now(), false) {
+        panic!("`{key}` has no future occurrence: {v}: {err}");
     }
 }
 
@@ -5685,6 +5730,12 @@ pub struct VarsMatrix {
 }
 
 #[derive(Debug)]
+pub struct VarsMetrics {
+    pub bearer_token: Option<String>,
+    pub basic_auth: Option<String>,
+}
+
+#[derive(Debug)]
 pub struct VarsMfa {
     pub admin_force_mfa: bool,
     pub optional_select_mfa: bool,
@@ -5766,9 +5817,6 @@ pub struct VarsServer {
     pub proxy_mode: bool,
     pub trusted_proxies: Vec<String>,
     pub additional_allowed_origin_schemes: Vec<String>,
-    pub metrics_enable: bool,
-    pub metrics_addr: Cow<'static, str>,
-    pub metrics_port: u16,
     pub swagger_ui_enable: bool,
     pub swagger_ui_public: bool,
     pub see_keep_alive: Duration,
@@ -7140,8 +7188,43 @@ default_scopes = ['profile']
     #[test]
     #[should_panic(expected = "Invalid cron expression for `lifetimes.jwk_autorotate_cron`")]
     fn validate_cron_rejects_unparsable_schedule() {
-        // 5-field crontab syntax is not what the `cron` crate expects
-        validate_cron("lifetimes.jwk_autorotate_cron", "30 3 1 * *");
+        validate_cron("lifetimes.jwk_autorotate_cron", "30 3 1 *");
+    }
+
+    #[test]
+    fn parse_cron_is_strict() {
+        for expr in ["0 0/15 * * * * *", "0 0 3 * * Monday *"] {
+            assert!(parse_cron(expr).is_err(), "{expr}");
+        }
+    }
+
+    #[test]
+    fn parse_cron_next_occurrence() {
+        // Tuesday
+        let now: ZonedDateTime = "2026-12-22T10:00:00+00:00[UTC]".parse().unwrap();
+
+        for (expr, expected) in [
+            ("0 30 3 1 * * *", "2027-01-01T03:30:00+00:00[UTC]"),
+            ("0 30 3 1 * *", "2027-01-01T03:30:00+00:00[UTC]"),
+            ("30 3 1 * *", "2027-01-01T03:30:00+00:00[UTC]"),
+            ("0 0 5 * * * *", "2026-12-23T05:00:00+00:00[UTC]"),
+            ("0 0 3 1 * * 2028", "2028-01-01T03:00:00+00:00[UTC]"),
+            ("0 5-59/20 * * * * *", "2026-12-22T10:05:00+00:00[UTC]"),
+            // either day field may match, unless the weekday is marked with a `+`
+            ("0 0 3 1-7 * Sun *", "2026-12-27T03:00:00+00:00[UTC]"),
+            ("0 0 3 1-7 * +Sun *", "2027-01-03T03:00:00+00:00[UTC]"),
+            // standard cron weekday numbers
+            ("0 0 3 * * Mon *", "2026-12-28T03:00:00+00:00[UTC]"),
+            ("0 0 3 * * 1 *", "2026-12-28T03:00:00+00:00[UTC]"),
+            ("0 0 3 * * 0 *", "2026-12-27T03:00:00+00:00[UTC]"),
+            ("0 0 3 * * 7 *", "2026-12-27T03:00:00+00:00[UTC]"),
+        ] {
+            let next = parse_cron(expr)
+                .unwrap()
+                .find_next_occurrence(&now, false)
+                .unwrap();
+            assert_eq!(next.to_string(), expected, "{expr}");
+        }
     }
 
     #[test]

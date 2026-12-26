@@ -2,6 +2,51 @@
 
 ## UNRELEASED
 
+### Breaking
+
+#### Metrics Config
+
+The metrics have been fully reworked. The old solution was just the default metrics pushed onto the
+web stack. It had quite a bit of idle memory overhead, and did not give us enough control in terms
+of authentication, which is why we even spawned a 2nd internal server for them to make it fit.
+
+All of this is gone, and everything has been reworked into a fully custom metrics that are
+always-on, and don't cost any measurable performance. For more information, see below. The only
+important part here is, all these config values are gone:
+
+- `server.metrics_enable`
+- `server.metrics_addr`
+- `server.metrics_port`
+- `server.metrics_token` (now `metrics.bearer_token`)
+
+> Existing configs carrying those keys will fail to parse until they are removed. If you are
+> collecting Rauthy metrics, you also need to change the scrape endpoint, and then authentication of
+> course.
+
+[#2149](https://github.com/sebadob/rauthy/pull/2149)
+
+#### Cron Schedules Use Standard Weekday Numbers
+
+The cron schedules now run on `croner` instead of the unmaintained `cron` crate, as one step of the
+migration from `chrono` to `jiff`. The defaults run at the same times as before. If you set a custom
+schedule for `geo.maxmind_update_cron`, `lifetimes.jwk_autorotate_cron` or
+`logging.log_file_cleanup`, check the following:
+
+- Numeric weekdays follow standard cron: `0` and `7` are Sunday, `1` is Monday. Before, `1` was
+  Sunday and `7` was Saturday, so a schedule with a numeric weekday would now run one day later. Use
+  names like `Sun` or `Mon-Fri` to be independent of the numbering.
+- If both the day of the month and the weekday are restricted, a match in either one is enough.
+  Before, both had to match. Put a `+` in front of the weekday to get this back, like
+  `0 0 3 1-7 * +Sun *`. For the first Sunday of each month, you can also use `0 0 3 * * Sun#1 *`.
+- Steps need a range. `*/15` and `5-59/15` work, `0/15` is rejected at startup.
+- Months and weekdays only accept the short names. `Mon` works, `Monday` is rejected at startup.
+- A job at a fixed time inside a daylight saving switch runs exactly once. Before, it was skipped
+  when the clock moved forward and ran twice when it moved back.
+
+The seconds are optional now, which means the usual 5-field cron syntax works as well.
+
+[#2148](https://github.com/sebadob/rauthy/issues/2148)
+
 ### Changes
 
 #### Sign in with Apple
@@ -44,6 +89,77 @@ The migration empties the sessions table, so every user signs in again after the
   is only an error if no usable key is left. In addition, the size of the JWKS document is limited
   to 1 MiB.
   [#2145](https://github.com/sebadob/rauthy/issues/2145)
+
+#### Custom `/metrics` Endpoint
+
+Rauthy now serves a custom Prometheus endpoint at `/metrics` on the main server, and the same
+exposition under `/auth/v1/metrics`. It is authenticated with a bearer token and optional Basic
+Auth, or an admin session / API Key that has `Events` read rights. When `metrics.bearer_token` is
+not set, Rauthy generates a random one at startup and logs it. This endpoint is never unprotected.
+It replaces the previous per-route `actix-web-prom` series and the separate unauthenticated metrics
+server. Both are removed with this release, together with the `metrics_enable`, `metrics_addr` and
+`metrics_port` config keys. Existing configs carrying those keys will fail to parse until they are
+removed.
+
+A lot of the old route-specific metrics have been dropped, because you usually don't really care
+about each individual route, especially since every metric will blow up your database. API endpoints
+are grouped in a way that makes more sense, and others like for static assets are dropped
+completely, since they are public and static anyway.
+
+The new output adds bounded latency histograms for normal and hash-capable requests, password
+hashing and verification counters with a duration histogram, login and token counters
+with grant type labels, security rejection counters for blacklisting, CSRF, PoW and rate limits,
+DB-backed gauges for users, clients, sessions and more, and DB / cache health gauges. The
+whole rendered response is then cached for 5 seconds, so scrape bursts under pressure are served
+by a single cache read each, instead of collecting every gauge again on every scrape.
+
+Login counters break down by login method and `grant_type`. The label carries the real grant, not
+the credential, so interactive authorize logins of any method, including the password form,
+resident keys, OTP, WebAuthn and providers, record as `authorization_code`, the password grant
+as `password`, and the two LDAPS flows as `pam-user` for user binds and `pam-service` for service
+binds. `tokens_issued` uses the same `grant_type` vocabulary. The `client_id` label only
+appears on `failed_scim_tasks` and `failed_backchannel_logouts`, where it carries the ids of
+static clients, while dynamic and ephemeral clients collapse into the `$dynamic` and `$ephemeral`
+placeholders, so the series budget stays bounded.
+
+Tracked route responses count towards `responses{code}` per individual code — 400, 401, 403,
+404, 405, 500, 502, 503 and 504 — while every response also counts towards its status class
+under `responses{class}` as `2xx`, `3xx`, `4xx` or `5xx`. Requests count per origin class, but
+only cross-site ones, because same-origin traffic carries no additional browser security signal
+worth a series.
+
+Request latency histograms report bucket edges and a `_sum` in milliseconds under
+`req_latency_ms` and `req_latency_hashing_ms`, without a `_count` variant, because it derives
+from the buckets on the scrape consumer side.
+
+Client-side proof-of-work solve durations report bucket edges and a `_sum` in milliseconds under
+`pow_solve_dur_ms`, recorded from the optional duration that the authorize and registration
+requests carry, which includes the web worker start and message passing.
+
+```toml
+[metrics]
+# A bearer token that authorizes `/metrics` scrapes. A scrape can also
+# authenticate with the Basic Auth credentials from `basic_auth`, or with an
+# admin session or an API key with `Events` read rights. When unset, Rauthy
+# generates a random token at startup and logs it. Set it to `$SECRETS` to
+# read the value from the secrets file.
+#
+# default: generated
+# overwritten by: METRICS_BEARER_TOKEN
+bearer_token = '123SuperSafeToken'
+
+# Basic Auth credentials for `/metrics` scrapes in the form of
+# `<username>:<password>`, handy for debugging the endpoint in the browser.
+# Rauthy stores it base64 encoded and compares it as-is on every scrape,
+# without hashing, since metrics are not sensitive data and a scrape must
+# stay fast. Set it to `$SECRETS` to read the value from the secrets file.
+#
+# default: unset
+# overwritten by: METRICS_BASIC_AUTH
+basic_auth = 'admin:123SuperSafe'
+```
+
+[#2149](https://github.com/sebadob/rauthy/pull/2149)
 
 ## v0.38.5
 

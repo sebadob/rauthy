@@ -133,6 +133,25 @@ impl SessionState {
 
 // CRUD
 impl Session {
+    pub async fn find_active_count() -> Result<i64, ErrorResponse> {
+        let client = DB::hql();
+        let sql = sql!("SELECT COUNT(*) AS count FROM sessions WHERE state = 'auth' AND exp > $1");
+        let now = Utc::now().timestamp();
+        let count: i64 = if is_hiqlite() {
+            client
+                .query_raw(sql, params!(now))
+                .await?
+                .remove(0)
+                .get("count")
+        } else {
+            DB::pg_query_rows(sql, &[&now], 1)
+                .await?
+                .remove(0)
+                .get("count")
+        };
+        Ok(count)
+    }
+
     pub async fn delete(self) -> Result<(), ErrorResponse> {
         let sql = sql!("DELETE FROM sessions WHERE id = $1");
         if is_hiqlite() {

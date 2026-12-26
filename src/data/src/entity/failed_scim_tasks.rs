@@ -74,6 +74,26 @@ pub struct FailedScimTask {
 }
 
 impl FailedScimTask {
+    pub async fn find_count_grouped_by_client() -> Result<Vec<(String, i64)>, ErrorResponse> {
+        let sql =
+            sql!("SELECT client_id, COUNT(*) AS count FROM failed_scim_tasks GROUP BY client_id");
+        let counts = if is_hiqlite() {
+            DB::hql()
+                .query_raw(sql, params!())
+                .await?
+                .into_iter()
+                .map(|mut row| (row.get("client_id"), row.get("count")))
+                .collect()
+        } else {
+            DB::pg_query_rows(sql, &[], 10)
+                .await?
+                .into_iter()
+                .map(|row| (row.get("client_id"), row.get("count")))
+                .collect()
+        };
+        Ok(counts)
+    }
+
     pub async fn upsert(action: &ScimAction, client_id: &str) -> Result<(), ErrorResponse> {
         let sql = sql!(
             r"

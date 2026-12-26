@@ -22,7 +22,9 @@ use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 use tracing::warn;
 
 #[tracing::instrument(
@@ -230,6 +232,8 @@ pub async fn grant_type_authorization_code(
     if client.is_dynamic() {
         ClientDyn::update_used(&client.id).await?;
     }
+
+    TOKENS_ISSUED[TokenFlow::AuthorizationCode as usize].fetch_add(1, Ordering::Relaxed);
 
     if RauthyConfig::get().vars.events.generate_token_issued {
         Event::token_issued("authorization_code", &client.id, Some(&user.email))

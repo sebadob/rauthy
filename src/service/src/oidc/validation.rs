@@ -23,7 +23,9 @@ use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{JwtRefreshClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
+use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::ops::Add;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tracing::{debug, error, warn};
 
@@ -472,6 +474,8 @@ async fn rotate_refresh_token(
             Some(replacement_id) => rt.finish_rotation(replacement_id).await?,
         },
     }
+
+    TOKENS_ISSUED[TokenFlow::Refresh as usize].fetch_add(1, Ordering::Relaxed);
 
     if RauthyConfig::get().vars.events.generate_token_issued {
         Event::token_issued("refresh", &client.id, Some(&user.email))

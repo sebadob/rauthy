@@ -24,6 +24,7 @@ mod i18n;
 mod idp_hint;
 mod jwks_mldsa;
 mod logout_redirect;
+mod metrics;
 mod mfa_admin_assurance;
 mod mfa_select;
 mod otp_email_secret;

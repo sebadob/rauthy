@@ -16,6 +16,7 @@ rauthy-common = { path = "../common" }
 rauthy-derive = { path = "../macros" }
 rauthy-error = { path = "../error" }
 rauthy-i18n = { path = "../i18n" }
+rauthy-metrics = { path = "../metrics" }
 rauthy-notify = { path = "../notify" }
 
 accept-language = { workspace = true }
@@ -32,7 +33,7 @@ chrono = { workspace = true }
 chrono-tz = { workspace = true }
 cidr = { workspace = true }
 constant_time_eq = { workspace = true }
-cron = { workspace = true }
+croner = { workspace = true }
 cryptr = { workspace = true }
 dashmap = { workspace = true }
 deadpool = { workspace = true }
@@ -49,6 +50,7 @@ hiqlite = { workspace = true }
 hmac-sha256 = { workspace = true }
 image = { workspace = true }
 itertools = { workspace = true }
+jiff = { workspace = true }
 lettre = { workspace = true }
 maxminddb = { workspace = true }
 mime = { workspace = true }

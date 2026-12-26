@@ -1,5 +1,6 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
+use jiff::ZonedDateTime;
 use std::time::Duration;
 use tokio::time;
 use tracing::{error, info};
@@ -15,6 +16,7 @@ mod ip_geo_db;
 mod issued_tokens;
 mod jwks;
 mod magic_links;
+
 mod passwords;
 mod scim_tasks;
 mod sessions;
@@ -50,19 +52,23 @@ pub fn spawn() {
 }
 
 /// sleeps until the next scheduled event
-pub async fn sleep_schedule_next(schedule: &cron::Schedule) {
+pub async fn sleep_schedule_next(schedule: &croner::Cron) {
     // this 10 sec sleep is done to prevent an overlap with the calculation in some cases
     time::sleep(Duration::from_secs(10)).await;
 
-    let Some(next) = schedule.upcoming(chrono::Local).next() else {
-        error!(
-            ?schedule,
-            "cron schedule has no future occurrence - scheduler stops"
-        );
-        return std::future::pending().await;
+    // in the local time zone of the host
+    let now = ZonedDateTime::now();
+    let next = match schedule.find_next_occurrence(&now, false) {
+        Ok(next) => next,
+        Err(err) => {
+            error!(
+                schedule = schedule.as_str(),
+                ?err,
+                "cron schedule has no future occurrence - scheduler stops"
+            );
+            return std::future::pending().await;
+        }
     };
-    let until = next.signed_duration_since(chrono::Local::now());
 
-    // we are adding a future date here --> safe to cast from i64 to u64
-    time::sleep(Duration::from_secs(until.num_seconds() as u64)).await;
+    time::sleep(now.duration_until(&next).unsigned_abs()).await;
 }

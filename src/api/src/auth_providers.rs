@@ -22,6 +22,7 @@ use rauthy_data::entity::theme::ThemeCssFull;
 use rauthy_data::entity::users::User;
 use rauthy_data::html::HtmlCached;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::POW_SOLVE_DURATION;
 use rauthy_service::oidc::auth_providers;
 use rauthy_service::oidc::auth_providers::login_start::ProviderLoginStart;
 use spow::pow::Pow;
@@ -158,6 +159,11 @@ pub async fn post_provider_login(
     payload.validate()?;
 
     let challenge = Pow::validate(&payload.pow)?;
+    if let Some(dur_ms) = payload.pow_solve_dur_ms
+        && dur_ms >= 0
+    {
+        POW_SOLVE_DURATION.record(u64::try_from(dur_ms).unwrap_or(u64::MAX));
+    }
     PowEntity::check_prevent_reuse(challenge.to_string()).await?;
 
     let lang = Language::try_from(&req).unwrap_or_default();
@@ -584,6 +590,12 @@ pub async fn post_provider_link(
 ) -> Result<HttpResponse, ErrorResponse> {
     let session_id = principal.validate_session_auth()?.id.clone();
     payload.validate()?;
+
+    if let Some(dur_ms) = payload.pow_solve_dur_ms
+        && dur_ms >= 0
+    {
+        POW_SOLVE_DURATION.record(u64::try_from(dur_ms).unwrap_or(u64::MAX));
+    }
 
     if payload.provider_id != provider_id.as_str() {
         return Err(ErrorResponse::new(

@@ -99,6 +99,7 @@ async fn login(email: &str, password: &str, session: &HeaderMap) -> reqwest::Res
     let backend = get_backend_url();
     let challenge = base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes()));
     let req = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(email.to_string()),
         password: Some(password.to_string()),
         pow: get_solved_pow().await,

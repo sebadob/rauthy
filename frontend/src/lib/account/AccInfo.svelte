@@ -79,10 +79,11 @@
     async function providerLoginPkce(id: string, pkce_challenge: string) {
         isLoading = true;
 
-        let pow = (await fetchSolvePow()) || '';
+        let solved = await fetchSolvePow();
         let payload: ProviderLoginRequest = {
             email: user.email,
-            pow,
+            pow: solved.pow || '',
+            pow_solve_dur_ms: solved.durMs,
             client_id: 'rauthy',
             redirect_uri: window.location.href,
             provider_id: id,

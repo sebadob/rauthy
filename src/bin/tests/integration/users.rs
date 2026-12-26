@@ -309,6 +309,7 @@ async fn test_password_reset_always_ok() -> Result<(), Box<dyn Error>> {
         email: user.user.email.clone(),
         redirect_uri: None,
         pow: get_solved_pow().await,
+        pow_solve_dur_ms: None,
     };
     let url = format!("{}/users/request_reset", get_backend_url());
     let res = client
@@ -1439,6 +1440,7 @@ async fn test_user_consent_login() -> Result<(), Box<dyn Error>> {
     };
     let login = async |headers: &HeaderMap, scopes: &[&str], consent: Option<LoginConsent>| {
         let req = LoginRequest {
+            pow_solve_dur_ms: None,
             email: Some(email.to_string()),
             password: Some(USER_PASSWORD.to_string()),
             pow: get_solved_pow().await,
@@ -1847,6 +1849,7 @@ async fn test_user_consent_resource() -> Result<(), Box<dyn Error>> {
     let headers = cookie_csrf_headers_from_res(expect_status!(res, 200)).await?;
     let login = async |scopes: &[&str], resource: Option<&str>, consent: Option<LoginConsent>| {
         let req = LoginRequest {
+            pow_solve_dur_ms: None,
             email: Some(email.to_string()),
             password: Some(USER_PASSWORD.to_string()),
             pow: get_solved_pow().await,
@@ -2129,6 +2132,7 @@ async fn test_user_consents_revoke_all() -> Result<(), Box<dyn Error>> {
             .post(&url_authorize)
             .headers(resource_session.clone())
             .json(&LoginRequest {
+                pow_solve_dur_ms: None,
                 email: Some(email.to_string()),
                 password: Some(USER_PASSWORD.to_string()),
                 pow: get_solved_pow().await,

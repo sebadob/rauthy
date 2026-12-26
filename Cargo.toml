@@ -24,9 +24,9 @@ lto = false
 strip = false
 
 [patch.crates-io]
-# hiqlite = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite" }
-# hiqlite-derive = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-derive" }
-# hiqlite-wal = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-wal" }
+hiqlite = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite" }
+hiqlite-derive = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-derive" }
+hiqlite-wal = { git = "https://github.com/sebadob/hiqlite.git", branch = "main", package = "hiqlite-wal" }
 # spow = { path = "../spow" }
 
 [workspace.dependencies]
@@ -34,7 +34,6 @@ accept-language = "3"
 actix-multipart = "0.8"
 actix-web = { version = "4.24", features = ["rustls-0_23"] }
 actix-sse = "0.4"
-actix-web-prom = "0.10"
 ahash = "0.8.12"
 ammonia = "4.1"
 arc-swap = "1.7"
@@ -62,7 +61,7 @@ cidr = "0.3.0"
 clap = { version = "4.6", features = ["derive", "env"] }
 colored = "3"
 constant_time_eq = "0.6"
-cron = "0.17"
+croner = { version = "5.1", default-features = false, features = ["std", "jiff"] }
 cryptr = { version = "0.13", features = ["s3", "streaming"] }
 dashmap = "6.2.1"
 css-color = "0.2"
@@ -95,6 +94,7 @@ image = { version = "0.25.1", default-features = false, features = [
   "webp",
 ] }
 itertools = "0.16"
+jiff = "1.1"
 lettre = { version = "0.11", default-features = false, features = [
   "builder",
   "smtp-transport",
@@ -114,7 +114,6 @@ percent-encoding = "2"
 phf = { version = "0.14.0", features = [] }
 phf_codegen = { version = "0.14.0", features = [] }
 postgres-types = { version = "0.2.6", features = ["derive"] }
-prometheus = "0.14"
 pulldown-cmark = "0.13"
 rand = "0.10"
 rand_core = { version = "0.10", features = [] }
@@ -163,9 +162,7 @@ time = { version = "0.3.47", features = [
   "parsing",
   "serde",
 ] }
-tls-hot-reload = { version = "0.4.1", default-features = false, features = [
-  "aws_lc_rs",
-] }
+tls-hot-reload = { version = "0.5.0", features = ["metadata"] }
 toml = "1"
 tracing = { version = "0.1", features = ["attributes"] }
 tracing-appender = "0.2.4"
@@ -179,6 +176,7 @@ tokio-postgres = { version = "0.7.10", features = ["with-chrono-0_4"] }
 tokio-postgres-rustls = { version = "0.14", features = [] }
 tokio-rustls = { version = "0.26", default-features = false }
 tokio-util = { version = "0.7.18", features = ["rt"] }
+url = "2"
 utoipa = { version = "6", features = ["actix_extras", "openapi_extensions"] }
 utoipa-swagger-ui = { version = "10.0.2", features = ["actix-web", "vendored"] }
 uuid = { version = "1.24.0", features = ["v4"] }

@@ -21,11 +21,12 @@ export async function execProviderLogin(
     localStorage.setItem(PKCE_VERIFIER_UPSTREAM, pkce.verifier);
 
     let pow = await fetchSolvePow();
-    if (!pow) {
+    if (!pow.pow) {
         console.error('Error generating PoW - are you in a secure browser context?');
         return;
     }
-    payload.pow = pow;
+    payload.pow = pow.pow;
+    payload.pow_solve_dur_ms = pow.durMs;
 
     let res = await fetchPost<string>('/auth/v1/providers/login', payload);
 

@@ -12,6 +12,8 @@ export interface DeviceVerifyRequest {
     user_code: string;
     /// Validation: PATTERN_URI
     pow: string;
+    /// Optional client-side PoW solve duration in milliseconds.
+    pow_solve_dur_ms?: number;
     /// pending - information about the request will be returned.
     /// accept - the device will get a Token Set
     /// decline - the code request will be deleted and rejected

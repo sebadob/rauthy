@@ -1,9 +1,8 @@
 use crate::sleep_schedule_next;
 use rauthy_data::database::DB;
 use rauthy_data::entity::pam::authorized_keys::AuthorizedKey;
-use rauthy_data::rauthy_config::RauthyConfig;
+use rauthy_data::rauthy_config::{RauthyConfig, parse_cron};
 use rauthy_error::ErrorResponse;
-use std::str::FromStr;
 use tracing::{debug, error};
 
 pub async fn cleanup_authorized_keys() {
@@ -30,7 +29,7 @@ pub async fn cleanup_authorized_keys() {
     }
 
     // sec min hour day_of_month month day_of_week year
-    let schedule = cron::Schedule::from_str("0 45 4 * * * *").unwrap();
+    let schedule = parse_cron("0 45 4 * * * *").unwrap();
 
     loop {
         sleep_schedule_next(&schedule).await;

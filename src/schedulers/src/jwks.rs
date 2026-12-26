@@ -5,10 +5,9 @@ use rauthy_common::constants::{IDX_JWK_KID, IDX_JWKS};
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::{Cache, DB};
 use rauthy_data::entity::jwk::{JWKS, Jwk};
-use rauthy_data::rauthy_config::RauthyConfig;
+use rauthy_data::rauthy_config::{RauthyConfig, parse_cron};
 use std::collections::HashSet;
 use std::ops::Sub;
-use std::str::FromStr;
 use std::time::Duration;
 use tokio::time;
 use tracing::{debug, error, info};
@@ -16,16 +15,7 @@ use tracing::{debug, error, info};
 /// Auto-Rotates JWKS
 pub async fn jwks_auto_rotate() {
     // sec min hour day_of_month month day_of_week year
-    let schedule = {
-        cron::Schedule::from_str(
-            RauthyConfig::get()
-                .vars
-                .lifetimes
-                .jwk_autorotate_cron
-                .as_ref(),
-        )
-        .unwrap()
-    };
+    let schedule = parse_cron(&RauthyConfig::get().vars.lifetimes.jwk_autorotate_cron).unwrap();
 
     loop {
         sleep_schedule_next(&schedule).await;

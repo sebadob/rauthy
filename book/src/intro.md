@@ -224,7 +224,7 @@ more secure) and how many concurrent logins at the exact same time you need to s
 - [x] App version update checker
 - [x] SwaggerUI documentation
 - [x] Configurable E-Mail templates for NewPassword + ResetPassword events
-- [x] Prometheus `/metrics` endpoint on separate port
+- [x] Prometheus `/metrics` endpoint
 - [x] No-Setup migrations between different databases (Yes, even
   between [Hiqlite](https://github.com/sebadob/hiqlite)
   and Postgres)
