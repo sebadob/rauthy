@@ -116,6 +116,8 @@ You can change this behavior with the following setting:
 # In a HA deployment, this job will only be executed on the current cache
 # leader at that time.
 # Format: "sec min hour day_of_month month day_of_week year"
+# Seconds and year are optional. Day-of-week numbers follow standard
+# cron: 0 and 7 are Sunday, 1 is Monday. Names like `Mon-Fri` work too.
 #
 # default: "0 30 3 1 * * *"
 # overwritten by: JWK_AUTOROTATE_CRON

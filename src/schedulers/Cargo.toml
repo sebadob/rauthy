@@ -14,8 +14,9 @@ rauthy-service = { path = "../service" }
 
 actix-web = { workspace = true }
 chrono = { workspace = true }
-cron = { workspace = true }
+croner = { workspace = true }
 hiqlite = { workspace = true }
+jiff = { workspace = true }
 reqwest = { workspace = true }
 semver = { workspace = true }
 tracing = { workspace = true }

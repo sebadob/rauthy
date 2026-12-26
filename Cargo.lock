@@ -1361,6 +1361,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "croner"
+version = "5.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ce2669da8c43cfc155b0dd009b7e179e9b38ced20406300f5fe109e7f62d0c1"
+dependencies = [
+ "chrono",
+ "jiff 1.1.1",
+ "serde",
+]
+
+[[package]]
 name = "crossbeam"
 version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4888,7 +4899,7 @@ dependencies = [
  "cidr",
  "clap",
  "colored",
- "cron",
+ "croner",
  "cryptr",
  "dotenvy",
  "ed25519-compact",
@@ -4999,7 +5010,7 @@ dependencies = [
  "chrono-tz",
  "cidr",
  "constant_time_eq",
- "cron",
+ "croner",
  "cryptr",
  "dashmap",
  "deadpool",
@@ -5016,6 +5027,7 @@ dependencies = [
  "hmac-sha256",
  "image",
  "itertools 0.16.0",
+ "jiff 1.1.1",
  "lettre",
  "maxminddb",
  "mime",
@@ -5238,8 +5250,9 @@ version = "0.38.5"
 dependencies = [
  "actix-web",
  "chrono",
- "cron",
+ "croner",
  "hiqlite",
+ "jiff 1.1.1",
  "rauthy-common",
  "rauthy-data",
  "rauthy-error",
