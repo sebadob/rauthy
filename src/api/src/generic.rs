@@ -571,7 +571,10 @@ pub async fn get_ready() -> impl Responder {
 /// This handler is registered for every standard HTTP method (see server.rs), so that
 /// non-GET scan requests (POST/PUT/...) are also caught by the pre-blacklisting instead of
 /// just receiving a 405 Method Not Allowed.
-pub async fn catch_all(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn catch_all(
+    req: HttpRequest,
+    principal: Option<ReqPrincipal>,
+) -> Result<HttpResponse, ErrorResponse> {
     let path = req.path();
     let ip = real_ip_from_req(&req)?;
 
@@ -611,8 +614,25 @@ pub async fn catch_all(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> 
         ));
     }
 
+    let location: &'static str = if path == "/" && req.method() == actix_web::http::Method::GET {
+        let dashboard = &RauthyConfig::get().vars.clients_dashboard;
+        if dashboard.root_redirect
+            && !dashboard.disable
+            && (!dashboard.session_guard
+                || principal
+                    .as_ref()
+                    .is_some_and(|p| p.validate_session_auth().is_ok()))
+        {
+            "/auth/v1/dashboard"
+        } else {
+            "/auth/v1/"
+        }
+    } else {
+        "/auth/v1/"
+    };
+
     Ok(HttpResponse::MovedPermanently()
-        .insert_header((header::LOCATION, HeaderValue::from_static("/auth/v1/")))
+        .insert_header((header::LOCATION, HeaderValue::from_static(location)))
         .finish())
 }
 

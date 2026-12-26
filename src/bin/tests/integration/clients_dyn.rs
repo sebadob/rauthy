@@ -280,6 +280,19 @@ async fn test_dynamic_client() -> Result<(), Box<dyn Error>> {
     assert_ne!(resp.registration_access_token, token_old);
     // we changed token_endpoint_auth_method -> should be a confidential client now
     assert!(resp.client_secret.is_some());
+
+    let res = client
+        .get(format!("{backend_url}/dashbord_data"))
+        .headers(get_auth_headers().await?)
+        .send()
+        .await?;
+    let items = expect_status_json!(res, 200, Vec<serde_json::Value>);
+    assert!(
+        !items
+            .iter()
+            .any(|c| c.get("id").and_then(|v| v.as_str()) == Some(resp.client_id.as_str())),
+        "an open dynamic client must not appear on the dashboard: {items:?}"
+    );
     assert_eq!(resp.client_name, payload.client_name);
     assert!(resp.grant_types.contains(&GrantType::AuthorizationCode));
     assert!(resp.grant_types.contains(&GrantType::RefreshToken));

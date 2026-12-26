@@ -62,6 +62,7 @@ const backend = 'http://127.0.0.1:8080';
             '/auth/v1/oidc/sessioninfo': backend,
             '/auth/v1/oidc/token': backend,
             '/auth/v1/clients': backend,
+            '/auth/v1/dashbord_data': backend,
             '/auth/v1/email': backend,
             '/auth/v1/encryption/keys': backend,
             '/auth/v1/encryption/migrate': backend,

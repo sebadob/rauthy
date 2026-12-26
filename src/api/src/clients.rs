@@ -15,12 +15,13 @@ use rauthy_api_types::forward_auth::{ForwardAuthCallbackParams, ForwardAuthParam
 use rauthy_api_types::generic::LogoParams;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
-use rauthy_data::entity::clients::{Client, validate_dyn_client_redirect_uri};
+use rauthy_data::entity::clients::{Client, DashboardClient, validate_dyn_client_redirect_uri};
 use rauthy_data::entity::clients_dyn::ClientDyn;
 use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::failed_backchannel_logout::FailedBackchannelLogout;
 use rauthy_data::entity::logos::{Logo, LogoRes, LogoType};
 use rauthy_data::entity::user_login_states::UserLoginState;
+use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::oidc::{helpers, logout};
@@ -60,6 +61,56 @@ pub async fn get_clients(principal: ReqPrincipal) -> Result<HttpResponse, ErrorR
     }
 
     Ok(HttpResponse::Ok().json(res))
+}
+
+/// Returns dashboard clients from the cached client query rows.
+///
+/// Anonymous requests only receive clients without a group prefix restriction. Authenticated
+/// requests only receive clients their user can access.
+#[utoipa::path(
+    get,
+    path = "/dashbord_data",
+    tag = "clients",
+    responses((status = 200, description = "Ok", body = [DashboardClient])),
+)]
+#[get("/dashbord_data")]
+pub async fn get_dashboard_data(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+    let config = &RauthyConfig::get().vars.clients_dashboard;
+
+    if config.disable {
+        return Ok(HttpResponse::NotFound().finish());
+    }
+    let has_auth_session = principal.validate_session_auth().is_ok();
+    if config.session_guard && !has_auth_session {
+        return Ok(HttpResponse::Unauthorized().finish());
+    }
+
+    let mut clients = DashboardClient::find_all().await?;
+    if clients.is_empty() {
+        return Ok(HttpResponse::NotFound().finish());
+    }
+
+    if has_auth_session {
+        // Session is authenticated, which means it always exists and always has a `user_id`.
+        let session = principal.into_inner().session.unwrap();
+        let user = User::find(session.user_id.unwrap()).await?;
+        let mut groups = user.get_groups();
+        groups.sort_unstable();
+
+        clients.retain(|c| match &c.restrict_group_prefix {
+            Some(prefix) => {
+                // Matching prefixes are contiguous in sorted groups, so a lower-bound lookup
+                // suffices.
+                let idx = groups.partition_point(|g| g.as_str() < prefix.as_str());
+                groups.get(idx).is_some_and(|g| g.starts_with(prefix))
+            }
+            None => true,
+        });
+    } else {
+        clients.retain(|c| c.restrict_group_prefix.is_none());
+    }
+
+    Ok(HttpResponse::Ok().json(clients))
 }
 
 /// Returns a single OIDC clients by its *id* with all information's, except for the client secret.

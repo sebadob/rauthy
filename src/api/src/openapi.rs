@@ -73,6 +73,7 @@ use utoipa::{OpenApi, openapi};
         blacklist::post_blacklist,
         blacklist::delete_blacklist,
 
+        clients::get_dashboard_data,
         clients::get_clients,
         clients::get_client_by_id,
         clients::get_client_favicon,
@@ -277,6 +278,7 @@ use utoipa::{OpenApi, openapi};
     ),
     components(
         schemas(
+            entity::clients::DashboardClient,
             entity::fed_cm::FedCMAccount,
             entity::fed_cm::FedCMAccounts,
             entity::fed_cm::FedCMIdPBranding,

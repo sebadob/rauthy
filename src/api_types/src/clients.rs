@@ -528,7 +528,7 @@ mod tests {
         .validate()
         .unwrap();
 
-        for empty_host in ["com.example.app:/home", "app.immich:///home"] {
+        for empty_host in ["", "com.example.app:/home", "app.immich:///home"] {
             assert!(
                 base(Some(empty_host), None).validate().is_err(),
                 "{empty_host}"
