@@ -37,6 +37,10 @@ impl IpBlacklist {
         Ok(DB::hql().get_snapshot(Cache::IpBlacklist).await?)
     }
 
+    pub async fn count() -> Result<i64, ErrorResponse> {
+        Ok(DB::hql().cache_len(Cache::IpBlacklist).await? as i64)
+    }
+
     pub async fn delete(ip: String) -> Result<(), ErrorResponse> {
         DB::hql().delete(Cache::IpBlacklist, ip).await?;
         Ok(())

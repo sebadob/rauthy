@@ -1,0 +1,14 @@
+[package]
+name = "rauthy-metrics"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description.workspace = true
+
+[dependencies]
+tls-hot-reload = { workspace = true }
+url = { workspace = true }
+
+[lints]
+workspace = true

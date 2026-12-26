@@ -142,6 +142,7 @@ async fn auth_code(client_id: &str, user_email: &str) -> Result<String, Box<dyn 
         &response_type=code&code_challenge={challenge}&code_challenge_method=S256"
     );
     let req = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(user_email.to_string()),
         password: Some(USER_PASSWORD.to_string()),
         pow: get_solved_pow().await,

@@ -115,12 +115,18 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
     tokio::time::sleep(CLAIM_TTL + Duration::from_secs(1)).await;
     let requests_before = state.count.load(Ordering::SeqCst);
     let res = post_logout(&http, &unknown_token).await?;
-    expect_status!(res, 500);
+    let body = expect_status!(res, 500).text().await?;
     assert_eq!(
         state.count.load(Ordering::SeqCst),
         requests_before + 1,
         "the failed fetch must be attempted exactly once"
     );
+    // The endpoint is unauthenticated, and the URL may contain credentials.
+    assert!(
+        !body.contains(&format!("http://127.0.0.1:{port}/jwks")),
+        "{body}"
+    );
+    assert!(body.contains("Error fetching remote JWKS"), "{body}");
     let res = post_logout(&http, &unknown_token).await?;
     expect_status!(res, 500);
     assert_eq!(
@@ -129,13 +135,35 @@ async fn test_bcl_logout_validation() -> Result<(), Box<dyn Error>> {
         "the claim must gate the retry within its TTL"
     );
 
-    // Cleanup: provider, client, user.
-    let res = http
-        .delete(format!("{}/providers/{}", backend, provider.id))
-        .headers(admin.clone())
-        .send()
-        .await?;
-    expect_status!(res, 200);
+    // The same for a JWKS server that cannot be reached: nothing listens on the reserved port 1.
+    let closed_port = 1;
+    let unreachable = create_provider(&http, &admin, closed_port, &test_client.id).await?;
+    let token = LogoutToken::new(
+        &unreachable.issuer,
+        &test_client.id,
+        Some(&user.id),
+        None,
+        120,
+    )
+    .into_token_with_kp(&key_pair)
+    .unwrap();
+    let res = post_logout(&http, &token).await?;
+    let body = expect_status!(res, 500).text().await?;
+    assert!(
+        !body.contains(&format!("http://127.0.0.1:{closed_port}/jwks")),
+        "{body}"
+    );
+    assert!(body.contains("Error fetching remote JWKS"), "{body}");
+
+    // Cleanup: providers, client, user.
+    for provider in [provider, unreachable] {
+        let res = http
+            .delete(format!("{}/providers/{}", backend, provider.id))
+            .headers(admin.clone())
+            .send()
+            .await?;
+        expect_status!(res, 200);
+    }
     delete_test_client(&test_client.id).await?;
     delete_user(&admin, &email).await?;
 
@@ -229,7 +257,14 @@ async fn test_bcl_logout_remote_key_sets() -> Result<(), Box<dyn Error>> {
                     .into_token_with_kp(signer)
                     .unwrap();
             let res = post_logout(&http, &token).await?;
-            assert_eq!(res.status(), status, "{name}: {}", res.text().await?);
+            let res_status = res.status();
+            let body = res.text().await?;
+            assert_eq!(res_status, status, "{name}: {body}");
+            // The endpoint is unauthenticated, and the URL may contain credentials.
+            assert!(
+                !body.contains(&format!("http://127.0.0.1:{port}/jwks")),
+                "{name}: {body}"
+            );
         }
         assert_eq!(state.count.load(Ordering::SeqCst), 1, "{name}");
         providers.push(provider);

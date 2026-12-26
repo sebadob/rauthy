@@ -108,6 +108,8 @@ export interface ProviderLoginRequest {
     pkce_challenge: string;
 
     pow: string;
+    /// Optional client-side PoW solve duration in milliseconds.
+    pow_solve_dur_ms?: number;
 
     /// Validation: PATTERN_ATPROTO_ID
     handle?: string;

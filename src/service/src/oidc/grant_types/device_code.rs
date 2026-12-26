@@ -12,9 +12,11 @@ use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::ErrorResponse;
+use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::borrow::Cow;
 use std::net::IpAddr;
 use std::ops::{Add, Sub};
+use std::sync::atomic::Ordering;
 use tracing::{debug, error, warn};
 
 /// Return a [TokenSet](crate::models::response::TokenSet) for the `device_code` flow
@@ -243,6 +245,8 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
                 });
             }
         };
+
+        TOKENS_ISSUED[TokenFlow::DeviceCode as usize].fetch_add(1, Ordering::Relaxed);
 
         if RauthyConfig::get().vars.events.generate_token_issued
             && let Err(err) = Event::token_issued("device_code", &client.id, Some(&user.email))
