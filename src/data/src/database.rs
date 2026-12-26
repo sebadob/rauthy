@@ -715,13 +715,11 @@ pub(crate) fn init_test_hiqlite() {
             rt.block_on(async move {
                 let _ = rauthy_common::DB_TYPE.set(rauthy_common::DbType::Hiqlite);
 
-                let free_port = || {
-                    std::net::TcpListener::bind("127.0.0.1:0")
-                        .unwrap()
-                        .local_addr()
-                        .unwrap()
-                        .port()
-                };
+                // `nextest` runs each test in its own process, so the PID keeps parallel nodes
+                // apart. The range is below the ephemeral ports, which the OS may
+                // assign to any other socket before hiqlite binds them.
+                let port_raft = 20_000 + (std::process::id() % 5_000) * 2;
+                let port_api = port_raft + 1;
                 let nanos = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
@@ -735,8 +733,8 @@ pub(crate) fn init_test_hiqlite() {
                     node_id: 1,
                     nodes: vec![hiqlite::Node {
                         id: 1,
-                        addr_raft: format!("127.0.0.1:{}", free_port()),
-                        addr_api: format!("127.0.0.1:{}", free_port()),
+                        addr_raft: format!("127.0.0.1:{port_raft}"),
+                        addr_api: format!("127.0.0.1:{port_api}"),
                     }],
                     listen_addr_api: "127.0.0.1".into(),
                     listen_addr_raft: "127.0.0.1".into(),
