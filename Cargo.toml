@@ -61,7 +61,7 @@ cidr = "0.3.0"
 clap = { version = "4.6", features = ["derive", "env"] }
 colored = "3"
 constant_time_eq = "0.6"
-cron = "0.17"
+croner = { version = "5.1", default-features = false, features = ["std", "jiff"] }
 cryptr = { version = "0.13", features = ["s3", "streaming"] }
 dashmap = "6.2.1"
 css-color = "0.2"
@@ -94,6 +94,7 @@ image = { version = "0.25.1", default-features = false, features = [
   "webp",
 ] }
 itertools = "0.16"
+jiff = "1.1"
 lettre = { version = "0.11", default-features = false, features = [
   "builder",
   "smtp-transport",
