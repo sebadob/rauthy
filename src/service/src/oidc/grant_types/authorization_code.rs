@@ -190,7 +190,9 @@ pub async fn grant_type_authorization_code(
 
     // The session is loaded before issuance so the tokens carry its assurance level.
     let session = if let Some(sid) = code.session_id.clone() {
-        Some(Session::find(sid).await?)
+        let session = Session::find(sid).await?;
+        validate_session_user(&session, &code.user_id)?;
+        Some(session)
     } else {
         None
     };
@@ -243,4 +245,47 @@ pub async fn grant_type_authorization_code(
     // No location check here, this is done in `POST /authorize` already
 
     Ok((token_set, headers))
+}
+
+fn validate_session_user(session: &Session, code_user_id: &str) -> Result<(), ErrorResponse> {
+    if session.user_id.as_deref() != Some(code_user_id) {
+        warn!(
+            session_user_id = ?session.user_id,
+            code_user_id,
+            "authorization code user does not match the session user"
+        );
+        return Err(ErrorResponse::new(
+            ErrorResponseType::Unauthorized,
+            "The session is not linked to the user of this authorization code",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_session_user;
+    use rauthy_data::entity::sessions::Session;
+    use std::time::Duration;
+
+    #[test]
+    fn code_redemption_requires_the_session_user() {
+        let mut session = Session::new(Duration::from_secs(60), None);
+        assert!(
+            validate_session_user(&session, "user_a").is_err(),
+            "an unlinked session must be rejected"
+        );
+
+        session.user_id = Some("user_a".to_string());
+        assert!(
+            validate_session_user(&session, "user_a").is_ok(),
+            "the matching session user must be accepted"
+        );
+
+        session.user_id = Some("user_b".to_string());
+        assert!(
+            validate_session_user(&session, "user_a").is_err(),
+            "a different session user must be rejected"
+        );
+    }
 }
