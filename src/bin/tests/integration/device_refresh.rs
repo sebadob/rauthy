@@ -12,13 +12,14 @@ use crate::common::{
     update_request,
 };
 use crate::{expect_status, expect_status_json};
+use rauthy_api_types::api_keys::{AccessGroup, AccessRights, ApiKeyAccess, ApiKeyRequest};
 use rauthy_api_types::clients::{NewClientRequest, UpdateClientRequest};
 use rauthy_api_types::oidc::{GrantType, TokenRequest};
 use rauthy_common::utils::new_store_id;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::token_set::TokenSet;
 use reqwest::Response;
-use reqwest::header::HeaderMap;
+use reqwest::header::{AUTHORIZATION, HeaderMap};
 use std::error::Error;
 use std::time::Duration;
 
@@ -99,6 +100,30 @@ impl DeviceClient {
             ..Default::default()
         }
     }
+}
+
+/// Creates a Users-scoped API key and returns its name and Authorization header value.
+async fn create_device_api_key(
+    http: &reqwest::Client,
+    admin: &HeaderMap,
+    rights: Vec<AccessRights>,
+) -> Result<(String, String), Box<dyn Error>> {
+    let payload = ApiKeyRequest {
+        name: new_store_id(),
+        exp: None,
+        access: vec![ApiKeyAccess {
+            group: AccessGroup::Users,
+            access_rights: rights,
+        }],
+    };
+    let res = http
+        .post(format!("{}/api_keys", get_backend_url()))
+        .headers(admin.clone())
+        .json(&payload)
+        .send()
+        .await?;
+    let secret = expect_status!(res, 200).text().await?;
+    Ok((payload.name, format!("API-Key {secret}")))
 }
 
 /// Runs a full device authorization grant, approved by `user`, and returns its tokens. The device
@@ -381,6 +406,87 @@ async fn test_device_name_from_device_request() -> Result<(), Box<dyn Error>> {
         );
     }
 
+    client.delete().await?;
+    user.delete().await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_device_api_key_read_and_revoke_authorization() -> Result<(), Box<dyn Error>> {
+    let admin = get_auth_headers().await?;
+    let http = device_http()?;
+    let client = DeviceClient::new().await?;
+    let user = DeviceUser::new("device-api-key").await?;
+    let initial = device_login(&http, &client, &user, None).await?;
+    let claims = decode_claims(&initial.access_token);
+    let device_id = claims["did"].as_str().unwrap().to_string();
+    let user_id = claims["sub"].as_str().unwrap().to_string();
+    let url = format!("{}/users/{user_id}/devices", get_backend_url());
+
+    let res = http.get(&url).send().await?;
+    expect_status!(res, 401);
+
+    let (read_key_name, read_key) =
+        create_device_api_key(&http, &admin, vec![AccessRights::Read]).await?;
+    let (delete_key_name, delete_key) =
+        create_device_api_key(&http, &admin, vec![AccessRights::Delete]).await?;
+
+    let res = http
+        .get(&url)
+        .header(AUTHORIZATION, &read_key)
+        .send()
+        .await?;
+    let devices = expect_status_json!(res, 200, Vec<serde_json::Value>);
+    assert!(
+        devices
+            .iter()
+            .any(|device| device["id"].as_str() == Some(device_id.as_str()))
+    );
+
+    let res = http
+        .delete(&url)
+        .header(AUTHORIZATION, &read_key)
+        .json(&serde_json::json!({ "device_id": device_id.clone() }))
+        .send()
+        .await?;
+    expect_status!(res, 403);
+
+    let res = http
+        .get(&url)
+        .header(AUTHORIZATION, &delete_key)
+        .send()
+        .await?;
+    expect_status!(res, 403);
+
+    let res = http
+        .delete(&url)
+        .header(AUTHORIZATION, &delete_key)
+        .json(&serde_json::json!({ "device_id": device_id.clone() }))
+        .send()
+        .await?;
+    expect_status!(res, 200);
+
+    let res = http
+        .get(&url)
+        .header(AUTHORIZATION, &read_key)
+        .send()
+        .await?;
+    let devices = expect_status_json!(res, 200, Vec<serde_json::Value>);
+    let device = devices
+        .iter()
+        .find(|device| device["id"].as_str() == Some(device_id.as_str()))
+        .expect("the revoked device row remains readable");
+    assert!(device["refresh_exp"].is_null());
+
+    for name in [read_key_name, delete_key_name] {
+        let res = http
+            .delete(format!("{}/api_keys/{name}", get_backend_url()))
+            .headers(admin.clone())
+            .send()
+            .await?;
+        expect_status!(res, 200);
+    }
     client.delete().await?;
     user.delete().await?;
 

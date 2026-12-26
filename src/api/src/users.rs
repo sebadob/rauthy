@@ -1060,7 +1060,26 @@ pub async fn delete_user_picture(
     Ok(HttpResponse::Ok().finish())
 }
 
+/// Authorizes DeviceEntity access for a scoped Users API key or the existing session path.
+/// A key without the requested right is rejected even when a session is also present.
+fn validate_device_access(
+    principal: &Principal,
+    user_id: &str,
+    rights: AccessRights,
+) -> Result<(), ErrorResponse> {
+    match principal.validate_api_key(AccessGroup::Users, rights) {
+        Err(err) if err.error == ErrorResponseType::Unauthorized => {}
+        res => return res,
+    }
+
+    principal.validate_user_or_admin(user_id)
+}
+
 /// GET all devices for this user linked via the `device_code` flow
+///
+/// **Permissions**
+/// - The user session for their own devices, or a rauthy_admin session.
+/// - An API key with `Users` / `read` access.
 #[utoipa::path(
     get,
     path = "/users/{id}/devices",
@@ -1077,7 +1096,7 @@ pub async fn get_user_devices(
     principal: ReqPrincipal,
 ) -> Result<HttpResponse, ErrorResponse> {
     let user_id = path.into_inner();
-    principal.validate_user_or_admin(&user_id)?;
+    validate_device_access(&principal, &user_id, AccessRights::Read)?;
 
     let resp = DeviceEntity::find_for_user(&user_id)
         .await?
@@ -1119,6 +1138,10 @@ pub async fn put_user_device_name(
 
 /// DELETE all existing refresh tokens for a user device
 ///
+/// **Permissions**
+/// - The user session for their own devices, or a rauthy_admin session.
+/// - An API key with `Users` / `delete` access.
+///
 /// This does NOT revoke already existing access tokens, since they are stateless!
 #[utoipa::path(
     delete,
@@ -1138,7 +1161,7 @@ pub async fn delete_user_device(
     Json(payload): Json<DeviceRequest>,
 ) -> Result<HttpResponse, ErrorResponse> {
     let user_id = path.into_inner();
-    principal.validate_user_or_admin(&user_id)?;
+    validate_device_access(&principal, &user_id, AccessRights::Delete)?;
     payload.validate()?;
 
     let device = DeviceEntity::find(&payload.device_id).await?;
