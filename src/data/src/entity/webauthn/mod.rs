@@ -32,9 +32,8 @@ async fn verify_attestation(
         return Ok(());
     }
 
-    // We handle the AAGUID in a way that whenever this exists, the device was verified during
-    // registration. There can never be a situation where an entity has the AAGUID set without
-    // being attested.
+    // The AAGUID comes from the verified registration result. This check enforces the configured
+    // attestation policy and does not classify hardware.
     let Some(aaguid) = &aaguid else {
         debug!(
             "FIDO attestation enforced but passkey has not been verified: {user_id} / {pk_name}",

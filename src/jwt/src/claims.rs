@@ -25,6 +25,11 @@ pub struct JwtCommonClaims<'a> {
     pub auth_time: Option<i64>,
     #[serde(borrow, skip_serializing_if = "Option::is_none")]
     pub amr: Option<Vec<&'a str>>,
+    /// The OIDC `acr` claim, the authentication assurance level of this login, as its integer
+    /// form - the claim boundary is the only place the integer exists. `default` keeps tokens
+    /// issued by an older version readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acr: Option<u8>,
     // pub nonce: Option<&'a str>,
     pub typ: JwtTokenType,
     pub azp: &'a str,
@@ -216,6 +221,8 @@ pub struct JwtIdJagClaims<'a> {
     pub auth_time: i64,
     pub amr: &'a [&'a str],
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub acr: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cnf: Option<JktClaim<'a>>,
@@ -387,6 +394,9 @@ pub enum JwtAmrValue {
     Pwd,
     Mfa,
     Otp,
+    Passkey,
+    Uv,
+    Hwk,
 }
 
 impl FromStr for JwtAmrValue {
@@ -397,6 +407,9 @@ impl FromStr for JwtAmrValue {
             "pwd" => Self::Pwd,
             "mfa" => Self::Mfa,
             "otp" => Self::Otp,
+            "passkey" => Self::Passkey,
+            "uv" => Self::Uv,
+            "hwk" => Self::Hwk,
             _ => {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
@@ -416,11 +429,14 @@ impl Display for JwtAmrValue {
 
 impl JwtAmrValue {
     #[must_use]
-    pub fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::Pwd => "pwd",
             Self::Mfa => "mfa",
             Self::Otp => "otp",
+            Self::Passkey => "passkey",
+            Self::Uv => "uv",
+            Self::Hwk => "hwk",
         }
     }
 }
@@ -446,6 +462,7 @@ mod tests {
             sub: Some("user-id"),
             auth_time: Some(1_700_000_000),
             amr: Some(vec!["pwd"]),
+            acr: None,
             typ: JwtTokenType::Bearer,
             azp: "client-id",
             scope: Some(Cow::Borrowed("openid profile oap")),

@@ -9,6 +9,7 @@ use actix_web::http::header::{
 use rauthy_api_types::oidc::{GrantType, TokenRequest};
 use rauthy_common::constants::HEADER_DPOP_NONCE;
 use rauthy_common::utils::real_ip_from_req;
+use rauthy_data::acr::Acr;
 use rauthy_data::entity::browser_id::BrowserId;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::dpop_proof::DPoPProof;
@@ -92,10 +93,12 @@ pub async fn grant_type_password(
     LOGIN_SUCCESS.fetch_add(LoginMethod::Password, AuthFlow::Password);
     LOGIN_COMPLETE.fetch_add(LoginMethod::Password, AuthFlow::Password);
 
+    // a password grant login is password-only by definition, so it sits at level one
     let ts = TokenSet::from_user(
         &user,
         &client,
         AuthTime::now(),
+        Some(Acr::One),
         None,
         dpop_fingerprint,
         None,

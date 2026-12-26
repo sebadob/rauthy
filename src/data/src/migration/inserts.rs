@@ -130,12 +130,12 @@ pub async fn auth_providers(data_before: Vec<AuthProvider>) -> Result<(), ErrorR
     let sql_2 = r"
 INSERT INTO
 auth_providers (id, enabled, name, typ, issuer, authorization_endpoint, token_endpoint,
-userinfo_endpoint, client_id, secret, scope, admin_claim_path, admin_claim_value, mfa_claim_path,
-mfa_claim_value, use_pkce, client_secret_basic, client_secret_post, jwks_endpoint, auto_onboarding,
-auto_link, claim_mappings, hide_login, custom_data)
+userinfo_endpoint, client_id, secret, scope, admin_claim_path, admin_claim_value, use_pkce,
+client_secret_basic, client_secret_post, jwks_endpoint, auto_onboarding, auto_link, claim_mappings,
+hide_login, custom_data)
 VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-$21, $22, $23, $24
+$21, $22
 )";
 
     if is_hiqlite() {
@@ -158,8 +158,6 @@ $21, $22, $23, $24
                         b.scope,
                         b.admin_claim_path,
                         b.admin_claim_value,
-                        b.mfa_claim_path,
-                        b.mfa_claim_value,
                         b.use_pkce,
                         b.client_secret_basic,
                         b.client_secret_post,
@@ -192,8 +190,6 @@ $21, $22, $23, $24
                     &b.scope,
                     &b.admin_claim_path,
                     &b.admin_claim_value,
-                    &b.mfa_claim_path,
-                    &b.mfa_claim_value,
                     &b.use_pkce,
                     &b.client_secret_basic,
                     &b.client_secret_post,
@@ -1556,13 +1552,12 @@ pub async fn sessions(data_before: Vec<Session>) -> Result<(), ErrorResponse> {
     let sql_1 = "DELETE FROM sessions";
     let sql_2 = r"
 INSERT INTO
-sessions (id, csrf_token, user_id, roles, groups, is_mfa, state, exp, last_seen)
+sessions (id, csrf_token, user_id, roles, groups, acr, state, exp, last_seen)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
 
     if is_hiqlite() {
         DB::hql().execute(sql_1, params!()).await?;
         for b in data_before {
-            let is_mfa = b.is_mfa_completed();
             DB::hql()
                 .execute(
                     sql_2,
@@ -1572,7 +1567,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
                         b.user_id,
                         b.roles,
                         b.groups,
-                        is_mfa,
+                        b.acr,
                         b.state.as_str(),
                         b.exp,
                         b.last_seen
@@ -1591,7 +1586,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
                     &b.user_id,
                     &b.roles,
                     &b.groups,
-                    &b.is_mfa_completed(),
+                    &b.acr,
                     &b.state.as_str(),
                     &b.exp,
                     &b.last_seen,

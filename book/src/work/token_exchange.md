@@ -128,7 +128,7 @@ the other authorization server.
 
 The ID-JAG has the header `typ: oauth-id-jag+jwt` and is signed with RS256, which every
 authorization server must support for an ID-JAG, or with the `alg` of its `[[id_jag.audiences]]`
-entry. It contains `iss`, `sub`, `aud`, `client_id`, `jti`, `iat`, `exp`, `auth_time`, `amr`, plus
+entry. It contains `iss`, `sub`, `aud`, `client_id`, `jti`, `iat`, `exp`, `auth_time`, `acr`, `amr`, plus
 `resource` and `scope` if requested. `email` is added if the ID token contained it and it is verified. A DPoP proof on the
 request adds a `cnf` claim with the key thumbprint. The ID-JAG never outlives the ID token or its
 session and is never accepted by Rauthy itself. Like an exchanged access token, it is tracked as an

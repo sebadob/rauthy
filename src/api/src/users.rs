@@ -36,7 +36,7 @@ use rauthy_data::entity::pictures::{PICTURE_STORAGE_TYPE, PictureStorage, UserPi
 use rauthy_data::entity::pow::PowEntity;
 use rauthy_data::entity::principal::Principal;
 use rauthy_data::entity::refresh_tokens::RefreshToken;
-use rauthy_data::entity::sessions::{MfaAssurance, Session};
+use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::theme::ThemeCssFull;
 use rauthy_data::entity::tos::ToS;
 use rauthy_data::entity::tos_user_accept::ToSUserAccept;
@@ -2453,7 +2453,7 @@ pub async fn post_webauthn_reg_finish(
         let id = id.into_inner();
         principal.is_user(&id)?;
 
-        webauthn::register::reg_finish(id, payload, false).await?;
+        let level = webauthn::register::reg_finish(id, payload, false).await?;
 
         // The registration ceremony is a fresh proof of possession for this very session, and
         // starting it already required an `MfaModToken`. Upgrade the session in place so the user
@@ -2465,7 +2465,7 @@ pub async fn post_webauthn_reg_finish(
         if let Some(mut session) = principal.into_inner().session
             && !session.is_mfa_completed()
         {
-            session.set_mfa(MfaAssurance::Ceremony).await?;
+            session.set_mfa(level).await?;
         }
 
         Ok(HttpResponse::Created().finish())
@@ -3253,7 +3253,7 @@ mod tests {
                 user_id: Some(user_id.to_string()),
                 roles: Some(roles.join(",")),
                 groups: None,
-                is_mfa,
+                acr: if is_mfa { 2 } else { 1 },
                 state: SessionState::Auth,
                 exp: now + 3600,
                 last_seen: now,

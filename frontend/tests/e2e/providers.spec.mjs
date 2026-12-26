@@ -341,8 +341,6 @@ test.describe('add provider', () => {
         await dialog.getByRole('button', { name: 'Save' }).click();
         await expect(field(dialog, 'Admin Claim Value')).toHaveAttribute('aria-invalid', 'true');
         await field(dialog, 'Admin Claim Value').fill('idp-admin');
-        await field(dialog, 'MFA Claim Path').fill('$.amr.*');
-        await field(dialog, 'MFA Claim Value').fill('mfa');
         expect(creates).toEqual([]);
 
         // show / hide the secret
@@ -367,8 +365,6 @@ test.describe('add provider', () => {
             client_secret_post: true,
             admin_claim_path: '$.roles.*',
             admin_claim_value: 'idp-admin',
-            mfa_claim_path: '$.amr.*',
-            mfa_claim_value: 'mfa',
         });
         expect(p.scope.replaceAll('+', ' ')).toBe('openid email');
     });
@@ -392,8 +388,6 @@ test.describe('add provider', () => {
         await expect(field(dialog, 'Userinfo Endpoint')).toHaveValue('https://api.github.com/user');
         await expect(field(dialog, 'Scope')).toHaveValue('user:email');
         await expect(field(dialog, 'Client Name')).toHaveValue('GitHub');
-        await expect(field(dialog, 'MFA Claim Path')).toHaveValue('$.two_factor_authentication');
-        await expect(field(dialog, 'MFA Claim Value')).toHaveValue('true');
         await expect(dialog.getByRole('checkbox', { name: 'client_secret_post' })).toBeChecked();
 
         await field(dialog, 'Client Name').fill(name);
@@ -410,7 +404,6 @@ test.describe('add provider', () => {
             issuer: 'github.com',
             use_pkce: false,
             client_id: 'gh-client-id',
-            mfa_claim_path: '$.two_factor_authentication',
         });
     });
 
@@ -498,7 +491,6 @@ test.describe('add provider', () => {
             'https://github.com/login/oauth/access_token',
         );
         await expect(field(dialog, 'Client ID')).toHaveValue('gh-client-id');
-        await expect(field(dialog, 'MFA Claim Path')).toHaveValue('$.two_factor_authentication');
 
         // the lookup modes start fresh, only a typed issuer is taken over
         await modeButton(dialog, 'OIDC').click();
@@ -506,7 +498,6 @@ test.describe('add provider', () => {
         await modeButton(dialog, 'Custom').click();
         await expect(field(dialog, 'Issuer URL')).toHaveValue('https://git.example.com');
         await expect(field(dialog, 'Token Endpoint')).toHaveValue('');
-        await expect(field(dialog, 'MFA Claim Path')).toHaveValue('');
     });
 
     test('Google: template discovers its config', async ({ page }) => {
@@ -604,8 +595,6 @@ test.describe('edit provider', () => {
         await expect(main.getByRole('checkbox', { name: 'client_secret_post' })).not.toBeChecked();
         await expect(field(main, 'Admin Claim Path')).toHaveValue('$.roles.*');
         await expect(field(main, 'Admin Claim Value')).toHaveValue('rauthy_admin');
-        await expect(field(main, 'MFA Claim Path')).toHaveValue('');
-        await expect(field(main, 'MFA Claim Value')).toHaveValue('');
     });
 
     test('edit every section, save, reload: persisted', async ({ page }) => {
@@ -632,8 +621,6 @@ test.describe('edit provider', () => {
         await main.getByRole('checkbox', { name: 'client_secret_post' }).check();
         await field(main, 'Admin Claim Path').fill('$.groups.*');
         await field(main, 'Admin Claim Value').fill('admins');
-        await field(main, 'MFA Claim Path').fill('$.acr');
-        await field(main, 'MFA Claim Value').fill('mfa');
         await saveButton(page).click();
 
         const expected = {
@@ -651,8 +638,6 @@ test.describe('edit provider', () => {
             client_secret_post: true,
             admin_claim_path: '$.groups.*',
             admin_claim_value: 'admins',
-            mfa_claim_path: '$.acr',
-            mfa_claim_value: 'mfa',
         };
         await expect
             .poll(async () => {
@@ -681,21 +666,18 @@ test.describe('edit provider', () => {
         await expect(main.getByRole('checkbox', { name: 'client_secret_post' })).toBeChecked();
         await expect(main.getByRole('checkbox', { name: 'client_secret_basic' })).not.toBeChecked();
         await expect(field(main, 'Admin Claim Path')).toHaveValue('$.groups.*');
-        await expect(field(main, 'MFA Claim Value')).toHaveValue('mfa');
 
         // clearing the optional mappings removes them
         await field(main, 'Admin Claim Path').fill('');
         await field(main, 'Admin Claim Value').fill('');
-        await field(main, 'MFA Claim Path').fill('');
-        await field(main, 'MFA Claim Value').fill('');
         await saveButton(page).click();
         await expect
             .poll(async () => {
                 const p = await providerById(page, provider.id);
                 // cleared values come back as null or are left out
-                return [p?.admin_claim_path ?? null, p?.mfa_claim_value ?? null];
+                return [p?.admin_claim_path ?? null];
             })
-            .toEqual([null, null]);
+            .toEqual([null]);
     });
 
     test('invalid input shows errors and blocks the save', async ({ page }) => {
@@ -713,11 +695,6 @@ test.describe('edit provider', () => {
         await expect(field(main, 'Client Name')).toHaveAttribute('aria-invalid', 'true');
         await saveButton(page).click();
         await field(main, 'Client Name').fill(provider.name);
-
-        await field(main, 'MFA Claim Path').fill('$.amr.*');
-        await saveButton(page).click();
-        await expect(field(main, 'MFA Claim Value')).toHaveAttribute('aria-invalid', 'true');
-        await field(main, 'MFA Claim Path').fill('');
 
         // a secret without any auth method
         await secretField(main).fill('some-secret');

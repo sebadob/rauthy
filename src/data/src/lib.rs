@@ -8,6 +8,7 @@ use std::fmt::{Display, Formatter};
 use std::ops::BitOrAssign;
 use std::str::FromStr;
 
+pub mod acr;
 pub mod api_cookie;
 pub mod database;
 pub mod email;

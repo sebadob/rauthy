@@ -197,7 +197,7 @@ async fn test_backup_download_is_complete() -> Result<(), Box<dyn Error>> {
 struct SessionSearchResult {
     id: String,
     user_id: Option<String>,
-    is_mfa: bool,
+    acr: i64,
     state: String,
     exp: i64,
     last_seen: i64,

@@ -28,6 +28,43 @@ that was possible if you had an SVG that was bigger than the max size of a singl
 
 ### Breaking
 
+#### `acr` for sessions and tokens
+
+`Session`s did carry an `is_mfa` bool flag before. This was not sufficient anymore since the
+introduction of OTP, because it was not granular enough. We also wanted the `acr` claim in tokens
+in addition to `amr`, so that a client has more detailed information about the security level of
+a token or user account.
+
+This release drop all existing sessions, and modifies the `sessions` table. `is_mfa` is gone, and
+instead it will carry `acr` now, which will also be mapped 1:1 into tokens. This makes additional
+hardening in various places possible, and it gives clients more information. In general, the higher
+the `acr` level, the more locked down an account is. It is a simple integer which matches Keycloak,
+and it should make a potential mapping pretty simple. The levels are the following:
+
+| ACR | Authentication              | AMR                   |
+| --- | --------------------------- | --------------------- |
+| 1   | Password                    | pwd                   |
+| 2   | Password + OTP              | pwd, otp              |
+| 3   | Software Passkey without UV | mfa, passkey          |
+| 4   | Software Passkey with UV    | mfa, passkey, uv      |
+| 5   | Hardware Passkey without UV | mfa, passkey, hwk     |
+| 6   | Hardware Passkey with UV    | mfa, passkey, hwk, uv |
+
+> For local passkey logins, levels 5 and 6 require successful registration attestation and MDS
+> hardware classification.
+>
+> The `mfa` value for `amr` will only exist for a smoother migration. This is the current one. There
+> is a new Draft RFC that propoeses `otp`, `passkey` and `hwk` as addons, and it's pretty stable
+> already, which is why we adopt these early. If you want to make use of these, do not rely on
+> `mfa`, only the other ones.
+
+While dropping the simple `is_mfa` mapping, the upstream provider mfa claim mapping was completely
+removed as well. Federated logins now derive their level from the upstream `amr` claim. `pwd` with
+`otp`, `mfa` or `2fa` maps to level 2, and `passkey` starts at level 3 with `uv` and `hwk` raising
+it further.
+
+[#2157](https://github.com/sebadob/rauthy/pull/2157)
+
 #### Metrics Config
 
 The metrics have been fully reworked. The old solution was just the default metrics pushed onto the
@@ -88,6 +125,19 @@ version. Before a downgrade, delete all Apple providers, because older versions 
 a client secret.
 
 [#2128](https://github.com/sebadob/rauthy/issues/2128)
+
+#### Authentication Assurance Level
+
+Sessions now carry an authentication assurance level, issued as the OIDC `acr` claim on access,
+ID and refresh tokens, replacing the old `is_mfa` boolean. An unauthenticated session carries no
+level (0) until a ceremony authenticates it. The level is 1 for a password-only login, 2 adds a
+one-time password, and 3 to 6 are passkey levels that user verification and hardware
+authentication raise further. The `amr` claim values are derived from the level.
+
+The `mfa_claim_path` and `mfa_claim_value` config of upstream auth providers is removed. A
+federated login derives its level from the `amr` claim of the upstream ID token instead.
+
+The migration empties the sessions table, so every user signs in again after the upgrade.
 
 ### Bugfix
 

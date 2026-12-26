@@ -1,7 +1,8 @@
+use crate::acr::Acr;
 use crate::entity::auth_codes::AuthCodeToSAwait;
 use crate::entity::browser_id::BrowserId;
 use crate::entity::login_locations::LoginLocation;
-use crate::entity::sessions::{MfaAssurance, Session};
+use crate::entity::sessions::Session;
 use crate::entity::users::User;
 use crate::entity::webauthn::auth_data::{WebauthnAdditionalData, WebauthnData};
 use crate::entity::webauthn::auth_req::{WebauthnLoginReq, WebauthnServiceReq};
@@ -210,9 +211,10 @@ pub async fn auth_finish(
                     ));
                 }
 
-                session
-                    .set_authenticated(&user, MfaAssurance::Ceremony)
-                    .await?;
+                let level =
+                    Acr::from_webauthn(auth_result.user_verified(), pk_entity.aaguid.as_deref())
+                        .await?;
+                session.set_authenticated(&user, level).await?;
                 user.save_login_success().await?;
                 if let Some(pending) = &data.pending_consent {
                     pending.upsert_for_unchanged_client(&user, req).await?;

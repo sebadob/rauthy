@@ -28,7 +28,7 @@ const rows = (/** @type {import('@playwright/test').Page} */ page) =>
 /**
  * @param {import('@playwright/test').Page} page
  * @returns {Promise<{ id: string, user_id: string, exp: number, last_seen: number,
- *   state: string, remote_ip: string, is_mfa: boolean }[]>}
+ *   state: string, remote_ip: string, acr: number }[]>}
  */
 const listSessions = page => api(page, 'GET', 'sessions');
 
@@ -196,7 +196,7 @@ test.describe.serial('sessions of a test user', () => {
             'Last Seen',
             'State',
             'IP',
-            'MFA',
+            'ACR',
         ]) {
             // "Session ID" etc. are also hidden options of the search popover
             await expect(
@@ -206,7 +206,8 @@ test.describe.serial('sessions of a test user', () => {
         await expect(main(page).getByText(fmtTs(a.exp), { exact: true })).toBeVisible();
         await expect(main(page).getByText(a.state, { exact: true }).first()).toBeVisible();
         expect(a.state).toBe('Auth');
-        expect(a.is_mfa).toBe(false);
+        expect(a.acr).toBe(1);
+        await expect(main(page).getByText('1 - password', { exact: true }).first()).toBeVisible();
     });
 
     test('search by session ID, by IP and without match; clearing the search', async ({ page }) => {

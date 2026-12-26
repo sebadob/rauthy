@@ -6,12 +6,13 @@
 //! into a public function of the server time — see [`OtpSecret`]. Rows from before that are
 //! rotated at startup by [`crate::temp_migrations`]. A code is
 //! only ever sent out via email, the dev-only reveal endpoint is the single test-only exception.
+use crate::acr::Acr;
 use crate::database::{Cache, DB};
 use crate::email::otp::send_email_otp;
 use crate::entity::auth_codes::AuthCodeToSAwait;
 use crate::entity::browser_id::BrowserId;
 use crate::entity::login_locations::LoginLocation;
-use crate::entity::sessions::{MfaAssurance, Session};
+use crate::entity::sessions::Session;
 use crate::entity::user_consents::PendingConsent;
 use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
@@ -776,9 +777,7 @@ pub async fn auth_finish(
                     ));
                 }
 
-                session
-                    .set_authenticated(&user, MfaAssurance::Ceremony)
-                    .await?;
+                session.set_authenticated(&user, Acr::Two).await?;
                 user.save_login_success().await?;
                 if let Some(pending) = &data.pending_consent {
                     pending.upsert_for_unchanged_client(&user, req).await?;

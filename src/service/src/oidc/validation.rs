@@ -8,6 +8,7 @@ use actix_web::http::header::{HeaderName, HeaderValue};
 use chrono::Utc;
 use rauthy_api_types::oidc::GrantType;
 use rauthy_common::constants::REFRESH_TOKEN_VALIDATION_LEN;
+use rauthy_data::acr::Acr;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::devices::DeviceEntity;
 use rauthy_data::entity::dpop_proof::DPoPProof;
@@ -20,11 +21,10 @@ use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
-use rauthy_jwt::claims::{JwtAmrValue, JwtRefreshClaims, JwtTokenType};
+use rauthy_jwt::claims::{JwtRefreshClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
 use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::ops::Add;
-use std::str::FromStr;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tracing::{debug, error, warn};
@@ -401,24 +401,19 @@ async fn rotate_refresh_token(
         AuthTime::now()
     };
 
-    // Parse the wire strings into `JwtAmrValue` so the issuance pipeline stays typed.
-    let amr: Option<Vec<JwtAmrValue>> = claims
-        .common
-        .amr
-        .as_deref()
-        .map(|amr| {
-            amr.iter()
-                .copied()
-                .map(JwtAmrValue::from_str)
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .transpose()?;
-
     let result = TokenSet::from_user(
         &user,
         &client,
         auth_time,
-        amr.as_deref(),
+        // a refresh carries its `acr` forward like it carries any other claim, typed again at
+        // the claim boundary
+        claims
+            .common
+            .acr
+            .map(|value| Acr::try_from(i32::from(value)).map_err(refresh_error_as_invalid_grant))
+            .transpose()?,
+        // the old token's `amr` is forwarded verbatim for tokens that predate the `acr` claim
+        claims.common.amr.as_deref(),
         dpop_fingerprint,
         None,
         rt_scope.map(TokenScopes::new),

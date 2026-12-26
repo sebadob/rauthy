@@ -1,3 +1,4 @@
+use crate::acr::Acr;
 use crate::database::{Cache, DB};
 use crate::entity::atproto;
 use crate::entity::groups::Group;
@@ -158,13 +159,12 @@ pub struct TargetRule {
 /// (`find_by_iss`), so the first login after a config change on any node hashes a different
 /// fingerprint and recompiles.
 ///
-/// The admin and the MFA rule grant a fixed name and are the targets of the provider's own
-/// `admin_claim_*` / `mfa_claim_*` fields, so they carry no target.
+/// The admin rule grants a fixed name and is the target of the provider's own `admin_claim_*`
+/// fields, so it carries no target.
 #[derive(Debug)]
 pub struct CompiledMappings {
     fingerprint: u64,
     admin: Option<ClaimRule>,
-    mfa: Option<ClaimRule>,
     roles: Vec<TargetRule>,
     groups: Vec<TargetRule>,
 }
@@ -215,13 +215,6 @@ impl CompiledMappings {
             .zip(provider.admin_claim_value.as_deref())
             .map(|(path, value)| ClaimRule::compile(path, value))
             .transpose()?;
-        let mfa = provider
-            .mfa_claim_path
-            .as_deref()
-            .zip(provider.mfa_claim_value.as_deref())
-            .map(|(path, value)| ClaimRule::compile(path, value))
-            .transpose()?;
-
         let mut roles = Vec::new();
         let mut groups = Vec::new();
         for mapping in provider.claim_mappings()? {
@@ -238,20 +231,16 @@ impl CompiledMappings {
         Ok(Self {
             fingerprint: provider.fingerprint(),
             admin,
-            mfa,
             roles,
             groups,
         })
     }
 
     /// True when the provider manages any role name at all. The login path skips the whole
-    /// reconcile when a provider has no admin claim, no MFA claim and no rules.
+    /// reconcile when a provider has no admin claim and no rules.
     #[must_use]
     pub fn has_rules(&self) -> bool {
-        self.admin.is_some()
-            || self.mfa.is_some()
-            || !self.roles.is_empty()
-            || !self.groups.is_empty()
+        self.admin.is_some() || !self.roles.is_empty() || !self.groups.is_empty()
     }
 }
 
@@ -276,8 +265,6 @@ pub struct AuthProvider {
 
     pub admin_claim_path: Option<String>,
     pub admin_claim_value: Option<String>,
-    pub mfa_claim_path: Option<String>,
-    pub mfa_claim_value: Option<String>,
     /// `Vec<ClaimMapping>` serialized as JSON. Deserialization happens in
     /// [`AuthProvider::claim_mappings`], never in the row derive: `#[column(parse)]` would
     /// `unwrap()` on a corrupt row. `#[serde(default)]` keeps a row written by the previous
@@ -310,11 +297,11 @@ impl AuthProvider {
 INSERT INTO
 auth_providers (id, name, enabled, typ, issuer, authorization_endpoint, token_endpoint,
 userinfo_endpoint, jwks_endpoint, client_id, secret, scope, admin_claim_path, admin_claim_value,
-mfa_claim_path, mfa_claim_value, claim_mappings, use_pkce, client_secret_basic,
-client_secret_post, auto_onboarding, auto_link, hide_login, custom_data)
+claim_mappings, use_pkce, client_secret_basic, client_secret_post, auto_onboarding, auto_link,
+hide_login, custom_data)
 VALUES
 ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-$21, $22, $23, $24)"
+$21, $22)"
         );
 
         if is_hiqlite() {
@@ -336,8 +323,6 @@ $21, $22, $23, $24)"
                         &slf.scope,
                         &slf.admin_claim_path,
                         &slf.admin_claim_value,
-                        &slf.mfa_claim_path,
-                        &slf.mfa_claim_value,
                         &slf.claim_mappings,
                         slf.use_pkce,
                         slf.client_secret_basic,
@@ -367,8 +352,6 @@ $21, $22, $23, $24)"
                     &slf.scope,
                     &slf.admin_claim_path,
                     &slf.admin_claim_value,
-                    &slf.mfa_claim_path,
-                    &slf.mfa_claim_value,
                     &slf.claim_mappings,
                     &slf.use_pkce,
                     &slf.client_secret_basic,
@@ -459,8 +442,7 @@ $21, $22, $23, $24)"
     ) -> Result<Vec<ProviderLinkedUserResponse>, ErrorResponse> {
         let sql = sql_map!(
             ProviderLinkedUserResponse,
-            r"
-SELECT id, email FROM users WHERE auth_provider_id = $1"
+            "SELECT id, email FROM users WHERE auth_provider_id = $1"
         );
 
         let users = if is_hiqlite() {
@@ -516,11 +498,10 @@ SELECT id, email FROM users WHERE auth_provider_id = $1"
 UPDATE auth_providers
 SET name = $1, enabled = $2, issuer = $3, typ = $4, authorization_endpoint = $5,
 token_endpoint = $6, userinfo_endpoint = $7, jwks_endpoint = $8, client_id = $9, secret = $10,
-scope = $11, admin_claim_path = $12, admin_claim_value = $13, mfa_claim_path = $14,
-mfa_claim_value = $15, claim_mappings = $16, use_pkce = $17, client_secret_basic = $18,
-client_secret_post = $19, auto_onboarding = $20, auto_link = $21, hide_login = $22,
-custom_data = $23
-WHERE id = $24"
+scope = $11, admin_claim_path = $12, admin_claim_value = $13, claim_mappings = $14, use_pkce = $15,
+client_secret_basic = $16, client_secret_post = $17, auto_onboarding = $18, auto_link = $19,
+hide_login = $20, custom_data = $21
+WHERE id = $22"
         );
 
         if is_hiqlite() {
@@ -541,8 +522,6 @@ WHERE id = $24"
                         self.scope.clone(),
                         self.admin_claim_path.clone(),
                         self.admin_claim_value.clone(),
-                        self.mfa_claim_path.clone(),
-                        self.mfa_claim_value.clone(),
                         self.claim_mappings.clone(),
                         self.use_pkce,
                         self.client_secret_basic,
@@ -572,8 +551,6 @@ WHERE id = $24"
                     &self.scope,
                     &self.admin_claim_path,
                     &self.admin_claim_value,
-                    &self.mfa_claim_path,
-                    &self.mfa_claim_value,
                     &self.claim_mappings,
                     &self.use_pkce,
                     &self.client_secret_basic,
@@ -668,12 +645,7 @@ impl AuthProvider {
     fn fingerprint(&self) -> u64 {
         let hasher = &*FP_HASHER;
         let mut hash = hasher.hash_one(&self.admin_claim_path);
-        for part in [
-            &self.admin_claim_value,
-            &self.mfa_claim_path,
-            &self.mfa_claim_value,
-            &self.claim_mappings,
-        ] {
+        for part in [&self.admin_claim_value, &self.claim_mappings] {
             hash = hash.rotate_left(1) ^ hasher.hash_one(part);
         }
         hash
@@ -738,23 +710,21 @@ impl AuthProvider {
     /// invalid regex both fail the config save, naming the rule. A `path` and its `value` must
     /// always be set together.
     fn validate_claim_mappings(req: &ProviderRequest) -> Result<Option<String>, ErrorResponse> {
-        for (name, path, value) in [
-            ("admin_claim", &req.admin_claim_path, &req.admin_claim_value),
-            ("mfa_claim", &req.mfa_claim_path, &req.mfa_claim_value),
-        ] {
-            let pair = (
-                path.as_deref().unwrap_or_default(),
-                value.as_deref().unwrap_or_default(),
-            );
-            if pair.0.is_empty() != pair.1.is_empty() {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("`{name}` path and value must be set together"),
-                ));
-            }
-            if let (Some(path), Some(value)) = (path, value) {
-                ClaimRule::compile(path, value).map_err(|err| Self::claim_rule_err(name, &err))?;
-            }
+        let name = "admin_claim";
+        let path = &req.admin_claim_path;
+        let value = &req.admin_claim_value;
+        let pair = (
+            path.as_deref().unwrap_or_default(),
+            value.as_deref().unwrap_or_default(),
+        );
+        if pair.0.is_empty() != pair.1.is_empty() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                format!("`{name}` path and value must be set together"),
+            ));
+        }
+        if let (Some(path), Some(value)) = (path, value) {
+            ClaimRule::compile(path, value).map_err(|err| Self::claim_rule_err(name, &err))?;
         }
 
         let mappings = req.claim_mappings.as_deref().unwrap_or_default();
@@ -887,8 +857,6 @@ impl AuthProvider {
 
             admin_claim_path: req.admin_claim_path,
             admin_claim_value: req.admin_claim_value,
-            mfa_claim_path: req.mfa_claim_path,
-            mfa_claim_value: req.mfa_claim_value,
             claim_mappings,
 
             use_pkce: req.use_pkce,
@@ -1105,8 +1073,6 @@ impl TryFrom<AuthProvider> for ProviderResponse {
             scope: value.scope,
             admin_claim_path: value.admin_claim_path,
             admin_claim_value: value.admin_claim_value,
-            mfa_claim_path: value.mfa_claim_path,
-            mfa_claim_value: value.mfa_claim_value,
             claim_mappings,
             use_pkce: value.use_pkce,
             client_secret_basic: value.client_secret_basic,
@@ -1209,7 +1175,7 @@ impl AuthProviderCallback {
         &self,
         provider: &AuthProvider,
         payload: &ProviderCallbackRequest,
-    ) -> Result<(User, ProviderMfaLogin, NewFederatedUserCreated), ErrorResponse> {
+    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), ErrorResponse> {
         let mut payload = OidcCodeRequestParams {
             // a client MAY add the `client_id`, but it MUST add it when it's public
             client_id: &provider.client_id,
@@ -1345,7 +1311,7 @@ impl AuthProviderCallback {
         &self,
         provider: &AuthProvider,
         payload: &ProviderCallbackRequest,
-    ) -> Result<(User, ProviderMfaLogin, NewFederatedUserCreated), ErrorResponse> {
+    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), ErrorResponse> {
         let params = CallbackParams {
             code: payload.code.clone(),
             state: payload.state.clone(),
@@ -1469,12 +1435,6 @@ pub struct AuthProviderAddressClaims<'a> {
 }
 
 #[derive(Debug, PartialEq)]
-pub enum ProviderMfaLogin {
-    Yes,
-    No,
-}
-
-#[derive(Debug, PartialEq)]
 pub enum NewFederatedUserCreated {
     Yes,
     No,
@@ -1509,6 +1469,9 @@ pub struct AuthProviderIdClaims<'a> {
     pub login: Option<Cow<'a, str>>,
     pub preferred_username: Option<Cow<'a, str>>,
     pub zoneinfo: Option<Cow<'a, str>>,
+
+    /// The upstream `amr` claim, the basis of the derived [`Acr`] level of a provider login.
+    pub amr: Option<serde_json::Value>,
 
     pub json_bytes: Option<&'a [u8]>,
 }
@@ -1603,7 +1566,7 @@ impl AuthProviderIdClaims<'_> {
         &self,
         provider: &AuthProvider,
         link: Option<&AuthProviderCallbackLink>,
-    ) -> Result<(User, ProviderMfaLogin, NewFederatedUserCreated), ErrorResponse> {
+    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), ErrorResponse> {
         let no_email = || {
             let err = "No `email` in ID token claims. This is a mandatory claim";
             error!("{err}");
@@ -1760,69 +1723,65 @@ impl AuthProviderIdClaims<'_> {
         let mut groups_add: BTreeSet<&str> = BTreeSet::new();
         let mut groups_managed: BTreeSet<&str> = BTreeSet::new();
 
-        // check if mfa has been used by upstream claim
-        let provider_mfa_login = match &claims {
-            Some(claims) => {
-                let mut nodes = ClaimNodes::with_capacity(16);
-                let mut claims_buf = String::with_capacity(16);
+        // The assurance level of a provider login derives from the upstream `amr` claim,
+        // independently of the claim rules below.
+        let provider_level = self
+            .amr
+            .as_ref()
+            .and_then(|amr| serde_json::from_value::<Vec<String>>(amr.clone()).ok())
+            .and_then(|values| Acr::from_provider_amr(&values));
 
-                if let Some(rule) = &mappings.admin {
-                    roles_managed.insert(RAUTHY_ADMIN_ROLE);
-                    if rule.matches(claims, &mut nodes, &mut claims_buf) {
-                        roles_add.insert(RAUTHY_ADMIN_ROLE);
-                    }
-                }
-                for target in &mappings.roles {
-                    roles_managed.insert(target.target.as_str());
-                    if target.rule.matches(claims, &mut nodes, &mut claims_buf) {
-                        roles_add.insert(target.target.as_str());
-                    }
-                }
-                for target in &mappings.groups {
-                    groups_managed.insert(target.target.as_str());
-                    if target.rule.matches(claims, &mut nodes, &mut claims_buf) {
-                        groups_add.insert(target.target.as_str());
-                    }
-                }
+        if let Some(claims) = &claims {
+            let mut nodes = ClaimNodes::with_capacity(16);
+            let mut claims_buf = String::with_capacity(16);
 
-                // A target that was deleted after the config save is dropped here, never
-                // auto-created on a login path. Only names that matched need the check, and the
-                // cached role and group lists are only read when something matched at all.
-                if !roles_add.is_empty() {
-                    let all_roles = Role::find_all().await?;
-                    // A group admin role is only meaningful for a group that exists.
-                    let all_groups = if roles_add
-                        .iter()
-                        .any(|name| name.starts_with(RAUTHY_ADMIN_GROUP_PREFIX))
-                    {
-                        Some(Group::find_all().await?)
-                    } else {
-                        None
-                    };
-                    roles_add.retain(|name| match name.strip_prefix(RAUTHY_ADMIN_GROUP_PREFIX) {
-                        Some(group) => all_groups.as_deref().is_some_and(|groups| {
-                            groups
-                                .iter()
-                                .any(|g| group_admin_matches_group(&g.name, group))
-                        }),
-                        None => all_roles.iter().any(|role| role.name == *name),
-                    });
-                }
-                if !groups_add.is_empty() {
-                    let all_groups = Group::find_all().await?;
-                    groups_add.retain(|name| all_groups.iter().any(|group| group.name == *name));
-                }
-
-                if let Some(rule) = &mappings.mfa
-                    && rule.matches(claims, &mut nodes, &mut claims_buf)
-                {
-                    ProviderMfaLogin::Yes
-                } else {
-                    ProviderMfaLogin::No
+            if let Some(rule) = &mappings.admin {
+                roles_managed.insert(RAUTHY_ADMIN_ROLE);
+                if rule.matches(claims, &mut nodes, &mut claims_buf) {
+                    roles_add.insert(RAUTHY_ADMIN_ROLE);
                 }
             }
-            None => ProviderMfaLogin::No,
-        };
+            for target in &mappings.roles {
+                roles_managed.insert(target.target.as_str());
+                if target.rule.matches(claims, &mut nodes, &mut claims_buf) {
+                    roles_add.insert(target.target.as_str());
+                }
+            }
+            for target in &mappings.groups {
+                groups_managed.insert(target.target.as_str());
+                if target.rule.matches(claims, &mut nodes, &mut claims_buf) {
+                    groups_add.insert(target.target.as_str());
+                }
+            }
+
+            // A target that was deleted after the config save is dropped here, never
+            // auto-created on a login path. Only names that matched need the check, and the
+            // cached role and group lists are only read when something matched at all.
+            if !roles_add.is_empty() {
+                let all_roles = Role::find_all().await?;
+                // A group admin role is only meaningful for a group that exists.
+                let all_groups = if roles_add
+                    .iter()
+                    .any(|name| name.starts_with(RAUTHY_ADMIN_GROUP_PREFIX))
+                {
+                    Some(Group::find_all().await?)
+                } else {
+                    None
+                };
+                roles_add.retain(|name| match name.strip_prefix(RAUTHY_ADMIN_GROUP_PREFIX) {
+                    Some(group) => all_groups.as_deref().is_some_and(|groups| {
+                        groups
+                            .iter()
+                            .any(|g| group_admin_matches_group(&g.name, group))
+                    }),
+                    None => all_roles.iter().any(|role| role.name == *name),
+                });
+            }
+            if !groups_add.is_empty() {
+                let all_groups = Group::find_all().await?;
+                groups_add.retain(|name| all_groups.iter().any(|group| group.name == *name));
+            }
+        }
 
         let now = Utc::now().timestamp();
         let user = if let Some(mut user) = user_opt {
@@ -1994,7 +1953,7 @@ impl AuthProviderIdClaims<'_> {
             UserValues::upsert(user.id.clone(), user_values).await?;
         }
 
-        Ok((user, provider_mfa_login, new_federated_user))
+        Ok((user, provider_level, new_federated_user))
     }
 }
 

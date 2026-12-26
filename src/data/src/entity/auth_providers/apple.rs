@@ -6,11 +6,12 @@
 //! - There is no PKCE and no userinfo endpoint, so the `id_token` is fully validated.
 //! - The name of the user is only sent by the browser, and only with the first consent.
 
+use crate::acr::Acr;
 use crate::database::{Cache, DB};
 use crate::entity::auth_providers::custom_data::{AppleCustomData, ProviderCustomDataInner};
 use crate::entity::auth_providers::{
     AuthProvider, AuthProviderCallback, AuthProviderIdClaims, AuthProviderTokenSet,
-    NewFederatedUserCreated, OidcCodeRequestParams, ProviderMfaLogin,
+    NewFederatedUserCreated, OidcCodeRequestParams,
 };
 use crate::entity::jwk::{JWKSPublicKey, JwkKeyPairAlg, RemoteJwks};
 use crate::entity::users::User;
@@ -313,7 +314,7 @@ impl AuthProviderCallback {
         &self,
         provider: &AuthProvider,
         payload: &ProviderCallbackRequest,
-    ) -> Result<(User, ProviderMfaLogin, NewFederatedUserCreated), ErrorResponse> {
+    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), ErrorResponse> {
         let post = AppleFormPost::find_remove(&self.callback_id)
             .await?
             .filter(|post| {
@@ -364,6 +365,8 @@ impl AuthProviderCallback {
             given_name: post.given_name.map(Cow::Owned),
             family_name: post.family_name.map(Cow::Owned),
             json_bytes: Some(&claims_bytes),
+            // Apple does not emit an `amr` claim according to their ID token documentation, so
+            // the federated assurance derivation has nothing to work with and stays `None`
             ..Default::default()
         }
         .validate_update_user(provider, self.link.as_ref())

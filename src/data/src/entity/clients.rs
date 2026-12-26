@@ -1,5 +1,5 @@
+use crate::acr::Acr;
 use crate::database::{Cache, DB};
-use crate::entity::auth_providers::ProviderMfaLogin;
 use crate::entity::clients_dyn::ClientDyn;
 use crate::entity::clients_scim::ClientScim;
 use crate::entity::consent_sources::ConsentSource;
@@ -1497,11 +1497,11 @@ impl Client {
     pub async fn validate_mfa(
         &self,
         user: &User,
-        provider_mfa_login: Option<ProviderMfaLogin>,
+        provider_level: Option<Acr>,
     ) -> Result<(), ErrorResponse> {
         let force_mfa = self.id != "rauthy" && self.force_mfa;
         let has_mfa = user.has_webauthn_enabled()
-            || provider_mfa_login == Some(ProviderMfaLogin::Yes)
+            || provider_level.is_some_and(|level| level >= Acr::Two)
             || user.has_otp_enabled().await;
 
         if force_mfa && !has_mfa {
