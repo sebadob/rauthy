@@ -96,7 +96,7 @@ RETURNING id, email";
                 // The rows are gone, but `User::find*()` would keep serving them from the cache.
                 for (id, email) in &deleted {
                     User::invalidate_cache(id, email).await?;
-                    User::count_dec().await?;
+                    User::count_dec().await;
                 }
 
                 // now we can just delete all expired magic links

@@ -1,8 +1,10 @@
 use crate::database::{Cache, DB};
 use crate::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::POW_SOLVED;
 use spow::pow::Pow;
 use std::cmp::min;
+use std::sync::atomic::Ordering;
 
 pub struct PowEntity;
 
@@ -40,7 +42,10 @@ impl PowEntity {
 
         let claimed: Option<Pow> = client.get_remove(Cache::PoW, challenge).await?;
         match claimed {
-            Some(_) => Ok(()),
+            Some(_) => {
+                POW_SOLVED.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
                 "PoW not found",

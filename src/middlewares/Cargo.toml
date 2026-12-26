@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+rauthy-metrics = { path = "../metrics" }
 rauthy-common = { path = "../common" }
 rauthy-error = { path = "../error" }
 rauthy-data = { path = "../data" }

@@ -225,6 +225,8 @@ pub struct ProviderLoginRequest {
         code = "^[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]{2,128}$"
     ))]
     pub pow: String,
+    /// Optional client-side PoW solve duration in milliseconds, recorded as a metric only.
+    pub pow_solve_dur_ms: Option<i64>,
 
     // values for the callback from upstream
     /// Validation: `[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]`

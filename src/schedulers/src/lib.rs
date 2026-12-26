@@ -16,6 +16,7 @@ mod ip_geo_db;
 mod issued_tokens;
 mod jwks;
 mod magic_links;
+
 mod passwords;
 mod scim_tasks;
 mod sessions;

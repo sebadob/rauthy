@@ -37,6 +37,7 @@ pub mod groups;
 pub mod html;
 pub mod i18n;
 pub mod kv;
+pub mod metrics;
 pub mod oidc;
 pub mod openapi;
 pub mod pam;

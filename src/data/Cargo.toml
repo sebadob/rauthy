@@ -16,6 +16,7 @@ rauthy-common = { path = "../common" }
 rauthy-derive = { path = "../macros" }
 rauthy-error = { path = "../error" }
 rauthy-i18n = { path = "../i18n" }
+rauthy-metrics = { path = "../metrics" }
 rauthy-notify = { path = "../notify" }
 
 accept-language = { workspace = true }

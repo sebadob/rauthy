@@ -42,6 +42,21 @@ pub struct DeviceEntity {
 }
 
 impl DeviceEntity {
+    pub async fn count() -> Result<i64, ErrorResponse> {
+        let client = DB::hql();
+        let sql = sql!("SELECT COUNT(*) AS count FROM devices");
+        let count: i64 = if is_hiqlite() {
+            client
+                .query_raw(sql, params!())
+                .await?
+                .remove(0)
+                .get("count")
+        } else {
+            DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
+        };
+        Ok(count)
+    }
+
     /// `false` if `client` was deleted and recreated since the device was authorized.
     #[must_use]
     pub fn is_for_client(&self, client: &Client) -> bool {
