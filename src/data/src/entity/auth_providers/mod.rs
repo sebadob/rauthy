@@ -1725,11 +1725,7 @@ impl AuthProviderIdClaims<'_> {
 
         // The assurance level of a provider login derives from the upstream `amr` claim,
         // independently of the claim rules below.
-        let provider_level = self
-            .amr
-            .as_ref()
-            .and_then(|amr| serde_json::from_value::<Vec<String>>(amr.clone()).ok())
-            .and_then(|values| Acr::from_provider_amr(&values));
+        let acr = self.amr.as_ref().map(Acr::from_provider_amr);
 
         if let Some(claims) = &claims {
             let mut nodes = ClaimNodes::with_capacity(16);
@@ -1953,7 +1949,7 @@ impl AuthProviderIdClaims<'_> {
             UserValues::upsert(user.id.clone(), user_values).await?;
         }
 
-        Ok((user, provider_level, new_federated_user))
+        Ok((user, acr, new_federated_user))
     }
 }
 

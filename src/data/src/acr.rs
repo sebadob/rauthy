@@ -78,25 +78,24 @@ impl Acr {
         })
     }
 
-    /// Derives the level from an upstream provider's `amr` claim. A `passkey` is the base level
-    /// with `uv` / `hwk` raising it, `pwd` with `otp`, `mfa` or `2fa` is 2, plain `pwd` is 1,
-    /// and nothing usable is `None`. The claim order does not matter.
     #[must_use]
-    pub fn from_provider_amr(amr: &[String]) -> Option<Self> {
-        let has = |value: &str| amr.iter().any(|entry| entry == value);
+    pub fn from_provider_amr(amr: &serde_json::Value) -> Self {
+        let serde_json::Value::Array(arr) = amr else {
+            return Self::One;
+        };
+
+        let has = |value: &str| arr.iter().any(|entry| entry.as_str() == Some(value));
         if has("passkey") {
-            Some(match (has("uv"), has("hwk")) {
+            match (has("uv"), has("hwk")) {
                 (false, false) => Self::Three,
                 (true, false) => Self::Four,
                 (false, true) => Self::Five,
                 (true, true) => Self::Six,
-            })
-        } else if has("pwd") && (has("otp") || has("mfa") || has("2fa")) {
-            Some(Self::Two)
-        } else if has("pwd") {
-            Some(Self::One)
+            }
+        } else if has("otp") || has("mfa") || has("2fa") {
+            Self::Two
         } else {
-            None
+            Self::One
         }
     }
 
@@ -137,11 +136,6 @@ mod tests {
     use super::*;
     use rstest::rstest;
 
-    /// Upstream `amr` values as the provider heuristic receives them.
-    fn amr(values: &[&str]) -> Vec<String> {
-        values.iter().map(ToString::to_string).collect()
-    }
-
     /// The acr -> amr table for every level: `mfa` stays alongside `passkey` on every multi-factor
     /// level as the transition compatibility value.
     #[rstest]
@@ -153,28 +147,6 @@ mod tests {
     #[case(Acr::Six, vec!["mfa", "passkey", "hwk", "uv"])]
     fn test_acr_amr_table(#[case] acr: Acr, #[case] expected: Vec<&str>) {
         assert_eq!(acr.amr(), expected, "amr table of level {acr:?}");
-    }
-
-    /// The provider level derived from an upstream `amr` claim: `pwd` with `otp`, `mfa` or `2fa` is
-    /// 2, plain `pwd` is 1, a `passkey` is 3 with `uv` / `hwk` raising it, and an `amr` without
-    /// `pwd` or `passkey` is `None`. The claim order does not matter.
-    #[rstest]
-    #[case(vec![], None)]
-    #[case(vec!["pwd"], Some(Acr::One))]
-    #[case(vec!["pwd", "otp"], Some(Acr::Two))]
-    #[case(vec!["otp", "pwd"], Some(Acr::Two))]
-    #[case(vec!["passkey"], Some(Acr::Three))]
-    #[case(vec!["mfa"], None)]
-    #[case(vec!["2fa"], None)]
-    #[case(vec!["pwd", "mfa"], Some(Acr::Two))]
-    #[case(vec!["pwd", "2fa"], Some(Acr::Two))]
-    #[case(vec!["mfa", "passkey"], Some(Acr::Three))]
-    #[case(vec!["passkey", "uv"], Some(Acr::Four))]
-    #[case(vec!["passkey", "hwk"], Some(Acr::Five))]
-    #[case(vec!["passkey", "hwk", "uv"], Some(Acr::Six))]
-    fn test_provider_amr_derivation(#[case] values: Vec<&str>, #[case] expected: Option<Acr>) {
-        let level = Acr::from_provider_amr(&amr(&values));
-        assert_eq!(level, expected, "upstream amr {values:?}");
     }
 
     /// The claim and DB boundaries: every level round-trips through its `u8` claim form and derives

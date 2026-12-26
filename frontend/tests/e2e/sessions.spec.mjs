@@ -207,7 +207,7 @@ test.describe.serial('sessions of a test user', () => {
         await expect(main(page).getByText(a.state, { exact: true }).first()).toBeVisible();
         expect(a.state).toBe('Auth');
         expect(a.acr).toBe(1);
-        await expect(main(page).getByText('1 - password', { exact: true }).first()).toBeVisible();
+        await expect(main(page).getByText('1 - Password', { exact: true }).first()).toBeVisible();
     });
 
     test('search by session ID, by IP and without match; clearing the search', async ({ page }) => {

@@ -15,6 +15,7 @@ use rauthy_common::constants::{
 };
 use rauthy_common::language::Language;
 use rauthy_common::utils::real_ip_from_req;
+use rauthy_data::acr::Acr;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::email::email_registered_already::send_email_registered_already;
 use rauthy_data::email::notification::send_email_passkey_removed;
@@ -2463,7 +2464,7 @@ pub async fn post_webauthn_reg_finish(
         // this point, so a flow that gets here without a session (during an initial account setup,
         // for instance) must never have its successful registration turned into an error.
         if let Some(mut session) = principal.into_inner().session
-            && !session.is_mfa_completed()
+            && should_update_acr(&session, acr)
         {
             session.set_acr(acr).await?;
         }
@@ -3239,9 +3240,25 @@ pub async fn delete_user_by_id(
     handle_user_delete(user).await
 }
 
+fn should_update_acr(session: &Session, new: Acr) -> bool {
+    session.acr().is_none_or(|current| new > current)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn test_passkey_registration_upgrades_existing_mfa_session() {
+        let session = session_principal("alice", &[], true).session.unwrap();
+        assert!(
+            should_update_acr(&session, Acr::Four),
+            "ACR 4 must upgrade ACR 2"
+        );
+        assert!(
+            !should_update_acr(&session, Acr::One),
+            "weaker ACR must not upgrade"
+        );
+    }
     use rauthy_data::entity::sessions::SessionState;
 
     fn session_principal(user_id: &str, roles: &[&str], is_mfa: bool) -> Principal {

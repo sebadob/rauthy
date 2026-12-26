@@ -949,14 +949,23 @@ impl TokenSet {
         let allow_select_mfa = !(user.is_admin()
             && RauthyConfig::get().vars.mfa.admin_passkey_only)
             && RauthyConfig::get().vars.mfa.optional_select_mfa;
-        let acr: Option<Acr> = if allow_select_mfa && user.has_otp_enabled().await {
+        let should_cap_acr = allow_select_mfa && user.has_otp_enabled().await;
+        let acr: Option<Acr> = if should_cap_acr {
             acr.map(|level| level.min(Acr::otp()))
         } else {
             acr
         };
 
         let amr = if let Some(amr) = amr {
-            amr
+            if let Some(acr) = acr
+                && should_cap_acr
+            {
+                // If the security for this account was lowered since the last issued token, we
+                // want to communicate that. We NEVER upgrade, only downgrade.
+                downgrade_amr(acr, amr)
+            } else {
+                amr
+            }
         } else {
             match acr {
                 Some(acr) => acr
@@ -1050,9 +1059,52 @@ impl TokenSet {
     }
 }
 
+fn downgrade_amr(acr: Acr, amr: Vec<JwtAmrValue>) -> Vec<JwtAmrValue> {
+    let has = |value| amr.contains(&value);
+    let level = if has(JwtAmrValue::Passkey) {
+        Some(match (has(JwtAmrValue::Uv), has(JwtAmrValue::Hwk)) {
+            (false, false) => Acr::Three,
+            (true, false) => Acr::Four,
+            (false, true) => Acr::Five,
+            (true, true) => Acr::Six,
+        })
+    } else if has(JwtAmrValue::Pwd) && (has(JwtAmrValue::Otp) || has(JwtAmrValue::Mfa)) {
+        Some(Acr::Two)
+    } else if has(JwtAmrValue::Pwd) {
+        Some(Acr::One)
+    } else {
+        None
+    };
+    if level.is_some_and(|level| level > acr) {
+        acr.amr()
+            .iter()
+            .map(|v| JwtAmrValue::from_str(v).unwrap())
+            .collect()
+    } else {
+        amr
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn test_downgrade_amr_never_upgrades() {
+        let weak = vec![JwtAmrValue::Pwd];
+        assert_eq!(downgrade_amr(Acr::Two, weak.clone()), weak);
+        let strong = vec![
+            JwtAmrValue::Mfa,
+            JwtAmrValue::Passkey,
+            JwtAmrValue::Hwk,
+            JwtAmrValue::Uv,
+        ];
+        assert_eq!(
+            downgrade_amr(Acr::Two, strong),
+            vec![JwtAmrValue::Pwd, JwtAmrValue::Otp]
+        );
+        let generic = vec![JwtAmrValue::Pwd, JwtAmrValue::Mfa];
+        assert_eq!(downgrade_amr(Acr::Two, generic.clone()), generic);
+    }
 
     #[test]
     fn test_at_hash() {

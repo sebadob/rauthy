@@ -403,17 +403,11 @@ async fn rotate_refresh_token(
     };
 
     // Parse the wire strings into `JwtAmrValue` so the issuance pipeline stays typed.
-    let amr: Option<Vec<JwtAmrValue>> = claims
-        .common
-        .amr
-        .as_deref()
-        .map(|amr| {
-            amr.iter()
-                .copied()
-                .map(JwtAmrValue::from_str)
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .transpose()?;
+    let amr = claims.common.amr.as_deref().map(|amr| {
+        amr.iter()
+            .map(|v| JwtAmrValue::from_str(v).unwrap())
+            .collect::<Vec<_>>()
+    });
 
     let result = TokenSet::from_user(
         &user,

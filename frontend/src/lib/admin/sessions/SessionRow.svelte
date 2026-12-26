@@ -14,7 +14,7 @@
     // `amr` values they describe
     const ACR_DESCRIPTIONS: Record<number, string> = {
         1: 'Password',
-        2: 'Oassword + One-Time Code',
+        2: 'Password + One-Time Code',
         3: 'Passkey',
         4: 'Passkey with user verification',
         5: 'Verified Hardware Key',
