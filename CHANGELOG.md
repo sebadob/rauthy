@@ -2,6 +2,30 @@
 
 ## UNRELEASED
 
+### Security
+
+#### User Admin Removal
+
+When you now remove the `rauthy_admin` or a `rauthy_admin:*` role from a user, Rauthy will
+automatically trigger a full invalidation chain for this user for all sessions and refresh tokens.
+
+#### MFA Code Confusiong
+
+It was possible that MFA codes for login and service could be mixed up and confused in the wrong
+context. A service code was a bit shorter than a login one, and it was possible to deserialize a
+login code as a service code with truncated bytes at the end. To fix this, all codes are now wrapped
+in a type-safe `enum` inside the cache and any misuse or deserialization in the wrong context will
+invalidate the code immediately.
+
+This means during a rolling release with this update, if a user does an MFA login during the update,
+there might be cache errors and a retry might be necessary because of the changed caching structure.
+
+#### SVG Upload Limit
+
+The upload limit for SVGs was 10MiB, inherited from other pictures and logos. However, SVGs should
+never even come close to that, and are now limited to max 16 KiB. This prevents a WAL writer stall
+that was possible if you had an SVG that was bigger than the max size of a single WAL file.
+
 ### Breaking
 
 #### Cron Schedules Use Standard Weekday Numbers
