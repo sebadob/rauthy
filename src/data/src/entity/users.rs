@@ -37,7 +37,8 @@ use rauthy_api_types::users::{
     UserValuesRequest, UserValuesResponse,
 };
 use rauthy_common::constants::{
-    CACHE_TTL_APP, CACHE_TTL_USER, IDX_USER_COUNT, IDX_USERS, RAUTHY_ADMIN_ROLE,
+    CACHE_TTL_APP, CACHE_TTL_USER, IDX_USER_COUNT, IDX_USERS, RAUTHY_ADMIN_GROUP_PREFIX,
+    RAUTHY_ADMIN_ROLE,
 };
 use rauthy_common::is_hiqlite;
 use rauthy_common::language::Language;
@@ -169,6 +170,11 @@ email_verified = $8, password_expires = $9, last_login = $10, last_failed_login 
 failed_login_attempts = $12, language = $13, webauthn_user_id = $14, user_expires = $15,
 auth_provider_id = $16, federation_uid = $17
 WHERE id = $18";
+
+/// Returns `true` for normal Rauthy admins and for group admins.
+pub(crate) fn is_any_admin_role(role: &str) -> bool {
+    role == RAUTHY_ADMIN_ROLE || role.starts_with(RAUTHY_ADMIN_GROUP_PREFIX)
+}
 
 /// Drops the sessions and refresh tokens of the disabled user `id`.
 async fn drop_tokens_of_disabled(id: &str) -> Result<(), ErrorResponse> {
@@ -1950,6 +1956,9 @@ LIMIT $2"
         }
 
         let is_admin_before_update = user.is_admin();
+        let is_admin_role_removed = user.roles_iter().any(|role| {
+            is_any_admin_role(role) && !upd_user.roles.iter().any(|new_role| new_role == role)
+        });
         user.roles = Role::sanitize(upd_user.roles).await?;
         user.groups = Group::sanitize(upd_user.groups).await?;
 
@@ -1958,6 +1967,10 @@ LIMIT $2"
         user.user_expires = upd_user.user_expires;
 
         user.save(old_email.clone()).await?;
+
+        if is_admin_role_removed {
+            Session::invalidate_for_user(&user.id).await?;
+        }
 
         if upd_user.password.is_some() && !is_self_update {
             let actor = password_reset_by.unwrap_or("admin");

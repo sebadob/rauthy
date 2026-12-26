@@ -1,5 +1,6 @@
 use crate::database::{Cache, DB};
-use crate::entity::users::User;
+use crate::entity::sessions::Session;
+use crate::entity::users::{User, is_any_admin_role};
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
@@ -70,6 +71,11 @@ impl Role {
         Self::deny_admin(&role.name)?;
 
         let users = User::find_with_role(&role.name).await?;
+        let session_user_ids = if is_any_admin_role(&role.name) {
+            users.iter().map(|user| user.id.clone()).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
 
         let sql = sql!("DELETE FROM roles WHERE id = $1");
         if is_hiqlite() {
@@ -100,6 +106,10 @@ impl Role {
         }
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
+
+        for user_id in session_user_ids {
+            Session::invalidate_for_user(&user_id).await?;
+        }
 
         Ok(())
     }
@@ -168,6 +178,12 @@ impl Role {
             return Ok(new_role);
         }
 
+        let session_user_ids = if is_any_admin_role(&role.name) {
+            users.iter().map(|user| user.id.clone()).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+
         let sql = sql!("UPDATE roles SET name = $1, meta = $2 WHERE id = $3");
         if is_hiqlite() {
             let mut txn: Vec<(&str, Params)> = Vec::with_capacity(users.len() + 1);
@@ -204,6 +220,10 @@ impl Role {
         }
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
+
+        for user_id in session_user_ids {
+            Session::invalidate_for_user(&user_id).await?;
+        }
 
         Ok(new_role)
     }
