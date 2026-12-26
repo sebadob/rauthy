@@ -1,4 +1,7 @@
+use crate::database::DB;
 use crate::entity::db_version::DbVersion;
+use hiqlite::macros::params;
+use rauthy_common::is_hiqlite;
 use rauthy_error::ErrorResponse;
 use semver::Version;
 
@@ -14,6 +17,14 @@ pub async fn apply_temp_migrations(
         // This version was already started before - nothing to do.
         // This function never changes between patch releases.
         return Ok(());
+    }
+
+    // Tokens issued before client binding existed must not remain usable after this upgrade.
+    let sql = "DELETE FROM refresh_tokens WHERE client_id IS NULL";
+    if is_hiqlite() {
+        DB::hql().execute(sql, params!()).await?;
+    } else {
+        DB::pg_execute(sql, &[]).await?;
     }
 
     Ok(())

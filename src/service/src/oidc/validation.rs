@@ -316,8 +316,7 @@ async fn rotate_refresh_token(
                 ErrorResponseType::Forbidden,
                 "'user_id' does not match",
             ))
-        } else if rt.client_id.as_deref().is_some_and(|c| c != client.id) {
-            // `client_id` is NULL for legacy rows issued before the column existed -> accept those
+        } else if rt.client_id != client.id {
             Err(ErrorResponse::new(
                 ErrorResponseType::Forbidden,
                 "'client_id' does not match",
