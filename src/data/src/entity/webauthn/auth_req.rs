@@ -26,6 +26,55 @@ pub struct WebauthnToSAwaitData {
     pub auth_code_lifetime: i32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct WebauthnServiceReq {
+    pub code: String,
+    pub user_id: String,
+}
+
+// Keep the large login payload inline to avoid an allocation on every login cache write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[allow(clippy::large_enum_variant)]
+pub enum WebauthnCode {
+    Login(WebauthnLoginReq),
+    Service(WebauthnServiceReq),
+}
+
+// Borrowed variants avoid cloning large login payloads during cache writes.
+#[derive(Debug, Serialize)]
+enum WebauthnCodeRef<'a> {
+    Login(&'a WebauthnLoginReq),
+    Service(&'a WebauthnServiceReq),
+}
+
+impl TryFrom<WebauthnCode> for WebauthnLoginReq {
+    type Error = ErrorResponse;
+
+    fn try_from(req: WebauthnCode) -> Result<Self, Self::Error> {
+        match req {
+            WebauthnCode::Login(req) => Ok(req),
+            WebauthnCode::Service(_) => Err(ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                "Webauthn Login Request Data not found",
+            )),
+        }
+    }
+}
+
+impl TryFrom<WebauthnCode> for WebauthnServiceReq {
+    type Error = ErrorResponse;
+
+    fn try_from(req: WebauthnCode) -> Result<Self, Self::Error> {
+        match req {
+            WebauthnCode::Service(req) => Ok(req),
+            WebauthnCode::Login(_) => Err(ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                "Webauthn Service Request Data not found",
+            )),
+        }
+    }
+}
+
 // CRUD
 impl WebauthnLoginReq {
     pub async fn delete(&self) -> Result<(), ErrorResponse> {
@@ -41,29 +90,23 @@ impl WebauthnLoginReq {
                 .delete(Cache::OneTimePassword, code.clone())
                 .await?;
         }
-        let res: Option<Self> = DB::hql().get_remove(Cache::Webauthn, code).await?;
+        let res: Option<WebauthnCode> = DB::hql().get_remove(Cache::Webauthn, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
                 "Webauthn Login Request Data not found",
             )),
-            Some(res) => Ok(res),
+            Some(res) => Self::try_from(res),
         }
     }
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let ttl = Some(RauthyConfig::get().vars.webauthn.data_exp.as_secs() as i64);
-        DB::hql()
-            .put(Cache::Webauthn, self.code.clone(), self, ttl)
-            .await?;
+        let code = self.code.clone();
+        let value = WebauthnCodeRef::Login(self);
+        DB::hql().put(Cache::Webauthn, code, &value, ttl).await?;
         Ok(())
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct WebauthnServiceReq {
-    pub code: String,
-    pub user_id: String,
 }
 
 // CRUD
@@ -82,21 +125,21 @@ impl WebauthnServiceReq {
     }
 
     pub async fn find(code: String) -> Result<Self, ErrorResponse> {
-        let res = DB::hql().get(Cache::Webauthn, code).await?;
+        let res: Option<WebauthnCode> = DB::hql().get(Cache::Webauthn, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
                 "Webauthn Service Request Data not found",
             )),
-            Some(res) => Ok(res),
+            Some(res) => Self::try_from(res),
         }
     }
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let ttl = Some(RauthyConfig::get().vars.webauthn.data_exp.as_secs() as i64);
-        DB::hql()
-            .put(Cache::Webauthn, self.code.clone(), self, ttl)
-            .await?;
+        let code = self.code.clone();
+        let value = WebauthnCodeRef::Service(self);
+        DB::hql().put(Cache::Webauthn, code, &value, ttl).await?;
         Ok(())
     }
 }
