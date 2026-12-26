@@ -696,7 +696,6 @@ test.describe('edit provider', () => {
         await saveButton(page).click();
         await field(main, 'Client Name').fill(provider.name);
 
-
         // a secret without any auth method
         await secretField(main).fill('some-secret');
         await main.getByRole('checkbox', { name: 'client_secret_basic' }).uncheck();
