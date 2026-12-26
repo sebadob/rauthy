@@ -106,6 +106,8 @@ The cron schedule of the rolling log file cleanup task. It deletes files older t
 # When the rolling log file cleanup task runs.
 # Accepts cron syntax:
 # "sec min hour day_of_month month day_of_week year"
+# Seconds and year are optional. Day-of-week numbers follow standard
+# cron: 0 and 7 are Sunday, 1 is Monday. Names like `Mon-Fri` work too.
 #
 # default: "0 0 3 * * * *" - every day at 03:00
 # overwritten by: LOG_FILE_CLEANUP
