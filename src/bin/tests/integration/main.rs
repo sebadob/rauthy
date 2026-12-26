@@ -39,3 +39,4 @@ mod roles;
 mod scopes;
 mod token_exchange;
 mod users;
+mod webauthn_requests;

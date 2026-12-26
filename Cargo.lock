@@ -4883,6 +4883,7 @@ dependencies = [
  "actix-web-prom",
  "argon2",
  "aws-lc-rs",
+ "bincode-next",
  "chrono",
  "chrono-tz",
  "cidr",

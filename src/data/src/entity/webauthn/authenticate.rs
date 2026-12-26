@@ -54,7 +54,7 @@ pub async fn auth_start(
             let user_id =
                 user_id.expect("user_id should always exist for non-login webauthn starts");
             let svc_req = WebauthnServiceReq::new(user_id.clone());
-            svc_req.save().await?;
+            svc_req.clone().save().await?;
             (WebauthnAdditionalData::Service(svc_req), user_id)
         }
         MfaPurpose::Test => {

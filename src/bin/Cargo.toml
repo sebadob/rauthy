@@ -78,6 +78,7 @@ tikv-jemallocator = { workspace = true, optional = true, features = [
 [dev-dependencies]
 rauthy-api-types = { path = "../api_types" }
 
+bincode-next = { workspace = true }
 ed25519-compact = { workspace = true }
 futures = { workspace = true }
 pretty_assertions = "1"
