@@ -4,6 +4,7 @@ use cryptr::utils::secure_random_alnum;
 use rauthy_api_types::oidc::{ActClaim, Audience, JktClaim, TokenType};
 use rauthy_common::constants::REFRESH_TOKEN_VALIDATION_LEN;
 use rauthy_common::utils::base64_url_no_pad_encode;
+use rauthy_data::acr::Acr;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::issued_tokens::IssuedToken;
 use rauthy_data::entity::jwk::{JwkKeyPair, JwkKeyPairAlg};
@@ -198,6 +199,7 @@ impl TokenSet {
         device_code_flow: DeviceCodeFlow,
         auth_time: Option<i64>,
         amr: Option<&[JwtAmrValue]>,
+        acr: Option<Acr>,
     ) -> Result<(AccessTokenJti, String), ErrorResponse> {
         let did = match device_code_flow {
             DeviceCodeFlow::Yes(did) => Some(did),
@@ -268,6 +270,7 @@ impl TokenSet {
                 sub,
                 auth_time,
                 amr: amr.map(|amr| amr.iter().map(JwtAmrValue::as_str).collect()),
+                acr: acr.map(Acr::as_u8),
                 typ: JwtTokenType::Bearer,
                 azp: &client.id,
                 scope: Some(scope),
@@ -373,6 +376,7 @@ impl TokenSet {
         scope_customs: Option<(Vec<&Scope>, &Option<HashMap<String, Vec<u8>>>)>,
         sid: Option<SessionId>,
         amr: &[JwtAmrValue],
+        acr: Option<Acr>,
     ) -> Result<String, ErrorResponse> {
         let config = RauthyConfig::get();
 
@@ -403,6 +407,7 @@ impl TokenSet {
                 sub: Some(user.id.as_str()),
                 auth_time: Some(auth_time.get()),
                 amr: Some(amr.iter().map(JwtAmrValue::as_str).collect()),
+                acr: acr.map(Acr::as_u8),
                 typ: JwtTokenType::Id,
                 azp: &client.id,
                 scope: Some(Cow::Borrowed(scope)),
@@ -536,6 +541,7 @@ impl TokenSet {
         client: &Client,
         auth_time: AuthTime,
         amr: &[JwtAmrValue],
+        acr: Option<Acr>,
         access_token_lifetime: Duration,
         scope: Option<TokenScopes<'_>>,
         is_mfa: bool,
@@ -586,6 +592,7 @@ impl TokenSet {
                     sub: None,
                     auth_time: Some(auth_time.get()),
                     amr: Some(amr.iter().map(JwtAmrValue::as_str).collect()),
+                    acr: acr.map(Acr::as_u8),
                     typ: JwtTokenType::Refresh,
                     azp: &client.id,
                     scope: None,
@@ -666,6 +673,7 @@ impl TokenSet {
             // this grant authenticates the client only, so there is no auth context
             None,
             None,
+            None,
         )
         .await?;
 
@@ -696,6 +704,7 @@ impl TokenSet {
         act: Option<ActClaim<'_>>,
         auth_time: Option<i64>,
         amr: Option<Vec<JwtAmrValue>>,
+        acr: Option<Acr>,
     ) -> Result<Self, ErrorResponse> {
         let token_type = if dpop_fingerprint.is_some() {
             JwtTokenType::DPoP
@@ -754,6 +763,7 @@ impl TokenSet {
             DeviceCodeFlow::No,
             auth_time,
             amr.as_deref(),
+            acr,
         )
         .await?;
 
@@ -812,6 +822,7 @@ impl TokenSet {
             scope,
             auth_time,
             amr: amr.as_slice(),
+            acr: subject.common.acr,
             email: (subject.email.is_some() && user.email_verified).then_some(user.email.as_str()),
             cnf: dpop_fingerprint
                 .as_ref()
@@ -838,7 +849,8 @@ impl TokenSet {
         user: &User,
         client: &Client,
         auth_time: AuthTime,
-        amr: Option<&[JwtAmrValue]>,
+        acr: Option<Acr>,
+        amr: Option<Vec<JwtAmrValue>>,
         dpop_fingerprint: Option<DpopFingerprint>,
         nonce: Option<TokenNonce>,
         scopes: Option<TokenScopes<'_>>,
@@ -928,23 +940,60 @@ impl TokenSet {
             JwtTokenType::Bearer
         };
 
-        // Both tokens share the same authentication context, so `amr` is resolved once here.
-        // A refresh carries its claims' values forward unchanged. Deriving them for a fresh
-        // login means checking for an enabled OTP, which is a database query that must not
-        // run twice per login. A refresh token without the claim falls back to derivation.
-        let derived_value = if auth_code_flow == AuthCodeFlow::Yes {
-            if user.has_webauthn_enabled() {
-                JwtAmrValue::Mfa
-            } else if user.has_otp_enabled().await {
-                JwtAmrValue::Otp
+        // The assurance level reflects the security strength of the account, not only this
+        // session: with `optional_select_mfa` a user can choose between OTP and a passkey at
+        // login, so anyone else could log in with a plain OTP no matter how strong this session
+        // proved, and the claims must never exceed that weakest path. The ceiling is applied at
+        // every issuance and revalidated on every refresh - a refresh never upgrades `acr`, it
+        // can only downgrade it.
+        let vars = &RauthyConfig::get().vars.mfa;
+        let allow_select_mfa =
+            !(user.is_admin() && vars.admin_passkey_only) && vars.optional_select_mfa;
+        let should_cap_acr = allow_select_mfa && user.has_otp_enabled().await;
+        let acr: Option<Acr> = if should_cap_acr {
+            acr.map(|level| level.min(Acr::otp()))
+        } else {
+            acr
+        };
+
+        let amr = if let Some(amr) = amr {
+            if let Some(acr) = acr
+                && should_cap_acr
+            {
+                // If the security for this account was lowered since the last issued token, we
+                // want to communicate that. We NEVER upgrade, only downgrade.
+                downgrade_amr(acr, amr)
             } else {
-                JwtAmrValue::Pwd
+                amr
             }
         } else {
-            JwtAmrValue::Pwd
+            match acr {
+                Some(acr) => acr
+                    .amr()
+                    .iter()
+                    .map(|v| JwtAmrValue::from_str(v).unwrap())
+                    .collect::<Vec<_>>(),
+                None => {
+                    if auth_code_flow == AuthCodeFlow::Yes {
+                        let has_otp = user.has_otp_enabled().await;
+                        let amr = if vars.optional_select_mfa && has_otp {
+                            // Account security is capped by OTP in that case, even when a passkey
+                            // exists.
+                            JwtAmrValue::Otp
+                        } else if user.has_webauthn_enabled() {
+                            JwtAmrValue::Passkey
+                        } else if has_otp {
+                            JwtAmrValue::Otp
+                        } else {
+                            JwtAmrValue::Pwd
+                        };
+                        vec![amr]
+                    } else {
+                        vec![JwtAmrValue::Pwd]
+                    }
+                }
+            }
         };
-        let derived_amr = vec![derived_value];
-        let amr: &[JwtAmrValue] = amr.unwrap_or(&derived_amr);
 
         let (jti, access_token) = Self::build_access_token(
             Some(user),
@@ -958,7 +1007,8 @@ impl TokenSet {
             None,
             device_code_flow.clone(),
             Some(auth_time.get()),
-            Some(amr),
+            Some(&amr),
+            acr,
         )
         .await?;
 
@@ -974,7 +1024,8 @@ impl TokenSet {
             &scope,
             customs_id,
             sid.clone(),
-            amr,
+            &amr,
+            acr,
         )
         .await?;
         let scope = scope.into_owned();
@@ -985,7 +1036,8 @@ impl TokenSet {
                     dpop_fingerprint,
                     client,
                     auth_time,
-                    amr,
+                    &amr,
+                    acr,
                     Duration::from_secs(lifetime as u64),
                     scopes.map(TokenScopes::new),
                     user.has_webauthn_enabled(),
@@ -1013,9 +1065,52 @@ impl TokenSet {
     }
 }
 
+fn downgrade_amr(acr: Acr, amr: Vec<JwtAmrValue>) -> Vec<JwtAmrValue> {
+    let has = |value| amr.contains(&value);
+    let level = if has(JwtAmrValue::Passkey) {
+        Some(match (has(JwtAmrValue::Uv), has(JwtAmrValue::Hwk)) {
+            (false, false) => Acr::Three,
+            (true, false) => Acr::Four,
+            (false, true) => Acr::Five,
+            (true, true) => Acr::Six,
+        })
+    } else if has(JwtAmrValue::Pwd) && (has(JwtAmrValue::Otp) || has(JwtAmrValue::Mfa)) {
+        Some(Acr::Two)
+    } else if has(JwtAmrValue::Pwd) {
+        Some(Acr::One)
+    } else {
+        None
+    };
+    if level.is_some_and(|level| level > acr) {
+        acr.amr()
+            .iter()
+            .map(|v| JwtAmrValue::from_str(v).unwrap())
+            .collect()
+    } else {
+        amr
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn test_downgrade_amr_never_upgrades() {
+        let weak = vec![JwtAmrValue::Pwd];
+        assert_eq!(downgrade_amr(Acr::Two, weak.clone()), weak);
+        let strong = vec![
+            JwtAmrValue::Mfa,
+            JwtAmrValue::Passkey,
+            JwtAmrValue::Hwk,
+            JwtAmrValue::Uv,
+        ];
+        assert_eq!(
+            downgrade_amr(Acr::Two, strong),
+            vec![JwtAmrValue::Pwd, JwtAmrValue::Otp]
+        );
+        let generic = vec![JwtAmrValue::Pwd, JwtAmrValue::Mfa];
+        assert_eq!(downgrade_amr(Acr::Two, generic.clone()), generic);
+    }
 
     #[test]
     fn test_at_hash() {

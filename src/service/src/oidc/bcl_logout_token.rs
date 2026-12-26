@@ -92,6 +92,7 @@ impl LogoutToken<'_> {
                 // a logout token carries no authentication context of its own
                 auth_time: None,
                 amr: None,
+                acr: None,
                 typ: self.typ.clone().unwrap_or(JwtTokenType::Logout),
                 azp: self.aud,
                 scope: None,

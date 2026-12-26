@@ -76,7 +76,7 @@ of the reduced implementation: a trailing `*` on a leaf selects the leaf itself
 (`$.foo.bar.*` on a string), and a shorthand name may start with an uppercase letter
 (`$.UserGroups`).
 
-The `admin` and `mfa` claim fields use the same grammar. Keys with characters outside
+The `admin` claim field uses the same grammar. Keys with characters outside
 `a-z A-Z 0-9 _ -` need the quoted form: `$..['x-groups']`.
 
 ### The `value` sigils
@@ -109,6 +109,14 @@ config save and names the rule.
   group admin, the same role name an admin assigns by hand. It needs the group behind it, and
   `rauthy_admin:*` covers every group. A rule revokes it like any other target.
 * A provider supports at most **32** rules.
-* A `path` and its `value` must always be set together, for the `admin` and `mfa` claims as well.
+* A `path` and its `value` must always be set together, for the `admin` claim as well.
 * The ATProto provider completes its login from the ATOPIAN session and carries no upstream ID token
-  payload, so claim mappings, and the `admin` and `mfa` claim fields, do not apply to it.
+  payload, so claim mappings and the `admin` claim field do not apply to it.
+
+## Assurance Level of a Federated Login
+
+The tokens of a federated login carry its assurance level as the `acr` claim. Rauthy derives it
+from the `amr` claim of the upstream ID token. `pwd` only is level 1, `pwd` together with `otp`,
+`mfa` or `2fa` is level 2, and `passkey` starts at level 3, which `uv` and `hwk` raise further.
+An upstream `amr` with neither `pwd` nor `passkey` contributes nothing, and the login keeps the
+assurance level of the session it continues. A session not authenticated yet carries no level (0).

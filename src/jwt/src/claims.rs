@@ -25,7 +25,8 @@ pub struct JwtCommonClaims<'a> {
     pub auth_time: Option<i64>,
     #[serde(borrow, skip_serializing_if = "Option::is_none")]
     pub amr: Option<Vec<&'a str>>,
-    // pub nonce: Option<&'a str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acr: Option<u8>,
     pub typ: JwtTokenType,
     pub azp: &'a str,
     #[serde(borrow, skip_serializing_if = "Option::is_none")]
@@ -43,7 +44,6 @@ pub struct AddressClaim<'a> {
     pub street_address: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locality: Option<&'a str>,
-    // pub region: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub postal_code: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -216,6 +216,8 @@ pub struct JwtIdJagClaims<'a> {
     pub auth_time: i64,
     pub amr: &'a [&'a str],
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub acr: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cnf: Option<JktClaim<'a>>,
@@ -387,6 +389,9 @@ pub enum JwtAmrValue {
     Pwd,
     Mfa,
     Otp,
+    Passkey,
+    Uv,
+    Hwk,
 }
 
 impl FromStr for JwtAmrValue {
@@ -397,6 +402,9 @@ impl FromStr for JwtAmrValue {
             "pwd" => Self::Pwd,
             "mfa" => Self::Mfa,
             "otp" => Self::Otp,
+            "passkey" => Self::Passkey,
+            "uv" => Self::Uv,
+            "hwk" => Self::Hwk,
             _ => {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
@@ -416,11 +424,14 @@ impl Display for JwtAmrValue {
 
 impl JwtAmrValue {
     #[must_use]
-    pub fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::Pwd => "pwd",
             Self::Mfa => "mfa",
             Self::Otp => "otp",
+            Self::Passkey => "passkey",
+            Self::Uv => "uv",
+            Self::Hwk => "hwk",
         }
     }
 }
@@ -446,6 +457,7 @@ mod tests {
             sub: Some("user-id"),
             auth_time: Some(1_700_000_000),
             amr: Some(vec!["pwd"]),
+            acr: None,
             typ: JwtTokenType::Bearer,
             azp: "client-id",
             scope: Some(Cow::Borrowed("openid profile oap")),
