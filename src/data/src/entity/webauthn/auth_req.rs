@@ -40,6 +40,13 @@ pub enum WebauthnCode {
     Service(WebauthnServiceReq),
 }
 
+// Borrowed variants avoid cloning large login payloads during cache writes.
+#[derive(Debug, Serialize)]
+enum WebauthnCodeRef<'a> {
+    Login(&'a WebauthnLoginReq),
+    Service(&'a WebauthnServiceReq),
+}
+
 impl TryFrom<WebauthnCode> for WebauthnLoginReq {
     type Error = ErrorResponse;
 
@@ -93,10 +100,10 @@ impl WebauthnLoginReq {
         }
     }
 
-    pub async fn save(self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), ErrorResponse> {
         let ttl = Some(RauthyConfig::get().vars.webauthn.data_exp.as_secs() as i64);
         let code = self.code.clone();
-        let value = WebauthnCode::Login(self);
+        let value = WebauthnCodeRef::Login(self);
         DB::hql().put(Cache::Webauthn, code, &value, ttl).await?;
         Ok(())
     }
@@ -128,10 +135,10 @@ impl WebauthnServiceReq {
         }
     }
 
-    pub async fn save(self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), ErrorResponse> {
         let ttl = Some(RauthyConfig::get().vars.webauthn.data_exp.as_secs() as i64);
         let code = self.code.clone();
-        let value = WebauthnCode::Service(self);
+        let value = WebauthnCodeRef::Service(self);
         DB::hql().put(Cache::Webauthn, code, &value, ttl).await?;
         Ok(())
     }

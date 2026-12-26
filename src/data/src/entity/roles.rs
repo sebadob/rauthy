@@ -1,4 +1,5 @@
 use crate::database::{Cache, DB};
+use crate::entity::refresh_tokens_devices::RefreshTokenDevice;
 use crate::entity::sessions::Session;
 use crate::entity::users::{User, is_any_admin_role};
 use deadpool_postgres::GenericClient;
@@ -11,7 +12,12 @@ use rauthy_common::utils::new_store_id;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
+use tokio::task;
+use tracing::error;
 use utoipa::ToSchema;
+
+/// Bounds each background revocation batch to keep database work incremental.
+const ADMIN_INVALIDATION_BATCH_SIZE: usize = 500;
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow, FromPgRow, ToSchema)]
 pub struct Role {
@@ -105,11 +111,9 @@ impl Role {
             txn.commit().await?;
         }
 
-        DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
+        spawn_admin_invalidation(session_user_ids);
 
-        for user_id in session_user_ids {
-            Session::invalidate_for_user(&user_id).await?;
-        }
+        DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
         Ok(())
     }
@@ -219,11 +223,9 @@ impl Role {
             txn.commit().await?;
         }
 
-        DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
+        spawn_admin_invalidation(session_user_ids);
 
-        for user_id in session_user_ids {
-            Session::invalidate_for_user(&user_id).await?;
-        }
+        DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
         Ok(new_role)
     }
@@ -261,6 +263,36 @@ impl Role {
             .as_ref()
             .map(|meta| serde_json::from_slice(meta).unwrap_or_default())
     }
+}
+
+fn spawn_admin_invalidation(user_ids: Vec<String>) {
+    if user_ids.is_empty() {
+        return;
+    }
+
+    task::spawn(async move {
+        for batch in user_ids.chunks(ADMIN_INVALIDATION_BATCH_SIZE) {
+            for user_id in batch {
+                if let Err(err) =
+                    RefreshTokenDevice::invalidate_with_refresh_tokens_for_user(user_id, true).await
+                {
+                    error!(
+                        ?err,
+                        user_id = %user_id,
+                        "Could not invalidate refresh tokens after admin role change"
+                    );
+                }
+
+                if let Err(err) = Session::delete_for_user(user_id).await {
+                    error!(
+                        ?err,
+                        user_id = %user_id,
+                        "Could not invalidate sessions after admin role change"
+                    );
+                }
+            }
+        }
+    });
 }
 
 impl From<Role> for RoleResponse {

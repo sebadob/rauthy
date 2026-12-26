@@ -1,5 +1,9 @@
+use crate::common::{TestUser, USER_PASSWORD, get_backend_url, session_headers_with};
+use crate::expect_status;
+use rauthy_api_types::users::{MfaPurpose, WebauthnAuthStartRequest};
 use rauthy_data::entity::webauthn::auth_req::{WebauthnCode, WebauthnLoginReq, WebauthnServiceReq};
 use rauthy_error::ErrorResponseType;
+use reqwest::Client;
 use std::error::Error;
 
 #[test]
@@ -57,5 +61,26 @@ fn test_webauthn_request_type_enforcement() -> Result<(), Box<dyn Error>> {
         WebauthnServiceReq::try_from(service_code).expect("valid service request must round-trip");
     pretty_assertions::assert_eq!(service_roundtrip, service, "service request round-trip");
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_webauthn_service_start_uses_borrowed_save() -> Result<(), Box<dyn Error>> {
+    let user = TestUser::new("Webauthn borrowed save", USER_PASSWORD).await?;
+    let session = session_headers_with(&user.user.email, USER_PASSWORD).await;
+    let res = Client::new()
+        .post(format!(
+            "{}/users/{}/webauthn/auth/start",
+            get_backend_url(),
+            user.user.id
+        ))
+        .headers(session)
+        .json(&WebauthnAuthStartRequest {
+            purpose: MfaPurpose::PasswordNew,
+        })
+        .send()
+        .await?;
+    expect_status!(res, 404);
+    user.delete().await?;
     Ok(())
 }

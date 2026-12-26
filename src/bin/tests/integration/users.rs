@@ -895,6 +895,17 @@ async fn test_save_disabled_user_drops_sessions_and_refresh_tokens() -> Result<(
     Ok(())
 }
 
+async fn wait_for_session_status(headers: &HeaderMap, expected: StatusCode) -> StatusCode {
+    for _ in 0..100 {
+        let status = session_status(headers).await;
+        if status == expected {
+            return status;
+        }
+        time::sleep(Duration::from_millis(100)).await;
+    }
+    session_status(headers).await
+}
+
 #[tokio::test]
 async fn test_admin_role_removal_deletes_sessions() -> Result<(), Box<dyn Error>> {
     let admin = get_auth_headers().await?;
@@ -916,6 +927,10 @@ async fn test_admin_role_removal_deletes_sessions() -> Result<(), Box<dyn Error>
     expect_status!(res, 200);
 
     let full_session = session_headers_with(&full.user.email, USER_PASSWORD).await;
+    let full_refresh = password_token_set(&client, &full.user.email, USER_PASSWORD)
+        .await
+        .refresh_token
+        .unwrap();
     let res = client
         .get(format!("{backend}/auth_check_admin"))
         .headers(full_session.clone())
@@ -935,10 +950,15 @@ async fn test_admin_role_removal_deletes_sessions() -> Result<(), Box<dyn Error>
         .await?;
     expect_status!(res, 200);
     assert_eq!(
-        session_status(&full_session).await,
+        wait_for_session_status(&full_session, StatusCode::UNAUTHORIZED).await,
         StatusCode::UNAUTHORIZED,
         "removing the full admin role must delete the session",
     );
+    assert_refresh_invalid_grant(
+        refresh(&client, full_refresh).await,
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
     full.delete().await?;
 
     let suffix = new_store_id().to_lowercase();
@@ -980,6 +1000,10 @@ async fn test_admin_role_removal_deletes_sessions() -> Result<(), Box<dyn Error>
     let current = expect_status_json!(res, 200, UserResponse);
 
     let delegated_session = session_headers_with(&delegated.user.email, USER_PASSWORD).await;
+    let delegated_refresh = password_token_set(&client, &delegated.user.email, USER_PASSWORD)
+        .await
+        .refresh_token
+        .unwrap();
     let res = client
         .get(format!("{backend}/users"))
         .headers(delegated_session.clone())
@@ -999,10 +1023,15 @@ async fn test_admin_role_removal_deletes_sessions() -> Result<(), Box<dyn Error>
         .await?;
     let current = expect_status_json!(res, 200, UserResponse);
     assert_eq!(
-        session_status(&delegated_session).await,
+        wait_for_session_status(&delegated_session, StatusCode::UNAUTHORIZED).await,
         StatusCode::UNAUTHORIZED,
         "removing a group admin role must delete the session",
     );
+    assert_refresh_invalid_grant(
+        refresh(&client, delegated_refresh).await,
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
 
     let res = client
         .put(&delegated_url)
@@ -1016,6 +1045,10 @@ async fn test_admin_role_removal_deletes_sessions() -> Result<(), Box<dyn Error>
         .await?;
     expect_status!(res, 200);
     let renamed_session = session_headers_with(&delegated.user.email, USER_PASSWORD).await;
+    let renamed_refresh = password_token_set(&client, &delegated.user.email, USER_PASSWORD)
+        .await
+        .refresh_token
+        .unwrap();
     assert_eq!(
         session_status(&renamed_session).await,
         StatusCode::OK,
@@ -1033,12 +1066,21 @@ async fn test_admin_role_removal_deletes_sessions() -> Result<(), Box<dyn Error>
         .await?;
     let renamed_role = expect_status_json!(res, 200, Role);
     assert_eq!(
-        session_status(&renamed_session).await,
+        wait_for_session_status(&renamed_session, StatusCode::UNAUTHORIZED).await,
         StatusCode::UNAUTHORIZED,
         "renaming a group admin role must delete the session",
     );
+    assert_refresh_invalid_grant(
+        refresh(&client, renamed_refresh).await,
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
 
     let deleted_session = session_headers_with(&delegated.user.email, USER_PASSWORD).await;
+    let deleted_refresh = password_token_set(&client, &delegated.user.email, USER_PASSWORD)
+        .await
+        .refresh_token
+        .unwrap();
     assert_eq!(
         session_status(&deleted_session).await,
         StatusCode::OK,
@@ -1051,10 +1093,15 @@ async fn test_admin_role_removal_deletes_sessions() -> Result<(), Box<dyn Error>
         .await?;
     expect_status!(res, 200);
     assert_eq!(
-        session_status(&deleted_session).await,
+        wait_for_session_status(&deleted_session, StatusCode::UNAUTHORIZED).await,
         StatusCode::UNAUTHORIZED,
         "deleting a group admin role must delete the session",
     );
+    assert_refresh_invalid_grant(
+        refresh(&client, deleted_refresh).await,
+        Some(&[REFRESH_TOKEN_NOT_FOUND]),
+    )
+    .await;
 
     delegated.delete().await?;
     let res = client

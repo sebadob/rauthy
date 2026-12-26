@@ -11,6 +11,7 @@ use crate::entity::password::{PasswordPolicy, RecentPasswordsEntity};
 use crate::entity::pictures::UserPicture;
 use crate::entity::pwd_exp_mails::PasswordExpMail;
 use crate::entity::refresh_tokens::{PgDeletedJtis, RefreshToken};
+use crate::entity::refresh_tokens_devices::RefreshTokenDevice;
 use crate::entity::roles::Role;
 use crate::entity::sessions::Session;
 use crate::entity::theme::ThemeCssFull;
@@ -1956,21 +1957,25 @@ LIMIT $2"
         }
 
         let is_admin_before_update = user.is_admin();
-        let is_admin_role_removed = user.roles_iter().any(|role| {
-            is_any_admin_role(role) && !upd_user.roles.iter().any(|new_role| new_role == role)
-        });
+        // Keep the old role list to compare after sanitization removes invalid roles.
+        let old_roles = user.roles.clone();
         user.roles = Role::sanitize(upd_user.roles).await?;
+        let is_admin_role_removed = old_roles.split(',').any(|role| {
+            is_any_admin_role(role) && !user.roles_iter().any(|new_role| new_role == role)
+        });
         user.groups = Group::sanitize(upd_user.groups).await?;
 
         user.enabled = upd_user.enabled;
         user.email_verified = upd_user.email_verified;
         user.user_expires = upd_user.user_expires;
 
-        user.save(old_email.clone()).await?;
-
+        // Revoke before saving so a failed save cannot commit a role change with live credentials.
         if is_admin_role_removed {
-            Session::invalidate_for_user(&user.id).await?;
+            RefreshTokenDevice::invalidate_with_refresh_tokens_for_user(&user.id, true).await?;
+            Session::delete_for_user(&user.id).await?;
         }
+
+        user.save(old_email.clone()).await?;
 
         if upd_user.password.is_some() && !is_self_update {
             let actor = password_reset_by.unwrap_or("admin");
