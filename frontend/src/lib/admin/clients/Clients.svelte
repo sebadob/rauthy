@@ -29,10 +29,10 @@
     // before `goto` resolves, so switching clients must be asked for here, not in beforeNavigate
     let guard: (run: () => void) => void = $state(run => run());
 
-    const searchOptions = ['ID'];
+    const searchOptions = ['ID', ta.common.name];
     let searchOption = $state(searchOptions[0]);
     let searchValue = $state('');
-    const orderOptions = ['ID'];
+    const orderOptions = ['ID', ta.common.name];
 
     onMount(() => {
         fetchClients();
@@ -49,6 +49,8 @@
             clientsFiltered = clients;
         } else if (searchOption === searchOptions[0]) {
             clientsFiltered = clients.filter(c => c.id.toLowerCase().includes(search));
+        } else if (searchOption === searchOptions[1]) {
+            clientsFiltered = clients.filter(c => c.name?.toLowerCase().includes(search));
         }
     });
 
@@ -74,6 +76,12 @@
         let up = direction === 'up';
         if (option === orderOptions[0]) {
             clients.sort((a, b) => (up ? a.id.localeCompare(b.id) : b.id.localeCompare(a.id)));
+        } else if (option === orderOptions[1]) {
+            clients.sort((a, b) =>
+                up
+                    ? (a.name || a.id).localeCompare(b.name || b.id)
+                    : (b.name || b.id).localeCompare(a.name || a.id),
+            );
         }
     }
 
