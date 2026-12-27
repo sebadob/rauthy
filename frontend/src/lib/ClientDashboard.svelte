@@ -14,15 +14,10 @@
     let lockedHeight = $state<string>();
 
     // Search only earns its place once the list is long enough to actually need filtering.
-    let showSearch = true;
-    // let showSearch = $derived(clients.length > 20);
-
-    // RE_CLIENT_URI accepts any scheme, so a client can carry a `javascript:` URI. Only http(s)
-    // becomes a clickable link, anything else renders as non-clickable text.
-    const RE_HTTP_URI = /^https?:\/\//i;
+    let showSearch = $derived(clients.length > 20);
 
     function tileHref(c: DashboardClientResponse): string | undefined {
-        return RE_HTTP_URI.test(c.client_uri) ? c.client_uri : undefined;
+        return c.client_uri.startsWith('https://') ? c.client_uri : undefined;
     }
 
     let sorted = $derived.by(() =>
