@@ -413,7 +413,7 @@ async fn test_device_name_from_device_request() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn test_device_api_key_read_and_revoke_authorization() -> Result<(), Box<dyn Error>> {
+async fn test_device_api_key_authorization() -> Result<(), Box<dyn Error>> {
     let admin = get_auth_headers().await?;
     let http = device_http()?;
     let client = DeviceClient::new().await?;
@@ -429,8 +429,14 @@ async fn test_device_api_key_read_and_revoke_authorization() -> Result<(), Box<d
 
     let (read_key_name, read_key) =
         create_device_api_key(&http, &admin, vec![AccessRights::Read]).await?;
+    let (update_key_name, update_key) =
+        create_device_api_key(&http, &admin, vec![AccessRights::Update]).await?;
     let (delete_key_name, delete_key) =
         create_device_api_key(&http, &admin, vec![AccessRights::Delete]).await?;
+    let rename_payload = serde_json::json!({
+        "device_id": device_id.clone(),
+        "name": "api-key-renamed",
+    });
 
     let res = http
         .get(&url)
@@ -445,6 +451,14 @@ async fn test_device_api_key_read_and_revoke_authorization() -> Result<(), Box<d
     );
 
     let res = http
+        .put(&url)
+        .header(AUTHORIZATION, &read_key)
+        .json(&rename_payload)
+        .send()
+        .await?;
+    expect_status!(res, 403);
+
+    let res = http
         .delete(&url)
         .header(AUTHORIZATION, &read_key)
         .json(&serde_json::json!({ "device_id": device_id.clone() }))
@@ -454,7 +468,38 @@ async fn test_device_api_key_read_and_revoke_authorization() -> Result<(), Box<d
 
     let res = http
         .get(&url)
+        .header(AUTHORIZATION, &update_key)
+        .send()
+        .await?;
+    expect_status!(res, 403);
+
+    let res = http
+        .put(&url)
+        .header(AUTHORIZATION, &update_key)
+        .json(&rename_payload)
+        .send()
+        .await?;
+    expect_status!(res, 200);
+
+    let res = http
+        .delete(&url)
+        .header(AUTHORIZATION, &update_key)
+        .json(&serde_json::json!({ "device_id": device_id.clone() }))
+        .send()
+        .await?;
+    expect_status!(res, 403);
+
+    let res = http
+        .get(&url)
         .header(AUTHORIZATION, &delete_key)
+        .send()
+        .await?;
+    expect_status!(res, 403);
+
+    let res = http
+        .put(&url)
+        .header(AUTHORIZATION, &delete_key)
+        .json(&rename_payload)
         .send()
         .await?;
     expect_status!(res, 403);
@@ -477,9 +522,10 @@ async fn test_device_api_key_read_and_revoke_authorization() -> Result<(), Box<d
         .iter()
         .find(|device| device["id"].as_str() == Some(device_id.as_str()))
         .expect("the revoked device row remains readable");
+    assert_eq!(device["name"], "api-key-renamed");
     assert!(device["refresh_exp"].is_null());
 
-    for name in [read_key_name, delete_key_name] {
+    for name in [read_key_name, update_key_name, delete_key_name] {
         let res = http
             .delete(format!("{}/api_keys/{name}", get_backend_url()))
             .headers(admin.clone())

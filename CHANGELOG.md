@@ -112,10 +112,11 @@ The seconds are optional now, which means the usual 5-field cron syntax works as
 
 #### Scoped Device Entity API Keys
 
-`GET /users/{id}/devices` now accepts API keys with `users: read`, and
-`DELETE /users/{id}/devices` accepts API keys with `users: delete`. This allows scoped device
-access without full user management rights. Existing user and admin session authorization remains
-unchanged; device renaming still requires a session.
+`GET /users/{id}/devices` accepts API keys with `users: read`,
+`PUT /users/{id}/devices` accepts `users: update`, and
+`DELETE /users/{id}/devices` accepts `users: delete`. This allows complete scoped device management
+without full user management rights. Existing user and admin session authorization remains
+unchanged.
 
 [#2158](https://github.com/sebadob/rauthy/pull/2158)
 

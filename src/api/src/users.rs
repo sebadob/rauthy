@@ -1080,7 +1080,7 @@ fn validate_device_access(
 ///
 /// **Permissions**
 /// - The user session for their own devices, or a rauthy_admin session.
-/// - An API key with `Users` / `read` access.
+/// - An API key with `users: read` access.
 #[utoipa::path(
     get,
     path = "/users/{id}/devices",
@@ -1108,7 +1108,11 @@ pub async fn get_user_devices(
     Ok(HttpResponse::Ok().json(resp))
 }
 
-/// GET all devices for this user linked via the `device_code` flow
+/// Rename a device for this user linked via the `device_code` flow
+///
+/// **Permissions**
+/// - The user session for their own devices, or a rauthy_admin session.
+/// - An API key with `users: update` access.
 #[utoipa::path(
     put,
     path = "/users/{id}/devices",
@@ -1127,7 +1131,7 @@ pub async fn put_user_device_name(
     Json(payload): Json<DeviceRequest>,
 ) -> Result<HttpResponse, ErrorResponse> {
     let user_id = path.into_inner();
-    principal.validate_user_or_admin(&user_id)?;
+    validate_device_access(&principal, &user_id, AccessRights::Update)?;
     payload.validate()?;
 
     if let Some(name) = &payload.name {
@@ -1141,7 +1145,7 @@ pub async fn put_user_device_name(
 ///
 /// **Permissions**
 /// - The user session for their own devices, or a rauthy_admin session.
-/// - An API key with `Users` / `delete` access.
+/// - An API key with `users: delete` access.
 ///
 /// This does NOT revoke already existing access tokens, since they are stateless!
 #[utoipa::path(
