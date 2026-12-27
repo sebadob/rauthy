@@ -49,6 +49,7 @@ use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_metrics::PASSWORD_INVALID;
 use serde::{Deserialize, Serialize};
 use std::cmp::max;
+use std::collections::BTreeSet;
 use std::default::Default;
 use std::fmt::{Debug, Formatter};
 use std::mem;
@@ -611,6 +612,11 @@ WHERE user_id = $1
         }
         Self::count_dec().await;
 
+        // Unit tests with `init_test_hiqlite` do not initialize `RauthyConfig`.
+        if RauthyConfig::try_get().is_some() {
+            let _ = Event::user_deleted(self.email.clone()).send().await;
+        }
+
         // Only once the user is gone: a failed delete keeps the user with its picture. The
         // picture is not referenced anymore, so a failure here leaves an orphan, not an error.
         if let Some(picture_id) = picture_id {
@@ -1040,6 +1046,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
         }
 
         Self::count_inc().await;
+        new_user.emit_membership_changes("", None).await;
 
         Ok(new_user)
     }
@@ -1910,6 +1917,31 @@ LIMIT $2"
         Ok((upd_req, preferred_username))
     }
 
+    pub(crate) async fn emit_membership_changes(&self, old_roles: &str, old_groups: Option<&str>) {
+        // Provider reconciliation sorts names, while sanitization follows database order.
+        fn members(csv: &str) -> BTreeSet<&str> {
+            csv.split(',').filter(|name| !name.is_empty()).collect()
+        }
+
+        if RauthyConfig::try_get().is_none() {
+            return;
+        }
+
+        let old_g = old_groups.unwrap_or_default();
+        let new_g = self.groups.as_deref().unwrap_or_default();
+        if old_g != new_g && members(old_g) != members(new_g) {
+            let _ = Event::user_groups_changed(&self.email, old_groups, self.groups.as_deref())
+                .send()
+                .await;
+        }
+
+        if old_roles != self.roles && members(old_roles) != members(&self.roles) {
+            let _ = Event::user_roles_changed(&self.email, old_roles, &self.roles)
+                .send()
+                .await;
+        }
+    }
+
     pub async fn update(
         id: String,
         mut upd_user: UpdateUserRequest,
@@ -1955,6 +1987,7 @@ LIMIT $2"
         let is_admin_before_update = user.is_admin();
         // Keep the old role list to compare after sanitization removes invalid roles.
         let old_roles = user.roles.clone();
+        let old_groups = user.groups.clone();
         user.roles = Role::sanitize(upd_user.roles).await?;
         let is_admin_role_removed = old_roles.split(',').any(|role| {
             is_any_admin_role(role) && !user.roles_iter().any(|new_role| new_role == role)
@@ -1972,6 +2005,8 @@ LIMIT $2"
         }
 
         user.save(old_email.clone()).await?;
+        user.emit_membership_changes(&old_roles, old_groups.as_deref())
+            .await;
 
         if upd_user.password.is_some() && !is_self_update {
             let actor = password_reset_by.unwrap_or("admin");

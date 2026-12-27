@@ -1,6 +1,6 @@
 use crate::common::{
-    CLIENT_SECRET, create_client, delete_client, get_auth_headers, get_backend_url, get_client,
-    put_client, update_request,
+    CLIENT_SECRET, TestUser, USER_PASSWORD, create_client, delete_client, get_auth_headers,
+    get_backend_url, get_client, put_client, session_headers_with, update_request,
 };
 use crate::{expect_status, expect_status_json};
 use pretty_assertions::{assert_eq, assert_ne};
@@ -8,13 +8,16 @@ use rauthy_api_types::clients::{
     ClientResponse, ClientSecretRequest, ClientSecretResponse, NewClientRequest,
     UpdateClientRequest,
 };
+use rauthy_api_types::groups::GroupRequest;
 use rauthy_api_types::oidc::{GrantType, JwkKeyPairAlg, TokenRequest};
+use rauthy_api_types::users::UpdateUserRequest;
 use rauthy_common::constants::APPLICATION_JSON;
 use rauthy_common::utils::{base64_url_no_pad_decode, new_store_id};
 use rauthy_jwt::claims::JwtAccessClaims;
 use rauthy_service::token_set::TokenSet;
-use reqwest::header::{CONTENT_TYPE, HeaderMap};
+use reqwest::header::{self, CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
+use std::env;
 use std::error::Error;
 
 const BAD_REDIRECT_URIS: [&str; 5] = [
@@ -72,7 +75,7 @@ fn template_value<'a>(html: &'a str, id: &str) -> &'a str {
     html.split_once(&start)
         .and_then(|(_, rest)| rest.split_once("</template>"))
         .map_or_else(
-            || panic!("template {id} missing from authorize HTML"),
+            || panic!("template {id} missing from HTML"),
             |(value, _)| value,
         )
 }
@@ -979,6 +982,526 @@ async fn test_client_credentials_custom_claims() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     expect_status!(res, 200);
+
+    Ok(())
+}
+
+// ---- client dashboard ----
+
+/// The session guard of the dashboard is process-wide config (`CLIENTS_DASHBOARD_SESSION_GUARD` or
+/// `[clients_dashboard] session_guard`, default `true`), so one backend run only ever observes one
+/// mode, and every dashboard test branches on it here. Both modes need their own backend run to
+/// be verified: `CLIENTS_DASHBOARD_SESSION_GUARD=true just test-hiqlite ... clients::` and
+/// `CLIENTS_DASHBOARD_SESSION_GUARD=false just test-hiqlite ... clients::`.
+fn dashboard_guard_enabled() -> bool {
+    match env::var("CLIENTS_DASHBOARD_SESSION_GUARD") {
+        Ok(value) => value != "false",
+        Err(_) => true,
+    }
+}
+
+/// The JSON endpoint returns public rows without a session only when the guard is disabled.
+/// The HTML route keeps the session guard.
+#[tokio::test]
+async fn test_dashboard_session_guard() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let data_url = format!("{}/dashboard_data", get_backend_url());
+    let html_url = format!("{}/dashboard", get_backend_url());
+    let disabled = matches!(
+        env::var("CLIENTS_DASHBOARD_DISABLE"),
+        Ok(value) if value == "true"
+    );
+
+    if disabled {
+        for url in [&data_url, &html_url] {
+            let res = http.get(url.as_str()).send().await?;
+            expect_status!(res, 404);
+        }
+        return Ok(());
+    }
+
+    if dashboard_guard_enabled() {
+        let res = http.get(&data_url).send().await?;
+        expect_status!(res, 401);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("__Host-RauthySession=not-a-valid-session"),
+        );
+        let res = http.get(&data_url).headers(headers.clone()).send().await?;
+        expect_status!(res, 401);
+
+        let res = http.get(&html_url).send().await?;
+        expect_status!(res, 401);
+        let res = http.get(&html_url).headers(headers).send().await?;
+        expect_status!(res, 401);
+
+        let user = TestUser::new("Dashboard Guard", USER_PASSWORD).await?;
+        let headers = session_headers_with(&user.user.email, USER_PASSWORD).await;
+        for url in [&data_url, &html_url] {
+            let res = http
+                .get(url.as_str())
+                .headers(headers.clone())
+                .send()
+                .await?;
+            expect_status!(res, 200);
+        }
+
+        user.delete().await?;
+    } else {
+        let res = http.get(&data_url).send().await?;
+        expect_status!(res, 200);
+        let res = http.get(&html_url).send().await?;
+        expect_status!(res, 200);
+    }
+
+    Ok(())
+}
+
+/// The root redirect only targets the dedicated dashboard when access is allowed.
+#[tokio::test]
+async fn test_root_dashboard_redirect() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let root_url = format!("{}/", get_backend_url().replace("/auth/v1", ""));
+    let redirect = matches!(
+        env::var("CLIENTS_DASHBOARD_ROOT_REDIRECT"),
+        Ok(value) if value == "true"
+    );
+    let disabled = matches!(
+        env::var("CLIENTS_DASHBOARD_DISABLE"),
+        Ok(value) if value == "true"
+    );
+    let guard = dashboard_guard_enabled();
+
+    let res = http.get(&root_url).send().await?;
+    let res = expect_status!(res, 301);
+    let location = res.headers()[header::LOCATION].to_str()?.to_string();
+    let expected = if redirect && !disabled && !guard {
+        "/auth/v1/dashboard"
+    } else {
+        "/auth/v1/"
+    };
+    assert_eq!(location, expected, "root redirect without a session");
+
+    let mut authenticated_location = None;
+    if guard && redirect && !disabled {
+        let user = TestUser::new("Dashboard Root Redirect", USER_PASSWORD).await?;
+        let headers = session_headers_with(&user.user.email, USER_PASSWORD).await;
+        let res = http.get(&root_url).headers(headers).send().await?;
+        let res = expect_status!(res, 301);
+        authenticated_location = Some(res.headers()[header::LOCATION].to_str()?.to_string());
+        user.delete().await?;
+    }
+
+    if let Some(location) = authenticated_location {
+        assert_eq!(
+            location, "/auth/v1/dashboard",
+            "root redirect with a valid session"
+        );
+    }
+
+    Ok(())
+}
+
+async fn set_dashboard_user_groups(
+    http: &reqwest::Client,
+    admin: &HeaderMap,
+    user: &TestUser,
+    groups: Vec<String>,
+) -> Result<(), Box<dyn Error>> {
+    let res = http
+        .put(format!("{}/users/{}", get_backend_url(), user.user.id))
+        .headers(admin.clone())
+        .json(&UpdateUserRequest {
+            email: user.user.email.clone(),
+            given_name: user.user.given_name.clone(),
+            family_name: user.user.family_name.clone(),
+            language: Some(user.user.language),
+            password: None,
+            roles: user.user.roles.clone(),
+            groups: Some(groups),
+            enabled: user.user.enabled,
+            email_verified: user.user.email_verified,
+            user_expires: user.user.user_expires,
+            user_values: None,
+        })
+        .send()
+        .await?;
+    expect_status!(res, 200);
+    Ok(())
+}
+
+/// Creates a client of its own for the dashboard tests with the given `client_uri` and `enabled`,
+/// so a test can verify which clients the dashboard lists.
+async fn create_dashboard_client(
+    http: &reqwest::Client,
+    admin: &HeaderMap,
+    id: &str,
+    name: &str,
+    client_uri: Option<&str>,
+    enabled: bool,
+) -> Result<(), Box<dyn Error>> {
+    create_client(
+        http,
+        admin,
+        &NewClientRequest {
+            id: id.to_string(),
+            secret: None,
+            name: Some(name.to_string()),
+            confidential: false,
+            redirect_uris: vec!["http://dashboard.client.io/callback".to_string()],
+            post_logout_redirect_uris: None,
+            consent: None,
+        },
+    )
+    .await?;
+    put_client(
+        http,
+        admin,
+        id,
+        &UpdateClientRequest {
+            client_uri: client_uri.map(String::from),
+            enabled,
+            ..update_request(get_client(admin, id).await?)
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// Only enabled clients with a non-empty `client_uri` are listed, each with `id` and
+/// `client_uri`, plus `name` and the logo timestamp. Both optional values are omitted while
+/// they have no value.
+#[tokio::test]
+async fn test_dashboard_clients() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let backend_url = get_backend_url();
+
+    let id_uri = format!("test_{}", new_store_id());
+    let id_nouri = format!("test_{}", new_store_id());
+    let id_disabled = format!("test_{}", new_store_id());
+    let id_logo = format!("test_{}", new_store_id());
+    create_dashboard_client(
+        &http,
+        &admin,
+        &id_uri,
+        "Dashboard With Uri",
+        Some("https://dashboard-uri.example.com"),
+        true,
+    )
+    .await?;
+    create_dashboard_client(&http, &admin, &id_nouri, "Dashboard No Uri", None, true).await?;
+
+    let mut empty_uri_req = update_request(get_client(&admin, &id_nouri).await?);
+    empty_uri_req.client_uri = Some(String::new());
+    let res = http
+        .put(format!("{backend_url}/clients/{id_nouri}"))
+        .headers(admin.clone())
+        .json(&empty_uri_req)
+        .send()
+        .await?;
+    expect_status!(res, 400);
+
+    // Populate the response cache before changing both a client and its logo.
+    let res = http
+        .get(format!("{backend_url}/dashboard_data"))
+        .headers(admin.clone())
+        .send()
+        .await?;
+    expect_status!(res, 200);
+
+    let mut renamed_req = update_request(get_client(&admin, &id_uri).await?);
+    renamed_req.name = Some("Dashboard Renamed".to_string());
+    put_client(&http, &admin, &id_uri, &renamed_req).await?;
+    create_dashboard_client(
+        &http,
+        &admin,
+        &id_disabled,
+        "Dashboard Disabled",
+        Some("https://dashboard-disabled.example.com"),
+        false,
+    )
+    .await?;
+    create_dashboard_client(
+        &http,
+        &admin,
+        &id_logo,
+        "Dashboard Logo",
+        Some("https://dashboard-logo.example.com"),
+        true,
+    )
+    .await?;
+
+    let res = http
+        .put(format!("{backend_url}/clients/{id_logo}/logo"))
+        .headers(admin.clone())
+        .multipart(image_form(LOGO, "logo.png", "image/png"))
+        .send()
+        .await?;
+    expect_status!(res, 200);
+
+    let authorize_url = format!(
+        "{backend_url}/oidc/authorize?client_id={id_logo}\
+         &redirect_uri=http://dashboard.client.io/callback\
+         &response_type=code&code_challenge=test&code_challenge_method=S256"
+    );
+    let res = http.get(&authorize_url).send().await?;
+    let html = expect_status!(res, 200).text().await?;
+    let logo_ts = template_value(&html, "tpl_client_logo_updated");
+    assert!(
+        !logo_ts.is_empty(),
+        "the logo upload must set a logo timestamp"
+    );
+
+    let user = if dashboard_guard_enabled() {
+        Some(TestUser::new("Dashboard Content", USER_PASSWORD).await?)
+    } else {
+        None
+    };
+    let mut headers = HeaderMap::new();
+    if let Some(user) = &user {
+        headers = session_headers_with(&user.user.email, USER_PASSWORD).await;
+    }
+
+    let res = http
+        .get(format!("{backend_url}/dashboard_data"))
+        .headers(headers)
+        .send()
+        .await?;
+    let items = expect_status_json!(res, 200, Vec<Value>);
+    let by_id = |id: &str| {
+        items
+            .iter()
+            .find(|c| c.get("id").and_then(|v| v.as_str()) == Some(id))
+    };
+
+    assert!(
+        by_id("rauthy").is_none(),
+        "the Rauthy client must not be listed on its own dashboard: {items:?}"
+    );
+
+    let with_uri = by_id(&id_uri).unwrap_or_else(|| panic!("{id_uri} missing: {items:?}"));
+    assert_eq!(
+        with_uri.get("name").and_then(|v| v.as_str()),
+        Some("Dashboard Renamed")
+    );
+    assert_eq!(
+        with_uri.get("client_uri").and_then(|v| v.as_str()),
+        Some("https://dashboard-uri.example.com")
+    );
+    assert!(
+        with_uri.get("logo_updated").is_none_or(Value::is_null),
+        "a client without a custom logo must have no logo timestamp"
+    );
+
+    assert!(
+        by_id(&id_disabled).is_none(),
+        "a disabled client must not be listed: {items:?}"
+    );
+    assert!(
+        by_id(&id_nouri).is_none(),
+        "a client without `client_uri` must not be listed: {items:?}"
+    );
+
+    let logo = by_id(&id_logo).unwrap_or_else(|| panic!("{id_logo} missing: {items:?}"));
+    let expected_logo_ts = logo_ts.parse::<i64>()?;
+    assert_eq!(
+        logo.get("logo_updated").and_then(Value::as_i64),
+        Some(expected_logo_ts),
+        "the custom logo timestamp must match the authorize page"
+    );
+
+    if let Some(user) = &user {
+        user.delete().await?;
+    }
+    delete_client(&admin, &id_uri).await?;
+    delete_client(&admin, &id_nouri).await?;
+    delete_client(&admin, &id_disabled).await?;
+    delete_client(&admin, &id_logo).await?;
+
+    Ok(())
+}
+
+/// Authenticated sessions get the accessible subset from the same cached rows.
+#[tokio::test]
+async fn test_dashboard_group_prefix() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let backend_url = get_backend_url();
+    let group_name = format!("dashboard_{}", new_store_id());
+    let res = http
+        .post(format!("{backend_url}/groups"))
+        .headers(admin.clone())
+        .json(&GroupRequest {
+            group: group_name.clone(),
+            meta: None,
+        })
+        .send()
+        .await?;
+    let group = expect_status_json!(res, 200, Value);
+    let group_id = group["id"].as_str().ok_or("missing group id")?.to_string();
+    let id_public = format!("test_{}", new_store_id());
+    let id_restricted = format!("test_{}", new_store_id());
+
+    for (id, name) in [
+        (&id_public, "Dashboard Public"),
+        (&id_restricted, "Dashboard Restricted"),
+    ] {
+        create_dashboard_client(
+            &http,
+            &admin,
+            id,
+            name,
+            Some("https://dashboard-group.example.com"),
+            true,
+        )
+        .await?;
+    }
+
+    let mut restricted_req = update_request(get_client(&admin, &id_restricted).await?);
+    restricted_req.restrict_group_prefix = Some(group_name.clone());
+    put_client(&http, &admin, &id_restricted, &restricted_req).await?;
+
+    let allowed = TestUser::new("Dashboard Allowed", USER_PASSWORD).await?;
+    let denied = TestUser::new("Dashboard Denied", USER_PASSWORD).await?;
+    set_dashboard_user_groups(&http, &admin, &allowed, vec![group_name.clone()]).await?;
+    set_dashboard_user_groups(&http, &admin, &denied, vec![]).await?;
+    let allowed_headers = session_headers_with(&allowed.user.email, USER_PASSWORD).await;
+    let denied_headers = session_headers_with(&denied.user.email, USER_PASSWORD).await;
+
+    let allowed_items = {
+        let res = http
+            .get(format!("{backend_url}/dashboard_data"))
+            .headers(allowed_headers)
+            .send()
+            .await?;
+        expect_status_json!(res, 200, Vec<Value>)
+    };
+    let denied_items = {
+        let res = http
+            .get(format!("{backend_url}/dashboard_data"))
+            .headers(denied_headers)
+            .send()
+            .await?;
+        expect_status_json!(res, 200, Vec<Value>)
+    };
+
+    let contains = |items: &[Value], id: &str| {
+        items
+            .iter()
+            .any(|c| c.get("id").and_then(|v| v.as_str()) == Some(id))
+    };
+    assert!(
+        contains(&allowed_items, &id_public),
+        "public client missing: {allowed_items:?}"
+    );
+    assert!(
+        contains(&allowed_items, &id_restricted),
+        "matching group must receive restricted client: {allowed_items:?}"
+    );
+    assert!(
+        contains(&denied_items, &id_public),
+        "public client missing: {denied_items:?}"
+    );
+    assert!(
+        !contains(&denied_items, &id_restricted),
+        "non-matching group must not receive restricted client: {denied_items:?}"
+    );
+    assert!(
+        allowed_items
+            .iter()
+            .all(|c| c.get("restrict_group_prefix").is_none()),
+        "the response must not expose the group restriction prefix: {allowed_items:?}"
+    );
+
+    if dashboard_guard_enabled() {
+        let res = http
+            .get(format!("{backend_url}/dashboard_data"))
+            .send()
+            .await?;
+        expect_status!(res, 401);
+    } else {
+        let public_items = {
+            let res = http
+                .get(format!("{backend_url}/dashboard_data"))
+                .send()
+                .await?;
+            expect_status_json!(res, 200, Vec<Value>)
+        };
+        assert!(
+            contains(&public_items, &id_public),
+            "public client missing: {public_items:?}"
+        );
+        assert!(
+            !contains(&public_items, &id_restricted),
+            "anonymous response must not contain restricted clients: {public_items:?}"
+        );
+    }
+
+    allowed.delete().await?;
+    denied.delete().await?;
+    let res = http
+        .delete(format!("{backend_url}/groups/{group_id}"))
+        .headers(admin.clone())
+        .send()
+        .await?;
+    expect_status!(res, 200);
+    delete_client(&admin, &id_public).await?;
+    delete_client(&admin, &id_restricted).await?;
+
+    Ok(())
+}
+
+/// The SSR index HTML and the dev template resolver both expose whether the dashboard is enabled
+/// as `tpl_dashboard_enabled`.
+#[tokio::test]
+async fn test_dashboard_ssr_template() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let expected = if matches!(
+        env::var("CLIENTS_DASHBOARD_DISABLE"),
+        Ok(value) if value == "true"
+    ) {
+        "false"
+    } else {
+        "true"
+    };
+
+    let res = http.get(format!("{}/", get_backend_url())).send().await?;
+    let html = expect_status!(res, 200).text().await?;
+    assert_eq!(template_value(&html, "tpl_dashboard_enabled"), expected);
+
+    let res = http
+        .get(format!(
+            "{}/template/tpl_dashboard_enabled",
+            get_backend_url()
+        ))
+        .send()
+        .await?;
+    let body = expect_status!(res, 200).text().await?;
+    assert_eq!(body, expected);
+
+    Ok(())
+}
+
+/// Pins the unchanged authorization of the admin clients endpoint: `401` without a session and
+/// `403` for a normal-user session, whose response shape `test_clients` already pins.
+#[tokio::test]
+async fn test_clients_admin_authorization_unchanged() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let url = format!("{}/clients", get_backend_url());
+
+    let res = http.get(&url).send().await?;
+    expect_status!(res, 401);
+
+    let user = TestUser::new("Clients Admin Check", USER_PASSWORD).await?;
+    let headers = session_headers_with(&user.user.email, USER_PASSWORD).await;
+    let res = http.get(&url).headers(headers).send().await?;
+    expect_status!(res, 403);
+    user.delete().await?;
 
     Ok(())
 }
