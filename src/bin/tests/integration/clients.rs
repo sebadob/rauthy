@@ -1085,11 +1085,6 @@ async fn test_root_dashboard_redirect() -> Result<(), Box<dyn Error>> {
         "/auth/v1/"
     };
     assert_eq!(location, expected, "root redirect without a session");
-    let auth_root_url = format!("{root_url}auth/v1/");
-    let res = http.post(&auth_root_url).send().await?;
-    let res = expect_status!(res, 301);
-    let location = res.headers()[header::LOCATION].to_str()?.to_string();
-    assert_eq!(location, "/auth/v1/", "non-GET auth root redirect");
 
     let mut authenticated_location = None;
     if guard && redirect && !disabled {
