@@ -3937,13 +3937,75 @@ optimistic_attestation = true
 # - bluetooth
 # - network
 # - wifi_direct
-# - smart
+# - smart-card
 #
-# Note: `smart` stands for SmartCard. `internal` means "on
-# the same physical device", while `external` requires an
-# independent one.
+# Note: `internal` means "on the same physical device", while
+# `external` requires an independent one.
 #
 # default: not set
 # value type: [String]
 # overwritten by: WEBAUTHN_PK_ATT (`\n` separated values)
 #force_passkey_attachment = ['external', 'nfc', 'wired', 'wireless']
+
+# The `force_passkey_*` values above are the baseline and apply to
+# every user. The sections below add requirements on top of it:
+#
+# - `[webauthn.user]` applies to everyone who is not an admin
+# - `[webauthn.admin]` applies to users with the `rauthy_admin` or
+#   any `rauthy_admin:*` role
+# - `[[webauthn.group_policy]]` applies to all members of the given
+#   `group`
+#
+# All policies that match a user are combined, and a Passkey must
+# meet every single one of them. A more specific section can only
+# make the requirements more strict, it can never relax the
+# baseline or another policy. If some users should have weaker
+# requirements than others, leave the baseline unset and only
+# configure the more strict sections.
+#
+# The policies are matched against the current roles and groups
+# during each Passkey registration and login. The CAUTION from above
+# therefore also applies to role and group changes: A user who
+# becomes an admin or joins a group with a more strict policy cannot
+# use Passkeys anymore that do not meet it.
+#
+# All sections accept the same `force_passkey_*` values as above.
+
+#[webauthn.user]
+# default: not set
+# overwritten by: WEBAUTHN_USER_PK_CERT_LEVEL
+#force_passkey_cert_level = 'FIDO_CERTIFIED'
+# default: not set
+# value type: [String]
+# overwritten by: WEBAUTHN_USER_PK_PROT (`\n` separated values)
+#force_passkey_protection = ['hardware', 'tee', 'secure_element']
+# default: not set
+# value type: [String]
+# overwritten by: WEBAUTHN_USER_PK_ATT (`\n` separated values)
+#force_passkey_attachment = ['internal', 'external', 'nfc', 'wired']
+
+#[webauthn.admin]
+# default: not set
+# overwritten by: WEBAUTHN_ADMIN_PK_CERT_LEVEL
+#force_passkey_cert_level = 'FIDO_CERTIFIED_L2'
+# default: not set
+# value type: [String]
+# overwritten by: WEBAUTHN_ADMIN_PK_PROT (`\n` separated values)
+#force_passkey_protection = ['hardware', 'secure_element']
+# default: not set
+# value type: [String]
+# overwritten by: WEBAUTHN_ADMIN_PK_ATT (`\n` separated values)
+#force_passkey_attachment = ['external', 'nfc', 'wired']
+
+#[[webauthn.group_policy]]
+# NOTE: This is an array value, and you can specify it multiple
+# times for different groups. Each `group` may only exist once, and
+# at least one `force_passkey_*` value must be set. There are no
+# ENV vars to overwrite these values.
+#
+# The exact name of the group. A policy does not follow the group
+# when it is renamed, so make sure to update the config as well.
+#group = 'my_group'
+#force_passkey_cert_level = 'FIDO_CERTIFIED_L1'
+#force_passkey_protection = ['hardware', 'tee', 'secure_element']
+#force_passkey_attachment = ['external', 'nfc', 'wired']

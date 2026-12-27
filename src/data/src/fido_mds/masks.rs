@@ -121,6 +121,13 @@ macro_rules! mds_bitmask {
                 self.0 & !other.0 == 0
             }
 
+            /// Only the bits that are set in both `self` and `other`.
+            #[inline]
+            #[must_use]
+            pub fn intersection(self, other: Self) -> Self {
+                Self(self.0 & other.0)
+            }
+
             #[inline]
             pub fn bits(self) -> u32 {
                 self.0

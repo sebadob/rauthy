@@ -3,6 +3,7 @@ use crate::email::mailer_callback::EMailCallback;
 use crate::entity::clients::Client;
 use crate::entity::consent_sources::ConsentSource;
 use crate::entity::jwk::JwkKeyPairAlg;
+use crate::entity::users::{User, is_any_admin_role};
 use crate::events::event::{Event, EventLevel};
 use crate::events::listener::EventRouterMsg;
 use crate::fido_mds::masks::{AttachmentHintMask, KeyProtectionMask, MdsCertLevel};
@@ -1675,9 +1676,10 @@ Your account has not been compromised and no data was leaked.".into()),
                 force_uv: false,
                 no_password_exp: true,
                 optimistic_attestation: false,
-                force_passkey_cert_level: None,
-                force_passkey_protection: None,
-                force_passkey_attachment: None,
+                attestation: VarsWebauthnAttestation::default(),
+                attestation_user: VarsWebauthnAttestation::default(),
+                attestation_admin: VarsWebauthnAttestation::default(),
+                attestation_groups: BTreeMap::new(),
                 passkey_reg_type: vec![PasskeyRegType::Default, PasskeyRegType::ResidentKey],
             },
             atproto: VarsAtproto {
@@ -4942,49 +4944,15 @@ impl Vars {
         ) {
             self.webauthn.optimistic_attestation = v;
         }
-        if let Some(v) = t_str(
+        self.webauthn.attestation = parse_webauthn_attestation(
             &mut table,
             "webauthn",
-            "force_passkey_cert_level",
-            "WEBAUTHN_PK_CERT_LEVEL",
-        ) {
-            self.webauthn.force_passkey_cert_level = Some(
-                v.parse()
-                        .expect("Cannot parse webauthn.force_passkey_cert_level - expected one of: FIDO_CERTIFIED, FIDO_CERTIFIED_L1, FIDO_CERTIFIED_L1plus, FIDO_CERTIFIED_L2, FIDO_CERTIFIED_L2plus, FIDO_CERTIFIED_L3, FIDO_CERTIFIED_L3plus"),
-            );
-        }
-        if let Some(values) = t_str_vec(
-            &mut table,
-            "webauthn",
-            "force_passkey_protection",
-            "WEBAUTHN_PK_PROT",
-        ) && !values.is_empty()
-        {
-            let mut prot = KeyProtectionMask::default();
-            for v in values {
-                prot = prot.insert(
-                    v.parse()
-                            .expect("Cannot parse entry of webauthn.force_passkey_protection - expected one of: software, hardware, tee, secure_element, remote_handle"),
-                );
-            }
-            self.webauthn.force_passkey_protection = Some(prot);
-        }
-        if let Some(values) = t_str_vec(
-            &mut table,
-            "webauthn",
-            "force_passkey_attachment",
-            "WEBAUTHN_PK_ATT",
-        ) && !values.is_empty()
-        {
-            let mut att = AttachmentHintMask::default();
-            for v in values {
-                att = att.insert(
-                    v.parse()
-                            .expect("Cannot parse entry of webauthn.force_passkey_attachment - expected one of: internal, external, wired, wireless, nfc, bluetooth, network, wifi_direct, smart"),
-                );
-            }
-            self.webauthn.force_passkey_attachment = Some(att);
-        }
+            [
+                "WEBAUTHN_PK_CERT_LEVEL",
+                "WEBAUTHN_PK_PROT",
+                "WEBAUTHN_PK_ATT",
+            ],
+        );
         if let Some(v) = t_str(
             &mut table,
             "webauthn",
@@ -4992,6 +4960,63 @@ impl Vars {
             "WEBAUTHN_PASSKEY_REG_TYPE",
         ) {
             self.webauthn.passkey_reg_type = parse_passkey_reg_type(&v);
+        }
+
+        let mut user = t_table(&mut table, "user");
+        self.webauthn.attestation_user = parse_webauthn_attestation(
+            &mut user,
+            "webauthn.user",
+            [
+                "WEBAUTHN_USER_PK_CERT_LEVEL",
+                "WEBAUTHN_USER_PK_PROT",
+                "WEBAUTHN_USER_PK_ATT",
+            ],
+        );
+        check_table_empty(&user, "webauthn.user");
+
+        let mut admin = t_table(&mut table, "admin");
+        self.webauthn.attestation_admin = parse_webauthn_attestation(
+            &mut admin,
+            "webauthn.admin",
+            [
+                "WEBAUTHN_ADMIN_PK_CERT_LEVEL",
+                "WEBAUTHN_ADMIN_PK_PROT",
+                "WEBAUTHN_ADMIN_PK_ATT",
+            ],
+        );
+        check_table_empty(&admin, "webauthn.admin");
+
+        if let Some(value) = table.remove("group_policy") {
+            let Value::Array(arr) = value else {
+                panic!("{}", err_t("group_policy", "webauthn", "Array"));
+            };
+            for entry in arr {
+                let Value::Table(mut table) = entry else {
+                    panic!("{}", err_t("<entry>", "webauthn.group_policy", "Table"));
+                };
+
+                let group = t_str(&mut table, "webauthn.group_policy", "group", "")
+                    .expect("`group` is mandatory for `[[webauthn.group_policy]]`");
+                let attestation =
+                    parse_webauthn_attestation(&mut table, "webauthn.group_policy", [""; 3]);
+                check_table_empty(&table, "webauthn.group_policy");
+
+                if !attestation.is_enforced() {
+                    panic!(
+                        "Invalid `[[webauthn.group_policy]]`: no `force_passkey_*` value for group \
+                        '{group}'"
+                    );
+                }
+                match self.webauthn.attestation_groups.entry(group) {
+                    btree_map::Entry::Vacant(slot) => {
+                        slot.insert(attestation);
+                    }
+                    btree_map::Entry::Occupied(slot) => panic!(
+                        "Invalid `[[webauthn.group_policy]]`: duplicate `group` '{}'",
+                        slot.key()
+                    ),
+                }
+            }
         }
 
         check_table_empty(&table, "webauthn");
@@ -6208,14 +6233,46 @@ pub struct VarsWebauthn {
     pub force_uv: bool,
     pub no_password_exp: bool,
     pub optimistic_attestation: bool,
-    pub force_passkey_cert_level: Option<MdsCertLevel>,
-    pub force_passkey_protection: Option<KeyProtectionMask>,
-    pub force_passkey_attachment: Option<AttachmentHintMask>,
+    /// The baseline, which applies to every user.
+    pub attestation: VarsWebauthnAttestation,
+    /// Applies to everyone who is not an admin, in addition to the baseline.
+    pub attestation_user: VarsWebauthnAttestation,
+    /// Applies to normal Rauthy admins and group admins, in addition to the baseline.
+    pub attestation_admin: VarsWebauthnAttestation,
+    /// `[[webauthn.group_policy]]` registry, keyed by `group`. Applies to all members of the group,
+    /// in addition to everything else.
+    pub attestation_groups: BTreeMap<String, VarsWebauthnAttestation>,
     /// Never empty and without duplicates. The first one is the default in the UI.
     pub passkey_reg_type: Vec<PasskeyRegType>,
 }
 
 impl VarsWebauthn {
+    /// The attestation requirements for `user`: the baseline combined with every policy that matches
+    /// the current roles and groups.
+    #[must_use]
+    pub fn attestation_for(&self, user: &User) -> VarsWebauthnAttestation {
+        let by_role = if user.roles_iter().any(is_any_admin_role) {
+            self.attestation_admin
+        } else {
+            self.attestation_user
+        };
+        user.groups_iter()
+            .filter_map(|group| self.attestation_groups.get(group))
+            .fold(self.attestation.combine(by_role), |acc, policy| {
+                acc.combine(*policy)
+            })
+    }
+
+    /// Returns `true` if at least some registrations need the FIDO MDS dataset.
+    #[must_use]
+    pub fn uses_attestation(&self) -> bool {
+        self.optimistic_attestation
+            || self.attestation.is_enforced()
+            || self.attestation_user.is_enforced()
+            || self.attestation_admin.is_enforced()
+            || !self.attestation_groups.is_empty()
+    }
+
     #[must_use]
     pub fn is_passkey_reg_type_allowed(&self, resident_key: bool) -> bool {
         let typ = if resident_key {
@@ -6233,6 +6290,43 @@ impl VarsWebauthn {
             .map(PasskeyRegType::as_str)
             .collect::<Vec<_>>()
             .join(" ")
+    }
+}
+
+/// The requirements a passkey authenticator must meet. Attestation is enforced if any value is set.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct VarsWebauthnAttestation {
+    /// The minimum certification level.
+    pub cert_level: Option<MdsCertLevel>,
+    /// The superset of allowed key protections.
+    pub protection: Option<KeyProtectionMask>,
+    /// The superset of allowed attachment hints.
+    pub attachment: Option<AttachmentHintMask>,
+}
+
+impl VarsWebauthnAttestation {
+    #[inline]
+    #[must_use]
+    pub fn is_enforced(&self) -> bool {
+        self.cert_level.is_some() || self.protection.is_some() || self.attachment.is_some()
+    }
+
+    /// Only authenticators that meet both `self` and `other` meet the result. This makes the order
+    /// irrelevant, and combining can never relax a requirement.
+    #[must_use]
+    fn combine(self, other: Self) -> Self {
+        Self {
+            // `None` is less than any `Some(_)`
+            cert_level: self.cert_level.max(other.cert_level),
+            protection: match (self.protection, other.protection) {
+                (Some(a), Some(b)) => Some(a.intersection(b)),
+                (a, b) => a.or(b),
+            },
+            attachment: match (self.attachment, other.attachment) {
+                (Some(a), Some(b)) => Some(a.intersection(b)),
+                (a, b) => a.or(b),
+            },
+        }
     }
 }
 
@@ -6283,6 +6377,61 @@ pub fn check_table_empty(table: &toml::Table, tbl_name: &str) {
     if !table.is_empty() {
         panic!("Unknown data in section: '{tbl_name}': {table:#?}");
     }
+}
+
+/// Parses the `force_passkey_*` values of a `webauthn` section. The `env_vars` overwrite, in this
+/// order, the certification level, the protection and the attachment. Panics on an unknown value.
+fn parse_webauthn_attestation(
+    table: &mut toml::Table,
+    parent: &str,
+    env_vars: [&str; 3],
+) -> VarsWebauthnAttestation {
+    let [env_cert_level, env_protection, env_attachment] = env_vars;
+    let mut res = VarsWebauthnAttestation::default();
+
+    if let Some(v) = t_str(table, parent, "force_passkey_cert_level", env_cert_level) {
+        let Ok(level) = v.parse() else {
+            panic!(
+                "Cannot parse {parent}.force_passkey_cert_level '{v}' - expected one of: \
+                FIDO_CERTIFIED, FIDO_CERTIFIED_L1, FIDO_CERTIFIED_L1plus, FIDO_CERTIFIED_L2, \
+                FIDO_CERTIFIED_L2plus, FIDO_CERTIFIED_L3, FIDO_CERTIFIED_L3plus"
+            );
+        };
+        res.cert_level = Some(level);
+    }
+    if let Some(values) = t_str_vec(table, parent, "force_passkey_protection", env_protection)
+        && !values.is_empty()
+    {
+        let mut prot = KeyProtectionMask::default();
+        for v in values {
+            let Ok(flag) = v.parse() else {
+                panic!(
+                    "Cannot parse entry of {parent}.force_passkey_protection '{v}' - expected one \
+                    of: software, hardware, tee, secure_element, remote_handle"
+                );
+            };
+            prot = prot.insert(flag);
+        }
+        res.protection = Some(prot);
+    }
+    if let Some(values) = t_str_vec(table, parent, "force_passkey_attachment", env_attachment)
+        && !values.is_empty()
+    {
+        let mut att = AttachmentHintMask::default();
+        for v in values {
+            let Ok(flag) = v.parse() else {
+                panic!(
+                    "Cannot parse entry of {parent}.force_passkey_attachment '{v}' - expected one \
+                    of: internal, external, wired, wireless, nfc, bluetooth, network, wifi_direct, \
+                    smart-card"
+                );
+            };
+            att = att.insert(flag);
+        }
+        res.attachment = Some(att);
+    }
+
+    res
 }
 
 /// Parses the space-separated `webauthn.passkey_reg_type`. Panics on an empty value, an unknown
@@ -6594,6 +6743,7 @@ pub fn err_t(key: &str, parent: &str, typ: &str) -> String {
 mod tests {
     use super::*;
     use crate::entity::clients::tests::redirect_test_client;
+    use crate::fido_mds::masks::{AttachmentHint, KeyProtection};
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -7195,6 +7345,197 @@ url = 'https://consent.example.com'
         vars.webauthn.passkey_reg_type = vec![PasskeyRegType::Default];
         assert!(vars.webauthn.is_passkey_reg_type_allowed(false));
         assert!(!vars.webauthn.is_passkey_reg_type_allowed(true));
+    }
+
+    fn parse_webauthn(config: &str) -> VarsWebauthn {
+        let mut vars = Vars::default();
+        let mut table: toml::Table = toml::from_str(config).unwrap();
+        vars.parse_webauthn(&mut table);
+        vars.webauthn
+    }
+
+    fn user_with(roles: &str, groups: Option<&str>) -> User {
+        User {
+            roles: roles.to_string(),
+            groups: groups.map(String::from),
+            ..Default::default()
+        }
+    }
+
+    const WEBAUTHN_POLICIES: &str = r"
+[webauthn]
+force_passkey_protection = ['hardware', 'tee', 'secure_element']
+
+[webauthn.user]
+force_passkey_cert_level = 'FIDO_CERTIFIED'
+
+[webauthn.admin]
+force_passkey_cert_level = 'FIDO_CERTIFIED_L2'
+force_passkey_protection = ['hardware', 'software']
+
+[[webauthn.group_policy]]
+group = 'finance'
+force_passkey_cert_level = 'FIDO_CERTIFIED_L1'
+force_passkey_attachment = ['external', 'wired', 'nfc']
+
+[[webauthn.group_policy]]
+group = 'ops'
+force_passkey_cert_level = 'FIDO_CERTIFIED_L3'
+force_passkey_attachment = ['external', 'wired']
+";
+
+    #[test]
+    fn webauthn_attestation_is_not_enforced_by_default() {
+        let webauthn = parse_webauthn("[webauthn]");
+        assert!(!webauthn.uses_attestation());
+        for user in [
+            user_with("", None),
+            user_with("rauthy_admin", Some("finance")),
+        ] {
+            assert_eq!(
+                webauthn.attestation_for(&user),
+                VarsWebauthnAttestation::default()
+            );
+        }
+    }
+
+    #[test]
+    fn webauthn_attestation_baseline_applies_to_everyone() {
+        let webauthn = parse_webauthn(
+            "[webauthn]\nforce_passkey_cert_level = 'FIDO_CERTIFIED_L1'\n\
+            force_passkey_protection = ['hardware']\nforce_passkey_attachment = ['smart-card']",
+        );
+        let expected = VarsWebauthnAttestation {
+            cert_level: Some(MdsCertLevel::L1),
+            protection: Some(KeyProtectionMask::default().insert(KeyProtection::Hardware)),
+            attachment: Some(AttachmentHintMask::default().insert(AttachmentHint::SmartCard)),
+        };
+        assert!(webauthn.uses_attestation());
+        assert_eq!(webauthn.attestation_for(&user_with("", None)), expected);
+        assert_eq!(
+            webauthn.attestation_for(&user_with("rauthy_admin", Some("finance"))),
+            expected
+        );
+    }
+
+    #[test]
+    fn webauthn_attestation_by_role() {
+        let webauthn = parse_webauthn(WEBAUTHN_POLICIES);
+        let hardware = KeyProtectionMask::default().insert(KeyProtection::Hardware);
+
+        // `admin` is a normal role without any special meaning
+        for roles in ["", "user", "admin,user"] {
+            let policy = webauthn.attestation_for(&user_with(roles, None));
+            assert_eq!(
+                policy.cert_level,
+                Some(MdsCertLevel::Certified),
+                "roles {roles:?}"
+            );
+            assert_eq!(policy.protection, webauthn.attestation.protection);
+            assert_eq!(policy.attachment, None);
+        }
+        for roles in ["rauthy_admin", "user,rauthy_admin", "rauthy_admin:finance"] {
+            let policy = webauthn.attestation_for(&user_with(roles, None));
+            assert_eq!(policy.cert_level, Some(MdsCertLevel::L2), "roles {roles:?}");
+            // `software` is not part of the baseline and cannot be added by a more specific policy
+            assert_eq!(policy.protection, Some(hardware));
+            assert_eq!(policy.attachment, None);
+        }
+    }
+
+    #[test]
+    fn webauthn_attestation_by_group() {
+        let webauthn = parse_webauthn(WEBAUTHN_POLICIES);
+        let external_wired = AttachmentHintMask::default()
+            .insert(AttachmentHint::External)
+            .insert(AttachmentHint::Wired);
+
+        for (roles, groups, level, attachment) in [
+            ("", "other", MdsCertLevel::Certified, None),
+            (
+                "",
+                "other,finance",
+                MdsCertLevel::L1,
+                Some(external_wired.insert(AttachmentHint::Nfc)),
+            ),
+            ("", "finance,ops", MdsCertLevel::L3, Some(external_wired)),
+            ("", "ops,finance", MdsCertLevel::L3, Some(external_wired)),
+            // the lower level from the group must not weaken the one for admins
+            (
+                "rauthy_admin",
+                "finance",
+                MdsCertLevel::L2,
+                Some(external_wired.insert(AttachmentHint::Nfc)),
+            ),
+        ] {
+            let policy = webauthn.attestation_for(&user_with(roles, Some(groups)));
+            assert_eq!(
+                policy.cert_level,
+                Some(level),
+                "roles {roles:?} groups {groups:?}"
+            );
+            assert_eq!(
+                policy.attachment, attachment,
+                "roles {roles:?} groups {groups:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn webauthn_attestation_only_for_admins() {
+        let webauthn =
+            parse_webauthn("[webauthn.admin]\nforce_passkey_cert_level = 'FIDO_CERTIFIED_L1'");
+        assert!(webauthn.uses_attestation());
+        assert!(
+            webauthn
+                .attestation_for(&user_with("rauthy_admin", None))
+                .is_enforced()
+        );
+        assert!(
+            !webauthn
+                .attestation_for(&user_with("user", Some("finance")))
+                .is_enforced()
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "`group` is mandatory")]
+    fn webauthn_group_policy_missing_group_panics() {
+        parse_webauthn("[[webauthn.group_policy]]\nforce_passkey_cert_level = 'FIDO_CERTIFIED_L1'");
+    }
+
+    #[test]
+    #[should_panic(expected = "no `force_passkey_*` value for group 'ops'")]
+    fn webauthn_group_policy_without_values_panics() {
+        parse_webauthn("[[webauthn.group_policy]]\ngroup = 'ops'");
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate `group` 'ops'")]
+    fn webauthn_group_policy_duplicate_panics() {
+        parse_webauthn(
+            r"
+[[webauthn.group_policy]]
+group = 'ops'
+force_passkey_cert_level = 'FIDO_CERTIFIED_L1'
+
+[[webauthn.group_policy]]
+group = 'ops'
+force_passkey_cert_level = 'FIDO_CERTIFIED_L2'
+",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "Unknown data in section: 'webauthn.admin'")]
+    fn webauthn_admin_unknown_key_panics() {
+        parse_webauthn("[webauthn.admin]\nforce_uv = true");
+    }
+
+    #[test]
+    #[should_panic(expected = "Cannot parse webauthn.admin.force_passkey_cert_level 'L2'")]
+    fn webauthn_admin_invalid_cert_level_panics() {
+        parse_webauthn("[webauthn.admin]\nforce_passkey_cert_level = 'L2'");
     }
 
     fn parse_eph(toml_src: &str) -> Vars {
