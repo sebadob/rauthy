@@ -7,11 +7,11 @@ use crate::entity::roles::Role;
 use crate::entity::users::{SaveOutcome, User};
 use crate::entity::users_values::UserValues;
 use crate::rauthy_config::RauthyConfig;
-use chrono::Utc;
 use cryptr::EncValue;
 use dashmap::DashMap;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use itertools::Itertools;
+use jiff::Timestamp;
 use rauthy_api_types::atproto::CallbackParams;
 use rauthy_api_types::auth_providers::{
     ClaimMapping, ClaimMappingTyp, ProviderAppleResponse, ProviderCallbackRequest,
@@ -1779,7 +1779,7 @@ impl AuthProviderIdClaims<'_> {
             }
         }
 
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let user = if let Some(mut user) = user_opt {
             let mut forbidden_error = None;
 

@@ -1,5 +1,5 @@
-use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
+use jiff::Timestamp;
 use rauthy_api_types::oidc::Audience;
 use rauthy_common::utils::{base64_url_no_pad_decode, base64_url_no_pad_decode_buf};
 use rauthy_data::entity::auth_providers::AuthProvider;
@@ -50,7 +50,7 @@ impl LogoutToken<'_> {
         sid: Option<&'a str>,
         token_lifetime_secs: i64,
     ) -> LogoutToken<'a> {
-        let iat = Utc::now().timestamp();
+        let iat = Timestamp::now().as_second();
         let exp = iat + token_lifetime_secs;
 
         let events = serde_json::Value::Object(serde_json::Map::from_iter([(
@@ -246,7 +246,7 @@ impl LogoutToken<'_> {
             ));
         }
 
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
 
         let iat_limit = now - token_lifetime - allow_clock_skew;
         let exp_limit = now - allow_clock_skew;
@@ -439,7 +439,7 @@ mod tests {
             .unwrap();
         buf.clear();
         let (header, mut lt) = LogoutToken::build_from_str(&token, &mut buf).unwrap();
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         lt.iat = now - 10;
         lt.exp = now + 1;
         lt.validate_claims_with(&header, lifetime, skew)

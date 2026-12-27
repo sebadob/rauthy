@@ -1,7 +1,7 @@
 use crate::database::{Cache, DB};
 use crate::rauthy_config::RauthyConfig;
-use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
+use jiff::Timestamp;
 use rauthy_common::sha256;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ impl PamRemotePassword {
     pub async fn create(username: String) -> Result<(Self, String), ErrorResponse> {
         let config = &RauthyConfig::get().vars.pam;
         let password_plain = secure_random_alnum(config.remote_password_len as usize);
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let ttl_secs = config.remote_password_ttl.as_secs() as i64;
         let exp = now + ttl_secs;
 
@@ -45,7 +45,7 @@ impl PamRemotePassword {
             )),
             Some(slf) => {
                 // this should never be possible, because the TTL is matched during insert
-                if slf.exp < Utc::now().timestamp() {
+                if slf.exp < Timestamp::now().as_second() {
                     Err(ErrorResponse::new(
                         ErrorResponseType::Unauthorized,
                         "Password has expired",

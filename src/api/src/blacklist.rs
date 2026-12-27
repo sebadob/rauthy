@@ -1,7 +1,7 @@
 use crate::ReqPrincipal;
 use actix_web::web::Json;
 use actix_web::{HttpResponse, delete, get, post, web};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::blacklist::{BlacklistResponse, BlacklistedIp, IpBlacklistRequest};
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::ip_blacklist::IpBlacklist;
@@ -34,7 +34,7 @@ pub async fn get_blacklist(principal: ReqPrincipal) -> Result<HttpResponse, Erro
         .into_iter()
         .map(|(ip, blacklist)| BlacklistedIp {
             ip,
-            exp: blacklist.exp.timestamp(),
+            exp: blacklist.exp.as_second(),
         })
         .collect();
 
@@ -64,7 +64,7 @@ pub async fn post_blacklist(
     principal.validate_api_key_or_admin_session(AccessGroup::Blacklist, AccessRights::Create)?;
     payload.validate()?;
 
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
     if payload.exp < now {
         return Ok(HttpResponse::Ok().finish());
     }

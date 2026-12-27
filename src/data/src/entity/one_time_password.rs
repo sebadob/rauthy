@@ -22,9 +22,9 @@ use actix_web::http::header::{
 };
 use actix_web::{HttpRequest, HttpResponse, HttpResponseBuilder};
 use aws_lc_rs::{digest, hmac, rand};
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use image::EncodableLayout;
+use jiff::Timestamp;
 use rauthy_api_types::tos::ToSAwaitLoginResponse;
 use rauthy_api_types::users::{
     MfaPurpose, OtpAuthFinishRequest, OtpAuthResendRequest, OtpAuthStartRequest,
@@ -357,7 +357,7 @@ impl OneTimePassword {
     pub fn validate(&self, code: &str) -> Result<(), ErrorResponse> {
         match self.kind {
             OtpKind::Email => {
-                if Utc::now().timestamp() - self.last_used
+                if Timestamp::now().as_second() - self.last_used
                     >= RauthyConfig::get().vars.otp.exp.as_secs() as i64
                 {
                     return Err(ErrorResponse::new(
@@ -404,7 +404,7 @@ impl OneTimePassword {
     pub async fn request_otp(&mut self) -> Result<(), ErrorResponse> {
         let user = User::find(self.user_id.clone()).await?;
 
-        let current_time = Utc::now().timestamp();
+        let current_time = Timestamp::now().as_second();
         let code_len = RauthyConfig::get().vars.otp.length;
         let code = Self::generate_otp(
             &OtpSecret::from_stored(&self.secret)?,
@@ -731,7 +731,9 @@ pub async fn auth_start(
 
     Ok(OtpAuthStartResponse {
         code: auth_data.code,
-        exp: Utc::now().add(RauthyConfig::get().vars.otp.exp).timestamp(),
+        exp: Timestamp::now()
+            .add(RauthyConfig::get().vars.otp.exp)
+            .as_second(),
     })
 }
 

@@ -12,6 +12,7 @@ pub mod markdown;
 pub mod password_hasher;
 pub mod regex;
 pub mod sanitize_html;
+pub mod time_zones;
 pub mod utils;
 pub mod validation;
 

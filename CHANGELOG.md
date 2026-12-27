@@ -108,6 +108,19 @@ The seconds are optional now, which means the usual 5-field cron syntax works as
 
 [#2148](https://github.com/sebadob/rauthy/issues/2148)
 
+#### Time Formats in Emails
+
+The unmaintained `chrono` was replaced with `jiff`. The default time formats in `email.tz_fmt` render
+the same as before. If you set a custom one, compare it with the
+[specifiers of `jiff`](https://docs.rs/jiff/1.1.1/jiff/fmt/strtime/index.html):
+
+- `%v` and `%+` do not exist anymore. Use `%d-%b-%Y` and `%Y-%m-%dT%H:%M:%S%:z` instead.
+- `%c`, `%x`, `%r` and `%f` render differently.
+
+Rauthy validates all formats now and does not start with an invalid one.
+
+[#2164](https://github.com/sebadob/rauthy/pull/2164)
+
 ### Changes
 
 #### Sign in with Apple

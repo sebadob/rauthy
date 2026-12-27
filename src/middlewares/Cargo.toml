@@ -12,8 +12,8 @@ rauthy-error = { path = "../error" }
 rauthy-data = { path = "../data" }
 
 actix-web = { workspace = true }
-chrono = { workspace = true }
 futures = { workspace = true }
+jiff = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
 

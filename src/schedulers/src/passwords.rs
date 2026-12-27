@@ -1,5 +1,5 @@
-use chrono::Utc;
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::DB;
 use rauthy_data::email::password_reset_info::send_pwd_reset_info;
@@ -36,14 +36,14 @@ pub async fn password_expiry_checker() {
 }
 
 async fn execute() -> Result<(), ErrorResponse> {
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let past = now
         .sub(RauthyConfig::get().vars.email.password_exp)
-        .timestamp();
+        .as_second();
     let fut = now
         .add(RauthyConfig::get().vars.email.password_exp)
-        .timestamp();
+        .as_second();
 
     // This query also needs to look into the past just in case we missed
     // a cleanup for `pwd_exp_mails` somewhere.

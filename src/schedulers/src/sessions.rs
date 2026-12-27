@@ -1,5 +1,5 @@
-use chrono::Utc;
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::DB;
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -30,12 +30,12 @@ pub async fn sessions_cleanup() {
 
         debug!("Running sessions_cleanup scheduler");
 
-        let now = Utc::now();
-        let exp = now.sub(chrono::Duration::minutes(1)).timestamp();
+        let now = Timestamp::now();
+        let exp = now.sub(jiff::SignedDuration::from_mins(1)).as_second();
         let timeout = now
             .sub(RauthyConfig::get().vars.lifetimes.session_timeout)
-            .sub(chrono::Duration::minutes(1))
-            .timestamp();
+            .sub(jiff::SignedDuration::from_mins(1))
+            .as_second();
 
         // either completely expired, or timeout reached
         let sql = "DELETE FROM sessions WHERE exp < $1 OR last_seen < $2";

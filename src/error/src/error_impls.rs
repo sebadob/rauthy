@@ -226,9 +226,9 @@ impl From<argon2::Error> for ErrorResponse {
     }
 }
 
-impl From<chrono::ParseError> for ErrorResponse {
-    fn from(value: chrono::ParseError) -> Self {
-        debug!("chrono::ParseError: {value:?}");
+impl From<jiff::Error> for ErrorResponse {
+    fn from(value: jiff::Error) -> Self {
+        debug!("jiff::Error: {value:?}");
         ErrorResponse::new(
             ErrorResponseType::BadRequest,
             "Unable to parse the correct DateTime",

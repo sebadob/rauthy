@@ -1,7 +1,7 @@
 use crate::token_set::{DpopFingerprint, SessionId, TokenScopes, TokenSet};
 use actix_web::HttpRequest;
 use actix_web::http::header::{HeaderName, HeaderValue};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::oidc::{ActClaim, GrantType, TokenRequest, TokenType};
 use rauthy_common::constants::HEADER_DPOP_NONCE;
 use rauthy_data::acr::Acr;
@@ -313,7 +313,7 @@ pub async fn grant_type_token_exchange(
     }
 
     // Never outlive the subject token or the user, or re-exchanging could extend access forever.
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
     let mut lifetime = i64::from(client.access_token_lifetime).min(subject_exp - now);
     if let Some(user_expires) = user.as_ref().and_then(|u| u.user_expires) {
         lifetime = lifetime.min(user_expires - now);
@@ -499,7 +499,7 @@ async fn exchange_id_jag(
     user.check_expired()?;
     client.validate_user_groups(&user)?;
 
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
     let mut exp = (now + i64::from(client.access_token_lifetime))
         .min(subject.common.exp)
         .min(session.exp);

@@ -21,13 +21,12 @@ actix-web = { workspace = true }
 # Required by `rauthy_common::sha256!`, which expands to `aws_lc_rs` paths at call sites
 aws-lc-rs = { workspace = true }
 bytes = { workspace = true }
-chrono = { workspace = true }
-chrono-tz = { workspace = true }
 constant_time_eq = { workspace = true }
 cryptr = { workspace = true }
 dashmap = { workspace = true }
 form_urlencoded = { workspace = true }
 futures = { workspace = true }
+jiff = { workspace = true }
 mime_guess = { workspace = true }
 num_cpus = { workspace = true }
 rust-embed = { workspace = true }

@@ -1,4 +1,6 @@
-use chrono::{Duration, NaiveDate, Utc};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ToSpan};
 use rauthy_common::compression::compress_file_gzip;
 use rauthy_data::rauthy_config::{RauthyConfig, parse_cron};
 use rauthy_schedulers::sleep_schedule_next;
@@ -134,11 +136,11 @@ async fn log_file_cleanup_task(
     keep_for: time::Duration,
     archive_after: Option<time::Duration>,
 ) {
-    let Ok(retention) = Duration::from_std(keep_for) else {
+    let Ok(retention) = SignedDuration::try_from(keep_for) else {
         warn!("`logging.log_file_keep_for` is too large, the log file cleanup stays disabled");
         return;
     };
-    let archive_retention = match archive_after.map(Duration::from_std) {
+    let archive_retention = match archive_after.map(SignedDuration::try_from) {
         None => None,
         Some(Ok(d)) => Some(d),
         Some(Err(_)) => {
@@ -153,11 +155,12 @@ async fn log_file_cleanup_task(
     loop {
         sleep_schedule_next(&schedule).await;
 
-        let date_today = Utc::now().date_naive();
-        let threshold_delete = date_today - retention;
+        let date_today = Timestamp::now().to_zoned_datetime(TimeZone::UTC).date();
+        let threshold_delete = date_today.saturating_sub(retention);
         // One extra day: without it, an archive threshold of 5 days would fire 1 second after
         // midnight and only ever leave 4 uncompressed files.
-        let threshold_archive = archive_retention.map(|a| date_today - a - Duration::days(1));
+        let threshold_archive =
+            archive_retention.map(|a| date_today.saturating_sub(a).saturating_sub(1.day()));
         debug!(
             "Cleaning up log files in {} - delete before {}",
             dir.display(),
@@ -181,7 +184,7 @@ async fn log_file_cleanup_task(
                 };
                 let date_str = suffix.strip_suffix(".gz").unwrap_or(suffix);
                 let is_compressed = date_str != suffix;
-                let Ok(date) = date_str.parse::<NaiveDate>() else {
+                let Ok(date) = date_str.parse::<Date>() else {
                     continue;
                 };
 

@@ -18,7 +18,7 @@ use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::auth_providers::{ProviderAppleRequest, ProviderCallbackRequest};
 use rauthy_common::constants::{APPLICATION_JSON, CACHE_TTL_AUTH_PROVIDER_CALLBACK};
 use rauthy_common::http_client;
@@ -224,7 +224,7 @@ impl AuthProvider {
             ));
         };
 
-        let iat = Utc::now().timestamp();
+        let iat = Timestamp::now().as_second();
         let header = ClientSecretHeader {
             alg: "ES256",
             kid: &data.key_id,
@@ -283,7 +283,7 @@ impl AuthProvider {
         if claims.aud != self.client_id {
             return Err(invalid("aud"));
         }
-        if claims.exp <= Utc::now().timestamp() {
+        if claims.exp <= Timestamp::now().as_second() {
             return Err(invalid("exp"));
         }
         if claims.nonce.as_deref() != Some(nonce) {

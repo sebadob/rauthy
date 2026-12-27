@@ -2,8 +2,8 @@ use crate::api_cookie::ApiCookie;
 use crate::rauthy_config::RauthyConfig;
 use crate::{MfaMethod, MfaMethods};
 use actix_web::cookie::Cookie;
-use chrono::Utc;
 use cryptr::EncValue;
+use jiff::Timestamp;
 use rauthy_common::constants::COOKIE_MFA;
 use rauthy_common::utils::{base64_decode, base64_encode, deserialize, serialize};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -38,7 +38,7 @@ impl MfaCookie {
         let enc = EncValue::encrypt(&set)?.into_bytes();
         let b64 = base64_encode(&enc);
 
-        let max_age = self.exp.unix_timestamp() - Utc::now().timestamp();
+        let max_age = self.exp.unix_timestamp() - Timestamp::now().as_second();
         Ok(ApiCookie::build(COOKIE_MFA, b64, max_age))
     }
 

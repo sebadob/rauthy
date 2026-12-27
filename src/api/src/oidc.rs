@@ -9,7 +9,7 @@ use actix_web::http::header::{
 use actix_web::http::{StatusCode, header};
 use actix_web::web::{Form, Json, Query};
 use actix_web::{HttpRequest, HttpResponse, HttpResponseBuilder, ResponseError, get, post, web};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::oidc::{
     AuthRequest, CertsParams, DeviceAcceptedRequest, DeviceCodeResponse, DeviceGrantRequest,
     DeviceVerifyRequest, DeviceVerifyResponse, GrantType, JWKSCerts, JWKSPublicKeyCerts,
@@ -143,7 +143,7 @@ pub async fn get_authorize(
                     .lifetimes
                     .session_lifetime
                     .as_secs() as i64;
-            Utc::now().timestamp() > session_created + max_age
+            Timestamp::now().as_second() > session_created + max_age
         } else {
             true
         }
@@ -888,7 +888,7 @@ pub async fn post_device_auth(
                         if let Some(dt) = dt {
                             RATE_LIMITED.fetch_add(1, Ordering::Relaxed);
                             return HttpResponse::TooManyRequests()
-                                .insert_header((HEADER_RETRY_NOT_BEFORE, dt.timestamp()))
+                                .insert_header((HEADER_RETRY_NOT_BEFORE, dt.as_second()))
                                 .json(OAuth2ErrorResponse {
                                     error: OAuth2ErrorTypeResponse::InvalidRequest,
                                     error_description: Some(Cow::from(format!(

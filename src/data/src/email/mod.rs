@@ -1,8 +1,7 @@
 use crate::rauthy_config::{RauthyConfig, VarsEmailTzFmt};
-use chrono::DateTime;
-use chrono_tz::Tz;
+use jiff::Timestamp;
 use rauthy_common::language::Language;
-use std::str::FromStr;
+use rauthy_common::time_zones::find_time_zone;
 
 pub mod custom;
 pub mod email_change_confirm;
@@ -32,10 +31,10 @@ fn email_ts_prettify_with(
     lang: Language,
     user_tz: Option<&str>,
 ) -> String {
-    let dt = DateTime::from_timestamp(ts, 0).unwrap_or_default();
+    let dt = Timestamp::from_second(ts).unwrap_or_default();
     let tz = user_tz
-        .and_then(|tz| Tz::from_str(tz).ok())
-        .unwrap_or_else(|| Tz::from_str(&config.tz_fallback).unwrap());
+        .and_then(find_time_zone)
+        .unwrap_or_else(|| find_time_zone(&config.tz_fallback).unwrap());
 
     let fmt_str = match lang {
         Language::Cs => config.cs.as_ref(),
@@ -55,22 +54,21 @@ fn email_ts_prettify_with(
         Language::ZhHans => config.zhhans.as_ref(),
     };
 
-    dt.with_timezone(&tz).format(fmt_str).to_string()
+    dt.to_zoned_datetime(tz).strftime(fmt_str).to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{TimeZone, Utc};
 
     #[test]
     fn test_email_ts_prettify() {
         let config = crate::rauthy_config::Vars::default().email.tz_fmt;
 
-        let now = Utc
-            .with_ymd_and_hms(2000, 10, 20, 13, 23, 33)
+        let now = "2000-10-20T13:23:33Z"
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp();
+            .as_second();
 
         let p = email_ts_prettify_with(&config, now, Language::En, None);
         assert_eq!(&p, "10/20/2000 13:23:33 (UTC)");

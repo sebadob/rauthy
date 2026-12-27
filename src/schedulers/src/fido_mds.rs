@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rauthy_data::database::DB;
 use rauthy_data::fido_mds::authenticator::MdsAuthenticator;
 use rauthy_data::fido_mds::dataset::MdsDataset;
@@ -26,8 +26,8 @@ pub async fn fido_mds_updater() {
 
     loop {
         let meta = MdsMetadata::find().await.unwrap_or_default();
-        let now = Utc::now().timestamp();
-        let next = DateTime::from_timestamp(meta.next_update, 0).unwrap_or_default();
+        let now = Timestamp::now().as_second();
+        let next = Timestamp::from_second(meta.next_update).unwrap_or_default();
         if meta.next_update > now {
             info!("Found MDS metadata. Next update available: {next}");
             time::sleep(Duration::from_secs((meta.next_update - now) as u64 + 3600)).await;
@@ -54,7 +54,7 @@ pub async fn fido_mds_updater() {
 
 async fn exec() -> Result<(), ErrorResponse> {
     let meta = MdsMetadata::find().await?;
-    if meta.next_update > Utc::now().timestamp() {
+    if meta.next_update > Timestamp::now().as_second() {
         return Err(ErrorResponse::new(
             ErrorResponseType::Internal,
             "broken next_update logic in fido_mds_updater exec() trigger",

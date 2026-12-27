@@ -1,10 +1,10 @@
 use rauthy_api_types::users::{UpdateUserRequest, UserValuesRequest};
+use rauthy_common::time_zones::find_time_zone;
 use rauthy_data::entity::users::User;
 use rauthy_data::entity::users_values::UserValues;
 use rauthy_data::rauthy_config::{RauthyConfig, UserValueConfigValue, VarsUserValuesConfig};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use std::borrow::Cow;
-use std::str::FromStr;
 use tracing::debug;
 
 #[derive(Debug)]
@@ -223,7 +223,7 @@ impl<'a> UserValuesValidator<'a> {
 
     fn validate_tz(&self) -> Result<(), ErrorResponse> {
         if let Some(tz) = self.user_values.and_then(|uv| uv.tz.as_deref())
-            && chrono_tz::Tz::from_str(tz).is_err()
+            && find_time_zone(tz).is_none()
         {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,

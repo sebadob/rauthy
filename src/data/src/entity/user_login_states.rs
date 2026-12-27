@@ -1,6 +1,6 @@
 use crate::database::DB;
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;
@@ -47,7 +47,7 @@ impl UserLoginState {
         client_id: &str,
         session_id: Option<&str>,
     ) -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp_millis();
+        let now = Timestamp::now().as_millisecond();
 
         if is_hiqlite() {
             let mut txn = Vec::with_capacity(session_id.as_ref().map_or(1, |_| 2));

@@ -1,7 +1,7 @@
 use crate::database::{Cache, DB};
-use chrono::Utc;
 use cryptr::{EncKeys, EncValue};
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_api_types::api_keys::ApiKeyResponse;
 use rauthy_common::constants::{API_KEY_LENGTH, CACHE_TTL_APP};
 use rauthy_common::utils::{deserialize, get_rand, serialize};
@@ -82,7 +82,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         let mut secret_plain = get_rand(API_KEY_LENGTH);
         let token = format!("{name}${secret_plain}");
 
-        let created = Utc::now().timestamp();
+        let created = Timestamp::now().as_second();
         let secret_enc = EncValue::encrypt(sha256!(secret_plain.as_bytes()))?
             .into_bytes()
             .to_vec();
@@ -443,7 +443,7 @@ impl ApiKey {
     #[inline(always)]
     pub fn validate_secret(&self, secret: &str) -> Result<(), ErrorResponse> {
         if let Some(exp) = self.expires
-            && Utc::now().timestamp() > exp
+            && Timestamp::now().as_second() > exp
         {
             return Err(ErrorResponse::new(
                 ErrorResponseType::Unauthorized,
@@ -637,7 +637,7 @@ mod tests {
         let entity = ApiKeyEntity {
             name: "provision".to_string(),
             secret: secret_enc,
-            created: Utc::now().timestamp(),
+            created: Timestamp::now().as_second(),
             expires: None,
             enc_key_id: EncKeys::get_static().enc_key_active.clone(),
             access: access_enc,

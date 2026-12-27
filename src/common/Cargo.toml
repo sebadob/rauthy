@@ -17,10 +17,10 @@ async-compression = { workspace = true }
 base64 = { workspace = true }
 bincode-next = { workspace = true }
 blake2 = { workspace = true }
-chrono = { workspace = true }
 cidr = { workspace = true }
 gethostname = { workspace = true }
 hex = { workspace = true }
+jiff = { workspace = true }
 pulldown-cmark = { workspace = true }
 rand = { workspace = true }
 rand_core = { workspace = true }
@@ -37,7 +37,7 @@ utoipa = { workspace = true }
 zeroize = { workspace = true }
 
 [build-dependencies]
-chrono = { version = "0.4", default-features = false, features = ["now"] }
+jiff = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = "1"

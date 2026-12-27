@@ -2,8 +2,8 @@ use crate::api_cookie::ApiCookie;
 use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::HttpRequest;
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_common::constants::{PWD_CSRF_HEADER, PWD_RESET_COOKIE};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{get_rand, real_ip_from_req};
@@ -123,7 +123,7 @@ impl MagicLink {
     pub async fn find_expired_unused_count() -> Result<i64, ErrorResponse> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM magic_links WHERE exp <= $1 AND used = $2");
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let count: i64 = if is_hiqlite() {
             client
                 .query_raw(sql, params!(now, false))
@@ -298,7 +298,7 @@ LIMIT 1"
 impl MagicLink {
     /// Sets the magic link as being expired and used.
     pub async fn invalidate(&mut self) -> Result<(), ErrorResponse> {
-        self.exp = Utc::now().timestamp() - 10;
+        self.exp = Timestamp::now().as_second() - 10;
         self.used = true;
         self.save().await
     }

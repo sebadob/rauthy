@@ -5,8 +5,8 @@ use actix_web::http::header::{
 };
 use actix_web::web::{Json, Query};
 use actix_web::{HttpRequest, HttpResponse, Responder, get, post, put, web};
-use chrono::Utc;
 use cryptr::EncKeys;
+use jiff::Timestamp;
 use rauthy_api_types::generic::{
     AppVersionResponse, Argon2ParamsResponse, EncKeyMigrateRequest, EncKeysResponse,
     HealthResponse, I18nConfigResponse, InstanceLabelResponse, KeepAliveResponse,
@@ -19,6 +19,7 @@ use rauthy_common::constants::{
     PWD_CSRF_HEADER, RAUTHY_VERSION, VARY_ENCODING,
 };
 use rauthy_common::language::Language;
+use rauthy_common::time_zones::time_zone_names;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_data::database::{Cache, DB};
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
@@ -37,7 +38,7 @@ use rauthy_metrics::{POW_SERVED, SUSPICIOUS_REQUESTS};
 use rauthy_service::{encryption, suspicious_request_block};
 use semver::Version;
 use std::fmt::Write;
-use std::ops::{Add, Sub};
+use std::ops::Add;
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, OnceLock};
@@ -474,14 +475,9 @@ pub async fn get_timezones(accept_encoding: web::Header<header::AcceptEncoding>)
             .content_type(APPLICATION_JSON)
             .body(TIMEZONES_BR.get().unwrap().as_slice())
     } else {
-        let zones = chrono_tz::TZ_VARIANTS
-            .iter()
-            .map(|tz| tz.name())
-            .collect::<Vec<_>>();
-
         HttpResponse::Ok()
             .insert_header(("cache-control", "max-age=2592000, public"))
-            .json(zones)
+            .json(time_zone_names())
     }
 }
 
@@ -524,7 +520,7 @@ pub async fn post_update_language(
 )]
 #[get("/health")]
 pub async fn get_health() -> impl Responder {
-    if Utc::now().sub(*APP_START).num_seconds()
+    if Timestamp::now().duration_since(*APP_START).as_secs()
         < RauthyConfig::get()
             .vars
             .database

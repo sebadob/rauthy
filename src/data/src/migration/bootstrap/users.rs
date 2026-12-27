@@ -7,9 +7,9 @@ use crate::migration::bootstrap::bootstrap_data;
 use crate::migration::bootstrap::generated_secrets::{GeneratedSecretEntry, GeneratedSecretKey};
 use crate::migration::bootstrap::types::{User, UserPassword};
 use crate::rauthy_config::RauthyConfig;
-use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_api_types::users::UserValuesRequest;
 use rauthy_common::is_hiqlite;
 use rauthy_common::password_hasher::hash_password;
@@ -48,7 +48,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
     // We want to fake the `created_at` a tiny bit. We modify the value slightly so that every
     // user has a unique value for that field. That may be important / interesting for testing and
     // some additional validation and checks.
-    let mut now = Utc::now().timestamp() - 1 - len as i64;
+    let mut now = Timestamp::now().as_second() - 1 - len as i64;
 
     for user in users {
         now += 1;

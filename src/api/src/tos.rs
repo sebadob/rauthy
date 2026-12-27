@@ -5,7 +5,7 @@ use actix_web::http::header::{
 };
 use actix_web::web::{Json, Path};
 use actix_web::{HttpRequest, HttpResponse, get, post, web};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::tos::{
     ToSAcceptRequest, ToSLatestResponse, ToSRequest, ToSResponse, ToSUserAcceptResponse,
 };
@@ -255,7 +255,7 @@ async fn handle_tos_accept_deny(
         let loc = get_location(&req, ip)?;
         ToSUserAccept::create(user.id, tos.ts, ip, loc).await?;
     } else if let Some(ts) = tos.opt_until {
-        if ts <= Utc::now().timestamp() {
+        if ts <= Timestamp::now().as_second() {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
                 "ToS transition time is over",

@@ -1,7 +1,7 @@
 use crate::database::DB;
-use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -23,7 +23,7 @@ impl IssuedToken {
         // Only a 1s clock-skew margin: `validate_not_revoked` rejects tokens whose
         // row is gone, so deleting rows further before their expiry would reject
         // still-valid tokens (the old 60s margin did exactly that).
-        let now = Utc::now().timestamp() - 1;
+        let now = Timestamp::now().as_second() - 1;
 
         let rows_affected = if is_hiqlite() {
             DB::hql().execute(sql, params!(now)).await?

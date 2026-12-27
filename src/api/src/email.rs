@@ -1,7 +1,7 @@
 use crate::ReqPrincipal;
 use actix_web::web::{Json, Path};
 use actix_web::{HttpResponse, get, post};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::email_jobs::{
     EmailContentType, EmailJobFilterType, EmailJobRequest, EmailJobResponse,
 };
@@ -104,7 +104,9 @@ pub async fn post_send_email(
     }
 
     let job = EmailJob::insert(payload).await?;
-    if job.scheduled.is_none() || job.scheduled.unwrap_or_default() <= Utc::now().timestamp() + 5 {
+    if job.scheduled.is_none()
+        || job.scheduled.unwrap_or_default() <= Timestamp::now().as_second() + 5
+    {
         job.spawn_task();
     }
 

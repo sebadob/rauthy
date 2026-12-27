@@ -14,11 +14,11 @@ use crate::rauthy_config::{RauthyConfig, VarsConsent, VarsEphemeralClients};
 use actix_web::HttpRequest;
 use actix_web::http::header;
 use actix_web::http::header::{HeaderName, HeaderValue};
-use chrono::Utc;
 use cryptr::{EncKeys, EncValue, utils};
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_api_types::clients::{
     ClientResponse, DashboardClientResponse, DynamicClientRequest, DynamicClientResponse,
     EphemeralClientRequest, NewClientRequest, ScimClientRequestResponse,
@@ -202,7 +202,7 @@ impl Client {
         };
         let mut client = Client::try_from(client_req)?;
         client.secret_kid = kid;
-        client.created_micros = Some(Utc::now().timestamp_micros());
+        client.created_micros = Some(Timestamp::now().as_microsecond());
 
         if is_hiqlite() {
             DB::hql()
@@ -287,9 +287,9 @@ impl Client {
             .unwrap_or_else(|| "client_secret_basic".to_string());
 
         let mut client = Self::try_from_dyn_reg(client_req, origin_header)?;
-        client.created_micros = Some(Utc::now().timestamp_micros());
+        client.created_micros = Some(Timestamp::now().as_microsecond());
 
-        let created = Utc::now().timestamp();
+        let created = Timestamp::now().as_second();
         let (_secret_plain, registration_token) = Self::generate_new_secret()?;
 
         let sql_2 = sql!(
@@ -870,7 +870,7 @@ WHERE id = $3 AND (secret_kid = $4 OR secret_kid IS NULL)"
         new_client.keep_admin_set_values(current);
 
         client_dyn.token_endpoint_auth_method = token_endpoint_auth_method;
-        client_dyn.last_used = Some(Utc::now().timestamp());
+        client_dyn.last_used = Some(Timestamp::now().as_second());
 
         if RauthyConfig::get().vars.dynamic_clients.secret_auto_rotate {
             let (_secret_plain, registration_token) = Client::generate_new_secret()?;
@@ -951,7 +951,7 @@ WHERE id = $4"
             // Remember the secret under the client id as well, so that `delete()` can remove it.
             // Otherwise, it would authenticate a client recreated with the same id.
             let idx = Self::cached_secrets_idx(&self.id);
-            let now = Utc::now().timestamp();
+            let now = Timestamp::now().as_second();
             let (exp, mut secrets) = DB::hql()
                 .get::<_, _, (i64, Vec<String>)>(Cache::ClientSecret, idx.clone())
                 .await?
