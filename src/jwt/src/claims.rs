@@ -277,6 +277,7 @@ pub const RESERVED_ROOT_CLAIMS: &[&str] = &[
     "typ",
     "scope",
     "did",
+    "device_code_hash",
     "cnf",
     "allowed_origins",
     "client_id",
@@ -477,10 +478,15 @@ mod tests {
         let mut bad = HashMap::new();
         bad.insert("email".to_string(), json!("x@y.z")); // reserved
         bad.insert("sub".to_string(), json!("spoofed")); // reserved
+        bad.insert("device_code_hash".to_string(), json!("original-code"));
         bad.insert("oap_user_id".to_string(), json!("u1")); // fine
         let err = validate_no_reserved_collision(&bad).unwrap_err();
         assert!(err.message.contains("email"), "must name `email`");
         assert!(err.message.contains("sub"), "must name `sub`");
+        assert!(
+            err.message.contains("device_code_hash"),
+            "must name `device_code_hash`"
+        );
         assert!(
             !err.message.contains("oap_user_id"),
             "must not flag a non-reserved key"

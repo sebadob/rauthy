@@ -432,7 +432,7 @@ async fn rotate_refresh_token(
         // `did`, and the new refresh token is stored as a device refresh token again, so that
         // a device revocation still invalidates the whole chain.
         claims.common.did.map_or(DeviceCodeFlow::No, |did| {
-            DeviceCodeFlow::Yes(did.to_string())
+            DeviceCodeFlow::Yes(did.to_string(), None)
         }),
         consent,
     )

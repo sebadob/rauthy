@@ -146,7 +146,7 @@ impl AuthTime {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeviceCodeFlow {
-    Yes(String),
+    Yes(String, Option<String>),
     No,
 }
 
@@ -201,9 +201,9 @@ impl TokenSet {
         amr: Option<&[JwtAmrValue]>,
         acr: Option<Acr>,
     ) -> Result<(AccessTokenJti, String), ErrorResponse> {
-        let did = match device_code_flow {
-            DeviceCodeFlow::Yes(did) => Some(did),
-            DeviceCodeFlow::No => None,
+        let (did, device_code_hash) = match device_code_flow {
+            DeviceCodeFlow::Yes(did, hash) => (Some(did), hash),
+            DeviceCodeFlow::No => (None, None),
         };
         let scope = scope.0;
 
@@ -353,6 +353,22 @@ impl TokenSet {
                         .extend(map);
                 }
             }
+        }
+
+        if let Some(hash) = device_code_hash {
+            let flattened = claims_new_impl
+                .custom_flattened
+                .get_or_insert_with(HashMap::new);
+            if flattened.contains_key("device_code_hash") {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::Internal,
+                    "device_code_hash claim collision".to_string(),
+                ));
+            }
+            flattened.insert(
+                "device_code_hash".to_string(),
+                serde_json::Value::String(hash),
+            );
         }
 
         let key_pair_alg = JwkKeyPairAlg::from_str(&client.access_token_alg)?;
@@ -551,7 +567,7 @@ impl TokenSet {
         jti: AccessTokenJti,
         consent_check: ConsentCheck,
     ) -> Result<String, ErrorResponse> {
-        let did = if let DeviceCodeFlow::Yes(device_id) = device_code_flow {
+        let did = if let DeviceCodeFlow::Yes(device_id, _) = device_code_flow {
             Some(device_id)
         } else {
             None

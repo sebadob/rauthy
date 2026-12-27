@@ -14,6 +14,7 @@ use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::ErrorResponse;
 use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::borrow::Cow;
+use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::ops::{Add, Sub};
 use std::sync::atomic::Ordering;
@@ -189,6 +190,12 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
         };
 
         let id = new_store_id();
+        let device_code_hash = rauthy_common::sha256!(code.device_code.as_bytes())
+            .iter()
+            .fold(String::with_capacity(64), |mut hash, byte| {
+                write!(hash, "{byte:02x}").expect("writing to a String cannot fail");
+                hash
+            });
         let device = DeviceEntity {
             id: id.clone(),
             client_id: code.client_id,
@@ -231,7 +238,7 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
             None,
             code.resource,
             AuthCodeFlow::No,
-            DeviceCodeFlow::Yes(id),
+            DeviceCodeFlow::Yes(id, Some(device_code_hash)),
             // no consent step
             ConsentCheck::Exempt,
         )

@@ -20,6 +20,7 @@ use rauthy_service::token_set::TokenSet;
 use reqwest::Response;
 use reqwest::header::HeaderMap;
 use std::error::Error;
+use std::fmt::Write as _;
 use std::time::Duration;
 
 /// The device's `access_exp` has a seconds resolution, so rotations need to be further apart than
@@ -265,11 +266,17 @@ async fn test_device_refresh_keeps_device_binding() -> Result<(), Box<dyn Error>
             .await?;
         assert!(body.contains("Device Refresh Token not found"), "{body}");
 
-        // the access token is still bound to the device
+        // the access token is still bound to the device, but only the initial
+        // device-code grant carries the original-code proof hash
+        let rotated_claims = decode_claims(&rotated.access_token);
         assert_eq!(
-            decode_claims(&rotated.access_token)["did"],
+            rotated_claims["did"],
             device_id.as_str(),
             "access token of refresh round {round}"
+        );
+        assert!(
+            rotated_claims.get("device_code_hash").is_none(),
+            "refreshed access token of round {round} must not carry a first-claim proof"
         );
         // the `did` of the refresh token is what makes the next refresh look it up in
         // `refresh_tokens_devices` - it only answers 200 if it was stored there
@@ -384,6 +391,51 @@ async fn test_device_name_from_device_request() -> Result<(), Box<dyn Error>> {
     client.delete().await?;
     user.delete().await?;
 
+    Ok(())
+}
+
+/// The initial access token carries a hash of the original device code.
+#[tokio::test]
+async fn test_device_access_token_binds_original_device_code() -> Result<(), Box<dyn Error>> {
+    let http = device_http()?;
+    let client = DeviceClient::new().await?;
+    let user = DeviceUser::new("device-code-hash").await?;
+    let res = device_auth(&http, &[("client_id", client.id.as_str())]).await?;
+    let auth = expect_status_json!(res, 200, serde_json::Value);
+    let device_code = auth["device_code"].as_str().unwrap().to_string();
+    let user_code = auth["user_code"].as_str().unwrap().to_string();
+
+    let res = http
+        .post(format!("{}/oidc/device/verify", get_backend_url()))
+        .headers(user.headers.clone())
+        .json(&serde_json::json!({
+            "user_code": user_code,
+            "pow": get_solved_pow().await,
+            "device_accepted": "accept",
+        }))
+        .send()
+        .await?;
+    expect_status!(res, 202);
+
+    tokio::time::sleep(DEVICE_POLL_INTERVAL).await;
+    let res = http
+        .post(format!("{}/oidc/token", get_backend_url()))
+        .form(&client.token_req(&device_code))
+        .send()
+        .await?;
+    let tokens = expect_status_json!(res, 200, TokenSet);
+    let claims = decode_claims(&tokens.access_token);
+    let expected = rauthy_common::sha256!(device_code.as_bytes()).iter().fold(
+        String::with_capacity(64),
+        |mut hash, byte| {
+            write!(hash, "{byte:02x}").expect("writing to a String cannot fail");
+            hash
+        },
+    );
+    assert_eq!(claims["device_code_hash"].as_str(), Some(expected.as_str()));
+
+    client.delete().await?;
+    user.delete().await?;
     Ok(())
 }
 
