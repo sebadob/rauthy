@@ -2,6 +2,7 @@ use crate::database::{Cache, DB};
 use crate::entity::refresh_tokens_devices::RefreshTokenDevice;
 use crate::entity::sessions::Session;
 use crate::entity::users::{User, is_any_admin_role};
+use crate::events::event::Event;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
@@ -83,6 +84,7 @@ impl Role {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
 
+        let _ = Event::role_created(new_role.name.clone()).send().await;
         Ok(new_role)
     }
 
@@ -130,6 +132,7 @@ impl Role {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
+        let _ = Event::role_deleted(role.name).send().await;
         Ok(())
     }
 
@@ -194,6 +197,7 @@ impl Role {
             }
 
             DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
+            let _ = Event::role_updated(&role.name, &new_role.name).send().await;
             return Ok(new_role);
         }
 
@@ -242,6 +246,7 @@ impl Role {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
+        let _ = Event::role_updated(&role.name, &new_role.name).send().await;
         Ok(new_role)
     }
 }

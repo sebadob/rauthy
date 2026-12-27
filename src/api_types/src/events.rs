@@ -40,6 +40,15 @@ pub enum EventType {
     ConsentRevoked,
     LdapLogin,
     ConsentGranted,
+    GroupCreated,
+    GroupUpdated,
+    GroupDeleted,
+    RoleCreated,
+    RoleUpdated,
+    RoleDeleted,
+    UserGroupsChanged,
+    UserRolesChanged,
+    UserDeleted,
 }
 
 #[derive(Deserialize, Validate, ToSchema, IntoParams)]

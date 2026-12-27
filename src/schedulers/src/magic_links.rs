@@ -4,6 +4,7 @@ use rauthy_common::is_hiqlite;
 use rauthy_data::database::DB;
 use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::entity::users::User;
+use rauthy_data::events::event::Event;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use std::ops::Sub;
 use std::time::Duration;
@@ -95,6 +96,7 @@ RETURNING id, email";
                 );
                 // The rows are gone, but `User::find*()` would keep serving them from the cache.
                 for (id, email) in &deleted {
+                    let _ = Event::user_deleted(email.clone()).send().await;
                     User::invalidate_cache(id, email).await?;
                     User::count_dec().await;
                 }
