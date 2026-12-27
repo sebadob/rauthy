@@ -1,7 +1,7 @@
 use crate::rauthy_error::RauthyError;
 use crate::tokens::claims::{CommonClaims, TokenType};
 use crate::tokens::token::JwtToken;
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 const EVENT: &str = "http://schemas.openid.net/event/backchannel-logout";
@@ -48,7 +48,7 @@ impl LogoutToken {
             return Err(RauthyError::BadRequest("`nonce` MUST NOT be given"));
         }
 
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let iat_limit = now
             - i64::from(LOGOUT_TOKEN_ALLOWED_LIFETIME)
             - i64::from(LOGOUT_TOKEN_ALLOW_CLOCK_SKEW);

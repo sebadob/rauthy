@@ -2,7 +2,7 @@ use crate::provider::{HTTP_CLIENT, OidcProvider};
 use crate::rauthy_error::RauthyError;
 use crate::{base64_url_no_pad_decode, base64_url_no_pad_decode_buf};
 use arc_swap::ArcSwap;
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -112,7 +112,7 @@ impl JwkPublicKey {
             jwk.validate_token_alg(alg)?;
             jwk.validate_token_signature(token, buf)?;
         } else {
-            if JWKS_LAST_SYNC.load(Ordering::Relaxed) >= Utc::now().timestamp() - 1 {
+            if JWKS_LAST_SYNC.load(Ordering::Relaxed) >= Timestamp::now().as_second() - 1 {
                 return Err(RauthyError::JWK(
                     format!("Cannot find JWK with kid {kid}").into(),
                 ));
@@ -468,7 +468,7 @@ async fn update_task(mut rx: UnboundedReceiver<JwksMsg>) {
                     // just a notification that the global store was updated
                     let _ = ack.send(());
                 }
-                JWKS_LAST_SYNC.store(Utc::now().timestamp(), Ordering::Relaxed);
+                JWKS_LAST_SYNC.store(Timestamp::now().as_second(), Ordering::Relaxed);
 
                 info!("Rauthy JWKS update successful");
             }
