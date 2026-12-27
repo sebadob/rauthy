@@ -4783,7 +4783,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "actix-web",
  "argon2",
@@ -4836,7 +4836,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-api-types"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "actix-web",
  "hiqlite",
@@ -4854,7 +4854,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-common"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "accept-language",
  "actix-web",
@@ -4889,7 +4889,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-data"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "accept-language",
  "actix-multipart",
@@ -4975,7 +4975,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-derive"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4984,7 +4984,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-error"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "actix-multipart",
  "actix-web",
@@ -5017,7 +5017,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-handlers"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "actix-multipart",
  "actix-sse",
@@ -5058,7 +5058,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-i18n"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "phf 0.14.0",
  "rauthy-common",
@@ -5069,7 +5069,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-i18n-prep"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "async-compression",
  "blake2",
@@ -5082,7 +5082,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-jwt"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "chrono",
  "ed25519-compact",
@@ -5098,7 +5098,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-ldap"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "futures",
  "ldap3_proto",
@@ -5117,7 +5117,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-metrics"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "tls-hot-reload",
  "url",
@@ -5125,7 +5125,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-middlewares"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "actix-web",
  "chrono",
@@ -5140,7 +5140,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-notify"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "async-trait",
  "rauthy-common",
@@ -5154,7 +5154,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-schedulers"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "actix-web",
  "chrono",
@@ -5174,7 +5174,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-service"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "actix-web",
  "aws-lc-rs",
@@ -5201,7 +5201,7 @@ dependencies = [
 
 [[package]]
 name = "rauthy-wasm-modules"
-version = "0.38.5"
+version = "0.39.0-20261226"
 dependencies = [
  "ammonia",
  "console_error_panic_hook",

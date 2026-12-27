@@ -15,6 +15,7 @@ use rauthy_common::constants::{
 };
 use rauthy_common::language::Language;
 use rauthy_common::utils::real_ip_from_req;
+use rauthy_data::acr::Acr;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::email::email_registered_already::send_email_registered_already;
 use rauthy_data::email::notification::send_email_passkey_removed;
@@ -36,7 +37,7 @@ use rauthy_data::entity::pictures::{PICTURE_STORAGE_TYPE, PictureStorage, UserPi
 use rauthy_data::entity::pow::PowEntity;
 use rauthy_data::entity::principal::Principal;
 use rauthy_data::entity::refresh_tokens::RefreshToken;
-use rauthy_data::entity::sessions::{MfaAssurance, Session};
+use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::theme::ThemeCssFull;
 use rauthy_data::entity::tos::ToS;
 use rauthy_data::entity::tos_user_accept::ToSUserAccept;
@@ -2476,7 +2477,7 @@ pub async fn post_webauthn_reg_finish(
         let id = id.into_inner();
         principal.is_user(&id)?;
 
-        webauthn::register::reg_finish(id, payload, false).await?;
+        let acr = webauthn::register::reg_finish(id, payload, false).await?;
 
         // The registration ceremony is a fresh proof of possession for this very session, and
         // starting it already required an `MfaModToken`. Upgrade the session in place so the user
@@ -2486,9 +2487,9 @@ pub async fn post_webauthn_reg_finish(
         // this point, so a flow that gets here without a session (during an initial account setup,
         // for instance) must never have its successful registration turned into an error.
         if let Some(mut session) = principal.into_inner().session
-            && !session.is_mfa_completed()
+            && should_update_acr(&session, acr)
         {
-            session.set_mfa(MfaAssurance::Ceremony).await?;
+            session.set_acr(acr).await?;
         }
 
         Ok(HttpResponse::Created().finish())
@@ -3262,9 +3263,25 @@ pub async fn delete_user_by_id(
     handle_user_delete(user).await
 }
 
+fn should_update_acr(session: &Session, new: Acr) -> bool {
+    session.acr().is_none_or(|current| new > current)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn test_passkey_registration_upgrades_existing_mfa_session() {
+        let session = session_principal("alice", &[], true).session.unwrap();
+        assert!(
+            should_update_acr(&session, Acr::Four),
+            "ACR 4 must upgrade ACR 2"
+        );
+        assert!(
+            !should_update_acr(&session, Acr::One),
+            "weaker ACR must not upgrade"
+        );
+    }
     use rauthy_data::entity::sessions::SessionState;
 
     fn session_principal(user_id: &str, roles: &[&str], is_mfa: bool) -> Principal {
@@ -3276,7 +3293,7 @@ mod tests {
                 user_id: Some(user_id.to_string()),
                 roles: Some(roles.join(",")),
                 groups: None,
-                is_mfa,
+                acr: if is_mfa { 2 } else { 1 },
                 state: SessionState::Auth,
                 exp: now + 3600,
                 last_seen: now,

@@ -547,12 +547,9 @@ pub struct ProvidersConfig<'a> {
     pub lookup: &'a str,
     pub mode: ProvidersMode<'a>,
     pub path_admin_claim: &'a str,
-    pub path_mfa_claim: &'a str,
     pub root_pem_cert: &'a str,
-    pub map_mfa: Cow<'a, str>,
     pub map_user: &'a str,
     pub value_admin_claim: &'a str,
-    pub value_mfa_claim: &'a str,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -796,7 +793,6 @@ pub struct Sections<'a> {
     pub role_group_mapping: &'a str,
     pub token_auth: &'a str,
     pub admin_mapping: &'a str,
-    pub mfa_mapping: &'a str,
     pub claim_help: &'a str,
     pub access: &'a str,
     pub endpoints: &'a str,

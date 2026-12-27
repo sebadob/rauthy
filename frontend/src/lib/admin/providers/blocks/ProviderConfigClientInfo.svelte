@@ -29,8 +29,6 @@
 
         adminClaimPath = $bindable(),
         adminClaimValue = $bindable(),
-        mfaClaimPath = $bindable(),
-        mfaClaimValue = $bindable(),
         claimMappings = $bindable(),
 
         usePKCE,
@@ -48,8 +46,6 @@
 
         adminClaimPath: undefined | string;
         adminClaimValue: undefined | string;
-        mfaClaimPath: undefined | string;
-        mfaClaimValue: undefined | string;
         claimMappings: undefined | ClaimMapping[];
 
         usePKCE: boolean;
@@ -154,27 +150,6 @@
                 pattern={PATTERN_CLAIM_VALUE}
                 width={inputWidth}
                 required={!!adminClaimPath}
-            />
-        </fieldset>
-        <fieldset class="claim-pair">
-            <legend>{ta.providers.config.sections.mfaMapping}</legend>
-            <p class="ui-muted-copy">{ta.providers.config.mapMfa}</p>
-            <Input
-                bind:value={mfaClaimPath}
-                autocomplete="off"
-                label={ta.providers.config.pathMfaClaim}
-                placeholder="$.amr.*"
-                pattern={PATTERN_JSON_PATH}
-                width={inputWidth}
-            />
-            <Input
-                bind:value={mfaClaimValue}
-                autocomplete="off"
-                label={ta.providers.config.valueMfaClaim}
-                placeholder="mfa"
-                pattern={PATTERN_CLAIM_VALUE}
-                width={inputWidth}
-                required={!!mfaClaimPath}
             />
         </fieldset>
         <ProviderClaimMappings bind:claimMappings {inputWidth} />
