@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { tick } from 'svelte';
     import { useI18n } from '#state/i18n.svelte.ts';
     import Button from '#lib/button/Button.svelte';
     import { useTheme } from '#state/theme.svelte.ts';
@@ -35,8 +36,21 @@
         localStorage.setItem(storageIdx, theme.isDark() ? 'dark' : 'light');
     });
 
-    function toggle() {
+    async function toggle() {
+        const running = new Set(document.getAnimations());
         theme.toggle();
+        await tick();
+
+        // Apply the new colors before the next paint without interrupting ongoing transitions.
+        for (const animation of document.getAnimations()) {
+            if (
+                animation instanceof CSSTransition &&
+                animation.transitionProperty.endsWith('color') &&
+                !running.has(animation)
+            ) {
+                animation.finish();
+            }
+        }
     }
 </script>
 

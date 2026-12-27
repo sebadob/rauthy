@@ -183,6 +183,15 @@ test.describe('login page', () => {
         const toggle = page.getByRole('button', { name: /^Change Theme - Active: / });
         const before = /** @type {string} */ (await toggle.getAttribute('aria-label'));
         await toggle.click();
+        // A retrying assertion would wait out the color transition.
+        const fading = await emailField(page).evaluate(input =>
+            input
+                .getAnimations()
+                .some(
+                    a => a instanceof CSSTransition && a.transitionProperty === 'background-color',
+                ),
+        );
+        expect(fading).toBe(false);
         await expect(toggle).not.toHaveAttribute('aria-label', before);
         const after = /** @type {string} */ (await toggle.getAttribute('aria-label'));
         await page.reload();

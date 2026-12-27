@@ -134,6 +134,9 @@ a client secret.
   is only an error if no usable key is left. In addition, the size of the JWKS document is limited
   to 1 MiB.
   [#2145](https://github.com/sebadob/rauthy/issues/2145)
+- When switching between light and dark mode, buttons, links and inputs briefly kept the old
+  colors. They now change at the same time as the page background.
+  [#2163](https://github.com/sebadob/rauthy/pull/2163)
 
 #### Custom `/metrics` Endpoint
 
