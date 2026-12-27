@@ -110,6 +110,7 @@ pub const PASSWORD_MAX_LEN_I32: i32 = PASSWORD_MAX_LEN as i32;
 pub const EVENTS_LATEST_LIMIT: u16 = 100;
 pub const UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS: u16 = 300;
 pub const CACHE_TTL_APP: Option<i64> = Some(43200);
+pub const CACHE_TTL_CLIENT_DASHBOARD: Option<i64> = Some(3600);
 pub const CACHE_TTL_AUTH_PROVIDER_CALLBACK: Option<i64> =
     Some(UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS as i64);
 pub const CACHE_TTL_SESSION: Option<i64> = Some(14400);
@@ -138,6 +139,7 @@ pub const IDX_AUTH_PROVIDER: &str = "auth_provider_";
 pub const IDX_AUTH_PROVIDER_LOGO: &str = "auth_provider_logo_";
 pub const IDX_AUTH_PROVIDER_TEMPLATE: &str = "provider_json_tpl";
 pub const IDX_CLIENTS: &str = "clients_";
+pub const IDX_CLIENT_DASHBOARD: &str = "clients_dashboard";
 pub const IDX_CLIENT_LOGO: &str = "client_logo_";
 pub const IDX_GROUPS: &str = "groups_";
 pub const IDX_JWK_KID: &str = "jwk_kid_";

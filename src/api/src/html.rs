@@ -1,4 +1,4 @@
-use crate::Assets;
+use crate::{Assets, ReqPrincipal};
 use actix_web::http::header::{self, CACHE_CONTROL, CONTENT_ENCODING, HeaderValue, LOCATION, VARY};
 use actix_web::{HttpRequest, HttpResponse, get, web};
 use rauthy_common::constants::VARY_ENCODING;
@@ -80,6 +80,24 @@ pub async fn get_index(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> 
             .handle(req, ThemeCssFull::find_theme_ts_rauthy().await?, true)
             .await
     }
+}
+
+#[get("/dashboard")]
+pub async fn get_dashboard_html(
+    req: HttpRequest,
+    principal: ReqPrincipal,
+) -> Result<HttpResponse, ErrorResponse> {
+    let vars = &RauthyConfig::get().vars.clients_dashboard;
+    if vars.disable {
+        return Ok(HttpResponse::NotFound().finish());
+    }
+    if vars.session_guard {
+        principal.validate_session_auth()?;
+    }
+
+    HtmlCached::Dashboard
+        .handle(req, ThemeCssFull::find_theme_ts_rauthy().await?, true)
+        .await
 }
 
 #[get("/account")]

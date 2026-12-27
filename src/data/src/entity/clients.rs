@@ -4,6 +4,7 @@ use crate::entity::clients_dyn::ClientDyn;
 use crate::entity::clients_scim::ClientScim;
 use crate::entity::consent_sources::ConsentSource;
 use crate::entity::jwk::JwkKeyPairAlg;
+use crate::entity::logos::LogoRes;
 use crate::entity::refresh_tokens::PgDeletedJtis;
 use crate::entity::scopes::Scope;
 use crate::entity::user_consents::SQL_CONSENT_DELETE_BY_CLIENT;
@@ -19,11 +20,13 @@ use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::clients::{
-    ClientResponse, DynamicClientRequest, DynamicClientResponse, EphemeralClientRequest,
-    NewClientRequest, ScimClientRequestResponse,
+    ClientResponse, DashboardClientResponse, DynamicClientRequest, DynamicClientResponse,
+    EphemeralClientRequest, NewClientRequest, ScimClientRequestResponse,
 };
 use rauthy_api_types::oidc::GrantType;
-use rauthy_common::constants::{CACHE_TTL_APP, SECRET_LEN_CLIENTS};
+use rauthy_common::constants::{
+    CACHE_TTL_APP, CACHE_TTL_CLIENT_DASHBOARD, IDX_CLIENT_DASHBOARD, SECRET_LEN_CLIENTS,
+};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{csv_remove, get_rand, real_ip_from_req};
 use rauthy_common::validation::validate_redirect_uri;
@@ -38,6 +41,7 @@ use std::fmt::{Debug, Formatter, Write};
 use std::net::IpAddr;
 use std::str::FromStr;
 use tracing::{debug, error, trace, warn};
+use utoipa::ToSchema;
 use validator::Validate;
 use zeroize::Zeroize;
 
@@ -441,9 +445,12 @@ VALUES ($1, $2, $3, $4)"
             None
         };
         DB::cache_delete_delayed(
-            [(Cache::App, Some(Self::cache_idx(&self.id)))]
-                .into_iter()
-                .chain(dyn_client),
+            [
+                (Cache::App, Some(Self::cache_idx(&self.id))),
+                (Cache::App, Some(IDX_CLIENT_DASHBOARD.to_string())),
+            ]
+            .into_iter()
+            .chain(dyn_client),
         )
         .await?;
 
@@ -451,12 +458,21 @@ VALUES ($1, $2, $3, $4)"
     }
 
     pub async fn delete_cache(&self) -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::App, Some(Self::cache_idx(&self.id)))]).await?;
+        // The dashboard list is derived from client rows, so every per-client eviction drops it.
+        DB::cache_delete_delayed([
+            (Cache::App, Some(Self::cache_idx(&self.id))),
+            (Cache::App, Some(IDX_CLIENT_DASHBOARD.to_string())),
+        ])
+        .await?;
         Ok(())
     }
 
     pub async fn delete_cache_for(id: &str) -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::App, Some(Self::cache_idx(id)))]).await?;
+        DB::cache_delete_delayed([
+            (Cache::App, Some(Self::cache_idx(id))),
+            (Cache::App, Some(IDX_CLIENT_DASHBOARD.to_string())),
+        ])
+        .await?;
         Ok(())
     }
 
@@ -1860,6 +1876,85 @@ impl Client {
             }
         } else {
             Ok(())
+        }
+    }
+}
+
+// Do not skip serialization on `None` fields here. This is cached with bincode, which would fail
+// deserialization if some fields were omitted.
+/// The only client columns the landing-page dashboard needs: one row per enabled client with a
+/// configured `client_uri`.
+#[derive(Deserialize, Serialize, FromRow, FromPgRow, ToSchema)]
+pub struct DashboardClient {
+    pub id: String,
+    pub name: Option<String>,
+    pub client_uri: String,
+    pub restrict_group_prefix: Option<String>,
+    pub logo_updated: Option<i64>,
+}
+
+impl DashboardClient {
+    /// Returns the cached dashboard client rows after dynamic client filtering.
+    pub async fn find_all() -> Result<Vec<DashboardClient>, ErrorResponse> {
+        if let Some(clients) = DB::hql()
+            .get::<_, _, Vec<DashboardClient>>(Cache::App, IDX_CLIENT_DASHBOARD)
+            .await?
+        {
+            return Ok(clients);
+        }
+
+        let sql = sql_map!(
+            DashboardClient,
+            r"
+SELECT
+    c.id,
+    c.name,
+    c.client_uri,
+    c.restrict_group_prefix,
+    COALESCE(l_small.updated, l_svg.updated) AS logo_updated
+FROM clients AS c
+LEFT JOIN client_logos AS l_small
+    ON l_small.client_id = c.id AND l_small.res = $1
+LEFT JOIN client_logos AS l_svg
+    ON l_svg.client_id = c.id AND l_svg.res = $2
+WHERE c.enabled = true
+  AND c.client_uri IS NOT NULL
+  AND c.id != 'rauthy'"
+        );
+        let small = LogoRes::Small.as_str();
+        let svg = LogoRes::Svg.as_str();
+        let mut clients: Vec<DashboardClient> = if is_hiqlite() {
+            DB::hql().query_map(sql, params!(small, svg)).await?
+        } else {
+            DB::pg_query(sql, &[&small, &svg], 2).await?
+        };
+
+        // With an open DCR, any client could inject a URI into the page for every user, which must
+        // be prevented, since this would be untrusted input, and an attack vector.
+        if RauthyConfig::get().vars.dynamic_clients.reg_token.is_none() {
+            clients.retain(|c| !c.id.starts_with("dyn$"));
+        }
+
+        DB::hql()
+            .put(
+                Cache::App,
+                IDX_CLIENT_DASHBOARD,
+                &clients,
+                CACHE_TTL_CLIENT_DASHBOARD,
+            )
+            .await?;
+
+        Ok(clients)
+    }
+}
+
+impl From<DashboardClient> for DashboardClientResponse {
+    fn from(c: DashboardClient) -> Self {
+        Self {
+            id: c.id,
+            name: c.name,
+            client_uri: c.client_uri,
+            logo_updated: c.logo_updated,
         }
     }
 }

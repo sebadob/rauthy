@@ -6,7 +6,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use image::imageops::FilterType;
 use image::{DynamicImage, EncodableLayout, ImageFormat};
 use rauthy_common::constants::{
-    CACHE_TTL_APP, CONTENT_TYPE_WEBP, IDX_AUTH_PROVIDER_LOGO, IDX_CLIENT_LOGO,
+    CACHE_TTL_APP, CONTENT_TYPE_WEBP, IDX_AUTH_PROVIDER_LOGO, IDX_CLIENT_DASHBOARD, IDX_CLIENT_LOGO,
 };
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
@@ -104,11 +104,14 @@ impl Logo {
             }
         }
 
-        DB::cache_delete_delayed([
+        let mut entries = vec![
             (Cache::App, Some(Self::cache_idx(typ, id))),
             (Cache::App, Some(Self::cache_idx_updated(typ, id))),
-        ])
-        .await?;
+        ];
+        if typ == &LogoType::Client {
+            entries.push((Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned())));
+        }
+        DB::cache_delete_delayed(entries).await?;
 
         Ok(())
     }
@@ -127,6 +130,7 @@ impl Logo {
                 Cache::App,
                 Some(Self::cache_idx_updated(&LogoType::Client, id)),
             ),
+            (Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned())),
         ])
         .await?;
 
@@ -158,11 +162,14 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
             }
         }
 
-        DB::cache_delete_delayed([
+        let mut entries = vec![
             (Cache::App, Some(Self::cache_idx(typ, id))),
             (Cache::App, Some(Self::cache_idx_updated(typ, id))),
-        ])
-        .await?;
+        ];
+        if typ == &LogoType::Client && res != LogoRes::Favicon.as_str() {
+            entries.push((Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned())));
+        }
+        DB::cache_delete_delayed(entries).await?;
 
         Ok(())
     }
@@ -428,6 +435,10 @@ SET content_type = $3, data = $4, updated = $5"
                 ],
             )
             .await?;
+        }
+
+        if typ == &LogoType::Client && (self.res == LogoRes::Small || self.res == LogoRes::Svg) {
+            DB::cache_delete_delayed([(Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned()))]).await?;
         }
 
         if with_cache {

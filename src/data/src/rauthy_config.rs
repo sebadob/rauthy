@@ -332,6 +332,7 @@ impl RauthyConfig {
 pub struct Vars {
     pub dev: VarsDev,
     pub access: VarsAccess,
+    pub clients_dashboard: VarsClientsDashboard,
     pub auth_headers: VarsAuthHeaders,
     pub atproto: VarsAtproto,
     pub auth_providers: VarsAuthProviders,
@@ -405,6 +406,11 @@ impl Default for Vars {
                 admin_button_hide: false,
                 password_reset_link_always: false,
                 redirect_root_to_account: false,
+            },
+            clients_dashboard: VarsClientsDashboard {
+                disable: false,
+                session_guard: true,
+                root_redirect: false,
             },
             auth_headers: VarsAuthHeaders {
                 enable: false,
@@ -1742,6 +1748,7 @@ impl Vars {
         slf.parse_atproto(&mut table);
         slf.parse_auth_providers(&mut table);
         slf.parse_access(&mut table);
+        slf.parse_clients_dashboard(&mut table);
         slf.parse_auth_headers(&mut table);
         slf.parse_backchannel_logout(&mut table);
         slf.parse_bootstrap(&mut table);
@@ -1982,6 +1989,37 @@ impl Vars {
         }
 
         check_table_empty(&table, "access");
+    }
+
+    fn parse_clients_dashboard(&mut self, table: &mut toml::Table) {
+        let mut table = t_table(table, "clients_dashboard");
+
+        if let Some(v) = t_bool(
+            &mut table,
+            "clients_dashboard",
+            "disable",
+            "CLIENTS_DASHBOARD_DISABLE",
+        ) {
+            self.clients_dashboard.disable = v;
+        }
+        if let Some(v) = t_bool(
+            &mut table,
+            "clients_dashboard",
+            "session_guard",
+            "CLIENTS_DASHBOARD_SESSION_GUARD",
+        ) {
+            self.clients_dashboard.session_guard = v;
+        }
+        if let Some(v) = t_bool(
+            &mut table,
+            "clients_dashboard",
+            "root_redirect",
+            "CLIENTS_DASHBOARD_ROOT_REDIRECT",
+        ) {
+            self.clients_dashboard.root_redirect = v;
+        }
+
+        check_table_empty(&table, "clients_dashboard");
     }
 
     fn parse_auth_headers(&mut self, table: &mut toml::Table) {
@@ -5299,6 +5337,13 @@ pub struct VarsAccess {
     pub admin_button_hide: bool,
     pub password_reset_link_always: bool,
     pub redirect_root_to_account: bool,
+}
+
+#[derive(Debug)]
+pub struct VarsClientsDashboard {
+    pub disable: bool,
+    pub session_guard: bool,
+    pub root_redirect: bool,
 }
 
 #[derive(Debug)]

@@ -79,6 +79,10 @@ impl HtmlTemplate {
                 let content = LoginConsentContent::new(content, &client, None);
                 Ok((Self::ConsentContent(content), None))
             }
+            "tpl_dashboard_enabled" => Ok((
+                Self::DashboardEnabled(!RauthyConfig::get().vars.clients_dashboard.disable),
+                None,
+            )),
             "tpl_csrf_token" => {
                 if let Some(s) = session {
                     Ok((Self::CsrfToken(s.csrf_token), None))
