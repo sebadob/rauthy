@@ -31,7 +31,7 @@
 
     async function fetchDashboard() {
         let res = await fetchGet<DashboardClientResponse[]>(
-            '/auth/v1/dashbord_data',
+            '/auth/v1/dashboard_data',
             'json',
             'noRedirect',
         );

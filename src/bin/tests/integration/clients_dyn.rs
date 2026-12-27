@@ -282,7 +282,7 @@ async fn test_dynamic_client() -> Result<(), Box<dyn Error>> {
     assert!(resp.client_secret.is_some());
 
     let res = client
-        .get(format!("{backend_url}/dashbord_data"))
+        .get(format!("{backend_url}/dashboard_data"))
         .headers(get_auth_headers().await?)
         .send()
         .await?;

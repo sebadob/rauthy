@@ -278,7 +278,7 @@ use utoipa::{OpenApi, openapi};
     ),
     components(
         schemas(
-            entity::clients::DashboardClient,
+            DashboardClientResponse,
             entity::fed_cm::FedCMAccount,
             entity::fed_cm::FedCMAccounts,
             entity::fed_cm::FedCMIdPBranding,

@@ -20,8 +20,8 @@ use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::clients::{
-    ClientResponse, DynamicClientRequest, DynamicClientResponse, EphemeralClientRequest,
-    NewClientRequest, ScimClientRequestResponse,
+    ClientResponse, DashboardClientResponse, DynamicClientRequest, DynamicClientResponse,
+    EphemeralClientRequest, NewClientRequest, ScimClientRequestResponse,
 };
 use rauthy_api_types::oidc::GrantType;
 use rauthy_common::constants::{
@@ -1945,6 +1945,17 @@ WHERE c.enabled = true
             .await?;
 
         Ok(clients)
+    }
+}
+
+impl From<DashboardClient> for DashboardClientResponse {
+    fn from(c: DashboardClient) -> Self {
+        Self {
+            id: c.id,
+            name: c.name,
+            client_uri: c.client_uri,
+            logo_updated: c.logo_updated,
+        }
     }
 }
 

@@ -9,7 +9,8 @@ use actix_web::{HttpRequest, HttpResponse, delete, get, post, put, web};
 use futures::StreamExt;
 use rauthy_api_types::clients::{
     ClientResponse, ClientSecretRequest, ClientSecretResponse, ClientValidateRedirectUriRequest,
-    DynamicClientRequest, DynamicClientResponse, NewClientRequest, UpdateClientRequest,
+    DashboardClientResponse, DynamicClientRequest, DynamicClientResponse, NewClientRequest,
+    UpdateClientRequest,
 };
 use rauthy_api_types::forward_auth::{ForwardAuthCallbackParams, ForwardAuthParams};
 use rauthy_api_types::generic::LogoParams;
@@ -69,11 +70,11 @@ pub async fn get_clients(principal: ReqPrincipal) -> Result<HttpResponse, ErrorR
 /// requests only receive clients their user can access.
 #[utoipa::path(
     get,
-    path = "/dashbord_data",
+    path = "/dashboard_data",
     tag = "clients",
-    responses((status = 200, description = "Ok", body = [DashboardClient])),
+    responses((status = 200, description = "Ok", body = [DashboardClientResponse])),
 )]
-#[get("/dashbord_data")]
+#[get("/dashboard_data")]
 pub async fn get_dashboard_data(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
     let config = &RauthyConfig::get().vars.clients_dashboard;
 
@@ -86,9 +87,6 @@ pub async fn get_dashboard_data(principal: ReqPrincipal) -> Result<HttpResponse,
     }
 
     let mut clients = DashboardClient::find_all().await?;
-    if clients.is_empty() {
-        return Ok(HttpResponse::NotFound().finish());
-    }
 
     if has_auth_session {
         // Session is authenticated, which means it always exists and always has a `user_id`.
@@ -110,7 +108,8 @@ pub async fn get_dashboard_data(principal: ReqPrincipal) -> Result<HttpResponse,
         clients.retain(|c| c.restrict_group_prefix.is_none());
     }
 
-    Ok(HttpResponse::Ok().json(clients))
+    let res: Vec<DashboardClientResponse> = clients.into_iter().map(Into::into).collect();
+    Ok(HttpResponse::Ok().json(res))
 }
 
 /// Returns a single OIDC clients by its *id* with all information's, except for the client secret.

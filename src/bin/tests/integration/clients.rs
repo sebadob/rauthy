@@ -1005,7 +1005,7 @@ fn dashboard_guard_enabled() -> bool {
 #[tokio::test]
 async fn test_dashboard_session_guard() -> Result<(), Box<dyn Error>> {
     let http = reqwest::Client::new();
-    let data_url = format!("{}/dashbord_data", get_backend_url());
+    let data_url = format!("{}/dashboard_data", get_backend_url());
     let html_url = format!("{}/dashboard", get_backend_url());
     let disabled = matches!(
         env::var("CLIENTS_DASHBOARD_DISABLE"),
@@ -1213,7 +1213,7 @@ async fn test_dashboard_clients() -> Result<(), Box<dyn Error>> {
 
     // Populate the response cache before changing both a client and its logo.
     let res = http
-        .get(format!("{backend_url}/dashbord_data"))
+        .get(format!("{backend_url}/dashboard_data"))
         .headers(admin.clone())
         .send()
         .await?;
@@ -1273,7 +1273,7 @@ async fn test_dashboard_clients() -> Result<(), Box<dyn Error>> {
     }
 
     let res = http
-        .get(format!("{backend_url}/dashbord_data"))
+        .get(format!("{backend_url}/dashboard_data"))
         .headers(headers)
         .send()
         .await?;
@@ -1380,7 +1380,7 @@ async fn test_dashboard_group_prefix() -> Result<(), Box<dyn Error>> {
 
     let allowed_items = {
         let res = http
-            .get(format!("{backend_url}/dashbord_data"))
+            .get(format!("{backend_url}/dashboard_data"))
             .headers(allowed_headers)
             .send()
             .await?;
@@ -1388,7 +1388,7 @@ async fn test_dashboard_group_prefix() -> Result<(), Box<dyn Error>> {
     };
     let denied_items = {
         let res = http
-            .get(format!("{backend_url}/dashbord_data"))
+            .get(format!("{backend_url}/dashboard_data"))
             .headers(denied_headers)
             .send()
             .await?;
@@ -1416,17 +1416,23 @@ async fn test_dashboard_group_prefix() -> Result<(), Box<dyn Error>> {
         !contains(&denied_items, &id_restricted),
         "non-matching group must not receive restricted client: {denied_items:?}"
     );
+    assert!(
+        allowed_items
+            .iter()
+            .all(|c| c.get("restrict_group_prefix").is_none()),
+        "the response must not expose the group restriction prefix: {allowed_items:?}"
+    );
 
     if dashboard_guard_enabled() {
         let res = http
-            .get(format!("{backend_url}/dashbord_data"))
+            .get(format!("{backend_url}/dashboard_data"))
             .send()
             .await?;
         expect_status!(res, 401);
     } else {
         let public_items = {
             let res = http
-                .get(format!("{backend_url}/dashbord_data"))
+                .get(format!("{backend_url}/dashboard_data"))
                 .send()
                 .await?;
             expect_status_json!(res, 200, Vec<Value>)
