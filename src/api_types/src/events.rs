@@ -40,6 +40,7 @@ pub enum EventType {
     ConsentRevoked,
     LdapLogin,
     ConsentGranted,
+    ClientSsfUpdate,
 }
 
 #[derive(Deserialize, Validate, ToSchema, IntoParams)]

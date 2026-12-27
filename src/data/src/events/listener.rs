@@ -1,15 +1,37 @@
 use crate::database::DB;
-use crate::events::event::{Event, EventLevel};
+use crate::entity::ssf_event::SsfEvent;
+use crate::entity::ssf_stream::SsfStream;
+use crate::events::event::{Event, EventLevel, EventType};
 use crate::events::notifier::EventNotifier;
 use crate::rauthy_config::RauthyConfig;
 use actix_sse as sse;
 use rauthy_common::constants::EVENTS_LATEST_LIMIT;
 use rauthy_error::ErrorResponse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time;
 use tracing::{debug, error, info};
+
+#[derive(Debug, Clone)]
+pub enum SsfActorMsg {
+    Event {
+        event: SsfEvent,
+    },
+    SyncStreams {
+        client_id: String,
+        ack: Option<flume::Sender<Result<Vec<SsfStream>, ErrorResponse>>>,
+    },
+}
+
+static SSF_ACTOR_TX: OnceLock<flume::Sender<SsfActorMsg>> = OnceLock::new();
+
+pub fn init_ssf_actor(tx: flume::Sender<SsfActorMsg>) {
+    if SSF_ACTOR_TX.set(tx).is_err() {
+        panic!("SSF actor channel was initialized twice");
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum EventRouterMsg {
@@ -47,7 +69,7 @@ impl EventListener {
         debug!("EventListener::listen has been started");
 
         tokio::spawn(Self::router(rx_router));
-        tokio::spawn(Self::raft_events_listener(tx_router));
+        tokio::spawn(Self::cluster_listener(tx_router));
 
         while let Ok(event) = rx_event.recv_async().await {
             tokio::spawn(Self::handle_event(event));
@@ -86,22 +108,28 @@ impl EventListener {
     }
 
     #[tracing::instrument(level = "debug", skip_all)]
-    async fn raft_events_listener(tx: flume::Sender<EventRouterMsg>) {
-        debug!("EventListener::router_ha has been started");
+    async fn cluster_listener(tx: flume::Sender<EventRouterMsg>) {
+        debug!("EventListener::cluster_listener has been started");
 
         while let Ok(event) = DB::hql().listen::<Event>().await {
-            debug!(?event);
+            if event.typ == EventType::ClientSsfUpdate
+                && let (Some(actor_tx), Some(client_id)) = (SSF_ACTOR_TX.get(), event.text.clone())
+            {
+                let actor_msg = SsfActorMsg::SyncStreams {
+                    client_id,
+                    ack: None,
+                };
+                if let Err(err) = actor_tx.send_async(actor_msg).await {
+                    error!(?err, "Error forwarding SSF stream sync to actor");
+                }
+            }
 
-            // forward to event router -> payload is already an Event in JSON format
             if let Err(err) = tx.send_async(EventRouterMsg::Event(event)).await {
-                error!(
-                    ?err,
-                    "Error sending Event internally - this should never happen!",
-                );
+                error!(?err, "Error forwarding Hiqlite notification internally");
             }
         }
 
-        info!("raft_events_listener exiting");
+        info!("cluster_listener exiting");
     }
 
     /// The router that will listen to Events coming in via Hiqlite and listen for Client

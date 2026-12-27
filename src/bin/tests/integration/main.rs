@@ -39,6 +39,7 @@ mod refresh_session_logout;
 mod resource_indicators;
 mod roles;
 mod scopes;
+mod ssf_foundation;
 mod token_exchange;
 mod users;
 mod webauthn_requests;

@@ -19,6 +19,7 @@ export const POST_LOGOUT_REDIRECT_URI = '/auth/v1/';
 export const EVENT_LEVELS = ['info', 'notice', 'warning', 'critical'];
 export const EVENT_TYPES = [
     '-',
+    'ClientSsfUpdate',
     'ConsentGranted',
     'ConsentRevoked',
     'ForcedLogout',

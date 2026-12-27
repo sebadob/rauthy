@@ -1886,6 +1886,8 @@ DELETE FROM refresh_tokens_devices
 WHERE device_id IN (SELECT id FROM devices WHERE client_id = $1)
 RETURNING access_token_jti",
         "DELETE FROM refresh_tokens WHERE client_id = $1 RETURNING access_token_jti",
+        "DELETE FROM ssf_events WHERE client_id = $1",
+        "DELETE FROM ssf_streams WHERE client_id = $1",
         "DELETE FROM clients WHERE id = $1",
     ]
 }
@@ -1916,6 +1918,8 @@ UPDATE issued_tokens SET revoked = true
 WHERE jti IN (SELECT access_token_jti FROM refresh_tokens WHERE client_id = $1)"
         ),
         sql!("DELETE FROM refresh_tokens WHERE client_id = $1"),
+        sql!("DELETE FROM ssf_events WHERE client_id = $1"),
+        sql!("DELETE FROM ssf_streams WHERE client_id = $1"),
         sql!("DELETE FROM clients WHERE id = $1"),
     ]
 }

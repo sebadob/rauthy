@@ -171,6 +171,10 @@ pub enum EventType {
     ConsentRevoked,
     LdapLogin,
     ConsentGranted,
+    /// SSF stream configuration change for a client. Visible in audits and
+    /// the events UI. The cluster_listener additionally forwards these to
+    /// the SSF actor for immediate reconciliation.
+    ClientSsfUpdate,
 }
 
 impl Display for EventType {
@@ -203,6 +207,7 @@ impl Display for EventType {
             Self::ConsentRevoked => write!(f, "User consent revoked"),
             Self::LdapLogin => write!(f, "LDAP login"),
             Self::ConsentGranted => write!(f, "User consent granted"),
+            Self::ClientSsfUpdate => write!(f, "Client SSF update"),
         }
     }
 }
@@ -239,6 +244,7 @@ impl From<rauthy_api_types::events::EventType> for EventType {
             rauthy_api_types::events::EventType::ConsentRevoked => Self::ConsentRevoked,
             rauthy_api_types::events::EventType::LdapLogin => Self::LdapLogin,
             rauthy_api_types::events::EventType::ConsentGranted => Self::ConsentGranted,
+            rauthy_api_types::events::EventType::ClientSsfUpdate => Self::ClientSsfUpdate,
         }
     }
 }
@@ -273,6 +279,7 @@ impl From<EventType> for rauthy_api_types::events::EventType {
             EventType::ConsentRevoked => Self::ConsentRevoked,
             EventType::LdapLogin => Self::LdapLogin,
             EventType::ConsentGranted => Self::ConsentGranted,
+            EventType::ClientSsfUpdate => Self::ClientSsfUpdate,
         }
     }
 }
@@ -308,6 +315,7 @@ impl EventType {
             Self::ConsentRevoked => "ConsentRevoked",
             Self::LdapLogin => "LdapLogin",
             Self::ConsentGranted => "ConsentGranted",
+            Self::ClientSsfUpdate => "ClientSsfUpdate",
         }
     }
 
@@ -344,6 +352,7 @@ impl EventType {
             EventType::ConsentRevoked => 24,
             EventType::LdapLogin => 25,
             EventType::ConsentGranted => 26,
+            EventType::ClientSsfUpdate => 27,
         }
     }
 }
@@ -378,6 +387,7 @@ impl From<String> for EventType {
             "ConsentRevoked" => Self::ConsentRevoked,
             "LdapLogin" => Self::LdapLogin,
             "ConsentGranted" => Self::ConsentGranted,
+            "ClientSsfUpdate" => Self::ClientSsfUpdate,
             // just return test to never panic
             s => {
                 error!("EventType::from() for invalid String: {s}");
@@ -424,6 +434,7 @@ impl From<i64> for EventType {
             24 => EventType::ConsentRevoked,
             25 => EventType::LdapLogin,
             26 => EventType::ConsentGranted,
+            27 => EventType::ClientSsfUpdate,
             _ => EventType::Test,
         }
     }
@@ -514,7 +525,8 @@ impl From<&Event> for Notification {
             | EventType::EmailSendError
             | EventType::ConsentRevoked
             | EventType::LdapLogin
-            | EventType::ConsentGranted => value.text.clone(),
+            | EventType::ConsentGranted
+            | EventType::ClientSsfUpdate => value.text.clone(),
             EventType::PossibleBruteForce => Some(format!(
                 "From IP: `{}`",
                 value.ip.as_deref().unwrap_or_default()
@@ -1168,7 +1180,8 @@ impl Event {
             | EventType::EmailSendError
             | EventType::ConsentRevoked
             | EventType::LdapLogin
-            | EventType::ConsentGranted => self.text.clone().unwrap_or_default(),
+            | EventType::ConsentGranted
+            | EventType::ClientSsfUpdate => self.text.clone().unwrap_or_default(),
         }
     }
 

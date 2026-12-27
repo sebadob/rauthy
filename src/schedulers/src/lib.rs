@@ -21,6 +21,7 @@ mod passwords;
 mod scim_tasks;
 mod sessions;
 mod sponsor;
+pub mod ssf;
 mod tokens;
 mod user_login_states;
 mod users;

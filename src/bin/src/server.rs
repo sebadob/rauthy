@@ -135,6 +135,9 @@ pub async fn run(
         rx_events,
     ));
 
+    debug!("Starting SsfActor");
+    rauthy_service::ssf::SsfActor::start();
+
     debug!("Starting health watch");
     tokio::spawn(watch_health());
 
@@ -213,6 +216,9 @@ pub async fn run(
     }
 
     rauthy_schedulers::spawn();
+    if RauthyConfig::get().vars.ssf.enable {
+        tokio::spawn(rauthy_schedulers::ssf::ssf_cleanup());
+    }
 
     if RauthyConfig::get().vars.ldap.enable {
         let ldap = &RauthyConfig::get().vars.ldap;

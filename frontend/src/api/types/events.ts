@@ -25,7 +25,8 @@ export type EventType =
     | 'TokenIssued'
     | 'ConsentRevoked'
     | 'LdapLogin'
-    | 'ConsentGranted';
+    | 'ConsentGranted'
+    | 'ClientSsfUpdate';
 
 export interface EventsRequest {
     /// Unix timestamp in seconds

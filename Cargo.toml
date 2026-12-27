@@ -85,6 +85,7 @@ hiqlite = { version = "0.17.0", features = [
   "cache",
   "cast_ints",
   "counters",
+  "dlock",
   "dashboard",
   "listen_notify",
   "macros",

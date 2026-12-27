@@ -1,3 +1,4 @@
+use super::ssf;
 use crate::{auth_providers, oidc, users};
 use actix_web::{FromRequest, HttpRequest, HttpResponse, web};
 use futures::StreamExt;
@@ -240,6 +241,7 @@ pub async fn post_dev_only_endpoints(
             let payload = serde_json::from_slice::<NewUserRegistrationRequest>(bytes)?;
             users::post_users_register_handle(req, payload).await
         }
+        typ if typ.starts_with("ssf_") => ssf::handle(typ, bytes).await,
         _ => {
             tracing::warn!("unhandled DEV template request: {}", typ);
             Ok(HttpResponse::NotFound().finish())
