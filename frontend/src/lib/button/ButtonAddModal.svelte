@@ -7,6 +7,7 @@
     let {
         alignRight,
         level = 2,
+        fullHeight,
         closeModal = $bindable(),
         onClose,
         ref = $bindable(),
@@ -14,6 +15,7 @@
     }: {
         alignRight?: boolean;
         level?: number;
+        fullHeight?: boolean;
         closeModal?: undefined | (() => void);
         onClose?: () => void;
         ref?: undefined | HTMLButtonElement;
@@ -30,7 +32,7 @@
     <Button bind:ref level={showModal ? levelModal : level} onclick={() => (showModal = true)}>
         <span class="admin-add-symbol" aria-hidden="true">+</span>{ta.common.addNew}
     </Button>
-    <Modal bind:showModal bind:closeModal {onClose}>
+    <Modal bind:showModal bind:closeModal {onClose} {fullHeight}>
         {@render children()}
     </Modal>
 </div>

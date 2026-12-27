@@ -1,7 +1,6 @@
 use crate::sleep_schedule_next;
 use rauthy_data::ipgeo::maxmind;
-use rauthy_data::rauthy_config::RauthyConfig;
-use std::str::FromStr;
+use rauthy_data::rauthy_config::{RauthyConfig, parse_cron};
 use tracing::{error, info};
 
 pub async fn update_ip_geo_db() {
@@ -12,9 +11,7 @@ pub async fn update_ip_geo_db() {
         return;
     }
 
-    let schedule =
-        cron::Schedule::from_str(RauthyConfig::get().vars.geo.maxmind_update_cron.as_ref())
-            .unwrap();
+    let schedule = parse_cron(&RauthyConfig::get().vars.geo.maxmind_update_cron).unwrap();
     loop {
         sleep_schedule_next(&schedule).await;
 

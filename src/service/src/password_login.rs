@@ -1,4 +1,4 @@
-use rauthy_common::password_hasher::HashPassword;
+use rauthy_common::password_hasher::hash_password;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::clients_dyn::ClientDyn;
 use rauthy_data::entity::cred_stuff_detect::CredStuffDetect;
@@ -48,7 +48,7 @@ pub async fn password_login(
             let hash_uptodate = user.is_argon2_uptodate(&RauthyConfig::get().argon2_params)?;
             if !hash_uptodate {
                 info!("Updating Argon2ID params for user '{}'", &user.email);
-                let new_hash = HashPassword::hash_password(password).await?;
+                let new_hash = hash_password(password).await?;
                 user.save_login_success_with_rehash(&new_hash).await?;
             } else {
                 password.zeroize();

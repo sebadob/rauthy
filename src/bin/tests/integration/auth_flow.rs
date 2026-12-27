@@ -19,7 +19,7 @@ use rauthy_api_types::oidc::{
     TokenRevocationRequest, TokenValidationRequest,
 };
 use rauthy_common::constants::{
-    APPLICATION_JSON, DPOP_TOKEN_ENDPOINT, HEADER_DPOP_NONCE, TOKEN_DPOP,
+    APPLICATION_JSON, DPOP_TOKEN_ENDPOINT, HEADER_DPOP_NONCE, RAUTHY_ADMIN_ROLE, TOKEN_DPOP,
 };
 use rauthy_common::utils::{
     base64_encode, base64_url_encode, base64_url_no_pad_decode, base64_url_no_pad_encode, get_rand,
@@ -233,6 +233,7 @@ async fn test_authorize_rejects_reserved_query_key_in_redirect_uri() -> Result<(
     let url_auth = format!("{}/oidc/authorize", get_backend_url());
 
     let login = |password: &str, redirect_uri: &str| LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(USERNAME.to_string()),
         password: Some(password.to_string()),
         pow: String::new(),
@@ -310,6 +311,7 @@ async fn test_authorize_post_marks_expired_session() -> Result<(), Box<dyn Error
     let headers = cookie_csrf_headers_from_res(res).await?;
 
     let login = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(USERNAME.to_string()),
         password: Some("IAmSoWrong1337".to_string()),
         pow: get_solved_pow().await,
@@ -504,6 +506,7 @@ async fn test_authorization_code_flow() -> Result<(), Box<dyn Error>> {
     // Step 2: POST /authorize with CSRF token cookie
     let nonce = get_rand(32);
     let mut req_login = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(USERNAME.to_string()),
         password: Some("IAmSoWrong1337".to_string()),
         pow: get_solved_pow().await,
@@ -940,6 +943,7 @@ async fn test_concurrent_logins() -> Result<(), Box<dyn Error>> {
 
     // Step 2: POST /authorize with CSRF token cookie
     let req_login = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(USERNAME.to_string()),
         password: Some("IAmSoWrong1337".to_string()),
         pow: get_solved_pow().await,
@@ -1386,6 +1390,7 @@ async fn test_auth_code_flow_ephemeral_client() -> Result<(), Box<dyn Error>> {
     // login and get an authorization code
     let nonce = get_rand(32);
     let mut req_login = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(USERNAME.to_string()),
         password: Some("wrong password".to_string()),
         pow: get_solved_pow().await,
@@ -1690,7 +1695,7 @@ async fn test_auth_headers() -> Result<(), Box<dyn Error>> {
         .unwrap()
         .to_str()
         .unwrap();
-    assert_eq!(value, "rauthy_admin");
+    assert_eq!(value, RAUTHY_ADMIN_ROLE);
 
     let value = headers
         .get("x-forwarded-user-groups")

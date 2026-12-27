@@ -7,6 +7,7 @@ use rauthy_common::{DB_TYPE, DbType, HTTP_CLIENT};
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_handlers::generic::{I18N_CONFIG, TIMEZONES_BR};
 use regex::Regex;
+use tokio::sync::Semaphore;
 
 /// The only job of this function is to trigger the `LazyLock` init for some values that will be
 /// used all the time anyway. When this is triggered at the very start of the application, the
@@ -63,11 +64,11 @@ pub async fn trigger() {
     ARGON2_PARAMS
         .set(RauthyConfig::get().argon2_params.clone())
         .unwrap();
-    HASH_CHANNELS
-        .set(flume::bounded(vars.hashing.max_hash_threads as usize))
+    HASH_SEMAPHORE
+        .set(Semaphore::new(vars.hashing.max_hash_threads as usize))
         .unwrap();
-    HASH_AWAIT_WARN_SECS
-        .set(vars.hashing.hash_await_warn_time.as_secs())
+    HASH_AWAIT_WARN_TIME
+        .set(vars.hashing.hash_await_warn_time)
         .unwrap();
 
     let http_client = rauthy_data::http_client::http_client_builder()

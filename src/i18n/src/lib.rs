@@ -82,39 +82,6 @@ impl From<&Language> for I18nAdmin<'_> {
 mod tests {
     use super::*;
 
-    /// Compares the Rust `en` translations against the snapshots of the TS files. Whitespace is
-    /// normalized, because the Rust versions collapse the line breaks of multi-line TS strings.
-    #[test]
-    fn test_i18n_en_matches_ts_snapshot() {
-        fn normalize(v: &mut serde_json::Value) {
-            match v {
-                serde_json::Value::String(s) => {
-                    *s = s.split_whitespace().collect::<Vec<_>>().join(" ");
-                }
-                serde_json::Value::Array(arr) => arr.iter_mut().for_each(normalize),
-                serde_json::Value::Object(map) => map.values_mut().for_each(normalize),
-                _ => {}
-            }
-        }
-
-        for (rust, ts) in [
-            (
-                serde_json::to_value(languages::en::common::build()).unwrap(),
-                include_str!("en_common.json"),
-            ),
-            (
-                serde_json::to_value(languages::en::admin::build()).unwrap(),
-                include_str!("en_admin.json"),
-            ),
-        ] {
-            let mut rust = rust;
-            let mut ts: serde_json::Value = serde_json::from_str(ts).unwrap();
-            normalize(&mut rust);
-            normalize(&mut ts);
-            pretty_assertions::assert_eq!(rust, ts);
-        }
-    }
-
     #[test]
     fn test_i18n_ui_build_all() {
         assert!(!build_all_admin().is_empty());

@@ -16,13 +16,15 @@ use rauthy_data::entity::auth_codes::AuthCode;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::clients_dyn::ClientDyn;
 use rauthy_data::entity::dpop_proof::DPoPProof;
-use rauthy_data::entity::sessions::{MfaAssurance, Session};
+use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 use tracing::warn;
 
 #[tracing::instrument(
@@ -188,10 +190,21 @@ pub async fn grant_type_authorization_code(
     user.check_enabled()?;
     user.check_expired()?;
 
+    let session = if let Some(sid) = code.session_id.clone() {
+        let session = Session::find(sid).await?;
+        // defense in-depth
+        session.validate_user(&code.user_id)?;
+        Some(session)
+    } else {
+        None
+    };
+    let acr = session.as_ref().and_then(Session::acr);
+
     let token_set = TokenSet::from_user(
         &user,
         &client,
         AuthTime::given(user.last_login.unwrap_or_else(|| Utc::now().timestamp())),
+        acr,
         None,
         dpop_fingerprint,
         code.nonce.clone().map(TokenNonce),
@@ -207,17 +220,20 @@ pub async fn grant_type_authorization_code(
     .map_err(consent_as_invalid_grant)?;
 
     // update session metadata
-    if let Some(sid) = code.session_id.clone() {
-        let mut session = Session::find(sid).await?;
-        // The auth code was issued for this exact user, so this is a re-auth of the same principal.
-        session
-            .set_authenticated(&user, MfaAssurance::SamePrincipal)
-            .await?;
+    if let Some(mut slf) = session {
+        // The auth code was issued for this exact user, so this is a re-auth of the same
+        // principal: the session keeps the assurance level it has.
+        let acr = slf
+            .acr()
+            .expect("the session of an issued auth code always carries its assurance level");
+        slf.set_authenticated(&user, acr).await?;
     }
 
     if client.is_dynamic() {
         ClientDyn::update_used(&client.id).await?;
     }
+
+    TOKENS_ISSUED[TokenFlow::AuthorizationCode as usize].fetch_add(1, Ordering::Relaxed);
 
     if RauthyConfig::get().vars.events.generate_token_issued {
         Event::token_issued("authorization_code", &client.id, Some(&user.email))

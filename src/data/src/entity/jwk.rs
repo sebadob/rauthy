@@ -1,4 +1,5 @@
 use crate::database::{Cache, DB};
+use crate::entity::auth_providers::AuthProvider;
 use crate::events::event::Event;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::web;
@@ -21,23 +22,38 @@ use rauthy_common::constants::{
 use rauthy_common::utils::{
     base64_url_encode, base64_url_no_pad_decode, base64_url_no_pad_decode_buf, get_rand,
 };
+use rauthy_common::validation::validate_https_url;
 use rauthy_common::{http_client, is_hiqlite};
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use reqwest::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::cmp::min;
 use std::default::Default;
 use std::fmt::{Debug, Display, Formatter};
+use std::io;
+use std::path::Path;
 use std::str::FromStr;
+use std::time::Duration;
 use time::OffsetDateTime;
-use tracing::{error, info, warn};
+use tokio::fs;
+use tokio::io::AsyncReadExt;
+use tracing::{debug, error, info, warn};
 
 /// The `Accept-Encoding` values `/oidc/certs` keeps a cached body for.
 const ENCODINGS: u8 = 3;
 
 /// The `/oidc/certs` request shapes: each of `skip_okp`, `skip_akp` and `rfc_9864` on or off.
 const CERTS_SHAPES: u8 = 1 << 3;
+
+/// The size limit of a remote JWKS document. Real ones take a few KiB, with embedded `x5c`
+/// certificate chains up to a few hundred.
+const REMOTE_JWKS_MAX_BYTES: usize = 1024 * 1024;
+
+/// How long the keys of an upstream auth provider are cached. A key the provider has withdrawn is
+/// accepted for up to this long.
+const PROVIDER_JWKS_KEY_TTL: Duration = Duration::from_hours(3);
 
 /// Every algorithm a key set exists for, and every one its cache entry is invalidated for.
 const ALGS: [JwkKeyPairAlg; 7] = [
@@ -280,6 +296,54 @@ pub struct JWKSCached {
 }
 
 impl JWKS {
+    /// Decodes the key set of another issuer key by key and keeps the usable ones. Issuers are free
+    /// to publish keys of types and algorithms Rauthy does not support beside the ones it does.
+    ///
+    /// # Errors
+    ///
+    /// If `body` is not a key set at all, or does not contain a single usable key.
+    fn from_remote(body: &[u8], url: &str) -> Result<Self, ErrorResponse> {
+        let mut jwks = serde_json::from_slice::<serde_json::Value>(body).map_err(|err| {
+            error!(?err, url, "decoding remote JWKS");
+            ErrorResponse::new(ErrorResponseType::Connection, "Error decoding remote JWKS")
+        })?;
+        let Some(serde_json::Value::Array(raw_keys)) =
+            jwks.get_mut("keys").map(serde_json::Value::take)
+        else {
+            error!(url, "No `keys` array in remote JWKS");
+            return Err(ErrorResponse::new(
+                ErrorResponseType::Connection,
+                "Error decoding remote JWKS",
+            ));
+        };
+
+        // clamped, the number of keys is controlled by the remote server
+        let mut keys = Vec::with_capacity(min(raw_keys.len(), 16));
+        for raw_key in raw_keys {
+            let key = match serde_json::from_value::<JWKSPublicKey>(raw_key) {
+                Ok(key) => key,
+                Err(err) => {
+                    debug!(?err, url, "Skipping unsupported key in remote JWKS");
+                    continue;
+                }
+            };
+            if let Err(err) = key.validate() {
+                debug!(?err, kid = ?key.kid, url, "Skipping invalid key in remote JWKS");
+                continue;
+            }
+            keys.push(key);
+        }
+
+        if keys.is_empty() {
+            error!(url, "No usable key in remote JWKS");
+            return Err(ErrorResponse::new(
+                ErrorResponseType::Connection,
+                "No usable key in remote JWKS",
+            ));
+        }
+        Ok(Self { keys })
+    }
+
     pub fn add_jwk(&mut self, key_pair: &JwkKeyPair) -> Result<(), ErrorResponse> {
         let pub_key = JWKSPublicKey::from_key_pair(key_pair)?;
         self.keys.push(pub_key);
@@ -405,6 +469,168 @@ impl JWKS {
             keys.push(k.into_pub_cert(fmt_rfc_9864));
         }
         JWKSCerts { keys }
+    }
+}
+
+/// The JWKS of another issuer and how its keys are cached.
+#[derive(Debug)]
+pub struct RemoteJwks<'a> {
+    /// Must be unique per issuer: a cached key is only ever returned for the prefix it was fetched
+    /// with, because different issuers may use the same `kid`.
+    cache_prefix: &'a str,
+    key_ttl: Duration,
+    /// The URL to fetch or the location of the file, also for logs. It may contain credentials and
+    /// must not be put into a returned error.
+    url: &'a str,
+    source: JwksSource<'a>,
+}
+
+#[derive(Debug)]
+enum JwksSource<'a> {
+    /// Fetched from the `url` of the [`RemoteJwks`].
+    Http,
+    File(&'a Path),
+}
+
+impl<'a> TryFrom<&'a AuthProvider> for RemoteJwks<'a> {
+    type Error = ErrorResponse;
+
+    fn try_from(provider: &'a AuthProvider) -> Result<Self, Self::Error> {
+        let Some(url) = &provider.jwks_endpoint else {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::Internal,
+                "this provider has no configured `jwks_endpoint` for token validation",
+            ));
+        };
+        Ok(Self {
+            cache_prefix: &provider.id,
+            key_ttl: PROVIDER_JWKS_KEY_TTL,
+            url,
+            source: JwksSource::Http,
+        })
+    }
+}
+
+impl<'a> RemoteJwks<'a> {
+    /// The JWKS of a trusted issuer, either `https://...` or `file:` with an absolute path. The
+    /// path is taken literally, and `file:/path` is its only notation: in `file://path`, the first
+    /// segment would be a host. In a cluster, the file must be the same on all nodes, because the
+    /// keys are cached for the whole cluster.
+    ///
+    /// # Errors
+    ///
+    /// If `location` is anything else, or a URL with a username, a password or a fragment. The
+    /// message does not contain `location`, because it may contain a password.
+    pub fn from_location(location: &'a str, key_ttl: Duration) -> Result<Self, ErrorResponse> {
+        let invalid = |msg: &'static str| ErrorResponse::new(ErrorResponseType::BadRequest, msg);
+
+        let source = if let Some(path) = location.strip_prefix("file:") {
+            if !path.starts_with('/') || path.starts_with("//") {
+                return Err(invalid(
+                    "A JWKS file must be given with its absolute path: `file:/path/to/jwks.json`",
+                ));
+            }
+            JwksSource::File(Path::new(path))
+        } else if let Some(rest) = location.strip_prefix("https://") {
+            // the URL parser drops these characters
+            if rest.contains(['\t', '\n', '\r']) {
+                return Err(invalid("The JWKS URL must not contain tabs or line breaks"));
+            }
+            // the URL parser skips additional slashes and takes the first path segment as the host
+            if rest.starts_with(['/', '\\']) {
+                return Err(invalid("The JWKS URL has no host"));
+            }
+            validate_https_url(location).map_err(|err| {
+                ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    format!("Invalid JWKS URL: {err}"),
+                )
+            })?;
+            JwksSource::Http
+        } else {
+            return Err(invalid(
+                "The JWKS location must start with `https://` or `file:`",
+            ));
+        };
+
+        Ok(Self {
+            cache_prefix: location,
+            key_ttl,
+            url: location,
+            source,
+        })
+    }
+
+    /// The key of the JWK with `kid`, or without one, of the claim on an inflight fetch.
+    fn cache_key(&self, kid: Option<&str>) -> String {
+        let prefix = self.cache_prefix;
+        // with its length, no other prefix can lead to the same key
+        let len = prefix.len();
+        match kid {
+            Some(kid) => format!("{len}_{prefix}_kid_{kid}"),
+            None => format!("{len}_{prefix}_inflight"),
+        }
+    }
+
+    async fn fetch(&self) -> Result<JWKS, ErrorResponse> {
+        use crate::http_client::ReqwestResponseExt;
+
+        let url = self.url;
+        let body = match self.source {
+            JwksSource::Http => {
+                let cannot_fetch = || {
+                    ErrorResponse::new(ErrorResponseType::Connection, "Error fetching remote JWKS")
+                };
+
+                // With the global HTTP client, plain HTTP and invalid certificates are accepted if
+                // `http_client.danger_unencrypted` and `http_client.danger_insecure` say so.
+                let res = match http_client()
+                    .get(url)
+                    .header(CONTENT_TYPE, APPLICATION_JSON)
+                    .send()
+                    .await
+                {
+                    Ok(res) if res.status().is_success() => res,
+                    Ok(res) => {
+                        error!(
+                            status = ?res.status(),
+                            url = res.url().as_str(),
+                            "fetching remote JWKS"
+                        );
+                        return Err(cannot_fetch());
+                    }
+                    Err(err) => {
+                        error!(?err, "fetching remote JWKS");
+                        return Err(cannot_fetch());
+                    }
+                };
+
+                res.body_collect(url, REMOTE_JWKS_MAX_BYTES, "remote JWKS")
+                    .await
+                    .map_err(|err| ErrorResponse::new(ErrorResponseType::Connection, err.message))?
+            }
+            JwksSource::File(path) => {
+                let cannot_read = |err: io::Error| {
+                    error!(?err, ?path, "reading JWKS file");
+                    ErrorResponse::new(ErrorResponseType::Connection, "Cannot read the JWKS file")
+                };
+
+                let file = fs::File::open(path).await.map_err(cannot_read)?;
+                let mut bytes = Vec::with_capacity(4096);
+                file.take(REMOTE_JWKS_MAX_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .await
+                    .map_err(cannot_read)?;
+                if bytes.len() > REMOTE_JWKS_MAX_BYTES {
+                    return Err(cannot_read(io::Error::new(
+                        io::ErrorKind::FileTooLarge,
+                        format!("exceeds {REMOTE_JWKS_MAX_BYTES} bytes"),
+                    )));
+                }
+                bytes
+            }
+        };
+        JWKS::from_remote(&body, url)
     }
 }
 
@@ -537,75 +763,82 @@ impl JWKSPublicKey {
         Ok(slf)
     }
 
-    /// Tries to fetch a JWKS from a remote location, parses the whole content and caches it by
-    /// `kid`. If the given `kid` exists in the remote JWKS, it will be returned.
-    /// This function implements a way of caching that makes a DoS impossible, because it will
-    /// cache fetch / deserialization errors as well without making endless requests to invalid
-    /// URLs. A JWK will be cached for 1 hour.
-    pub async fn fetch_remote(jwks_uri: &str, kid: String) -> Result<Self, ErrorResponse> {
-        if let Some(res) = DB::hql()
-            .get::<_, _, Result<Self, ErrorResponse>>(Cache::JwksRemote, kid.clone())
+    /// Returns the JWK with `kid` from the JWKS of `remote`, caching every valid key of
+    /// a fetched set per kid. Concurrent requests that miss the kid cache wait on an inflight
+    /// claim instead of fetching again and time out with a Connection error if the kid never
+    /// appears. Failures are never cached, gating an outage to one retry per claim TTL.
+    pub async fn fetch_remote(remote: &RemoteJwks<'_>, kid: &str) -> Result<Self, ErrorResponse> {
+        let client = DB::hql();
+
+        let kid_key = remote.cache_key(Some(kid));
+        if let Some(key) = client
+            .get::<_, _, Self>(Cache::JwksRemote, &kid_key)
             .await?
         {
-            return res;
+            return Ok(key);
         }
 
-        let res = match http_client()
-            .get(jwks_uri)
-            .header(CONTENT_TYPE, APPLICATION_JSON)
-            .send()
-            .await
+        let key_fetch = remote.cache_key(None);
+        if client
+            .get_bytes::<_, _>(Cache::JwksRemote, &key_fetch)
+            .await?
+            .is_some()
+            || client
+                .replace_bytes::<_, _>(Cache::JwksRemote, &key_fetch, Vec::default(), Some(10))
+                .await?
+                .is_some()
         {
-            Ok(res) => {
-                if res.status().is_success() {
-                    match res.json::<JWKS>().await {
-                        Ok(jwks) => {
-                            if let Some(key) = jwks
-                                .keys
-                                .into_iter()
-                                .find(|k| k.kid.as_deref() == Some(kid.as_str()))
-                            {
-                                if let Err(err) = key.validate_self() {
-                                    Err(err)
-                                } else {
-                                    Ok(key)
-                                }
-                            } else {
-                                Err(ErrorResponse::new(
-                                    ErrorResponseType::NotFound,
-                                    "cannot find given `kid` in JWKS",
-                                ))
-                            }
-                        }
-                        Err(err) => {
-                            error!("{}", err);
-                            Err(ErrorResponse::new(
-                                ErrorResponseType::Connection,
-                                "Error decoding JWKS from",
-                            ))
-                        }
-                    }
-                } else {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::Connection,
-                        format!("Error connecting to {jwks_uri}"),
-                    ))
-                }
-            }
-            Err(err) => {
-                error!("{}", err);
-                Err(ErrorResponse::new(
-                    ErrorResponseType::Connection,
-                    format!("Error connecting to {jwks_uri}"),
-                ))
-            }
-        };
+            return Self::wait_for_kid(kid_key).await;
+        }
 
-        DB::hql()
-            .put(Cache::JwksRemote, kid, &res, Some(3600))
-            .await?;
+        // This request owns the fetch. A failure writes nothing and leaves the claim to its
+        // expiry, which gates outage retries to one takeover attempt per claim TTL.
+        let jwks = remote.fetch().await?;
 
-        res
+        let mut key_resp = None;
+        for key in jwks.keys {
+            let Some(key_kid) = &key.kid else {
+                continue;
+            };
+
+            client
+                .put(
+                    Cache::JwksRemote,
+                    remote.cache_key(Some(key_kid)),
+                    &key,
+                    Some(remote.key_ttl.as_secs() as i64),
+                )
+                .await?;
+
+            if key_kid == kid {
+                key_resp = Some(key);
+            }
+        }
+
+        match key_resp {
+            Some(k) => Ok(k),
+            None => Err(ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                "cannot find given `kid` in JWKS",
+            )),
+        }
+    }
+
+    async fn wait_for_kid(kid_key: String) -> Result<JWKSPublicKey, ErrorResponse> {
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if let Some(key) = DB::hql()
+                .get::<_, _, Self>(Cache::JwksRemote, &kid_key)
+                .await?
+            {
+                return Ok(key);
+            }
+        }
+
+        Err(ErrorResponse::new(
+            ErrorResponseType::Connection,
+            "timeout while waiting for the remote JWKS fetch",
+        ))
     }
 
     /// Creates a JWK thumbprint by https://datatracker.ietf.org/doc/html/rfc7638
@@ -667,7 +900,7 @@ impl JWKSPublicKey {
     }
 
     /// Validates a reconstructed key from a remote location against Rauthy's supported values.
-    pub fn validate_self(&self) -> Result<(), ErrorResponse> {
+    pub fn validate(&self) -> Result<(), ErrorResponse> {
         match &self.alg {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
@@ -1294,9 +1527,226 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::jwk::{JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, JwkKeyPairType};
+    use crate::entity::auth_providers::AuthProvider;
+    use crate::entity::jwk::{
+        JWKS, JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, JwkKeyPairType, JwksSource,
+        REMOTE_JWKS_MAX_BYTES, RemoteJwks,
+    };
     use aws_lc_rs::rsa::KeySize;
-    use rauthy_common::utils::base64_url_encode;
+    use rauthy_common::utils::{base64_url_encode, get_rand};
+    use rauthy_error::ErrorResponseType;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+    use std::{env, fs};
+
+    const REMOTE_URL: &str = "https://issuer.example/jwks";
+    const TTL: Duration = Duration::from_mins(5);
+    const SECRET: &str = "s3cr3t-t0ken";
+    const REMOTE_EC: &str = r#"{"kty":"EC","use":"sig","alg":"ES256","kid":"ec","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}"#;
+    const REMOTE_RSA: &str = r#"{"kty":"RSA","use":"sig","alg":"RS256","kid":"rsa","n":"r5Xn8yuwc7ekL5NLFnBw76cRUiYbIQqNgPq6XYw6_Mgle3BSJ-UTKTWjGLDoTSlFC7k2xCZNOt8pqix2R_qoGwlNo8kYXlgMpAEo00rSKoG1RO1PMj1M_--swijR8l1bnb-VfIPgT_kM3zv7RLPLEEjYHMuT7N5liFVq1Xh-So8i3X1UeWGHyJPHjF5koB_XO1vleYQCZQeGFaomJgrFJsxdmtFueJaMEMQ1-mPwuPjvSwOtMMAu0nO9DJm3-xwkygPqGmEbbDHLeEO1dEOlDdEYlYle5Pa70FGinCBqaAl7lDaJ1umAvpcLBUHtFOM7VBmt-xUjzOU7VDPareR6Ww","e":"AQAB"}"#;
+    const REMOTE_OKP: &str = r#"{"kty":"OKP","use":"sig","alg":"EdDSA","crv":"Ed25519","kid":"okp","x":"suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ"}"#;
+
+    /// The `kid`s that are left of a remote key set of `keys`.
+    fn remote_kids(keys: &[&str]) -> Result<Vec<String>, rauthy_error::ErrorResponse> {
+        let body = format!(r#"{{"keys":[{}]}}"#, keys.join(","));
+        let jwks = JWKS::from_remote(body.as_bytes(), REMOTE_URL)?;
+        Ok(jwks.keys.into_iter().map(|k| k.kid.unwrap()).collect())
+    }
+
+    #[test]
+    fn test_remote_jwks_skips_unusable_keys() {
+        let all = [REMOTE_RSA, REMOTE_OKP];
+        assert_eq!(remote_kids(&all).unwrap(), ["rsa", "okp"]);
+
+        for unusable in [
+            // unsupported type or algorithm
+            REMOTE_EC,
+            &REMOTE_RSA.replace("RS256", "RSA-OAEP"),
+            &REMOTE_RSA.replace("RS256", "EdDSA"),
+            &REMOTE_RSA.replace(r#""alg":"RS256","#, ""),
+            // malformed
+            &REMOTE_RSA.replace(r#""AQAB""#, "65537"),
+            "42",
+            "null",
+            "{}",
+        ] {
+            assert_eq!(
+                remote_kids(&[unusable, REMOTE_OKP]).unwrap(),
+                ["okp"],
+                "{unusable}"
+            );
+            assert_eq!(
+                remote_kids(&[REMOTE_OKP, unusable]).unwrap(),
+                ["okp"],
+                "{unusable}"
+            );
+            assert!(remote_kids(&[unusable]).is_err(), "{unusable}");
+        }
+
+        // the last one of a duplicate member is used
+        let duplicate = REMOTE_RSA.replace(r#""kid":"rsa""#, r#""kid":"rsa","kid":"rsa2""#);
+        assert_eq!(remote_kids(&[&duplicate]).unwrap(), ["rsa2"]);
+    }
+
+    #[test]
+    fn test_remote_jwks_without_usable_keys_is_an_error() {
+        assert!(remote_kids(&[]).is_err());
+        assert!(remote_kids(&[REMOTE_EC, REMOTE_EC]).is_err());
+        for body in ["", "{}", "[]", r#"{"keys":{}}"#, r#"{"keys":["#, "<html>"] {
+            assert!(
+                JWKS::from_remote(body.as_bytes(), REMOTE_URL).is_err(),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_remote_jwks_from_auth_provider() {
+        let mut provider = serde_json::from_value::<AuthProvider>(serde_json::json!({
+            "id": "provider_id", "name": "", "enabled": true, "typ": "custom", "issuer": "",
+            "authorization_endpoint": "", "token_endpoint": "", "userinfo_endpoint": "",
+            "jwks_endpoint": REMOTE_URL, "client_id": "", "scope": "", "use_pkce": true,
+            "client_secret_basic": true, "client_secret_post": false, "auto_onboarding": false,
+            "auto_link": false, "hide_login": false,
+        }))
+        .unwrap();
+
+        let remote = RemoteJwks::try_from(&provider).unwrap();
+        assert_eq!(remote.cache_prefix, "provider_id");
+        assert_eq!(remote.url, REMOTE_URL);
+        assert_eq!(remote.key_ttl, Duration::from_hours(3));
+        assert!(matches!(remote.source, JwksSource::Http));
+
+        // the location rules of a trusted issuer do not apply, and a provider never reads a file
+        for url in ["http://issuer.example/jwks", "file:/etc/jwks.json"] {
+            provider.jwks_endpoint = Some(url.to_string());
+            let remote = RemoteJwks::try_from(&provider).unwrap();
+            assert_eq!(remote.url, url);
+            assert!(matches!(remote.source, JwksSource::Http), "{url}");
+        }
+
+        provider.jwks_endpoint = None;
+        assert!(RemoteJwks::try_from(&provider).is_err());
+    }
+
+    /// A file in the temp dir, deleted on drop.
+    struct TestFile(PathBuf);
+
+    impl TestFile {
+        fn new(content: &str) -> Self {
+            let path = env::temp_dir().join(format!("rauthy-jwks-{}", get_rand(16)));
+            fs::write(&path, content).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestFile {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    async fn fetch_kid(location: &str) -> Result<String, String> {
+        let remote = RemoteJwks::from_location(location, TTL).unwrap();
+        match remote.fetch().await {
+            Ok(jwks) => Ok(jwks.keys[0].kid.clone().unwrap()),
+            Err(err) => Err(err.message.to_string()),
+        }
+    }
+
+    #[test]
+    fn test_remote_jwks_from_location() {
+        for url in [REMOTE_URL, "https://10.0.0.1:6443/openid/v1/jwks"] {
+            let remote = RemoteJwks::from_location(url, TTL).unwrap();
+            assert_eq!((remote.url, remote.cache_prefix), (url, url));
+            assert_eq!(remote.key_ttl, TTL);
+            assert!(matches!(remote.source, JwksSource::Http), "{url}");
+        }
+
+        let location = "file:/etc/my jwks%20.json";
+        let remote = RemoteJwks::from_location(location, TTL).unwrap();
+        assert_eq!((remote.url, remote.cache_prefix), (location, location));
+        assert_eq!(remote.key_ttl, TTL);
+        let JwksSource::File(path) = remote.source else {
+            panic!("expected a file: {remote:?}");
+        };
+        assert_eq!(path, Path::new("/etc/my jwks%20.json"));
+
+        for location in [
+            "",
+            "/etc/jwks.json",
+            "issuer.example/jwks",
+            "http://issuer.example/jwks",
+            " https://issuer.example/jwks",
+            "https://",
+            "https:///jwks",
+            "https://\\jwks",
+            "https://\t/jwks",
+            "https://\n/jwks",
+            "https://\r/jwks",
+            "https://issuer\t.example/jwks",
+            "https://issuer.example/jw\nks",
+            "https://:443/jwks",
+            "https://s3cr3t-t0ken@issuer.example/jwks",
+            "https://user:s3cr3t-t0ken@issuer.example/jwks",
+            "https://:s3cr3t-t0ken@issuer.example/jwks",
+            "https://user:s3cr3t-t0ken@",
+            "https://issuer.example/jwks#fragment",
+            "http://user:s3cr3t-t0ken@issuer.example/jwks",
+            "file:",
+            "file:jwks.json",
+            "file://etc/jwks.json",
+            "file:///etc/jwks.json",
+        ] {
+            let err = RemoteJwks::from_location(location, TTL).expect_err(location);
+            assert_eq!(err.error, ErrorResponseType::BadRequest, "{location:?}");
+            assert!(!err.message.contains(SECRET), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_remote_jwks_from_file() {
+        let file = TestFile::new(&format!(r#"{{"keys":[{REMOTE_EC},{REMOTE_RSA}]}}"#));
+        let location = format!("file:{}", file.0.display());
+        assert_eq!(fetch_kid(&location).await.unwrap(), "rsa");
+
+        // each fetch reads the file again
+        let mut body = format!(r#"{{"keys":[{REMOTE_OKP}]}}"#);
+        fs::write(&file.0, &body).unwrap();
+        assert_eq!(fetch_kid(&location).await.unwrap(), "okp");
+
+        body.push_str(&" ".repeat(REMOTE_JWKS_MAX_BYTES - body.len()));
+        fs::write(&file.0, &body).unwrap();
+        assert_eq!(fetch_kid(&location).await.unwrap(), "okp");
+        body.push(' ');
+        fs::write(&file.0, &body).unwrap();
+        let err = fetch_kid(&location).await.unwrap_err();
+        assert_eq!(err, "Cannot read the JWKS file");
+
+        fs::write(&file.0, "{").unwrap();
+        let err = fetch_kid(&location).await.unwrap_err();
+        assert_eq!(err, "Error decoding remote JWKS");
+        fs::write(&file.0, "{}").unwrap();
+        let err = fetch_kid(&location).await.unwrap_err();
+        assert_eq!(err, "Error decoding remote JWKS");
+        fs::write(&file.0, r#"{"keys":[]}"#).unwrap();
+        let err = fetch_kid(&location).await.unwrap_err();
+        assert_eq!(err, "No usable key in remote JWKS");
+
+        fs::remove_file(&file.0).unwrap();
+        let remote = RemoteJwks::from_location(&location, TTL).unwrap();
+        let err = remote.fetch().await.unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::Connection);
+        assert_eq!(err.message, "Cannot read the JWKS file");
+    }
+
+    #[test]
+    fn test_remote_jwks_cache_key_is_unambiguous() {
+        let a = RemoteJwks::from_location("https://h/a", TTL).unwrap();
+        let b = RemoteJwks::from_location("https://h/a_kid_b", TTL).unwrap();
+        assert_ne!(a.cache_key(Some("b_kid_x")), b.cache_key(Some("x")));
+        assert_ne!(a.cache_key(Some("b_inflight")), b.cache_key(None));
+    }
 
     #[test]
     fn test_rsa_sign_verify_roundtrip() {
@@ -1407,7 +1857,7 @@ mod tests {
             assert!(pk.n.is_none() && pk.e.is_none() && pk.x.is_none() && pk.crv.is_none());
 
             // RFC 9964 § 7.3: the published `pub` has exactly the length of the parameter set.
-            pk.validate_self().unwrap();
+            pk.validate().unwrap();
             let len = pk.pub_key().unwrap().len();
             assert_eq!(len, typ.mldsa_pub_len().unwrap(), "{typ}");
         }
@@ -1565,7 +2015,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self().unwrap();
+        }.validate().unwrap();
 
         JWKSPublicKey {
             kty: JwkKeyPairType::RSA,
@@ -1576,7 +2026,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self().unwrap();
+        }.validate().unwrap();
 
         JWKSPublicKey {
             kty: JwkKeyPairType::RSA,
@@ -1587,7 +2037,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self().unwrap();
+        }.validate().unwrap();
 
         JWKSPublicKey {
             kty: JwkKeyPairType::OKP,
@@ -1599,7 +2049,7 @@ mod tests {
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
             pub_key: None,
         }
-        .validate_self()
+        .validate()
         .unwrap();
 
         // now test bad keys
@@ -1612,7 +2062,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self();
+        }.validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1624,7 +2074,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self();
+        }.validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1636,7 +2086,7 @@ mod tests {
             e: Some("AQAB".to_string()),
             x: None,
             pub_key: None,
-        }.validate_self();
+        }.validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1649,7 +2099,7 @@ mod tests {
             x: None,
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1662,7 +2112,7 @@ mod tests {
             x: None,
             pub_key: None,
         }
-            .validate_self();
+            .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1675,7 +2125,7 @@ mod tests {
             x: None,
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1688,7 +2138,7 @@ mod tests {
             x: None,
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1701,7 +2151,7 @@ mod tests {
             x: None,
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1714,7 +2164,7 @@ mod tests {
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         let key = JWKSPublicKey {
@@ -1727,13 +2177,13 @@ mod tests {
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
             pub_key: None,
         }
-        .validate_self();
+        .validate();
         assert!(key.is_err());
 
         // AKP keys (RFC 9964)
         let kp = mldsa_key_pair(JwkKeyPairAlg::MlDsa65);
         let valid = JWKSPublicKey::from_key_pair(&kp).unwrap();
-        valid.validate_self().unwrap();
+        valid.validate().unwrap();
 
         // A `pub` that is not exactly the length of the claimed parameter set is a tampering
         // signal, RFC 9964 § 7.3 rejects it.
@@ -1743,26 +2193,26 @@ mod tests {
             pub_key: Some(base64_url_encode(&short)),
             ..valid.clone()
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
 
         let key = JWKSPublicKey {
             pub_key: None,
             ..valid.clone()
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
 
         let key = JWKSPublicKey {
             n: Some("n".to_string()),
             ..valid.clone()
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
 
         // An `AKP` kty only carries ML-DSA algs, and an ML-DSA alg only lives on an `AKP` kty.
         let key = JWKSPublicKey {
             alg: Some(JwkKeyPairAlg::EdDSA),
             ..valid
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
 
         let key = JWKSPublicKey {
             kty: JwkKeyPairType::RSA,
@@ -1774,7 +2224,7 @@ mod tests {
             x: None,
             pub_key: None,
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
 
         let key = JWKSPublicKey {
             kty: JwkKeyPairType::OKP,
@@ -1786,6 +2236,6 @@ mod tests {
             x: Some("suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ".to_string()),
             pub_key: None,
         };
-        assert!(key.validate_self().is_err());
+        assert!(key.validate().is_err());
     }
 }

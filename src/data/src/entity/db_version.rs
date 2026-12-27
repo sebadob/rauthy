@@ -12,7 +12,8 @@ use tracing::{debug, warn};
 
 // Whenever a new minor version removes anything in `src/data/src/temp_migrations.rs`, the lowest
 // compatible version MUST always be the one exactly before.
-static LOWEST_COMPATIBLE_VERSION: &str = "0.37.0";
+const LOWEST_COMPATIBLE_VERSION: &str = "0.38.0";
+const EXPECTED_MINOR_VERSION: u64 = 39;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DbVersion {
@@ -101,7 +102,7 @@ ON CONFLICT(id) DO UPDATE SET data = $1"
     ) -> Result<(), ErrorResponse> {
         // this check panics on purpose, and it is there to never forget to adjust this
         // version check before doing any major or minor release
-        if app_version.major != 0 || app_version.minor != 38 {
+        if app_version.major != 0 || app_version.minor != EXPECTED_MINOR_VERSION {
             panic!(
                 "\nDbVersion::check_app_version needs adjustment for the new RAUTHY_VERSION: \
                 {RAUTHY_VERSION}\\n Also make sure that `LOWEST_COMPATIBLE_VERSION` is still \

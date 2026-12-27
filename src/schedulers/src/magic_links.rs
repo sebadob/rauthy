@@ -98,7 +98,7 @@ RETURNING id, email";
                 for (id, email) in &deleted {
                     let _ = Event::user_deleted(email.clone()).send().await;
                     User::invalidate_cache(id, email).await?;
-                    User::count_dec().await?;
+                    User::count_dec().await;
                 }
 
                 // now we can just delete all expired magic links

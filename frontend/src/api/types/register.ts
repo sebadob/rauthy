@@ -14,6 +14,8 @@ export interface NewUserRegistrationRequest {
     user_values?: UserValuesRequest;
     /// Validation: PATTERN_URI
     pow: string;
+    /// Optional client-side PoW solve duration in milliseconds.
+    pow_solve_dur_ms?: number;
     /// Validation: PATTERN_URI
     redirect_uri?: string;
 }

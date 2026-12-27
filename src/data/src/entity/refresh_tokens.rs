@@ -1,7 +1,6 @@
 use crate::database::DB;
 use crate::entity::clients::Client;
 use crate::entity::user_consents::resource_key;
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
@@ -46,7 +45,7 @@ pub struct RefreshToken {
     pub is_mfa: bool,
     pub session_id: Option<String>,
     pub access_token_jti: Option<String>,
-    pub client_id: Option<String>,
+    pub client_id: String,
     /// `Client::created_micros` of `client_id` when the token was issued.
     pub client_created_micros: Option<i64>,
 }
@@ -72,13 +71,9 @@ impl Debug for RefreshToken {
 
 impl RefreshToken {
     /// `false` if the token was issued for another client, or for a deleted one with the same id.
-    /// Legacy tokens without `client_id` match any client.
     #[must_use]
     pub fn is_for_client(&self, client: &Client) -> bool {
-        match &self.client_id {
-            None => true,
-            Some(id) => *id == client.id && self.client_created_micros == client.created_micros,
-        }
+        self.client_id == client.id && self.client_created_micros == client.created_micros
     }
 }
 
@@ -385,12 +380,11 @@ SELECT * FROM refresh_tokens WHERE user_id = $1 AND access_token_jti = $2"
     }
 
     pub async fn invalidate_all() -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp();
         let sql = sql!("DELETE FROM refresh_tokens");
         if is_hiqlite() {
-            DB::hql().execute(sql, params!(now)).await?;
+            DB::hql().execute(sql, params!()).await?;
         } else {
-            DB::pg_execute(sql, &[&now]).await?;
+            DB::pg_execute(sql, &[]).await?;
         }
 
         Ok(())
@@ -709,18 +703,16 @@ mod tests {
     #[test]
     fn test_client_id_mapping() {
         let rt: RefreshToken = serde_json::from_value(row(Some("client_1"))).unwrap();
-        assert_eq!(rt.client_id.as_deref(), Some("client_1"));
-        assert!(format!("{rt:?}").contains("client_id: Some(\"client_1\")"));
+        assert_eq!(rt.client_id, "client_1");
+        assert!(format!("{rt:?}").contains("client_id: \"client_1\""));
 
-        // missing key -> None
-        let rt: RefreshToken = serde_json::from_value(row(None)).unwrap();
-        assert_eq!(rt.client_id, None);
+        // missing key is rejected
+        assert!(serde_json::from_value::<RefreshToken>(row(None)).is_err());
 
-        // explicit NULL -> None
+        // explicit NULL is rejected
         let mut null_row = row(None);
         null_row["client_id"] = serde_json::Value::Null;
-        let rt: RefreshToken = serde_json::from_value(null_row).unwrap();
-        assert_eq!(rt.client_id, None);
+        assert!(serde_json::from_value::<RefreshToken>(null_row).is_err());
     }
 
     #[test]
@@ -731,11 +723,7 @@ mod tests {
             ..Default::default()
         };
 
-        let mut rt: RefreshToken = serde_json::from_value(row(None)).unwrap();
-        assert!(rt.is_for_client(&client("client_1", Some(1))));
-        assert!(rt.is_for_client(&client("client_2", None)));
-
-        rt.client_id = Some("client_1".to_string());
+        let mut rt: RefreshToken = serde_json::from_value(row(Some("client_1"))).unwrap();
         assert!(rt.is_for_client(&client("client_1", None)));
         assert!(!rt.is_for_client(&client("client_1", Some(1))));
         assert!(!rt.is_for_client(&client("client_2", None)));

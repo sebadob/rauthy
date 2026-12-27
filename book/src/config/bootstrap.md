@@ -429,7 +429,8 @@ every start, and not only against an empty database:
 reconcile = false
 ```
 
-- Missing entries are created, changed entries are updated, nothing is deleted.
+- Missing entries are created, changed entries are updated. Nothing is deleted, unless it is listed
+  in `managed.json` (see below).
 - Clients match by `id`. Groups, roles and scopes match by `id` if given, otherwise by `name`, so
   only entries with an `id` can be renamed. Renames propagate to users and clients.
 - Client values not covered by the bootstrap format (custom claims, `allowed_resources`,
@@ -442,3 +443,35 @@ reconcile = false
 - Files are parsed and validated first. A client or scope that refers to a scope or user attribute
   that doesn't exist stops the startup partway through. Fix the file and restart to finish.
 - Only the primary node (`node_id = 1`) reconciles. Changes need a restart.
+
+#### Deleting removed entries
+
+To have an entry deleted once you remove it from its file, list it in a `managed.json` inside
+`bootstrap_dir`:
+
+```json
+{
+  "clients": ["my-app", "old-app"],
+  "groups": ["admins"],
+  "roles": ["viewer"],
+  "scopes": ["custom"]
+}
+```
+
+- On every start with `reconcile = true`, an entry that is listed here, but no longer in its data
+  file (`clients.json`, `groups.json`, `roles.json`, `scopes.json`), is deleted. Each deletion is
+  logged.
+- Entries are client ids, and for groups, roles and scopes their `id` or `name`. An entry is only
+  deleted if neither matches anything in the data file, so a name you listed before you added an
+  `id` never deletes the renamed entry. In the database, it is looked up by `id` first, then by
+  `name`.
+- Anything not listed is never touched, so entries created in the Admin UI and the files can
+  coexist. Without `managed.json`, nothing is ever deleted. There is no extra config switch.
+- Rauthy only reads this file and never writes it, so it works with read-only mounts and several
+  replicas, and you can generate it in CI.
+- Deletions do the same as in the Admin UI: a deleted group or role is removed from all users, a
+  deleted scope from all clients, and SCIM clients are told about deleted groups. A deleted client
+  gets no backchannel logout, its sessions are just removed.
+- The file is checked before the first write. It is rejected if it lists the `rauthy` client, the
+  `rauthy_admin` role or a default OIDC scope, or an entry type whose data file does not exist. To
+  delete all entries of a type, keep its file with an empty array `[]`.

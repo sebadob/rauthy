@@ -23,6 +23,7 @@
     let userCodeLength = $state(8);
 
     let scopes: undefined | string[] = $state();
+    let verify: undefined | DeviceVerifyResponse = $state();
     let isAccepted = $state(false);
     let isDeclined = $state(false);
 
@@ -69,7 +70,8 @@
         }
         isLoading = true;
 
-        let pow = await fetchSolvePow();
+        let solved = await fetchSolvePow();
+        let pow = solved.pow;
         if (!pow) {
             err = 'PoW error - please contact your administrator';
             return;
@@ -77,10 +79,12 @@
         let payload: DeviceVerifyRequest = {
             user_code: userCode,
             pow,
+            pow_solve_dur_ms: solved.durMs,
             device_accepted: deviceAccepted,
         };
         let res = await fetchPost<DeviceVerifyResponse>('/auth/v1/oidc/device/verify', payload);
         if (res.status === 200) {
+            verify = res.body;
             scopes = res.body?.scopes?.split(' ') || ['openid'];
         } else if (res.status === 202) {
             isAccepted = true;
@@ -145,6 +149,25 @@
                     <p>{t.device.closeWindow}</p>
                 </div>
             {:else}
+                {#if verify}
+                    <dl class="desc">
+                        <dt>{t.device.client}</dt>
+                        <dd>
+                            {#if verify.client_name && verify.client_name !== verify.client_id}
+                                <strong>{verify.client_name}</strong> ({verify.client_id})
+                            {:else}
+                                <strong>{verify.client_id}</strong>
+                            {/if}
+                        </dd>
+                        {#if verify.device_name}
+                            <dt>{t.device.deviceName}</dt>
+                            <dd><strong>{verify.device_name}</strong></dd>
+                        {/if}
+                        <dt>{t.device.signedInAs}</dt>
+                        <dd><strong>{verify.user_email}</strong></dd>
+                    </dl>
+                {/if}
+
                 <div class="desc">
                     {t.device.descScopes}
                     <ul>
@@ -172,6 +195,17 @@
 <style>
     ul {
         margin-top: 0.5rem;
+    }
+
+    dl {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 0.25rem 0.75rem;
+    }
+
+    dd {
+        margin: 0;
+        overflow-wrap: anywhere;
     }
 
     li {

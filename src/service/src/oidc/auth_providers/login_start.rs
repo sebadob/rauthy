@@ -13,7 +13,10 @@ use rauthy_common::sha256;
 use rauthy_common::utils::base64_url_encode;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::atproto;
-use rauthy_data::entity::auth_providers::{AuthProvider, AuthProviderCallback};
+use rauthy_data::entity::auth_providers::apple::AppleFormPost;
+use rauthy_data::entity::auth_providers::{
+    AuthProvider, AuthProviderCallback, AuthProviderCallbackLink, AuthProviderType,
+};
 use rauthy_data::entity::clients::Client;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -25,7 +28,7 @@ pub enum ProviderLoginStart {
     /// A login to the client of the request, with the consent content in this language.
     Login(Language),
     /// Linking the account of the logged-in user to the provider, which issues no auth code.
-    Link,
+    Link(AuthProviderCallbackLink),
 }
 
 /// returns (encrypted cookie, xsrf token, location header, optional allowed origins)
@@ -39,7 +42,7 @@ pub async fn login_start<'a>(
     payload: ProviderLoginRequest,
     start: ProviderLoginStart,
 ) -> Result<(Cookie<'a>, String, HeaderValue), ErrorResponse> {
-    let provider = AuthProvider::find(&payload.provider_id).await?;
+    let mut provider = AuthProvider::find(&payload.provider_id).await?;
 
     provider.validate_enabled()?;
     if !RauthyConfig::get().vars.atproto.enable && provider.issuer == PROVIDER_ATPROTO {
@@ -50,30 +53,38 @@ pub async fn login_start<'a>(
     }
 
     let client = Client::find(payload.client_id).await?;
-    if let ProviderLoginStart::Login(lang) = start {
-        client.validate_enabled()?;
-        client.validate_redirect_uri(&payload.redirect_uri)?;
-        let resource = payload.resource.as_deref();
-        if let Some(resource) = resource {
-            client.validate_resource_request(resource)?;
+    let link = match start {
+        ProviderLoginStart::Link(link) => Some(link),
+        ProviderLoginStart::Login(lang) => {
+            client.validate_enabled()?;
+            client.validate_redirect_uri(&payload.redirect_uri)?;
+            let resource = payload.resource.as_deref();
+            if let Some(resource) = resource {
+                client.validate_resource_request(resource)?;
+            }
+            if RauthyConfig::get()
+                .vars
+                .consent
+                .missing_required_resource(&client, resource)
+            {
+                return Err(ErrorResponse::new(
+                    ErrorResponseType::BadRequest,
+                    "a `resource` is required",
+                ));
+            }
+            let consent_req = ConsentRequest {
+                client: &client,
+                resource,
+                scopes: &client.sanitize_login_scopes(payload.scopes.as_deref()),
+                lang,
+            };
+            consented_docs(&consent_req, payload.consent.as_ref(), None).await?;
+            None
         }
-        if RauthyConfig::get()
-            .vars
-            .consent
-            .missing_required_resource(&client, resource)
-        {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "a `resource` is required",
-            ));
-        }
-        let consent_req = ConsentRequest {
-            client: &client,
-            resource,
-            scopes: &client.sanitize_login_scopes(payload.scopes.as_deref()),
-            lang,
-        };
-        consented_docs(&consent_req, payload.consent.as_ref(), None).await?;
+    };
+
+    if provider.typ == AuthProviderType::Apple {
+        provider.load_apple_endpoints().await?;
     }
 
     let slf = AuthProviderCallback {
@@ -95,8 +106,23 @@ pub async fn login_start<'a>(
 
         pkce_challenge: payload.pkce_challenge,
         is_forward_auth: payload.fwda,
+
+        link,
     };
 
+    let is_apple = slf.typ == AuthProviderType::Apple;
+    let (redirect_uri, scope) = if is_apple {
+        let redirect_uri = AuthProvider::apple_redirect_uri()
+            .replace(':', "%3A")
+            .replace('/', "%2F");
+        // Apple does not accept `+` as the separator
+        (redirect_uri, provider.scope.replace('+', "%20"))
+    } else {
+        (
+            RauthyConfig::get().provider_callback_uri_encoded.clone(),
+            provider.scope,
+        )
+    };
     let mut location = format!(
         "{}{}client_id={}&redirect_uri={}&response_type=code&scope={}&state={}",
         provider.authorization_endpoint,
@@ -107,10 +133,16 @@ pub async fn login_start<'a>(
             '?'
         },
         provider.client_id,
-        RauthyConfig::get().provider_callback_uri_encoded,
-        provider.scope,
+        redirect_uri,
+        scope,
         slf.callback_id
     );
+    if is_apple {
+        let nonce = secure_random_alnum(32);
+        write!(location, "&response_mode=form_post&nonce={nonce}")
+            .expect("write to always succeed");
+        AppleFormPost::expect(&slf.callback_id, &nonce).await?;
+    }
     if provider.use_pkce {
         write!(
             location,
@@ -221,6 +253,7 @@ pub async fn login_start_idp_hint<'a>(
         code_challenge_method: params.code_challenge_method.clone(),
         resource: params.resource.clone(),
         pow: String::default(),
+        pow_solve_dur_ms: None,
         provider_id: provider.id,
         pkce_challenge: base64_url_encode(sha256!(pkce_verifier.as_bytes())),
         handle: None,

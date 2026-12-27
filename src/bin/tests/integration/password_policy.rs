@@ -38,6 +38,14 @@ const STRICT_RULES: PasswordPolicyRequest = PasswordPolicyRequest {
     not_recently_used: Some(7),
 };
 
+/// Passwords for the `not_recently_used` window scenarios below, each satisfying
+/// [`STRICT_RULES`] and distinct from every other password this fixture's user ever sets.
+const PWD_WINDOW_A: &str = "Ww1!Ww2@Ww3#Ww4$%W";
+const PWD_WINDOW_B: &str = "Xx1!Xx2@Xx3#Xx4$%X";
+const PWD_WINDOW_C: &str = "Yy1!Yy2@Yy3#Yy4$%Y";
+const PWD_WINDOW_D: &str = "Zz1!Zz2@Zz3#Zz4$%Z";
+const PWD_WINDOW_E: &str = "Aa1!Aa2@Aa3#Aa4$%A";
+
 #[tokio::test]
 async fn test_password_policy() -> Result<(), Box<dyn Error>> {
     let fx = Fixture::new().await?;
@@ -121,6 +129,52 @@ async fn test_password_policy() -> Result<(), Box<dyn Error>> {
 
     // the password should not work again - recently used passwords constraint
     fx.reject(&upd_req, "last 7 used passwords").await?;
+
+    // The `not_recently_used` window with N = 2: the new password is compared with exactly the
+    // last 2 used passwords, and only N passwords stay stored.
+    let rules = fx
+        .put_policy(&PasswordPolicyRequest {
+            not_recently_used: Some(2),
+            ..STRICT_RULES
+        })
+        .await?;
+    assert_eq!(rules.not_recently_used, Some(2));
+
+    upd_req.password = Some(PWD_WINDOW_A.to_string());
+    fx.put_user(&upd_req).await?;
+
+    upd_req.password = Some(PWD_WINDOW_B.to_string());
+    fx.put_user(&upd_req).await?;
+
+    // A is still within the last 2 used passwords
+    upd_req.password = Some(PWD_WINDOW_A.to_string());
+    fx.reject(&upd_req, "last 2 used passwords").await?;
+
+    // C pushes A out of the window, so A becomes usable again
+    upd_req.password = Some(PWD_WINDOW_C.to_string());
+    fx.put_user(&upd_req).await?;
+
+    upd_req.password = Some(PWD_WINDOW_A.to_string());
+    fx.put_user(&upd_req).await?;
+
+    // With N = 1 only the most recent password is compared
+    let rules = fx
+        .put_policy(&PasswordPolicyRequest {
+            not_recently_used: Some(1),
+            ..STRICT_RULES
+        })
+        .await?;
+    assert_eq!(rules.not_recently_used, Some(1));
+
+    upd_req.password = Some(PWD_WINDOW_D.to_string());
+    fx.put_user(&upd_req).await?;
+
+    upd_req.password = Some(PWD_WINDOW_E.to_string());
+    fx.put_user(&upd_req).await?;
+
+    // D is older than the last 1 used password, so it is accepted again
+    upd_req.password = Some(PWD_WINDOW_D.to_string());
+    fx.put_user(&upd_req).await?;
 
     // The policy's max length can be set to the hard request limit, which is needed to import a
     // user base from an application that allowed longer passwords than the old 128 policy max.

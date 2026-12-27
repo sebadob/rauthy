@@ -217,12 +217,15 @@ export interface I18n {
     device: {
         accept: string;
         autoRedirectAccount: string;
+        client: string;
         closeWindow: string;
         decline: string;
         desc: string;
         descScopes: string;
+        deviceName: string;
         isAccepted: string;
         isDeclined: string;
+        signedInAs: string;
         submit: string;
         title: string;
         userCode: string;

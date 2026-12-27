@@ -13,6 +13,7 @@ use rauthy_api_types::generic::{
     LoginTimeResponse, PasswordHashTimesRequest, PasswordPolicyRequest, PasswordPolicyResponse,
     SearchParams, SearchParamsType,
 };
+use rauthy_api_types::sessions::SessionResponse;
 use rauthy_common::constants::{
     APP_START, APPLICATION_JSON, CSRF_HEADER, HEADER_ALLOW_ALL_ORIGINS, IDX_LOGIN_TIME,
     PWD_CSRF_HEADER, RAUTHY_VERSION, VARY_ENCODING,
@@ -32,11 +33,13 @@ use rauthy_data::events::event::Event;
 use rauthy_data::ipgeo;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{POW_SERVED, SUSPICIOUS_REQUESTS};
 use rauthy_service::{encryption, suspicious_request_block};
 use semver::Version;
 use std::fmt::Write;
 use std::ops::{Add, Sub};
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, OnceLock};
 use tracing::{error, info, warn};
 use validator::Validate;
@@ -392,6 +395,7 @@ pub async fn post_pow() -> Result<HttpResponse, ErrorResponse> {
     //  aps as well, which is another reason to vote against an IP. If an external backend creates
     //  lots of them and forwards to the UI, we will see the same IP all the time.
     let pow = PowEntity::create().await?;
+    POW_SERVED.fetch_add(1, Ordering::Relaxed);
     Ok(HttpResponse::Ok()
         .insert_header(HEADER_ALLOW_ALL_ORIGINS)
         .body(pow.to_string()))
@@ -421,13 +425,20 @@ pub async fn get_search(
     let limit = i64::from(params.limit.unwrap_or(100));
     match params.ty {
         SearchParamsType::Session => {
-            let res = Session::search(&params.idx, &params.q, limit)
-                .await?
-                .into_iter()
-                // make sure to never leak CSRF tokens
-                .map(|mut s| s.csrf_token = String::default())
+            let sessions = Session::search(&params.idx, &params.q, limit).await?;
+            let resp = sessions
+                .iter()
+                .map(|s| SessionResponse {
+                    id: &s.id,
+                    user_id: s.user_id.as_deref(),
+                    acr: s.acr,
+                    state: rauthy_api_types::sessions::SessionState::from(s.state().unwrap()),
+                    exp: s.exp,
+                    last_seen: s.last_seen,
+                    remote_ip: s.remote_ip.as_deref(),
+                })
                 .collect::<Vec<_>>();
-            Ok(HttpResponse::Ok().json(res))
+            Ok(HttpResponse::Ok().json(resp))
         }
         SearchParamsType::User => {
             let res = User::search(&params.idx, &params.q, limit).await?;
@@ -571,6 +582,10 @@ pub async fn catch_all(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> 
     if vars.log && path.len() > 1 {
         // TODO create a new event type for these? maybe too many events ...?
         warn!("Suspicious request path '{}' from {}", path, ip);
+    }
+
+    if path.len() > 1 && suspicious_request_block::is_scan_target(path) {
+        SUSPICIOUS_REQUESTS.fetch_add(1, Ordering::Relaxed);
     }
 
     if !vars.blacklist.is_zero()

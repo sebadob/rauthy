@@ -1,11 +1,12 @@
 use crate::{ReqPrincipal, content_len_limit, map_auth_step};
 use actix_web::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
-use actix_web::web::{Json, Query};
+use actix_web::web::{Form, Json, Query};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put, web};
 use futures::StreamExt;
 use rauthy_api_types::auth_providers::{
-    ProviderCallbackRequest, ProviderLinkedUserResponse, ProviderLoginRequest,
-    ProviderLookupRequest, ProviderLookupResponse, ProviderRequest, ProviderResponse,
+    ProviderCallbackRequest, ProviderFormPostRequest, ProviderLinkedUserResponse,
+    ProviderLoginRequest, ProviderLookupRequest, ProviderLookupResponse, ProviderRequest,
+    ProviderResponse,
 };
 use rauthy_api_types::generic::LogoParams;
 use rauthy_api_types::users::{LoginResponse, UserResponse};
@@ -13,7 +14,7 @@ use rauthy_common::constants::{HEADER_JSON, PROVIDER_ATPROTO};
 use rauthy_common::language::Language;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::auth_providers::{
-    AuthProvider, AuthProviderLinkCookie, AuthProviderTemplate,
+    AuthProvider, AuthProviderCallbackLink, AuthProviderTemplate,
 };
 use rauthy_data::entity::logos::{Logo, LogoType};
 use rauthy_data::entity::pow::PowEntity;
@@ -21,6 +22,7 @@ use rauthy_data::entity::theme::ThemeCssFull;
 use rauthy_data::entity::users::User;
 use rauthy_data::html::HtmlCached;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::POW_SOLVE_DURATION;
 use rauthy_service::oidc::auth_providers;
 use rauthy_service::oidc::auth_providers::login_start::ProviderLoginStart;
 use spow::pow::Pow;
@@ -85,7 +87,7 @@ pub async fn post_provider(
         ));
     }
 
-    if !payload.use_pkce && payload.client_secret.is_none() {
+    if !payload.use_pkce && payload.client_secret.is_none() && payload.apple.is_none() {
         return Err(ErrorResponse::new(
             ErrorResponseType::BadRequest,
             "Must at least be a confidential client or use PKCE",
@@ -157,6 +159,11 @@ pub async fn post_provider_login(
     payload.validate()?;
 
     let challenge = Pow::validate(&payload.pow)?;
+    if let Some(dur_ms) = payload.pow_solve_dur_ms
+        && dur_ms >= 0
+    {
+        POW_SOLVE_DURATION.record(u64::try_from(dur_ms).unwrap_or(u64::MAX));
+    }
     PowEntity::check_prevent_reuse(challenge.to_string()).await?;
 
     let lang = Language::try_from(&req).unwrap_or_default();
@@ -167,6 +174,33 @@ pub async fn post_provider_login(
         .insert_header((LOCATION, location))
         .cookie(cookie)
         .body(xsrf_token))
+}
+
+/// Return URL for Sign in with Apple
+///
+/// Apple answers with a cross-site `form_post` instead of a redirect. This only forwards the
+/// response to the callback page, which finishes the login.
+#[utoipa::path(
+    post,
+    path = "/providers/form_post",
+    tag = "providers",
+    request_body(
+        content = ProviderFormPostRequest,
+        content_type = "application/x-www-form-urlencoded"
+    ),
+    responses(
+        (status = 303, description = "SeeOther"),
+        (status = 400, description = "BadRequest", body = ErrorResponse),
+    ),
+)]
+#[post("/providers/form_post")]
+pub async fn post_provider_form_post(
+    Form(payload): Form<ProviderFormPostRequest>,
+) -> Result<HttpResponse, ErrorResponse> {
+    let location = auth_providers::form_post::form_post(payload).await?;
+    Ok(HttpResponse::SeeOther()
+        .insert_header((LOCATION, location))
+        .finish())
 }
 
 #[get("/providers/callback")]
@@ -320,7 +354,7 @@ pub async fn put_provider(
         ));
     }
 
-    if !payload.use_pkce && payload.client_secret.is_none() {
+    if !payload.use_pkce && payload.client_secret.is_none() && payload.apple.is_none() {
         return Err(ErrorResponse::new(
             ErrorResponseType::BadRequest,
             "Must at least be a confidential client or use PKCE",
@@ -554,8 +588,21 @@ pub async fn post_provider_link(
     principal: ReqPrincipal,
     Json(payload): Json<ProviderLoginRequest>,
 ) -> Result<HttpResponse, ErrorResponse> {
-    principal.validate_session_auth()?;
+    let session_id = principal.validate_session_auth()?.id.clone();
     payload.validate()?;
+
+    if let Some(dur_ms) = payload.pow_solve_dur_ms
+        && dur_ms >= 0
+    {
+        POW_SOLVE_DURATION.record(u64::try_from(dur_ms).unwrap_or(u64::MAX));
+    }
+
+    if payload.provider_id != provider_id.as_str() {
+        return Err(ErrorResponse::new(
+            ErrorResponseType::BadRequest,
+            "provider id mismatch",
+        ));
+    }
 
     let user_id = principal.user_id()?.to_string();
     let user = User::find(user_id).await?;
@@ -568,20 +615,18 @@ pub async fn post_provider_link(
         ));
     }
 
-    // set an encrypted cookie with the provider_id + user_id / email
-    let link_cookie = AuthProviderLinkCookie {
-        provider_id: provider_id.into_inner(),
+    // The link intent is bound to this user and session inside the single-use callback.
+    let link = AuthProviderCallbackLink {
         user_id: user.id,
-        user_email: user.email,
+        session_id,
     };
 
     // directly redirect to the provider login page
     let (login_cookie, xsrf_token, location) =
-        auth_providers::login_start::login_start(payload, ProviderLoginStart::Link).await?;
+        auth_providers::login_start::login_start(payload, ProviderLoginStart::Link(link)).await?;
 
     Ok(HttpResponse::Accepted()
         .insert_header((LOCATION, location))
         .cookie(login_cookie)
-        .cookie(link_cookie.build_cookie()?)
         .body(xsrf_token))
 }

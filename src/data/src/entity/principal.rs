@@ -674,7 +674,7 @@ mod tests {
         assert!(principal(&["user", "rauthy_admin:dev"]).is_group_admin());
         assert!(principal(&["rauthy_admin:*"]).is_group_admin());
         // a full admin is NOT a group admin via this check (no colon)
-        assert!(!principal(&["rauthy_admin"]).is_group_admin());
+        assert!(!principal(&[RAUTHY_ADMIN_ROLE]).is_group_admin());
         assert!(!principal(&["user", "admin"]).is_group_admin());
         assert!(!principal(&[]).is_group_admin());
     }
@@ -735,7 +735,7 @@ mod tests {
     fn test_escalation_guard_cannot_manage_full_admin() {
         let p = principal(&["rauthy_admin:dev"]);
         // target is in a managed group, but is itself a full rauthy_admin -> denied
-        assert!(!p.group_admin_can_manage(["rauthy_admin", "user"], ["dev"]));
+        assert!(!p.group_admin_can_manage([RAUTHY_ADMIN_ROLE, "user"], ["dev"]));
     }
 
     #[test]
@@ -767,7 +767,7 @@ mod tests {
         let p = principal(&["rauthy_admin:*"]);
         assert!(p.group_admin_can_manage(["user"], ["whatever"]));
         // but still never another admin
-        assert!(!p.group_admin_can_manage(["rauthy_admin"], ["whatever"]));
+        assert!(!p.group_admin_can_manage([RAUTHY_ADMIN_ROLE], ["whatever"]));
         assert!(!p.group_admin_can_manage(["rauthy_admin:dev"], ["whatever"]));
     }
 
@@ -777,13 +777,13 @@ mod tests {
 
     #[test]
     fn test_change_guard_noop_for_full_admin() {
-        let p = principal(&["rauthy_admin"]);
+        let p = principal(&[RAUTHY_ADMIN_ROLE]);
         // a full admin may change anything, incl. roles
         assert!(
             p.validate_group_admin_user_change(
                 ["user"],
                 ["dev"],
-                &s(&["rauthy_admin"]),
+                &s(&[RAUTHY_ADMIN_ROLE]),
                 &s(&["ops"])
             )
             .is_ok()
@@ -909,9 +909,9 @@ mod tests {
 
     #[test]
     fn test_create_guard_noop_for_full_admin() {
-        let p = principal(&["rauthy_admin"]);
+        let p = principal(&[RAUTHY_ADMIN_ROLE]);
         assert!(
-            p.validate_group_admin_user_create(&s(&["rauthy_admin"]), None)
+            p.validate_group_admin_user_create(&s(&[RAUTHY_ADMIN_ROLE]), None)
                 .is_ok()
         );
     }
@@ -925,7 +925,7 @@ mod tests {
 
         // target is itself an admin -> 403 with the clearer message
         let err = p
-            .validate_group_admin_can_view(["rauthy_admin"], ["dev"])
+            .validate_group_admin_can_view([RAUTHY_ADMIN_ROLE], ["dev"])
             .unwrap_err();
         assert_eq!(err.error, ErrorResponseType::Forbidden);
         assert!(err.message.contains("another Admin"));
@@ -948,10 +948,10 @@ mod tests {
 
     #[test]
     fn test_view_gate_noop_for_full_admin() {
-        let p = principal(&["rauthy_admin"]);
+        let p = principal(&[RAUTHY_ADMIN_ROLE]);
         // a full admin sees everything, even another admin
         assert!(
-            p.validate_group_admin_can_view(["rauthy_admin"], ["whatever"])
+            p.validate_group_admin_can_view([RAUTHY_ADMIN_ROLE], ["whatever"])
                 .is_ok()
         );
     }
@@ -960,7 +960,7 @@ mod tests {
     fn test_manage_gate_admin_target_message() {
         let p = principal(&["rauthy_admin:dev"]);
         let err = p
-            .validate_group_admin_can_manage(["rauthy_admin"], ["dev"])
+            .validate_group_admin_can_manage([RAUTHY_ADMIN_ROLE], ["dev"])
             .unwrap_err();
         assert_eq!(err.error, ErrorResponseType::Forbidden);
         assert!(err.message.contains("another Admin"));
@@ -1007,9 +1007,9 @@ mod tests {
         // an admin target can never be managed, even with a managed group present
         let err = p
             .validate_group_admin_can_manage_change(
-                ["rauthy_admin"],
+                [RAUTHY_ADMIN_ROLE],
                 ["dev"],
-                &s(&["rauthy_admin"]),
+                &s(&[RAUTHY_ADMIN_ROLE]),
                 &s(&["dev"]),
             )
             .unwrap_err();
@@ -1045,7 +1045,7 @@ mod tests {
 
     #[test]
     fn test_scoped_groups_noop_for_full_admin() {
-        let p = principal(&["rauthy_admin"]);
+        let p = principal(&[RAUTHY_ADMIN_ROLE]);
         // full admin: submitted set is taken verbatim
         let out = p.group_admin_scoped_groups(["ops"], &s(&["dev", "sales"]));
         assert_eq!(out, s(&["dev", "sales"]));

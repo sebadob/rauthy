@@ -10,6 +10,7 @@ mod clients;
 pub mod generated_secrets;
 mod groups;
 mod jwks;
+mod prune;
 mod rauthy_admin;
 mod roles;
 mod scopes;
@@ -124,7 +125,8 @@ pub async fn migrate_init_prod() -> Result<(), ErrorResponse> {
 }
 
 /// Re-applies the bootstrap groups, roles, scopes and clients against an already initialized
-/// database. Missing entries are created, changed ones updated, nothing is deleted.
+/// database. Missing entries are created, changed ones updated. Entries listed in `managed.json`
+/// that are gone from their data file are deleted afterward.
 async fn reconcile() -> Result<(), ErrorResponse> {
     info!("Reconciling bootstrap data");
 
@@ -134,11 +136,18 @@ async fn reconcile() -> Result<(), ErrorResponse> {
     let roles = roles::load().await?;
     let scopes = scopes::load().await?;
     let clients = clients::load().await?;
+    let prune = prune::load()
+        .await?
+        .map(|managed| managed.to_prune(&clients, &groups, &roles, &scopes));
 
     groups::reconcile(groups).await?;
     roles::reconcile(roles).await?;
     scopes::reconcile(scopes).await?;
     clients::reconcile(clients).await?;
+
+    if let Some(prune) = prune {
+        prune.execute().await?;
+    }
 
     Ok(())
 }

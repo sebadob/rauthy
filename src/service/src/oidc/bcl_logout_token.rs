@@ -3,7 +3,7 @@ use cryptr::utils::secure_random_alnum;
 use rauthy_api_types::oidc::Audience;
 use rauthy_common::utils::{base64_url_no_pad_decode, base64_url_no_pad_decode_buf};
 use rauthy_data::entity::auth_providers::AuthProvider;
-use rauthy_data::entity::jwk::{JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg};
+use rauthy_data::entity::jwk::{JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, RemoteJwks};
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{JwtCommonClaims, JwtLogoutClaims, JwtTokenType};
@@ -92,6 +92,7 @@ impl LogoutToken<'_> {
                 // a logout token carries no authentication context of its own
                 auth_time: None,
                 amr: None,
+                acr: None,
                 typ: self.typ.clone().unwrap_or(JwtTokenType::Logout),
                 azp: self.aud,
                 scope: None,
@@ -129,12 +130,6 @@ impl LogoutToken<'_> {
                     "invalid / unknown `issuer` for the given `logout_token`",
                 )
             })?;
-        if provider.jwks_endpoint.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "this provider has no configured `jwks_endpoint` for token validation",
-            ));
-        }
 
         if slf.aud != provider.client_id {
             return Err(ErrorResponse::new(
@@ -143,13 +138,12 @@ impl LogoutToken<'_> {
             ));
         }
 
-        // If we get here, the token we received seems to come from an actual configured upstream
-        // auth provider, and we can try to fetch the public key and validate the signature.
-        // Caching tokens by `jti` would be a waste of resources at this point.
+        // If we get here, the `iss` of the token matches a configured upstream auth provider, and
+        // we can try to fetch the public key and validate the signature. Caching tokens by `jti`
+        // would be a waste of resources at this point.
 
         // validates signature
-        let jwk =
-            JWKSPublicKey::fetch_remote(provider.jwks_endpoint.as_ref().unwrap(), kid).await?;
+        let jwk = JWKSPublicKey::fetch_remote(&RemoteJwks::try_from(&provider)?, &kid).await?;
         // EdDSA (RFC 8812) and Ed25519 (RFC 9864) name the same OKP key family, so both
         // spellings must validate against JWKs of that family.
         if !jwk.alg.as_ref().is_some_and(|a| a.is_compatible_with(&alg)) {

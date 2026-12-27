@@ -26,6 +26,7 @@ const RES_CLIENT_FAVICON: u32 = 32;
 const RES_PROVIDER_LOGO: u32 = 20;
 // The default height for any logo how it will be saved for possible later use
 const RES_LATER_USE: u32 = 128;
+const MAX_SIZE_SVG: usize = 16 * 1024;
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, postgres_types::FromSql)]
 #[serde(rename_all = "lowercase")]
@@ -641,6 +642,12 @@ impl Logo {
     }
 
     pub fn sanitize_svg(source: &mut [u8]) -> Result<Vec<u8>, ErrorResponse> {
+        if source.len() > MAX_SIZE_SVG {
+            return Err(ErrorResponse::bad_request(format!(
+                "SVG size limit is {MAX_SIZE_SVG}"
+            )));
+        }
+
         let mut filter = svg_hush::Filter::new();
         filter.set_data_url_filter(data_url_filter::allow_standard_images);
 

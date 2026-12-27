@@ -12,7 +12,7 @@ use cryptr::utils::secure_random_alnum;
 use hiqlite::macros::params;
 use rauthy_api_types::users::UserValuesRequest;
 use rauthy_common::is_hiqlite;
-use rauthy_common::password_hasher::HashPassword;
+use rauthy_common::password_hasher::hash_password;
 use rauthy_common::utils::new_store_id;
 use rauthy_error::ErrorResponse;
 use tracing::info;
@@ -55,7 +55,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
 
         let id = user.id.unwrap_or_else(new_store_id);
         let password = match user.password {
-            UserPassword::Plain(plain) => HashPassword::hash_password(plain).await?,
+            UserPassword::Plain(plain) => hash_password(plain).await?,
             UserPassword::Argon2ID(hash) => hash,
             UserPassword::Generate => {
                 let mut plain = secure_random_alnum(64);
@@ -73,7 +73,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
                     plain.zeroize();
                     return Err(err);
                 }
-                HashPassword::hash_password(plain).await?
+                hash_password(plain).await?
             }
         };
 

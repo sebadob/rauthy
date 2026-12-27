@@ -49,8 +49,10 @@ config or via the clients API:
   independent of any `resource` parameter. This is handy for less capable clients or IoT devices
   that cannot send a `resource` parameter but still need a fixed audience.
 
-The final access-token `aud` is the client id, plus every `default_aud` entry, plus the granted
-`resource` (de-duplicated).
+Without a granted `resource`, the final access-token `aud` is the client id plus every `default_aud`
+entry (de-duplicated). When a `resource` is granted, the client id leaves `aud` and moves to a
+dedicated `client_id` claim on the access token, so `aud` is restricted to every `default_aud`
+entry plus the granted `resource` (de-duplicated) and the audience stays exactly what was requested.
 
 ## The `aud` claim shape
 

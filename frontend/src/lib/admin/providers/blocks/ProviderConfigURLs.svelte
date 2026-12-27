@@ -13,7 +13,7 @@
         issuer: string;
         authorizationEndpoint: string;
         tokenEndpoint: string;
-        userinfoEndpoint: string;
+        userinfoEndpoint?: string;
         inputWidth: string;
         disabled?: boolean;
     } = $props();
@@ -51,14 +51,15 @@
     width={inputWidth}
     {disabled}
 />
-<Input
-    typ="url"
-    bind:value={userinfoEndpoint}
-    autocomplete="off"
-    label="Userinfo Endpoint"
-    placeholder="Userinfo Endpoint"
-    required
-    pattern={PATTERN_URI}
-    width={inputWidth}
-    {disabled}
-/>
+{#if userinfoEndpoint || !disabled}
+    <Input
+        typ="url"
+        bind:value={userinfoEndpoint}
+        autocomplete="off"
+        label="Userinfo Endpoint"
+        placeholder="Userinfo Endpoint"
+        pattern={PATTERN_URI}
+        width={inputWidth}
+        {disabled}
+    />
+{/if}

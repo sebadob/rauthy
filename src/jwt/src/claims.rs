@@ -25,7 +25,8 @@ pub struct JwtCommonClaims<'a> {
     pub auth_time: Option<i64>,
     #[serde(borrow, skip_serializing_if = "Option::is_none")]
     pub amr: Option<Vec<&'a str>>,
-    // pub nonce: Option<&'a str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acr: Option<u8>,
     pub typ: JwtTokenType,
     pub azp: &'a str,
     #[serde(borrow, skip_serializing_if = "Option::is_none")]
@@ -43,7 +44,6 @@ pub struct AddressClaim<'a> {
     pub street_address: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locality: Option<&'a str>,
-    // pub region: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub postal_code: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +126,7 @@ pub struct JwtAccessClaims<'a> {
     // pub scope: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_origins: Option<Vec<&'a str>>,
+    pub client_id: &'a str,
     // user part
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<&'a str>,
@@ -215,6 +216,8 @@ pub struct JwtIdJagClaims<'a> {
     pub auth_time: i64,
     pub amr: &'a [&'a str],
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub acr: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cnf: Option<JktClaim<'a>>,
@@ -276,6 +279,7 @@ pub const RESERVED_ROOT_CLAIMS: &[&str] = &[
     "did",
     "cnf",
     "allowed_origins",
+    "client_id",
     "roles",
     "groups",
     "custom",
@@ -385,6 +389,9 @@ pub enum JwtAmrValue {
     Pwd,
     Mfa,
     Otp,
+    Passkey,
+    Uv,
+    Hwk,
 }
 
 impl FromStr for JwtAmrValue {
@@ -395,6 +402,9 @@ impl FromStr for JwtAmrValue {
             "pwd" => Self::Pwd,
             "mfa" => Self::Mfa,
             "otp" => Self::Otp,
+            "passkey" => Self::Passkey,
+            "uv" => Self::Uv,
+            "hwk" => Self::Hwk,
             _ => {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
@@ -414,11 +424,14 @@ impl Display for JwtAmrValue {
 
 impl JwtAmrValue {
     #[must_use]
-    pub fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::Pwd => "pwd",
             Self::Mfa => "mfa",
             Self::Otp => "otp",
+            Self::Passkey => "passkey",
+            Self::Uv => "uv",
+            Self::Hwk => "hwk",
         }
     }
 }
@@ -444,6 +457,7 @@ mod tests {
             sub: Some("user-id"),
             auth_time: Some(1_700_000_000),
             amr: Some(vec!["pwd"]),
+            acr: None,
             typ: JwtTokenType::Bearer,
             azp: "client-id",
             scope: Some(Cow::Borrowed("openid profile oap")),
@@ -485,6 +499,7 @@ mod tests {
         let claims = JwtAccessClaims {
             common: common(),
             allowed_origins: None,
+            client_id: "client-id",
             email: Some("a@b.c"),
             email_verified: Some(true),
             roles: None,
@@ -522,6 +537,7 @@ mod tests {
         let claims = JwtAccessClaims {
             common: common(),
             allowed_origins: None,
+            client_id: "client-id",
             email: Some("a@b.c"),
             email_verified: Some(true),
             roles: None,
@@ -549,6 +565,7 @@ mod tests {
             "custom",
             "scope",
             "azp",
+            "client_id",
             "typ",
             "auth_time",
             "amr",
@@ -562,6 +579,7 @@ mod tests {
         assert_eq!(c.get("department").unwrap(), &json!("eng"));
         // borrowed fields survived flatten-based deserialization
         assert_eq!(back.email, Some("a@b.c"));
+        assert_eq!(back.client_id, "client-id");
         assert_eq!(back.common.iss, "https://auth.example.com");
     }
 
@@ -654,6 +672,7 @@ mod tests {
         let mut emitted = JwtAccessClaims {
             common: common(),
             allowed_origins: None,
+            client_id: "client-id",
             email: None,
             email_verified: None,
             roles: None,

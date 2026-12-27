@@ -13,6 +13,7 @@ use validator::Validate;
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthProviderType {
+    Apple,
     Custom,
     GitHub,
     Google,
@@ -59,6 +60,20 @@ pub struct ClaimMapping {
     pub target: String,
 }
 
+/// Apple has no static client secret, it is signed with this key instead. No `Debug`, because it
+/// would print the key.
+#[derive(Deserialize, Validate, ToSchema)]
+pub struct ProviderAppleRequest {
+    /// Validation: `[a-zA-Z0-9]`, max length is 48
+    #[validate(length(max = 48), regex(path = "*RE_ALNUM", code = "[a-zA-Z0-9]"))]
+    pub team_id: String,
+    /// Validation: `[a-zA-Z0-9]`, max length is 48
+    #[validate(length(max = 48), regex(path = "*RE_ALNUM", code = "[a-zA-Z0-9]"))]
+    pub key_id: String,
+    /// The content of the `.p8` file. Write-only, omit it on an update to keep the stored key.
+    pub private_key: Option<String>,
+}
+
 #[derive(Deserialize, Validate, ToSchema)]
 pub struct ProviderRequest {
     /// Validation: `[\p{L}\p{M}\p{N}\p{Zs}()._-]{2,128}`
@@ -79,9 +94,11 @@ pub struct ProviderRequest {
     /// Validation: `[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]`
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]"))]
     pub token_endpoint: String,
+    /// Optional: a provider that puts all needed claims into its `id_token` does not need it.
+    ///
     /// Validation: `[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]`
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]"))]
-    pub userinfo_endpoint: String,
+    pub userinfo_endpoint: Option<String>,
     /// Validation: `[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]`
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]"))]
     pub jwks_endpoint: Option<String>,
@@ -103,6 +120,10 @@ pub struct ProviderRequest {
     /// Validation: max length is 256
     #[validate(length(max = 256))]
     pub client_secret: Option<String>,
+    /// Mandatory for the type `apple`, instead of a `client_secret`. The issuer and endpoints of
+    /// the request are ignored for this type, because Rauthy looks them up at Apple.
+    #[validate(nested)]
+    pub apple: Option<ProviderAppleRequest>,
     /// Validation: `[a-zA-Z0-9-_/:\s*]{0,512}`
     #[validate(regex(path = "*RE_SCOPE_SPACE", code = "[a-zA-Z0-9-_/:\\s*]{0,512}"))]
     pub scope: String,
@@ -119,18 +140,6 @@ pub struct ProviderRequest {
         code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%@^ ]{1,128}"
     ))]
     pub admin_claim_value: Option<String>,
-    /// Validation: `[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%@[]{}<>"|; ]{1,256}`
-    #[validate(regex(
-        path = "*RE_JSON_PATH",
-        code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%@[]{}<>\"|; ]{1,256}"
-    ))]
-    pub mfa_claim_path: Option<String>,
-    /// Validation: `[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%@^ ]{1,128}`
-    #[validate(regex(
-        path = "*RE_CLAIM_VALUE",
-        code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%@^ ]{1,128}"
-    ))]
-    pub mfa_claim_value: Option<String>,
 
     /// Claim mappings to local roles and groups. Each rule is validated with its own rules; the
     /// rule cap is `CLAIM_MAPPINGS_MAX_RULES` and is checked at config save, where the message
@@ -204,6 +213,8 @@ pub struct ProviderLoginRequest {
         code = "^[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]{2,128}$"
     ))]
     pub pow: String,
+    /// Optional client-side PoW solve duration in milliseconds, recorded as a metric only.
+    pub pow_solve_dur_ms: Option<i64>,
 
     // values for the callback from upstream
     /// Validation: `[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]`
@@ -231,6 +242,17 @@ pub struct ProviderLoginRequest {
     pub consent: Option<LoginConsent>,
 }
 
+/// The authorization response of Apple. Validated by hand, because the errors of `validator` would
+/// print the `code`.
+#[derive(Deserialize, ToSchema)]
+pub struct ProviderFormPostRequest {
+    pub state: String,
+    pub code: Option<String>,
+    pub error: Option<String>,
+    /// JSON with the name of the user
+    pub user: Option<String>,
+}
+
 #[derive(Deserialize, Validate, ToSchema)]
 pub struct ProviderLookupRequest {
     /// Validation: `[a-zA-Z0-9,.:/_\-&?=~#!$'()*+%]`
@@ -239,6 +261,12 @@ pub struct ProviderLookupRequest {
     /// Validation: `[a-zA-Z0-9,.:/_\-&?=~#!$'()*+%]`
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]"))]
     pub metadata_url: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ProviderAppleResponse {
+    pub team_id: String,
+    pub key_id: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -251,17 +279,16 @@ pub struct ProviderResponse {
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
-    pub userinfo_endpoint: String,
+    pub userinfo_endpoint: Option<String>,
     pub jwks_endpoint: Option<String>,
 
     pub client_id: String,
     pub client_secret: Option<String>,
+    pub apple: Option<ProviderAppleResponse>,
     pub scope: String,
 
     pub admin_claim_path: Option<String>,
     pub admin_claim_value: Option<String>,
-    pub mfa_claim_path: Option<String>,
-    pub mfa_claim_value: Option<String>,
     /// Claim mappings to local roles and groups.
     pub claim_mappings: Vec<ClaimMapping>,
 
@@ -286,7 +313,7 @@ pub struct ProviderLookupResponse {
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
-    pub userinfo_endpoint: String,
+    pub userinfo_endpoint: Option<String>,
     pub jwks_endpoint: Option<String>,
     pub scope: String,
     pub use_pkce: bool,

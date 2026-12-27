@@ -27,9 +27,11 @@
   - [Tuning](config/tuning.md)
 
 - [Authentication Providers](auth_providers/index.md)
+  - [Apple](./auth_providers/apple.md)
   - [GitHub](./auth_providers/github.md)
 
 - [Working with Rauthy](work/index.md)
+  - [OIDC Basics](work/oidc_basics.md)
   - [API Keys](work/api_keys.md)
   - [Custom Scopes and Attributes](work/custom_scopes_attributes.md)
   - [Delegated Group Admins](work/group_admins.md)

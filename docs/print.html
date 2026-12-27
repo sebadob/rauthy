@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-530c8c45.js";
+            window.path_to_searchindex_js = "searchindex-4ace3e51.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-a3da8eef.js"></script>
+        <script src="toc-bc173cd5.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -409,7 +409,7 @@ the <a href="#minimal-production-config">Minimal Production Config</a>.</p>
 <p>For getting a first look at Rauthy, you can start it with docker (or any other container runtime) on
 your localhost. The image contains a basic default config which is sufficient for local testing
 (don’t use it in production, it contains hardcoded secrets).</p>
-<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.4
+<pre><code>docker run -it --rm -e LOCAL_TEST=true -p 8443:8443 ghcr.io/sebadob/rauthy:0.38.5
 </code></pre>
 <blockquote class="blockquote-tag blockquote-tag-warning">
 <p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Warning</p>
@@ -443,7 +443,7 @@ a minimal setup that is able to send E-Mails. The easiest way (works on localhos
       - "1080:1080"
 
   rauthy:
-    image: ghcr.io/sebadob/rauthy:0.38.4
+    image: ghcr.io/sebadob/rauthy:0.38.5
     environment:
       - LOCAL_TEST=true
       - SMTP_URL=mailcrab
@@ -550,7 +550,7 @@ the <a href="#production-config">Production Config</a> section.</p>
     -v $(pwd)/rauthy/data:/app/data \
     -p 8443:8443 \
     --name rauthy \
-    ghcr.io/sebadob/rauthy:0.38.4
+    ghcr.io/sebadob/rauthy:0.38.5
 </code></pre>
 <ul>
 <li><code>-v $(pwd)/rauthy/config.toml:/app/config.toml</code> mounts the config in the correct place</li>
@@ -792,7 +792,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: rauthy
-          image: ghcr.io/sebadob/rauthy:0.38.4
+          image: ghcr.io/sebadob/rauthy:0.38.5
           securityContext:
             capabilities:
               drop:
@@ -1252,7 +1252,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.4
+    image: ghcr.io/sebadob/rauthy:0.38.5
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -1422,7 +1422,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.4
+    image: ghcr.io/sebadob/rauthy:0.38.5
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -3967,7 +3967,8 @@ every start, and not only against an empty database:</p>
 reconcile = false
 </code></pre>
 <ul>
-<li>Missing entries are created, changed entries are updated, nothing is deleted.</li>
+<li>Missing entries are created, changed entries are updated. Nothing is deleted, unless it is listed
+in <code>managed.json</code> (see below).</li>
 <li>Clients match by <code>id</code>. Groups, roles and scopes match by <code>id</code> if given, otherwise by <code>name</code>, so
 only entries with an <code>id</code> can be renamed. Renames propagate to users and clients.</li>
 <li>Client values not covered by the bootstrap format (custom claims, <code>allowed_resources</code>,
@@ -3980,6 +3981,35 @@ user attributes and auth providers.</li>
 <li>Files are parsed and validated first. A client or scope that refers to a scope or user attribute
 that doesn’t exist stops the startup partway through. Fix the file and restart to finish.</li>
 <li>Only the primary node (<code>node_id = 1</code>) reconciles. Changes need a restart.</li>
+</ul>
+<h4 id="deleting-removed-entries"><a class="header" href="#deleting-removed-entries">Deleting removed entries</a></h4>
+<p>To have an entry deleted once you remove it from its file, list it in a <code>managed.json</code> inside
+<code>bootstrap_dir</code>:</p>
+<pre><code class="language-json">{
+  "clients": ["my-app", "old-app"],
+  "groups": ["admins"],
+  "roles": ["viewer"],
+  "scopes": ["custom"]
+}
+</code></pre>
+<ul>
+<li>On every start with <code>reconcile = true</code>, an entry that is listed here, but no longer in its data
+file (<code>clients.json</code>, <code>groups.json</code>, <code>roles.json</code>, <code>scopes.json</code>), is deleted. Each deletion is
+logged.</li>
+<li>Entries are client ids, and for groups, roles and scopes their <code>id</code> or <code>name</code>. An entry is only
+deleted if neither matches anything in the data file, so a name you listed before you added an
+<code>id</code> never deletes the renamed entry. In the database, it is looked up by <code>id</code> first, then by
+<code>name</code>.</li>
+<li>Anything not listed is never touched, so entries created in the Admin UI and the files can
+coexist. Without <code>managed.json</code>, nothing is ever deleted. There is no extra config switch.</li>
+<li>Rauthy only reads this file and never writes it, so it works with read-only mounts and several
+replicas, and you can generate it in CI.</li>
+<li>Deletions do the same as in the Admin UI: a deleted group or role is removed from all users, a
+deleted scope from all clients, and SCIM clients are told about deleted groups. A deleted client
+gets no backchannel logout, its sessions are just removed.</li>
+<li>The file is checked before the first write. It is rejected if it lists the <code>rauthy</code> client, the
+<code>rauthy_admin</code> role or a default OIDC scope, or an entry type whose data file does not exist. To
+delete all entries of a type, keep its file with an empty array <code>[]</code>.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="database-migrations"><a class="header" href="#database-migrations">Database Migrations</a></h1>
@@ -4564,6 +4594,202 @@ page.</p>
 <h1 id="working-with-rauthy"><a class="header" href="#working-with-rauthy">Working with Rauthy</a></h1>
 <p>This section will describe a few things you should now when working with Rauthy</p>
 <div style="break-before: page; page-break-before: always;"></div>
+<h1 id="oidc-basics"><a class="header" href="#oidc-basics">OIDC Basics</a></h1>
+<p>OpenID Connect (OIDC) is a superset of OAuth 2.0. On top of OAuth, it adds the <code>id_token</code> and the
+user-specific information that comes with it, such as the userinfo endpoint and standard claims.
+Rauthy is the provider and your application is the client. In the usual <code>authorization_code</code> flow,
+the client redirects the browser to Rauthy. Once the user signs in, Rauthy redirects the browser
+back to the application with a short-lived code. The client exchanges it for an ID token that
+identifies the user and an access token for API calls.</p>
+<h2 id="oidc-discovery-and-endpoints"><a class="header" href="#oidc-discovery-and-endpoints">OIDC Discovery and Endpoints</a></h2>
+<p>Most applications only need the issuer <code>https://&lt;PUB_URL&gt;/auth/v1/</code> to discover the endpoints.
+Replace <code>&lt;PUB_URL&gt;</code> with the public hostname of your Rauthy instance, including the port if needed.
+If the application asks for a discovery URL, use the one for the protocol it supports.</p>
+<ul>
+<li><strong>OIDC Discovery</strong> is available at <code>https://&lt;PUB_URL&gt;/auth/v1/.well-known/openid-configuration</code>
+and <code>https://&lt;PUB_URL&gt;/.well-known/openid-configuration</code>.</li>
+<li><strong>OAuth 2.0 Authorization Server Metadata</strong> (RFC 8414) is available at
+<code>https://&lt;PUB_URL&gt;/.well-known/oauth-authorization-server/auth/v1</code>,
+<code>https://&lt;PUB_URL&gt;/auth/v1/.well-known/oauth-authorization-server</code> and
+<code>https://&lt;PUB_URL&gt;/.well-known/oauth-authorization-server</code>.</li>
+</ul>
+<p>To test discovery, substitute your own issuer below. The check should print <code>true</code>.</p>
+<pre><code class="language-bash">issuer='https://auth.example.com/auth/v1/'
+curl -fsS "${issuer}.well-known/openid-configuration" | jq -e --arg issuer "$issuer" '
+  .issuer == $issuer and .authorization_endpoint == ($issuer + "oidc/authorize") and
+  .token_endpoint == ($issuer + "oidc/token")'
+</code></pre>
+<p>For manual configuration, append each path to <code>https://&lt;PUB_URL&gt;/auth/v1/oidc/</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Path</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td><code>authorize</code></td><td>Start login in the browser</td></tr>
+<tr><td><code>token</code></td><td>Exchange a code or another grant for tokens</td></tr>
+<tr><td><code>userinfo</code></td><td>Fetch user claims with an access token</td></tr>
+<tr><td><code>certs</code></td><td>Fetch public keys to verify signatures (JWKS)</td></tr>
+<tr><td><code>logout</code></td><td>End the user session</td></tr>
+<tr><td><code>introspect</code></td><td>Check whether a token is active</td></tr>
+<tr><td><code>token/revoke</code></td><td>Revoke a token</td></tr>
+<tr><td><code>device</code></td><td>Start device authorization</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="confidential-vs-non-confidential-public-clients"><a class="header" href="#confidential-vs-non-confidential-public-clients">Confidential vs. Non-Confidential (Public) Clients</a></h2>
+<p>Can the part of your application that exchanges the code keep a secret? Anyone who downloads a
+browser bundle, native app or CLI can extract a secret embedded in it.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Setting</th><th>Confidential</th><th>Public</th></tr>
+</thead>
+<tbody>
+<tr><td>Examples</td><td>Server-side web app, backend service, reverse proxy</td><td>SPA, mobile or desktop app, CLI</td></tr>
+<tr><td><code>client_secret</code></td><td>Stored on the server</td><td>None</td></tr>
+<tr><td><code>token_endpoint_auth_method</code></td><td><code>client_secret_basic</code> or <code>client_secret_post</code></td><td><code>none</code></td></tr>
+<tr><td>PKCE</td><td><code>S256</code> recommended</td><td>Required, prefer <code>S256</code></td></tr>
+<tr><td><code>client_credentials</code>, <code>token_exchange</code>, LDAP service binds</td><td>Supported</td><td>Unavailable</td></tr>
+</tbody>
+</table>
+</div>
+<blockquote class="blockquote-tag blockquote-tag-tip">
+<p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"></path></svg>Tip</p>
+<p>If your application has a server-side backend that asks for a Client Secret, choose a confidential
+client. For a browser or native app without a backend to hold the secret, uncheck
+<strong>Confidential</strong> and keep <code>S256</code> enabled. Browser clients often need <strong>Allowed Origins</strong> as well.</p>
+</blockquote>
+<p>Rauthy generates a 64-character secret for a confidential client and stores it encrypted. The client
+sends it to the token and revocation endpoints using HTTP Basic (<code>client_secret_basic</code>)
+or in the request body (<code>client_secret_post</code>).</p>
+<h2 id="creating-a-new-oidc-client"><a class="header" href="#creating-a-new-oidc-client">Creating a New OIDC Client</a></h2>
+<ol>
+<li>In the Admin UI, open <strong>Clients</strong> → <strong>Add New</strong>.</li>
+<li>Choose a <strong>Client ID</strong>, e.g. <code>my-app</code>. You cannot change it later. Optionally set a
+<strong>Client Name</strong> for the login page.</li>
+<li><strong>Confidential</strong> is checked by default. Uncheck it for a public client.</li>
+<li>In <strong>Redirect URIs</strong>, enter the exact callback URL from the application, e.g.
+<code>https://app.example.com/oidc/callback</code>. Rauthy supports a trailing <code>*</code> wildcard, but prefer
+exact URLs. Native apps can use RFC 8252 private-use schemes such as
+<code>com.example.app:/oauth2redirect</code> or <code>app.immich:///oauth-callback</code>.</li>
+<li>Optionally add <strong>Post Logout Redirect URIs</strong> for the return to the application after logout.</li>
+<li>Save and open the client. For a confidential client, copy the <strong>Client Secret</strong> under
+<strong>Login</strong> → <strong>Client Credentials</strong>. Configure the application with the issuer, Client ID and,
+if applicable, the secret. Try signing in before changing any other settings.</li>
+</ol>
+<blockquote class="blockquote-tag blockquote-tag-note">
+<p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path></svg>Note</p>
+<p>New clients are enabled with only <code>authorization_code</code> and require <code>S256</code> PKCE. Codes expire after
+60 seconds. Access and ID tokens use <code>EdDSA</code> and expire after 1800 seconds. <strong>Allowed Scopes</strong>
+contains <code>openid</code>, <code>email</code>, <code>profile</code> and <code>groups</code>. Only <code>openid</code> is in <strong>Default Scopes</strong>.</p>
+</blockquote>
+<p>For declarative JSON provisioning, see <a href="#bootstrapping">Bootstrapping</a>. For decentralized
+setups and Dynamic Client Registration, see <a href="#ephemeral-clients">Ephemeral Clients</a>.</p>
+<h2 id="client-configuration-reference"><a class="header" href="#client-configuration-reference">Client Configuration Reference</a></h2>
+<h3 id="general"><a class="header" href="#general">General</a></h3>
+<p><strong>Client Name</strong>, <strong>URI</strong> and <strong>Contact</strong> provide information on the login page. Uncheck <strong>Enabled</strong>
+to disable the client. <strong>Force MFA</strong> requires multi-factor authentication for interactive login.
+<strong>Login Group Prefix</strong> (<code>restrict_group_prefix</code>) restricts login to users in at least one group
+whose name starts with the prefix. For example, <code>app:</code> matches both <code>app:users</code> and <code>app:admins</code>.</p>
+<h3 id="login"><a class="header" href="#login">Login</a></h3>
+<p><strong>Authentication Flows</strong> controls which grants the client can use. Enable only the ones it needs.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Flow</th><th>Use</th></tr>
+</thead>
+<tbody>
+<tr><td><code>authorization_code</code></td><td>Sign in through a browser and exchange the code for tokens.</td></tr>
+<tr><td><code>refresh_token</code></td><td>Renew tokens without another interactive login.</td></tr>
+<tr><td><code>device_code</code></td><td>Sign in on a <em>headless</em> device, e.g. a TV or CLI, by approving the login on another device. If a device supports <code>authorization_code</code>, always prefer that.</td></tr>
+<tr><td><code>client_credentials</code></td><td>Authenticate a service without a user. Confidential clients only.</td></tr>
+<tr><td><code>password</code></td><td>Submit the user’s credentials directly. Avoid this for new clients.</td></tr>
+<tr><td><code>token_exchange</code></td><td>Exchange an existing token for another. Confidential clients only.</td></tr>
+</tbody>
+</table>
+</div>
+<blockquote class="blockquote-tag blockquote-tag-caution">
+<p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M4.47.22A.749.749 0 0 1 5 0h6c.199 0 .389.079.53.22l4.25 4.25c.141.14.22.331.22.53v6a.749.749 0 0 1-.22.53l-4.25 4.25A.749.749 0 0 1 11 16H5a.749.749 0 0 1-.53-.22L.22 11.53A.749.749 0 0 1 0 11V5c0-.199.079-.389.22-.53Zm.84 1.28L1.5 5.31v5.38l3.81 3.81h5.38l3.81-3.81V5.31L10.69 1.5ZM8 4a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 4Zm0 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path></svg>Caution</p>
+<p>Rauthy cannot enforce <strong>Force MFA</strong> for the <code>password</code> grant. Leave it disabled if you require
+MFA and use <code>authorization_code</code> instead.</p>
+</blockquote>
+<p>For <a href="#token-exchange-rfc-8693">Token Exchange</a>, <strong>Actor token from this client only</strong> rejects actor tokens
+issued to other clients.</p>
+<p><strong>PKCE</strong> binds the code to a random verifier created by the application. With <code>S256</code>, the client
+sends a SHA-256 hash of the verifier at login and the verifier itself at the token endpoint.
+<code>plain</code> sends the verifier unchanged in both requests. If you check any method, Rauthy requires a
+valid challenge on every authorization code login. Public clients must enable at least one method.</p>
+<p>Under <strong>Origins and Redirect URIs</strong>, distinguish where requests come from and where users return.</p>
+<ul>
+<li><strong>Allowed Origins</strong> enables cross-origin browser requests (CORS). For a single-page application
+(SPA) calling Rauthy directly, enter its origin, e.g. <code>https://app.example.com</code>, without a path.</li>
+<li><strong>Redirect URIs</strong> lists the full callback URLs for login, including the path.</li>
+<li><strong>Post Logout Redirect URIs</strong> lists the allowed destinations after logout.</li>
+</ul>
+<p>With <code>consent.enable = true</code>, <strong>Consent</strong> lets you choose the built-in source or a remote URL.
+See <a href="#consent-sources">Consent sources</a>.</p>
+<p>Under <strong>Client Credentials</strong>, turning <strong>Confidential</strong> on generates a new secret. Turning it off
+removes the stored secret. Copy the <strong>Client Secret</strong> here or select <strong>Generate New Secret</strong> to
+rotate it. For a gradual rollout, check <strong>Cache Client Secret</strong> to keep the previous secret valid
+for 1–24 hours. Confirm the rotation and update the application with the new secret.</p>
+<blockquote class="blockquote-tag blockquote-tag-warning">
+<p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Warning</p>
+<p>Never cache a leaked secret. Rotate it immediately without caching and update the application.</p>
+</blockquote>
+<h3 id="tokens"><a class="header" href="#tokens">Tokens</a></h3>
+<p><strong>Allowed Scopes</strong> limits what the client can request during <code>authorization_code</code> login. Rauthy
+always adds <strong>Default Scopes</strong> to tokens, even if the client omits them from its request.</p>
+<ul>
+<li><code>openid</code> requests OIDC login and an ID token. Clients must always request it, since it is the only
+scope the OIDC spec requires, and Rauthy adds it to every token regardless.</li>
+<li><code>profile</code> covers profile information such as the user’s name.</li>
+<li><code>email</code> covers the email address and its verification status.</li>
+<li><code>groups</code> includes group memberships.</li>
+<li><code>address</code> and <code>phone</code> cover postal address and phone information respectively.</li>
+</ul>
+<p>See <a href="#custom-scopes-and-attributes">Custom Scopes and Attributes</a> for application-specific data.</p>
+<p>Under <strong>Token Lifetimes</strong>, <strong>Token Lifetime</strong> sets the validity of access and ID tokens in seconds
+(10–86400). <strong>Auth Code Lifetime</strong> sets how long the client has to redeem a single-use code
+(10–300 seconds).</p>
+<blockquote class="blockquote-tag blockquote-tag-warning">
+<p class="blockquote-tag-title"><svg viewbox="0 0 16 16" width="18" height="18"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path></svg>Warning</p>
+<p>With <code>refresh_token</code> enabled, a <strong>Token Lifetime</strong> below 150 seconds can put the refresh token’s
+<code>nbf</code> (not before) at or before issuance. Clients that refresh a fixed time before expiry can
+then refresh continuously.</p>
+</blockquote>
+<p>Under <strong>Token Algorithms</strong>, choose signing algorithms for access and ID tokens separately. Keep
+<code>EdDSA</code> (Ed25519) where supported. <code>RS256</code>, <code>RS384</code> and <code>RS512</code> are available for compatibility.
+Only opt into <code>ML-DSA-44</code> or <code>ML-DSA-65</code> if your client can verify those signatures.
+See <a href="#json-web-keys">JSON Web Keys</a>.</p>
+<p><a href="#resource-indicators-rfc-8707">Resource Indicators</a> let you restrict which resources the client can
+request (<strong>Allowed Resources</strong>) and set <strong>Default Audiences</strong>. <strong>Custom Claims</strong> adds a JSON
+object to <code>client_credentials</code> tokens under <code>custom</code> by default. See
+<a href="#client-credentials-custom-claims">Client Credentials Custom Claims</a>.</p>
+<h3 id="integrations"><a class="header" href="#integrations">Integrations</a></h3>
+<p>Set <strong>Backchannel Logout URI</strong> so Rauthy can notify the application when a session ends. See
+<a href="#user-logout">User Logout</a>. Enable <strong>SCIM v2</strong> to synchronize users and groups with the application.
+See <a href="#scim">SCIM</a> for the base URI, bearer token and filtering options.</p>
+<h3 id="branding"><a class="header" href="#branding">Branding</a></h3>
+<p>Customize the login page theme, logo and favicon for this client. The branding of the default
+<code>rauthy</code> client applies to the whole application: its theme is also used for the Account and Admin
+pages, and its light theme colors style the E-Mails Rauthy sends.</p>
+<h2 id="common-setup-pitfalls"><a class="header" href="#common-setup-pitfalls">Common Setup Pitfalls</a></h2>
+<ul>
+<li><strong>Token signature verification fails.</strong> If the application cannot verify <code>EdDSA</code>, change both
+<strong>Access Token Algorithm</strong> and <strong>ID Token Algorithm</strong> to <code>RS256</code> under <strong>Tokens</strong>.</li>
+<li><strong><code>'code_challenge' is missing</code>.</strong> Once a PKCE method is checked for a client, PKCE is not
+optional: Rauthy rejects every request without a valid challenge. Enable <code>S256</code> in the
+application. Only if a confidential client lacks PKCE support, uncheck <code>S256</code> under <strong>Login</strong> →
+<strong>PKCE</strong> and leave <code>plain</code> unchecked.</li>
+<li><strong>Missing <code>groups</code> claim.</strong> If the application does not request <code>groups</code>, add it to
+<strong>Default Scopes</strong> under <strong>Tokens</strong>.</li>
+<li><strong>No refresh token.</strong> Enable <code>refresh_token</code> under <strong>Login</strong> → <strong>Authentication Flows</strong>.</li>
+<li><strong>Issuer mismatch.</strong> Match the discovery document’s <code>issuer</code> exactly, including <code>/auth/v1/</code>.</li>
+<li><strong>Browser CORS errors.</strong> Add the SPA’s origin, including any non-default port, to
+<strong>Allowed Origins</strong> under <strong>Login</strong>.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
 <h1 id="api-keys"><a class="header" href="#api-keys">API Keys</a></h1>
 <p>API Keys allow you to interact with Rauthy’s REST API in a programmatic way. They allow you to do
 almost all the same things as a logged in Admin via the UI is allowed to do. There are only very few
@@ -5097,8 +5323,10 @@ token for that target?</li>
 independent of any <code>resource</code> parameter. This is handy for less capable clients or IoT devices
 that cannot send a <code>resource</code> parameter but still need a fixed audience.</li>
 </ul>
-<p>The final access-token <code>aud</code> is the client id, plus every <code>default_aud</code> entry, plus the granted
-<code>resource</code> (de-duplicated).</p>
+<p>Without a granted <code>resource</code>, the final access-token <code>aud</code> is the client id plus every <code>default_aud</code>
+entry (de-duplicated). When a <code>resource</code> is granted, the client id leaves <code>aud</code> and moves to a
+dedicated <code>client_id</code> claim on the access token, so <code>aud</code> is restricted to every <code>default_aud</code>
+entry plus the granted <code>resource</code> (de-duplicated) and the audience stays exactly what was requested.</p>
 <h2 id="the-aud-claim-shape"><a class="header" href="#the-aud-claim-shape">The <code>aud</code> claim shape</a></h2>
 <p>The <code>aud</code> claim is a single string when there is exactly one audience, and a JSON array when there
 are two or more. Both forms are valid per RFC 7519. Consumers that already read <code>aud</code> as a string
@@ -6738,6 +6966,7 @@ AppArmor, please feel free to provide a PR.</p>
 <h1 id="client-integrations"><a class="header" href="#client-integrations">Client Integrations</a></h1>
 <p>This section contains setup guides for applications that use Rauthy as their OIDC provider. Each guide covers the
 settings that application needs on its Rauthy client.</p>
+<p>For help choosing and registering a client, see <a href="#oidc-basics">OIDC Basics</a>.</p>
 <p>If you got another application working with Rauthy, feel free to contribute a guide for it.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="netbird"><a class="header" href="#netbird">NetBird</a></h1>
@@ -6808,7 +7037,17 @@ information in this file in an appropriate way. With docker, you can leave them 
 (with proper access rights!), but when deploying with Kubernetes, either extract these values into
 Kubernetes secrets, or simply provide the whole config as one secret (my preferred approach).</p>
 </blockquote>
-<pre><code class="language-toml">[access]
+<pre><code class="language-toml"># If set at the root level, this overwrites the location of the
+# secrets file given via CLI args (`--secrets-file`).
+#
+# Any secret value set to `'$SECRETS'` triggers a lookup in this
+# secrets file instead, e.g. `smtp_password = '$SECRETS'`.
+#
+# default: not set
+# overwritten by: SECRETS_FILE
+#secrets_file = 'secrets.toml'
+
+[access]
 # If set to true, the `/userinfo` endpoint will do additional
 # validations. The non-strict mode will fetch the user by id from
 # the `sub` claim and make sure it still exists and is enabled. The
@@ -6839,6 +7078,16 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 # default: false
 # overwritten by: DANGER_DISABLE_INTROSPECT_AUTH
 #danger_disable_introspect_auth = false
+
+# If set to `true`, loopback redirect URIs (to `localhost`, `127.0.0.1`
+# or `[::1]`) will match on any port, as required by RFC 8252 section 7.3
+# for native / CLI apps that bind an ephemeral loopback port at runtime.
+# Without a port, any will be valid, with a port, only the configured one
+# is accepted.
+#
+# default: false
+# overwritten by: RFC_8252_ENABLE
+#rfc_8252_enable = false
 
 # By default, `refresh_token`s will have an `nbf` claim, making them
 # valid at the earlier of both `access_token.exp -
@@ -7254,6 +7503,23 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 # overwritten by: LOGOUT_TOKEN_ALLOWED_LIFETIME
 #allowed_token_lifetime = '120s'
 
+# CAUTION: Only enable this if you know what you are doing.
+# Allow the backchannel logout endpoint of clients to use plain
+# `http://` instead of only `https://`.
+#
+# default: false
+# overwritten by: BACKCHANNEL_DANGER_ALLOW_HTTP
+#danger_allow_http = false
+
+# CAUTION: Only enable this if you know what you are doing.
+# Disable TLS certificate validation for the backchannel logout
+# endpoint of clients, e.g. for self-signed certificates in
+# internal setups.
+#
+# default: false
+# overwritten by: BACKCHANNEL_DANGER_ALLOW_INSECURE
+#danger_allow_insecure = false
+
 [bootstrap]
 # If set, the email of the default admin will be changed during
 # the initialization of an empty production database.
@@ -7367,9 +7633,10 @@ Kubernetes secrets, or simply provide the whole config as one secret (my preferr
 # `roles.json` and `scopes.json` inside `bootstrap_dir` are
 # re-applied on every start, and not only against an empty
 # database. Missing entries are created, changed entries are
-# updated, and nothing is ever deleted. Only the primary node
-# does this. Changes to the files need a restart to be applied.
-# Check the book for the details.
+# updated. Nothing is deleted, unless a `managed.json` in
+# `bootstrap_dir` lists it and it is gone from its file. Only
+# the primary node does this. Changes to the files need a
+# restart to be applied. Check the book for the details.
 #
 # default: false
 # overwritten by: BOOTSTRAP_RECONCILE
@@ -8345,16 +8612,6 @@ smtp_url = 'localhost'
 #-----END CERTIFICATE-----
 #"""
 
-# Configure the number of days when to send a reminder E-Mail
-# before a password expiration for a user password.
-#
-# NOTE: When you change this value for an already running
-# instance, users might receive duplicate emails.
-#
-# default: '10d'
-# overwritten by: EMAIL_PWD_EXP
-#password_exp = '10d'
-
 [email.jobs]
 
 # This section cares about email sending to users, which can
@@ -8396,6 +8653,14 @@ smtp_url = 'localhost'
 # default will handle ~5000 users in 1 hour. Even if it can
 # take a higher load, be careful with sending too quickly to not
 # trigger spam filters. Only increase throughput if needed.
+#
+# Note: If any error comes up during a batch, some users from this
+# very batch may get duplicate emails when it is retried after
+# being marked as orphaned.
+#
+# default: 3
+# overwritten by: EMAIL_JOBS_BATCH_SIZE
+#batch_size = 3
 #
 # Delay between email batches. If you set this to 0, Rauthy will
 # send out emails as fast as possible. This should be avoided,
@@ -8455,6 +8720,9 @@ smtp_url = 'localhost'
 # default: '%d.%m.%Y %T (%Z)'
 # overwritten by: TZ_FMT_NO
 #no = '%d.%m.%Y %T (%Z)'
+# default: '%d.%m.%Y %T (%Z)'
+# overwritten by: TZ_FMT_PL
+#pl = '%d.%m.%Y %T (%Z)'
 # default: '%d/%m/%Y %T (%Z)'
 # overwritten by: TZ_FMT_PT
 #pt = '%d/%m/%Y %T (%Z)'
@@ -8868,6 +9136,12 @@ level_consent_revoked = 'notice'
 # default: critical
 # overwritten by: EVENT_LEVEL_SCIM_TASK_FAILED
 level_scim_task_failed = 'critical'
+# The level for the generated Event after sending an
+# E-Mail failed.
+#
+# default: critical
+# overwritten by: EVENT_LEVEL_EMAIL_SEND_ERROR
+level_email_send_error = 'critical'
 # The level for the generated Event after Rauthy
 # detected a suspicious API scanning request.
 #
@@ -9946,6 +10220,16 @@ swagger_ui_enable = false
 #validity = 'This link is only valid for a short period of time for security reasons.'
 #expires = 'Link expires:'
 #footer = ''
+
+# The text shown on the button of the E-Mail, e.g. to set a new
+# password. Exists only for: password_new, password_reset
+# default: language specific, e.g. 'Set Password'
+#button = 'Set Password'
+
+# A second button to request a new password or registration link.
+# Exists only for password reset E-Mails for initialized accounts
+# or `email_registered_already`
+#button_text_request_new = 'Request New Link'
 
 [tls]
 ## UI + API TLS

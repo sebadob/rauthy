@@ -42,6 +42,21 @@ pub struct DeviceEntity {
 }
 
 impl DeviceEntity {
+    pub async fn count() -> Result<i64, ErrorResponse> {
+        let client = DB::hql();
+        let sql = sql!("SELECT COUNT(*) AS count FROM devices");
+        let count: i64 = if is_hiqlite() {
+            client
+                .query_raw(sql, params!())
+                .await?
+                .remove(0)
+                .get("count")
+        } else {
+            DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
+        };
+        Ok(count)
+    }
+
     /// `false` if `client` was deleted and recreated since the device was authorized.
     #[must_use]
     pub fn is_for_client(&self, client: &Client) -> bool {
@@ -303,6 +318,9 @@ pub struct DeviceAuthCode {
     /// RFC 8707 resource indicator validated at the device authorization request. It becomes
     /// part of the access token `aud`. After `client_created_micros` for the same reason.
     pub resource: Option<String>,
+    /// The name the device gave itself at the device authorization request. It becomes the first
+    /// `DeviceEntity::name`.
+    pub device_name: Option<String>,
 }
 
 impl DeviceAuthCode {
@@ -314,6 +332,7 @@ impl DeviceAuthCode {
         client_secret: Option<String>,
         nonce: Option<String>,
         resource: Option<String>,
+        device_name: Option<String>,
     ) -> Result<Self, ErrorResponse> {
         let now = Utc::now();
         let ttl = RauthyConfig::get().vars.device_grant.code_lifetime;
@@ -330,6 +349,7 @@ impl DeviceAuthCode {
             client_secret,
             warnings: 0,
             resource,
+            device_name,
         };
 
         DB::hql()
@@ -459,6 +479,7 @@ mod tests {
             client_secret: None,
             warnings: 0,
             resource: None,
+            device_name: None,
         };
 
         assert!(code.is_for_client(&client("client_1", Some(1))));

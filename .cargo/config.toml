@@ -7,3 +7,8 @@ global-min-publish-age = '5 days'
 
 [resolver]
 incompatible-publish-age = "deny"
+
+[env]
+# The hiqlite sql! macros check their statements against these migrations. `relative` makes cargo
+# resolve the value against this config file, so every crate gets the workspace root directory.
+HQL_MIGRATIONS = { value = "migrations/hiqlite", relative = true }

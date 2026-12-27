@@ -12,9 +12,11 @@ use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::ErrorResponse;
+use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::borrow::Cow;
 use std::net::IpAddr;
 use std::ops::{Add, Sub};
+use std::sync::atomic::Ordering;
 use tracing::{debug, error, warn};
 
 /// Return a [TokenSet](crate::models::response::TokenSet) for the `device_code` flow
@@ -195,10 +197,7 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
             access_exp,
             refresh_exp,
             peer_ip: peer_ip.to_string(),
-            // The very first name will just always be the id.
-            // This is a better UX than asking for a custom name each time.
-            // TODO add an optional `name` param to the initial device request?
-            name: id.clone(),
+            name: code.device_name.unwrap_or_else(|| id.clone()),
             client_created_micros: code.client_created_micros,
         };
         if let Err(err) = device.insert().await {
@@ -226,6 +225,7 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
             AuthTime::now(),
             None,
             None,
+            None,
             code.nonce.map(TokenNonce),
             code.scopes.map(TokenScopes::new),
             None,
@@ -246,6 +246,8 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
                 });
             }
         };
+
+        TOKENS_ISSUED[TokenFlow::DeviceCode as usize].fetch_add(1, Ordering::Relaxed);
 
         if RauthyConfig::get().vars.events.generate_token_issued
             && let Err(err) = Event::token_issued("device_code", &client.id, Some(&user.email))

@@ -141,7 +141,6 @@ services:
         scheme = "https"
         pub_url = "localhost:8443"
         http_workers = 1
-        metrics_enable = false
         swagger_ui_enable = true
         [tls]
         cert_path = "tls/cert-chain.pem"
@@ -172,7 +171,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.4
+    image: ghcr.io/sebadob/rauthy:0.38.5
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
@@ -300,7 +299,6 @@ services:
         scheme = "https"
         pub_url = "localhost:8443"
         http_workers = 1
-        metrics_enable = false
         swagger_ui_enable = true
         [tls]
         cert_path = "tls/cert-chain.pem"
@@ -345,7 +343,7 @@ services:
 
   rauthy-svc:
     container_name: rauthy-test
-    image: ghcr.io/sebadob/rauthy:0.38.4
+    image: ghcr.io/sebadob/rauthy:0.38.5
     environment:
       - DANGER_VAULT_INSECURE=true
       - PUB_URL=${DOCKER_MACHINE_IP}:8443
