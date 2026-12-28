@@ -110,6 +110,16 @@ The seconds are optional now, which means the usual 5-field cron syntax works as
 
 ### Changes
 
+#### Scoped Device Entity API Keys
+
+`GET /users/{id}/devices` accepts API keys with `users: read`,
+`PUT /users/{id}/devices` accepts `users: update`, and
+`DELETE /users/{id}/devices` accepts `users: delete`. This allows complete scoped device management
+without full user management rights. Existing user and admin session authorization remains
+unchanged.
+
+[#2158](https://github.com/sebadob/rauthy/pull/2158)
+
 #### Sign in with Apple
 
 Apple can be used as an upstream auth provider. It has no static client secret, so you configure the
