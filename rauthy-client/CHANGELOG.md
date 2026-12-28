@@ -6,6 +6,11 @@
 on access tokens. They are `None` for tokens of an older backend, and for grants without any user
 authentication, like `client_credentials`.
 
+The unmaintained `chrono` was replaced with `jiff`. This is breaking if you use
+`DeviceCode::expires` or `OidcCookieState::timestamp`, which are a `jiff::Timestamp` now. A login
+that is in progress during the update still works, because the format in the state cookie is the
+same.
+
 ## v0.16.0
 
 `JwkKeyPairAlg` has the FIPS 204 / RFC 9964 variants `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87`, and
