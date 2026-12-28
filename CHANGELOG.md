@@ -1,5 +1,211 @@
 # Changelog
 
+## UNRELEASED
+
+### Security
+
+#### User Admin Removal
+
+When you now remove the `rauthy_admin` or a `rauthy_admin:*` role from a user, Rauthy will
+automatically trigger a full invalidation chain for this user for all sessions and refresh tokens.
+
+#### MFA Code Confusiong
+
+It was possible that MFA codes for login and service could be mixed up and confused in the wrong
+context. A service code was a bit shorter than a login one, and it was possible to deserialize a
+login code as a service code with truncated bytes at the end. To fix this, all codes are now wrapped
+in a type-safe `enum` inside the cache and any misuse or deserialization in the wrong context will
+invalidate the code immediately.
+
+This means during a rolling release with this update, if a user does an MFA login during the update,
+there might be cache errors and a retry might be necessary because of the changed caching structure.
+
+#### SVG Upload Limit
+
+The upload limit for SVGs was 10MiB, inherited from other pictures and logos. However, SVGs should
+never even come close to that, and are now limited to max 16 KiB. This prevents a WAL writer stall
+that was possible if you had an SVG that was bigger than the max size of a single WAL file.
+
+### Breaking
+
+#### `acr` for sessions and tokens
+
+`Session`s did carry an `is_mfa` bool flag before. This was not sufficient anymore since the
+introduction of OTP, because it was not granular enough. We also wanted the `acr` claim in tokens
+in addition to `amr`, so that a client has more detailed information about the security level of
+a token or user account.
+
+This release drop all existing sessions, and modifies the `sessions` table. `is_mfa` is gone, and
+instead it will carry `acr` now, which will also be mapped 1:1 into tokens. This makes additional
+hardening in various places possible, and it gives clients more information. In general, the higher
+the `acr` level, the more locked down an account is. It is a simple integer which matches Keycloak,
+and it should make a potential mapping pretty simple. The levels are the following:
+
+| ACR | Authentication              | AMR                   |
+| --- | --------------------------- | --------------------- |
+| 1   | Password                    | pwd                   |
+| 2   | Password + OTP              | pwd, otp              |
+| 3   | Software Passkey without UV | mfa, passkey          |
+| 4   | Software Passkey with UV    | mfa, passkey, uv      |
+| 5   | Hardware Passkey without UV | mfa, passkey, hwk     |
+| 6   | Hardware Passkey with UV    | mfa, passkey, hwk, uv |
+
+> For local passkey logins, levels 5 and 6 require successful registration attestation and MDS
+> hardware classification.
+>
+> The `mfa` value for `amr` will only exist for a smoother migration. This is the current one. There
+> is a new Draft RFC that propoeses `otp`, `passkey` and `hwk` as addons, and it's pretty stable
+> already, which is why we adopt these early. If you want to make use of these, do not rely on
+> `mfa`, only the other ones.
+
+While dropping the simple `is_mfa` mapping, the upstream provider mfa claim mapping was completely
+removed as well. Federated logins now derive their level from the upstream `amr` claim. `pwd` with
+`otp`, `mfa` or `2fa` maps to level 2, and `passkey` starts at level 3 with `uv` and `hwk` raising
+it further.
+
+[#2157](https://github.com/sebadob/rauthy/pull/2157)
+
+#### Metrics Config
+
+The metrics have been fully reworked. The old solution was just the default metrics pushed onto the
+web stack. It had quite a bit of idle memory overhead, and did not give us enough control in terms
+of authentication, which is why we even spawned a 2nd internal server for them to make it fit.
+
+All of this is gone, and everything has been reworked into a fully custom metrics that are
+always-on, and don't cost any measurable performance. For more information, see below. The only
+important part here is, all these config values are gone:
+
+- `server.metrics_enable`
+- `server.metrics_addr`
+- `server.metrics_port`
+- `server.metrics_token` (now `metrics.bearer_token`)
+
+> Existing configs carrying those keys will fail to parse until they are removed. If you are
+> collecting Rauthy metrics, you also need to change the scrape endpoint, and then authentication of
+> course.
+
+[#2149](https://github.com/sebadob/rauthy/pull/2149)
+
+#### Cron Schedules Use Standard Weekday Numbers
+
+The cron schedules now run on `croner` instead of the unmaintained `cron` crate, as one step of the
+migration from `chrono` to `jiff`. The defaults run at the same times as before. If you set a custom
+schedule for `geo.maxmind_update_cron`, `lifetimes.jwk_autorotate_cron` or
+`logging.log_file_cleanup`, check the following:
+
+- Numeric weekdays follow standard cron: `0` and `7` are Sunday, `1` is Monday. Before, `1` was
+  Sunday and `7` was Saturday, so a schedule with a numeric weekday would now run one day later. Use
+  names like `Sun` or `Mon-Fri` to be independent of the numbering.
+- If both the day of the month and the weekday are restricted, a match in either one is enough.
+  Before, both had to match. Put a `+` in front of the weekday to get this back, like
+  `0 0 3 1-7 * +Sun *`. For the first Sunday of each month, you can also use `0 0 3 * * Sun#1 *`.
+- Steps need a range. `*/15` and `5-59/15` work, `0/15` is rejected at startup.
+- Months and weekdays only accept the short names. `Mon` works, `Monday` is rejected at startup.
+- A job at a fixed time inside a daylight saving switch runs exactly once. Before, it was skipped
+  when the clock moved forward and ran twice when it moved back.
+
+The seconds are optional now, which means the usual 5-field cron syntax works as well.
+
+[#2148](https://github.com/sebadob/rauthy/issues/2148)
+
+### Changes
+
+#### Sign in with Apple
+
+Apple can be used as an upstream auth provider. It has no static client secret, so you configure the
+Team ID, Key ID and the `.p8` key from your Apple developer account, and Rauthy signs a new secret
+for each login. The key is stored encrypted and never returned by the API. The Return URL to
+register at Apple is `https://<your-domain>/auth/v1/providers/form_post`.
+
+Apple sends the name of a user only with the very first login, and may leave out the email or send a
+private relay address. Linking an existing account only works with its real address.
+
+During a rolling upgrade of a cluster, do not change auth providers until all nodes run the new
+version. Before a downgrade, delete all Apple providers, because older versions would show the key as
+a client secret.
+
+[#2128](https://github.com/sebadob/rauthy/issues/2128)
+
+### Bugfix
+
+- The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm
+  Rauthy does not support, like an `ES256` or `RSA-OAEP` key beside the `RS256` one, made all keys
+  unusable and each backchannel logout from that provider failed. Such keys are now skipped, and it
+  is only an error if no usable key is left. In addition, the size of the JWKS document is limited
+  to 1 MiB.
+  [#2145](https://github.com/sebadob/rauthy/issues/2145)
+
+#### Custom `/metrics` Endpoint
+
+Rauthy now serves a custom Prometheus endpoint at `/metrics` on the main server, and the same
+exposition under `/auth/v1/metrics`. It is authenticated with a bearer token and optional Basic
+Auth, or an admin session / API Key that has `Events` read rights. When `metrics.bearer_token` is
+not set, Rauthy generates a random one at startup and logs it. This endpoint is never unprotected.
+It replaces the previous per-route `actix-web-prom` series and the separate unauthenticated metrics
+server. Both are removed with this release, together with the `metrics_enable`, `metrics_addr` and
+`metrics_port` config keys. Existing configs carrying those keys will fail to parse until they are
+removed.
+
+A lot of the old route-specific metrics have been dropped, because you usually don't really care
+about each individual route, especially since every metric will blow up your database. API endpoints
+are grouped in a way that makes more sense, and others like for static assets are dropped
+completely, since they are public and static anyway.
+
+The new output adds bounded latency histograms for normal and hash-capable requests, password
+hashing and verification counters with a duration histogram, login and token counters
+with grant type labels, security rejection counters for blacklisting, CSRF, PoW and rate limits,
+DB-backed gauges for users, clients, sessions and more, and DB / cache health gauges. The
+whole rendered response is then cached for 5 seconds, so scrape bursts under pressure are served
+by a single cache read each, instead of collecting every gauge again on every scrape.
+
+Login counters break down by login method and `grant_type`. The label carries the real grant, not
+the credential, so interactive authorize logins of any method, including the password form,
+resident keys, OTP, WebAuthn and providers, record as `authorization_code`, the password grant
+as `password`, and the two LDAPS flows as `pam-user` for user binds and `pam-service` for service
+binds. `tokens_issued` uses the same `grant_type` vocabulary. The `client_id` label only
+appears on `failed_scim_tasks` and `failed_backchannel_logouts`, where it carries the ids of
+static clients, while dynamic and ephemeral clients collapse into the `$dynamic` and `$ephemeral`
+placeholders, so the series budget stays bounded.
+
+Tracked route responses count towards `responses{code}` per individual code — 400, 401, 403,
+404, 405, 500, 502, 503 and 504 — while every response also counts towards its status class
+under `responses{class}` as `2xx`, `3xx`, `4xx` or `5xx`. Requests count per origin class, but
+only cross-site ones, because same-origin traffic carries no additional browser security signal
+worth a series.
+
+Request latency histograms report bucket edges and a `_sum` in milliseconds under
+`req_latency_ms` and `req_latency_hashing_ms`, without a `_count` variant, because it derives
+from the buckets on the scrape consumer side.
+
+Client-side proof-of-work solve durations report bucket edges and a `_sum` in milliseconds under
+`pow_solve_dur_ms`, recorded from the optional duration that the authorize and registration
+requests carry, which includes the web worker start and message passing.
+
+```toml
+[metrics]
+# A bearer token that authorizes `/metrics` scrapes. A scrape can also
+# authenticate with the Basic Auth credentials from `basic_auth`, or with an
+# admin session or an API key with `Events` read rights. When unset, Rauthy
+# generates a random token at startup and logs it. Set it to `$SECRETS` to
+# read the value from the secrets file.
+#
+# default: generated
+# overwritten by: METRICS_BEARER_TOKEN
+bearer_token = '123SuperSafeToken'
+
+# Basic Auth credentials for `/metrics` scrapes in the form of
+# `<username>:<password>`, handy for debugging the endpoint in the browser.
+# Rauthy stores it base64 encoded and compares it as-is on every scrape,
+# without hashing, since metrics are not sensitive data and a scrape must
+# stay fast. Set it to `$SECRETS` to read the value from the secrets file.
+#
+# default: unset
+# overwritten by: METRICS_BASIC_AUTH
+basic_auth = 'admin:123SuperSafe'
+```
+
+[#2149](https://github.com/sebadob/rauthy/pull/2149)
+
 ## v0.38.5
 
 ### Security
@@ -186,6 +392,27 @@ logins are always-deny in regards to auto-linkin.
 [#2108](https://github.com/sebadob/rauthy/pull/2108)
 
 ### Changes
+
+#### Group and Role Events
+
+`/events/stream` now reports group and role creation, updates and deletion, changes to user
+memberships, and user deletion. Each of these events has its own configurable level, `info` by
+default:
+
+```toml
+[events]
+level_group_created = 'info'
+level_group_updated = 'info'
+level_group_deleted = 'info'
+level_role_created = 'info'
+level_role_updated = 'info'
+level_role_deleted = 'info'
+level_user_groups_changed = 'info'
+level_user_roles_changed = 'info'
+level_user_deleted = 'info'
+```
+
+[#1749](https://github.com/sebadob/rauthy/issues/1749)
 
 #### Reworked I18n Setup
 

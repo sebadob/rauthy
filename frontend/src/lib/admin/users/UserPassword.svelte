@@ -64,9 +64,10 @@
         err = '';
         isLoading = true;
 
-        let pow = (await fetchSolvePow()) || '';
+        let solved = await fetchSolvePow();
         let payload: RequestResetRequest = {
-            pow,
+            pow: solved.pow || '',
+            pow_solve_dur_ms: solved.durMs,
             email: user.email,
         };
 

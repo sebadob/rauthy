@@ -33,11 +33,13 @@ use rauthy_data::events::event::Event;
 use rauthy_data::ipgeo;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{POW_SERVED, SUSPICIOUS_REQUESTS};
 use rauthy_service::{encryption, suspicious_request_block};
 use semver::Version;
 use std::fmt::Write;
 use std::ops::{Add, Sub};
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, OnceLock};
 use tracing::{error, info, warn};
 use validator::Validate;
@@ -393,6 +395,7 @@ pub async fn post_pow() -> Result<HttpResponse, ErrorResponse> {
     //  aps as well, which is another reason to vote against an IP. If an external backend creates
     //  lots of them and forwards to the UI, we will see the same IP all the time.
     let pow = PowEntity::create().await?;
+    POW_SERVED.fetch_add(1, Ordering::Relaxed);
     Ok(HttpResponse::Ok()
         .insert_header(HEADER_ALLOW_ALL_ORIGINS)
         .body(pow.to_string()))
@@ -428,7 +431,7 @@ pub async fn get_search(
                 .map(|s| SessionResponse {
                     id: &s.id,
                     user_id: s.user_id.as_deref(),
-                    is_mfa: s.is_mfa_completed(),
+                    acr: s.acr,
                     state: rauthy_api_types::sessions::SessionState::from(s.state().unwrap()),
                     exp: s.exp,
                     last_seen: s.last_seen,
@@ -571,7 +574,10 @@ pub async fn get_ready() -> impl Responder {
 /// This handler is registered for every standard HTTP method (see server.rs), so that
 /// non-GET scan requests (POST/PUT/...) are also caught by the pre-blacklisting instead of
 /// just receiving a 405 Method Not Allowed.
-pub async fn catch_all(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn catch_all(
+    req: HttpRequest,
+    principal: Option<ReqPrincipal>,
+) -> Result<HttpResponse, ErrorResponse> {
     let path = req.path();
     let ip = real_ip_from_req(&req)?;
 
@@ -579,6 +585,10 @@ pub async fn catch_all(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> 
     if vars.log && path.len() > 1 {
         // TODO create a new event type for these? maybe too many events ...?
         warn!("Suspicious request path '{}' from {}", path, ip);
+    }
+
+    if path.len() > 1 && suspicious_request_block::is_scan_target(path) {
+        SUSPICIOUS_REQUESTS.fetch_add(1, Ordering::Relaxed);
     }
 
     if !vars.blacklist.is_zero()
@@ -611,8 +621,25 @@ pub async fn catch_all(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> 
         ));
     }
 
+    let location: &'static str = if path == "/" && req.method() == actix_web::http::Method::GET {
+        let dashboard = &RauthyConfig::get().vars.clients_dashboard;
+        if dashboard.root_redirect
+            && !dashboard.disable
+            && (!dashboard.session_guard
+                || principal
+                    .as_ref()
+                    .is_some_and(|p| p.validate_session_auth().is_ok()))
+        {
+            "/auth/v1/dashboard"
+        } else {
+            "/auth/v1/"
+        }
+    } else {
+        "/auth/v1/"
+    };
+
     Ok(HttpResponse::MovedPermanently()
-        .insert_header((header::LOCATION, HeaderValue::from_static("/auth/v1/")))
+        .insert_header((header::LOCATION, HeaderValue::from_static(location)))
         .finish())
 }
 

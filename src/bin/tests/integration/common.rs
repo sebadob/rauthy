@@ -543,6 +543,7 @@ pub async fn login_session(target: &LoginTarget) -> (HeaderMap, TokenSet) {
     let headers = cookie_csrf_headers_from_res_direct(res).await.unwrap();
 
     let req_login = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(target.email.clone()),
         password: Some(target.password.clone()),
         pow: get_solved_pow().await,
@@ -743,6 +744,7 @@ pub async fn prepare_login(email: &str, password: &str) -> PreparedLogin {
     let headers = cookie_csrf_headers_from_res_direct(res).await.unwrap();
 
     let req = LoginRequest {
+        pow_solve_dur_ms: None,
         email: Some(email.to_string()),
         password: Some(password.to_string()),
         pow: get_solved_pow().await,
@@ -1043,6 +1045,7 @@ pub async fn create_pwd_reset_link(
             email: email.to_string(),
             redirect_uri: None,
             pow: get_solved_pow().await,
+            pow_solve_dur_ms: None,
         })
         .send()
         .await?;
@@ -1056,6 +1059,17 @@ pub async fn create_pwd_reset_link(
         .await?;
 
     Ok(expect_status!(res, 200).text().await?)
+}
+
+/// Drops the cached rendered `/metrics` response, so the next scrape renders fresh data instead
+/// of serving the exposition cached for the last few seconds.
+pub async fn invalidate_metrics_cache() -> Result<(), Box<dyn Error>> {
+    let res = reqwest::Client::new()
+        .post(format!("{}/dev/metrics_cache", get_backend_url()))
+        .send()
+        .await?;
+    expect_status!(res, 200);
+    Ok(())
 }
 
 /// The HTTP client for the device code tests. Those wait out the poll interval between requests,
@@ -1219,6 +1233,7 @@ impl UpstreamLogin {
                     code_challenge_method: Some("S256".to_string()),
                     resource: None,
                     pow: get_solved_pow().await,
+                    pow_solve_dur_ms: None,
                     provider_id: provider_id.to_string(),
                     pkce_challenge: challenge.clone(),
                     handle: None,

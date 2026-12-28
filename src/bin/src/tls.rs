@@ -2,12 +2,13 @@ use rauthy_data::entity::ca_self_signed::SelfSignedCA;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_data::shutdown;
 use rauthy_error::ErrorResponse;
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rauthy_metrics::{TLS_CERT_LDAP_METADATA, TLS_CERT_METADATA};
+use std::sync::Arc;
 use std::time::Duration;
 use time::OffsetDateTime;
+use tls_hot_reload::CertifiedKeyWatched;
 use tokio::{fs, task};
-use tracing::{error, info};
+use tracing::{info, warn};
 
 static SELF_SIGNED_DIR: &str = "tls";
 static SELF_SIGNED_KEY: &str = "tls/self_signed_key.pem";
@@ -18,71 +19,55 @@ pub async fn load_tls() -> rustls::ServerConfig {
 
     let (key_path, cert_path) = if vars.generate_self_signed {
         check_generate_tls().await;
-        (SELF_SIGNED_KEY.to_string(), SELF_SIGNED_CERT.to_string())
+        (SELF_SIGNED_KEY, SELF_SIGNED_CERT)
     } else {
-        // unwrap is fine here, since it should never be called with both paths set anyway
-        let key_path = vars
-            .key_path
-            .as_deref()
-            .unwrap_or("tls/tls.key")
-            .to_string();
-        let cert_path = vars
-            .cert_path
-            .as_deref()
-            .unwrap_or("tls/tls.crt")
-            .to_string();
-
-        if !fs::try_exists(&key_path).await.unwrap_or(false)
-            || !fs::try_exists(&cert_path).await.unwrap_or(false)
-        {
-            error!(
-                "Cannot load TLS certificates from {key_path} / {cert_path} - using self-signed as fallback"
-            );
-            check_generate_tls().await;
-            (SELF_SIGNED_KEY.to_string(), SELF_SIGNED_CERT.to_string())
-        } else {
-            (key_path, cert_path)
-        }
+        (
+            vars.key_path.as_deref().unwrap_or("tls/tls.key"),
+            vars.cert_path.as_deref().unwrap_or("tls/tls.crt"),
+        )
     };
 
-    load_server_config(key_path, cert_path).await
+    let ck = load_certified_key(key_path, cert_path).await;
+    TLS_CERT_METADATA.set(ck.metadata()).unwrap();
+    server_config(ck)
 }
 
-/// Loads a hot-reloading TLS config, with the poll watcher if `tls.poll_watch_interval` is set.
-pub async fn load_server_config(key_path: String, cert_path: String) -> rustls::ServerConfig {
-    // `tls_hot_reload` panics if it cannot load the files, which would skip the clean shutdown.
-    if let Err(err) = check_tls_files(&key_path, &cert_path).await {
-        shutdown::fatal(err).await;
-    }
+/// Loads a hot-reloading TLS config for the LDAP server, with the poll watcher if
+/// `tls.poll_watch_interval` is set.
+pub async fn load_ldap_server_config(key_path: &str, cert_path: &str) -> rustls::ServerConfig {
+    let ck = load_certified_key(key_path, cert_path).await;
+    TLS_CERT_LDAP_METADATA.set(ck.metadata()).unwrap();
+    server_config(ck)
+}
 
-    if let Some(interval) = RauthyConfig::get().vars.tls.poll_watch_interval {
-        tracing::warn!(
+async fn load_certified_key(key_path: &str, cert_path: &str) -> Arc<CertifiedKeyWatched> {
+    let result = if let Some(interval) = RauthyConfig::get().vars.tls.poll_watch_interval {
+        warn!(
             "Starting TLS hot-reload with the PollWatcher backend and interval {:?}",
             interval
         );
-        tls_hot_reload::load_server_config_polling(key_path, cert_path, interval).await
+        CertifiedKeyWatched::new_polling(key_path, cert_path, interval).await
     } else {
-        tls_hot_reload::load_server_config(key_path, cert_path).await
+        CertifiedKeyWatched::new(key_path, cert_path).await
+    };
+
+    match result {
+        Ok(ck) => ck,
+        Err(err) => {
+            shutdown::fatal(format!(
+                "Cannot load TLS key + cert from {key_path} / {cert_path}: {err}"
+            ))
+            .await
+        }
     }
 }
 
-async fn check_tls_files(key_path: &str, cert_path: &str) -> Result<(), String> {
-    let key = fs::read(key_path)
-        .await
-        .map_err(|err| format!("Cannot read TLS key {key_path}: {err}"))?;
-    PrivateKeyDer::from_pem_slice(&key)
-        .map_err(|err| format!("Invalid PEM private key in {key_path}: {err}"))?;
-
-    let cert = fs::read(cert_path)
-        .await
-        .map_err(|err| format!("Cannot read TLS certificate {cert_path}: {err}"))?;
-    match CertificateDer::pem_slice_iter(&cert).collect::<Result<Vec<_>, _>>() {
-        Ok(chain) if !chain.is_empty() => Ok(()),
-        Ok(_) => Err(format!("No certificate found in {cert_path}")),
-        Err(err) => Err(format!(
-            "Invalid PEM certificate chain in {cert_path}: {err}"
-        )),
-    }
+fn server_config(ck: Arc<CertifiedKeyWatched>) -> rustls::ServerConfig {
+    rustls::ServerConfig::builder_with_provider(tls_hot_reload::crypto_provider())
+        .with_safe_default_protocol_versions()
+        .expect("the aws-lc-rs provider always supports the safe default protocol versions")
+        .with_no_client_auth()
+        .with_cert_resolver(ck)
 }
 
 async fn check_generate_tls() {

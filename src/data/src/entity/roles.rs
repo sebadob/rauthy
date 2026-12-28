@@ -1,5 +1,8 @@
 use crate::database::{Cache, DB};
-use crate::entity::users::User;
+use crate::entity::refresh_tokens_devices::RefreshTokenDevice;
+use crate::entity::sessions::Session;
+use crate::entity::users::{User, is_any_admin_role};
+use crate::events::event::Event;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
@@ -10,7 +13,12 @@ use rauthy_common::utils::new_store_id;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
+use tokio::task;
+use tracing::error;
 use utoipa::ToSchema;
+
+/// Bounds each background revocation batch to keep database work incremental.
+const ADMIN_INVALIDATION_BATCH_SIZE: usize = 500;
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow, FromPgRow, ToSchema)]
 pub struct Role {
@@ -23,6 +31,21 @@ pub struct Role {
 
 // CRUD
 impl Role {
+    pub async fn count() -> Result<i64, ErrorResponse> {
+        let client = DB::hql();
+        let sql = sql!("SELECT COUNT(*) AS count FROM roles");
+        let count: i64 = if is_hiqlite() {
+            client
+                .query_raw(sql, params!())
+                .await?
+                .remove(0)
+                .get("count")
+        } else {
+            DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
+        };
+        Ok(count)
+    }
+
     pub async fn create(role_req: RoleRequest) -> Result<Self, ErrorResponse> {
         Self::deny_admin(&role_req.role)?;
 
@@ -61,6 +84,7 @@ impl Role {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
 
+        let _ = Event::role_created(new_role.name.clone()).send().await;
         Ok(new_role)
     }
 
@@ -70,6 +94,11 @@ impl Role {
         Self::deny_admin(&role.name)?;
 
         let users = User::find_with_role(&role.name).await?;
+        let session_user_ids = if is_any_admin_role(&role.name) {
+            users.iter().map(|user| user.id.clone()).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
 
         let sql = sql!("DELETE FROM roles WHERE id = $1");
         if is_hiqlite() {
@@ -99,8 +128,11 @@ impl Role {
             txn.commit().await?;
         }
 
+        spawn_admin_invalidation(session_user_ids);
+
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
+        let _ = Event::role_deleted(role.name).send().await;
         Ok(())
     }
 
@@ -165,8 +197,15 @@ impl Role {
             }
 
             DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
+            let _ = Event::role_updated(&role.name, &new_role.name).send().await;
             return Ok(new_role);
         }
+
+        let session_user_ids = if is_any_admin_role(&role.name) {
+            users.iter().map(|user| user.id.clone()).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
 
         let sql = sql!("UPDATE roles SET name = $1, meta = $2 WHERE id = $3");
         if is_hiqlite() {
@@ -203,8 +242,11 @@ impl Role {
             txn.commit().await?;
         }
 
+        spawn_admin_invalidation(session_user_ids);
+
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
+        let _ = Event::role_updated(&role.name, &new_role.name).send().await;
         Ok(new_role)
     }
 }
@@ -241,6 +283,36 @@ impl Role {
             .as_ref()
             .map(|meta| serde_json::from_slice(meta).unwrap_or_default())
     }
+}
+
+fn spawn_admin_invalidation(user_ids: Vec<String>) {
+    if user_ids.is_empty() {
+        return;
+    }
+
+    task::spawn(async move {
+        for batch in user_ids.chunks(ADMIN_INVALIDATION_BATCH_SIZE) {
+            for user_id in batch {
+                if let Err(err) =
+                    RefreshTokenDevice::invalidate_with_refresh_tokens_for_user(user_id, true).await
+                {
+                    error!(
+                        ?err,
+                        user_id = %user_id,
+                        "Could not invalidate refresh tokens after admin role change"
+                    );
+                }
+
+                if let Err(err) = Session::delete_for_user(user_id).await {
+                    error!(
+                        ?err,
+                        user_id = %user_id,
+                        "Could not invalidate sessions after admin role change"
+                    );
+                }
+            }
+        }
+    });
 }
 
 impl From<Role> for RoleResponse {

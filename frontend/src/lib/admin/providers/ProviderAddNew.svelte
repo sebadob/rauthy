@@ -64,8 +64,6 @@
 
         admin_claim_path: '',
         admin_claim_value: '',
-        mfa_claim_path: '',
-        mfa_claim_value: '',
         claim_mappings: [],
         // maybe additional ones in the future like client_logo
     });
@@ -89,6 +87,8 @@
                 config = {
                     ...config,
                     typ: 'custom',
+                    client_secret: config.client_secret || '',
+                    apple: undefined,
                     issuer: config.issuer || configLookup.issuer || '',
                 };
                 configLookup = {
@@ -109,6 +109,35 @@
             };
 
             switch (mode) {
+                case 'Apple':
+                    config = {
+                        enabled: true,
+                        issuer: '',
+                        typ: 'apple',
+                        authorization_endpoint: '',
+                        token_endpoint: '',
+                        client_secret_basic: false,
+                        client_secret_post: true,
+                        auto_onboarding: false,
+                        auto_link: false,
+                        hide_login: false,
+                        use_pkce: false,
+                        name: 'Apple',
+                        client_id: '',
+                        apple: { team_id: '', key_id: '', private_key: '' },
+                        scope: 'name email',
+                        admin_claim_path: '',
+                        admin_claim_value: '',
+                        claim_mappings: [],
+                    };
+                    configLookup = {
+                        issuer: 'appleid.apple.com',
+                        metadata_url: '',
+                    };
+                    untrack(() => {
+                        onSubmitLookup(urlLookup);
+                    });
+                    break;
                 case 'GitHub':
                     // GitHub does not implement metadata lookup -> configure manually
                     config = {
@@ -135,8 +164,6 @@
 
                         admin_claim_path: '',
                         admin_claim_value: '',
-                        mfa_claim_path: '$.two_factor_authentication',
-                        mfa_claim_value: 'true',
                         claim_mappings: [],
                         // maybe additional ones in the future like client_logo
                     };
@@ -164,8 +191,6 @@
                         scope: '',
                         admin_claim_path: '',
                         admin_claim_value: '',
-                        mfa_claim_path: '',
-                        mfa_claim_value: '',
                         claim_mappings: [],
                     };
                     configLookup = {
@@ -201,8 +226,6 @@
 
                         admin_claim_path: '',
                         admin_claim_value: '',
-                        mfa_claim_path: '',
-                        mfa_claim_value: '',
                         claim_mappings: [],
                         // maybe additional ones in the future like client_logo
                     };
@@ -236,7 +259,7 @@
             err = ta.providers.config.errNoAuthMethod;
             return;
         }
-        if (!config.use_pkce && !config.client_secret) {
+        if (!config.use_pkce && !config.client_secret && !config.apple) {
             err = ta.providers.config.errConfidential;
             return;
         }
@@ -263,12 +286,11 @@
 
             client_id: config.client_id,
             client_secret: config.client_secret,
+            apple: config.apple,
             scope: config.scope.trim(),
 
             admin_claim_path: config.admin_claim_path || undefined,
             admin_claim_value: config.admin_claim_value || undefined,
-            mfa_claim_path: config.mfa_claim_path || undefined,
-            mfa_claim_value: config.mfa_claim_value || undefined,
             claim_mappings: config.claim_mappings?.length ? config.claim_mappings : undefined,
         };
         let res = await fetchPost(url, payload);
@@ -298,7 +320,12 @@
             issuer: configLookup.issuer || undefined,
             metadata_url: configLookup.metadata_url || undefined,
         };
+        let requestedMode = mode;
         let res = await fetchPost<ProviderLookupResponse>(url, payload);
+        if (mode !== requestedMode) {
+            isLoading = false;
+            return;
+        }
         if (res.body) {
             config.issuer = res.body.issuer;
             config.authorization_endpoint = res.body.authorization_endpoint;
@@ -311,7 +338,8 @@
             // we want to res.enable basic only if it is supported for better compatibility out of the box
             config.client_secret_post =
                 !res.body.client_secret_basic && res.body.client_secret_post;
-            config.scope = res.body.scope;
+            // the lookup does not know the `name` scope of Apple
+            config.scope = config.apple ? config.scope : res.body.scope;
 
             lookupSuccess = true;
         } else if (res.error) {
@@ -349,11 +377,12 @@
             scope: '',
             admin_claim_path: '',
             admin_claim_value: '',
-            mfa_claim_path: '',
-            mfa_claim_value: '',
         };
         success = false;
         lookupSuccess = false;
+        if (isSpecial) {
+            mode = 'OIDC';
+        }
     }
 </script>
 
@@ -409,12 +438,11 @@
                 bind:name={config.name}
                 bind:clientId={config.client_id}
                 bind:clientSecret={config.client_secret}
+                bind:apple={config.apple}
                 bind:clientSecretBasic={config.client_secret_basic}
                 bind:clientSecretPost={config.client_secret_post}
                 bind:adminClaimPath={config.admin_claim_path}
                 bind:adminClaimValue={config.admin_claim_value}
-                bind:mfaClaimPath={config.mfa_claim_path}
-                bind:mfaClaimValue={config.mfa_claim_value}
                 bind:claimMappings={config.claim_mappings}
                 usePKCE={config.use_pkce}
                 {inputWidth}

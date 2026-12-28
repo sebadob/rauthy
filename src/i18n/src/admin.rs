@@ -513,6 +513,7 @@ pub struct Providers<'a> {
 pub struct ProvidersConfig<'a> {
     pub sections: Sections<'a>,
     pub allow_insecure_tls: &'a str,
+    pub apple: ProvidersApple<'a>,
     pub auto_link: &'a str,
     pub auto_link_desc1: Cow<'a, str>,
     pub auto_link_desc2: Cow<'a, str>,
@@ -546,12 +547,9 @@ pub struct ProvidersConfig<'a> {
     pub lookup: &'a str,
     pub mode: ProvidersMode<'a>,
     pub path_admin_claim: &'a str,
-    pub path_mfa_claim: &'a str,
     pub root_pem_cert: &'a str,
-    pub map_mfa: Cow<'a, str>,
     pub map_user: &'a str,
     pub value_admin_claim: &'a str,
-    pub value_mfa_claim: &'a str,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -574,8 +572,18 @@ pub struct ProvidersJsonPath<'a> {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProvidersApple<'a> {
+    pub key: &'a str,
+    pub key_desc: &'a str,
+    pub key_file: &'a str,
+    pub return_url_desc: &'a str,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProvidersMode<'a> {
     pub label: &'a str,
+    pub apple_desc: &'a str,
     pub auto: &'a str,
     pub auto_desc: &'a str,
     pub custom: &'a str,
@@ -785,7 +793,6 @@ pub struct Sections<'a> {
     pub role_group_mapping: &'a str,
     pub token_auth: &'a str,
     pub admin_mapping: &'a str,
-    pub mfa_mapping: &'a str,
     pub claim_help: &'a str,
     pub access: &'a str,
     pub endpoints: &'a str,

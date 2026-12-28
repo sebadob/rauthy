@@ -11,6 +11,7 @@ use crate::entity::password::{PasswordPolicy, RecentPasswordsEntity};
 use crate::entity::pictures::UserPicture;
 use crate::entity::pwd_exp_mails::PasswordExpMail;
 use crate::entity::refresh_tokens::{PgDeletedJtis, RefreshToken};
+use crate::entity::refresh_tokens_devices::RefreshTokenDevice;
 use crate::entity::roles::Role;
 use crate::entity::sessions::Session;
 use crate::entity::theme::ThemeCssFull;
@@ -37,7 +38,7 @@ use rauthy_api_types::users::{
     UserValuesRequest, UserValuesResponse,
 };
 use rauthy_common::constants::{
-    CACHE_TTL_APP, CACHE_TTL_USER, IDX_USER_COUNT, IDX_USERS, RAUTHY_ADMIN_ROLE,
+    CACHE_TTL_USER, IDX_USER_COUNT, IDX_USERS, RAUTHY_ADMIN_GROUP_PREFIX, RAUTHY_ADMIN_ROLE,
 };
 use rauthy_common::is_hiqlite;
 use rauthy_common::language::Language;
@@ -45,13 +46,16 @@ use rauthy_common::password_hasher::{compare_passwords, hash_password};
 use rauthy_common::utils::{csv_remove, csv_rename, new_store_id, real_ip_from_req};
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::PASSWORD_INVALID;
 use serde::{Deserialize, Serialize};
 use std::cmp::max;
+use std::collections::BTreeSet;
 use std::default::Default;
 use std::fmt::{Debug, Formatter};
 use std::mem;
 use std::ops::Add;
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use time::OffsetDateTime;
 use tracing::{debug, error, trace};
@@ -169,6 +173,11 @@ email_verified = $8, password_expires = $9, last_login = $10, last_failed_login 
 failed_login_attempts = $12, language = $13, webauthn_user_id = $14, user_expires = $15,
 auth_provider_id = $16, federation_uid = $17
 WHERE id = $18";
+
+/// Returns `true` for normal Rauthy admins and for group admins.
+pub(crate) fn is_any_admin_role(role: &str) -> bool {
+    role == RAUTHY_ADMIN_ROLE || role.starts_with(RAUTHY_ADMIN_GROUP_PREFIX)
+}
 
 /// Drops the sessions and refresh tokens of the disabled user `id`.
 async fn drop_tokens_of_disabled(id: &str) -> Result<(), ErrorResponse> {
@@ -301,8 +310,7 @@ impl User {
     pub async fn count() -> Result<i64, ErrorResponse> {
         let client = DB::hql();
 
-        // TODO migrate to the new distributed counter from hiqlite
-        if let Some(count) = client.get(Cache::App, IDX_USER_COUNT).await? {
+        if let Some(count) = client.counter_get(Cache::App, IDX_USER_COUNT).await? {
             return Ok(count);
         }
 
@@ -318,32 +326,30 @@ impl User {
         };
 
         client
-            .put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP)
+            .counter_set(Cache::App, IDX_USER_COUNT, count)
             .await?;
 
         Ok(count)
     }
 
-    async fn count_inc() -> Result<(), ErrorResponse> {
-        let mut count = Self::count().await?;
-        // theoretically, we could have overlaps here, but we don't really care
-        // -> used for dynamic pagination only
-        count += 1;
-        DB::hql()
-            .put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP)
-            .await?;
-        Ok(())
+    // `counter_add` starts from the delta on a missing key, so `count` initializes the counter
+    // from the database first. Counter errors only log, the reconcile scheduler bounds drift.
+    async fn count_inc() {
+        if let Err(err) = Self::count().await {
+            error!(?err, "Error initializing the user count");
+        }
+        if let Err(err) = DB::hql().counter_add(Cache::App, IDX_USER_COUNT, 1).await {
+            error!(?err, "Error incrementing the user count");
+        }
     }
 
-    pub async fn count_dec() -> Result<(), ErrorResponse> {
-        let mut count = Self::count().await?;
-        // theoretically, we could have overlaps here, but we don't really care
-        // -> used for dynamic pagination only
-        count -= 1;
-        DB::hql()
-            .put(Cache::App, IDX_USER_COUNT, &count, CACHE_TTL_APP)
-            .await?;
-        Ok(())
+    pub async fn count_dec() {
+        if let Err(err) = Self::count().await {
+            error!(?err, "Error initializing the user count");
+        }
+        if let Err(err) = DB::hql().counter_add(Cache::App, IDX_USER_COUNT, -1).await {
+            error!(?err, "Error decrementing the user count");
+        }
     }
 
     pub async fn create(
@@ -490,7 +496,7 @@ impl User {
             user.delete().await?;
         }
 
-        Session::delete_by_user(&self.id).await?;
+        Session::delete_for_user(&self.id).await?;
 
         // The stored `picture_id`, not the one of `self`, which may be an older copy. Postgres
         // takes it from the deleted row (RETURNING), hiqlite from a read just before the delete.
@@ -604,8 +610,11 @@ WHERE user_id = $1
                 "Error clearing the cache of a deleted user"
             );
         }
-        if let Err(err) = Self::count_dec().await {
-            error!(user_id = self.id, ?err, "Error counting a deleted user");
+        Self::count_dec().await;
+
+        // Unit tests with `init_test_hiqlite` do not initialize `RauthyConfig`.
+        if RauthyConfig::try_get().is_some() {
+            let _ = Event::user_deleted(self.email.clone()).send().await;
         }
 
         // Only once the user is gone: a failed delete keeps the user with its picture. The
@@ -1036,7 +1045,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
             })?;
         }
 
-        Self::count_inc().await?;
+        Self::count_inc().await;
+        new_user.emit_membership_changes("", None).await;
 
         Ok(new_user)
     }
@@ -1907,6 +1917,31 @@ LIMIT $2"
         Ok((upd_req, preferred_username))
     }
 
+    pub(crate) async fn emit_membership_changes(&self, old_roles: &str, old_groups: Option<&str>) {
+        // Provider reconciliation sorts names, while sanitization follows database order.
+        fn members(csv: &str) -> BTreeSet<&str> {
+            csv.split(',').filter(|name| !name.is_empty()).collect()
+        }
+
+        if RauthyConfig::try_get().is_none() {
+            return;
+        }
+
+        let old_g = old_groups.unwrap_or_default();
+        let new_g = self.groups.as_deref().unwrap_or_default();
+        if old_g != new_g && members(old_g) != members(new_g) {
+            let _ = Event::user_groups_changed(&self.email, old_groups, self.groups.as_deref())
+                .send()
+                .await;
+        }
+
+        if old_roles != self.roles && members(old_roles) != members(&self.roles) {
+            let _ = Event::user_roles_changed(&self.email, old_roles, &self.roles)
+                .send()
+                .await;
+        }
+    }
+
     pub async fn update(
         id: String,
         mut upd_user: UpdateUserRequest,
@@ -1950,14 +1985,28 @@ LIMIT $2"
         }
 
         let is_admin_before_update = user.is_admin();
+        // Keep the old role list to compare after sanitization removes invalid roles.
+        let old_roles = user.roles.clone();
+        let old_groups = user.groups.clone();
         user.roles = Role::sanitize(upd_user.roles).await?;
+        let is_admin_role_removed = old_roles.split(',').any(|role| {
+            is_any_admin_role(role) && !user.roles_iter().any(|new_role| new_role == role)
+        });
         user.groups = Group::sanitize(upd_user.groups).await?;
 
         user.enabled = upd_user.enabled;
         user.email_verified = upd_user.email_verified;
         user.user_expires = upd_user.user_expires;
 
+        // Revoke before saving so a failed save cannot commit a role change with live credentials.
+        if is_admin_role_removed {
+            RefreshTokenDevice::invalidate_with_refresh_tokens_for_user(&user.id, true).await?;
+            Session::delete_for_user(&user.id).await?;
+        }
+
         user.save(old_email.clone()).await?;
+        user.emit_membership_changes(&old_roles, old_groups.as_deref())
+            .await;
 
         if upd_user.password.is_some() && !is_self_update {
             let actor = password_reset_by.unwrap_or("admin");
@@ -2683,7 +2732,11 @@ impl User {
             ));
         }
         let hash = self.password.as_ref().unwrap().to_owned();
-        compare_passwords(plain, hash).await
+        let is_match = compare_passwords(plain, hash).await?;
+        if !is_match {
+            PASSWORD_INVALID.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(is_match)
     }
 
     /// Checks if this user needs to accept a updated ToS

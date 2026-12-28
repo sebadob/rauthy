@@ -343,6 +343,29 @@ order matches their location in the reference config below.
 # overwritten by: REDIRECT_ROOT_TO_ACCOUNT
 #redirect_root_to_account = false
 
+[clients_dashboard]
+# Set to `true` to disable the client dashboard and its data endpoint.
+# The dedicated page at `/auth/v1/dashboard` and the data endpoint return 404.
+#
+# default: false
+# overwritten by: CLIENTS_DASHBOARD_DISABLE
+#disable = false
+
+# The client dashboard lists enabled clients with a configured `client_uri`.
+# The dedicated HTML page requires a valid session when `session_guard` is `true`.
+# The JSON endpoint returns public clients anonymously and filters restricted clients for users.
+#
+# default: true
+# overwritten by: CLIENTS_DASHBOARD_SESSION_GUARD
+#session_guard = true
+
+# Redirect `/` to `/auth/v1/dashboard` when the dashboard is enabled and access
+# is allowed. Otherwise `/` continues to `/auth/v1/`.
+#
+# default: false
+# overwritten by: CLIENTS_DASHBOARD_ROOT_REDIRECT
+#root_redirect = false
+
 [auth_providers]
 # With an `idp_hint=<provider id>` in an `/oidc/authorize` request, the backend
 # sends the browser straight on to that upstream provider, instead of rendering
@@ -2146,6 +2169,60 @@ level_token_issued = 'info'
 # default: info
 # overwritten by: EVENT_LEVEL_LDAP_LOGIN
 level_ldap_login = 'info'
+# The level for the generated Event after
+# a group has been created.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_GROUP_CREATED
+level_group_created = 'info'
+# The level for the generated Event after
+# a group has been updated or renamed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_GROUP_UPDATED
+level_group_updated = 'info'
+# The level for the generated Event after
+# a group has been deleted.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_GROUP_DELETED
+level_group_deleted = 'info'
+# The level for the generated Event after
+# a role has been created.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_ROLE_CREATED
+level_role_created = 'info'
+# The level for the generated Event after
+# a role has been updated or renamed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_ROLE_UPDATED
+level_role_updated = 'info'
+# The level for the generated Event after
+# a role has been deleted.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_ROLE_DELETED
+level_role_deleted = 'info'
+# The level for the generated Event after
+# a user's group memberships have changed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_USER_GROUPS_CHANGED
+level_user_groups_changed = 'info'
+# The level for the generated Event after
+# a user's role memberships have changed.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_USER_ROLES_CHANGED
+level_user_roles_changed = 'info'
+# The level for the generated Event after
+# a user has been deleted.
+#
+# default: info
+# overwritten by: EVENT_LEVEL_USER_DELETED
+level_user_deleted = 'info'
 
 # The level for the generated Event after certain
 # amounts of false logins from an IP
@@ -2303,6 +2380,8 @@ level_failed_login = 'info'
 #
 # Accepts cron syntax:
 # "sec min hour day_of_month month day_of_week year"
+# Seconds and year are optional. Day-of-week numbers follow standard
+# cron: 0 and 7 are Sunday, 1 is Monday. Names like `Mon-Fri` work too.
 #
 # default: "0 0 5 * * * *"
 # overwritten by: GEO_MAXMIND_UPDATE_CRON
@@ -2661,6 +2740,8 @@ filter_lang_admin = [
 # In a HA deployment, this job will only be executed on the current cache
 # leader at that time.
 # Format: "sec min hour day_of_month month day_of_week year"
+# Seconds and year are optional. Day-of-week numbers follow standard
+# cron: 0 and 7 are Sunday, 1 is Monday. Names like `Mon-Fri` work too.
 #
 # default: "0 30 3 1 * * *"
 # overwritten by: JWK_AUTOROTATE_CRON
@@ -2789,6 +2870,8 @@ level_access = 'modifying'
 # When the rolling log file cleanup task runs.
 # Accepts cron syntax:
 # "sec min hour day_of_month month day_of_week year"
+# Seconds and year are optional. Day-of-week numbers follow standard
+# cron: 0 and 7 are Sunday, 1 is Monday. Names like `Mon-Fri` work too.
 #
 # default: "0 0 3 * * * *" - every day at 03:00
 # overwritten by: LOG_FILE_CLEANUP
@@ -2830,6 +2913,27 @@ level_access = 'modifying'
 # default: false
 # overwritten by: MATRIX_SUPPORT_ENABLE
 #msc3861_enable = false
+
+[metrics]
+# A bearer token that authorizes `/metrics` scrapes. A scrape can also
+# authenticate with the Basic Auth credentials from `basic_auth` below, or
+# with an admin session or an API key with `Events` read rights. When
+# unset, Rauthy generates a random token at startup and logs it. Set it to
+# `$SECRETS` to read the value from the secrets file.
+#
+# default: generated
+# overwritten by: METRICS_BEARER_TOKEN
+#bearer_token = '$SECRETS'
+
+# Basic Auth credentials for `/metrics` scrapes in the form of
+# `<username>:<password>`, handy for debugging the endpoint in the browser.
+# Rauthy stores it base64 encoded and compares it as-is on every scrape,
+# without hashing, since metrics are not sensitive data and a scrape must
+# stay fast. Set it to `$SECRETS` to read the value from the secrets file.
+#
+# default: unset
+# overwritten by: METRICS_BASIC_AUTH
+#basic_auth = 'admin:123SuperSafe'
 
 [mfa]
 # If 'true', MFA for an account must be enabled to access the
@@ -3146,29 +3250,6 @@ proxy_mode = false
 # default: []
 # overwritten by: ADDITIONAL_ALLOWED_ORIGIN_SCHEMES - single String, \n separated values
 #additional_allowed_origin_schemes = ['tauri', 'myapp']
-
-# To enable or disable the additional HTTP server to expose
-# the /metrics endpoint.
-#
-# default: false
-# overwritten by: METRICS_ENABLE
-metrics_enable = false
-
-# The IP address to listen on for the /metrics endpoint.
-# You do not want to expose your metrics on a publicly
-# reachable endpoint!
-#
-# default: '0.0.0.0'
-# overwritten by: METRICS_ADDR
-#metrics_addr = '0.0.0.0'
-
-# The port to listen on for the /metrics endpoint.
-# You do not want to expose your metrics on a publicly
-# reachable endpoint!
-#
-# default: 9090
-# overwritten by: METRICS_PORT
-#metrics_port = 9090
 
 # Can be set to `true` to enable the Swagger UI.
 # This will consume ~13mb of additional memory.

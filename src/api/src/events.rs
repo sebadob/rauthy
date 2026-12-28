@@ -184,6 +184,22 @@ pub async fn post_event_test(
         .await?;
         Event::test(ip).send().await?;
 
+        Event::group_created("group".to_string()).send().await?;
+        Event::group_updated("group", "team").send().await?;
+        Event::group_deleted("team".to_string()).send().await?;
+        Event::role_created("reader".to_string()).send().await?;
+        Event::role_updated("reader", "editor").send().await?;
+        Event::role_deleted("editor".to_string()).send().await?;
+        Event::user_groups_changed("dummy@example.com", None, Some("group"))
+            .send()
+            .await?;
+        Event::user_roles_changed("dummy@example.com", "", "reader")
+            .send()
+            .await?;
+        Event::user_deleted("dummy@example.com".to_string())
+            .send()
+            .await?;
+
         let old_email = "old@mail";
         let new_mail = "new@mail";
         let text = format!("{old_email} -> {new_mail}");

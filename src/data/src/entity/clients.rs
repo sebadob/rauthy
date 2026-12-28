@@ -1,9 +1,10 @@
+use crate::acr::Acr;
 use crate::database::{Cache, DB};
-use crate::entity::auth_providers::ProviderMfaLogin;
 use crate::entity::clients_dyn::ClientDyn;
 use crate::entity::clients_scim::ClientScim;
 use crate::entity::consent_sources::ConsentSource;
 use crate::entity::jwk::JwkKeyPairAlg;
+use crate::entity::logos::LogoRes;
 use crate::entity::refresh_tokens::PgDeletedJtis;
 use crate::entity::scopes::Scope;
 use crate::entity::user_consents::SQL_CONSENT_DELETE_BY_CLIENT;
@@ -19,13 +20,13 @@ use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::clients::{
-    ClientResponse, DynamicClientRequest, DynamicClientResponse, EphemeralClientRequest,
-    NewClientRequest, ScimClientRequestResponse,
+    ClientResponse, DashboardClientResponse, DynamicClientRequest, DynamicClientResponse,
+    EphemeralClientRequest, NewClientRequest, ScimClientRequestResponse,
 };
 use rauthy_api_types::oidc::GrantType;
-#[cfg(debug_assertions)]
-use rauthy_common::constants::RAUTHY_VERSION;
-use rauthy_common::constants::{CACHE_TTL_APP, SECRET_LEN_CLIENTS};
+use rauthy_common::constants::{
+    CACHE_TTL_APP, CACHE_TTL_CLIENT_DASHBOARD, IDX_CLIENT_DASHBOARD, SECRET_LEN_CLIENTS,
+};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{csv_remove, get_rand, real_ip_from_req};
 use rauthy_common::validation::validate_redirect_uri;
@@ -40,6 +41,7 @@ use std::fmt::{Debug, Formatter, Write};
 use std::net::IpAddr;
 use std::str::FromStr;
 use tracing::{debug, error, trace, warn};
+use utoipa::ToSchema;
 use validator::Validate;
 use zeroize::Zeroize;
 
@@ -168,6 +170,21 @@ impl Debug for Client {
 
 // CRUD
 impl Client {
+    pub async fn count() -> Result<i64, ErrorResponse> {
+        let client = DB::hql();
+        let sql = sql!("SELECT COUNT(*) AS count FROM clients");
+        let count: i64 = if is_hiqlite() {
+            client
+                .query_raw(sql, params!())
+                .await?
+                .remove(0)
+                .get("count")
+        } else {
+            DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
+        };
+        Ok(count)
+    }
+
     #[inline]
     #[must_use]
     pub fn cache_idx(id: &str) -> String {
@@ -391,32 +408,15 @@ VALUES ($1, $2, $3, $4)"
         client.into_dynamic_client_response(client_dyn, true)
     }
 
-    /// Deletes the client with its refresh tokens and user consents, with `consent.enable` also
-    /// all legacy refresh tokens (`client_id` NULL) of all users, and revokes the access tokens
+    /// Deletes the client with its refresh tokens and user consents, and revokes the access tokens
     /// of the deleted refresh tokens.
     pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        #[cfg(debug_assertions)]
-        if !RAUTHY_VERSION.starts_with("0.37.") && !RAUTHY_VERSION.starts_with("0.38.") {
-            todo!(
-                "Remove legacy refresh tokens (`client_id` NULL) as a whole: delete them with a \
-                migration, then drop the cleanup in Client::delete() and their acceptance in \
-                validate_and_refresh_token() and RefreshToken::is_for_client()"
-            );
-        }
-
         self.delete_cache().await?;
 
-        let drop_legacy = RauthyConfig::get().vars.consent.enable;
         if is_hiqlite() {
-            let stmts = hql_delete_statements(drop_legacy)
+            let stmts = hql_delete_statements()
                 .into_iter()
-                .map(|(sql, binds_id)| {
-                    if binds_id {
-                        (sql, params!(self.id.as_str()))
-                    } else {
-                        (sql, params!())
-                    }
-                })
+                .map(|sql| (sql, params!(self.id.as_str())))
                 .collect::<Vec<_>>();
             for res in DB::hql().txn(stmts).await? {
                 res?;
@@ -430,12 +430,8 @@ VALUES ($1, $2, $3, $4)"
                 .start()
                 .await?;
             let mut jtis = PgDeletedJtis::default();
-            for (sql, binds_id) in pg_delete_statements(drop_legacy) {
-                if binds_id {
-                    jtis.delete(&txn, sql, &[&self.id]).await?;
-                } else {
-                    jtis.delete(&txn, sql, &[]).await?;
-                }
+            for sql in pg_delete_statements() {
+                jtis.delete(&txn, sql, &[&self.id]).await?;
             }
             jtis.revoke(&txn).await?;
             txn.commit().await?;
@@ -449,9 +445,12 @@ VALUES ($1, $2, $3, $4)"
             None
         };
         DB::cache_delete_delayed(
-            [(Cache::App, Some(Self::cache_idx(&self.id)))]
-                .into_iter()
-                .chain(dyn_client),
+            [
+                (Cache::App, Some(Self::cache_idx(&self.id))),
+                (Cache::App, Some(IDX_CLIENT_DASHBOARD.to_string())),
+            ]
+            .into_iter()
+            .chain(dyn_client),
         )
         .await?;
 
@@ -459,12 +458,21 @@ VALUES ($1, $2, $3, $4)"
     }
 
     pub async fn delete_cache(&self) -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::App, Some(Self::cache_idx(&self.id)))]).await?;
+        // The dashboard list is derived from client rows, so every per-client eviction drops it.
+        DB::cache_delete_delayed([
+            (Cache::App, Some(Self::cache_idx(&self.id))),
+            (Cache::App, Some(IDX_CLIENT_DASHBOARD.to_string())),
+        ])
+        .await?;
         Ok(())
     }
 
     pub async fn delete_cache_for(id: &str) -> Result<(), ErrorResponse> {
-        DB::cache_delete_delayed([(Cache::App, Some(Self::cache_idx(id)))]).await?;
+        DB::cache_delete_delayed([
+            (Cache::App, Some(Self::cache_idx(id))),
+            (Cache::App, Some(IDX_CLIENT_DASHBOARD.to_string())),
+        ])
+        .await?;
         Ok(())
     }
 
@@ -1479,14 +1487,10 @@ impl Client {
     /// possible without MFA. The force MFA for the Rauthy admin UI is done in
     /// Principal::validate_admin_session() depending on the `ADMIN_FORCE_MFA` config variable.
     #[inline]
-    pub async fn validate_mfa(
-        &self,
-        user: &User,
-        provider_mfa_login: Option<ProviderMfaLogin>,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn validate_mfa(&self, user: &User, acr: Option<Acr>) -> Result<(), ErrorResponse> {
         let force_mfa = self.id != "rauthy" && self.force_mfa;
         let has_mfa = user.has_webauthn_enabled()
-            || provider_mfa_login == Some(ProviderMfaLogin::Yes)
+            || acr.is_some_and(Acr::is_mfa)
             || user.has_otp_enabled().await;
 
         if force_mfa && !has_mfa {
@@ -1876,104 +1880,139 @@ impl Client {
     }
 }
 
-const SQL_CLIENT_DELETE: &str = "DELETE FROM clients WHERE id = $1";
+// Do not skip serialization on `None` fields here. This is cached with bincode, which would fail
+// deserialization if some fields were omitted.
+/// The only client columns the landing-page dashboard needs: one row per enabled client with a
+/// configured `client_uri`.
+#[derive(Deserialize, Serialize, FromRow, FromPgRow, ToSchema)]
+pub struct DashboardClient {
+    pub id: String,
+    pub name: Option<String>,
+    pub client_uri: String,
+    pub restrict_group_prefix: Option<String>,
+    pub logo_updated: Option<i64>,
+}
 
-/// The statements of [`Client::delete`] on Postgres in order, each with `true` if it binds the
-/// client id as `$1`. `refresh_tokens.client_id` and `user_consents.client_id` have no FK. Legacy
-/// refresh tokens (`client_id` NULL) cannot be attributed and would be accepted by a recreated
-/// client with the same id, so with `drop_legacy` (`consent.enable`) all of them go.
+impl DashboardClient {
+    /// Returns the cached dashboard client rows after dynamic client filtering.
+    pub async fn find_all() -> Result<Vec<DashboardClient>, ErrorResponse> {
+        if let Some(clients) = DB::hql()
+            .get::<_, _, Vec<DashboardClient>>(Cache::App, IDX_CLIENT_DASHBOARD)
+            .await?
+        {
+            return Ok(clients);
+        }
+
+        let sql = sql_map!(
+            DashboardClient,
+            r"
+SELECT
+    c.id,
+    c.name,
+    c.client_uri,
+    c.restrict_group_prefix,
+    COALESCE(l_small.updated, l_svg.updated) AS logo_updated
+FROM clients AS c
+LEFT JOIN client_logos AS l_small
+    ON l_small.client_id = c.id AND l_small.res = $1
+LEFT JOIN client_logos AS l_svg
+    ON l_svg.client_id = c.id AND l_svg.res = $2
+WHERE c.enabled = true
+  AND c.client_uri IS NOT NULL
+  AND c.id != 'rauthy'"
+        );
+        let small = LogoRes::Small.as_str();
+        let svg = LogoRes::Svg.as_str();
+        let mut clients: Vec<DashboardClient> = if is_hiqlite() {
+            DB::hql().query_map(sql, params!(small, svg)).await?
+        } else {
+            DB::pg_query(sql, &[&small, &svg], 2).await?
+        };
+
+        // With an open DCR, any client could inject a URI into the page for every user, which must
+        // be prevented, since this would be untrusted input, and an attack vector.
+        if RauthyConfig::get().vars.dynamic_clients.reg_token.is_none() {
+            clients.retain(|c| !c.id.starts_with("dyn$"));
+        }
+
+        DB::hql()
+            .put(
+                Cache::App,
+                IDX_CLIENT_DASHBOARD,
+                &clients,
+                CACHE_TTL_CLIENT_DASHBOARD,
+            )
+            .await?;
+
+        Ok(clients)
+    }
+}
+
+impl From<DashboardClient> for DashboardClientResponse {
+    fn from(c: DashboardClient) -> Self {
+        Self {
+            id: c.id,
+            name: c.name,
+            client_uri: c.client_uri,
+            logo_updated: c.logo_updated,
+        }
+    }
+}
+
+/// The statements of [`Client::delete`] on Postgres in order. Each binds the client id as `$1`.
+/// `refresh_tokens.client_id` and `user_consents.client_id` have no FK.
 ///
 /// The tables come in the order a consent revoke (`UserConsent::revoke`) takes their row locks:
-/// user consents, device refresh tokens, legacy refresh tokens, refresh tokens of the client.
-/// With the opposite order, a revoke and a delete of the same client running at the same time
-/// could each wait for a row the other one holds, and Postgres would abort one of them as a
-/// deadlock. The device refresh tokens are deleted explicitly for the same reason, instead of
-/// with the cascade of the client delete at the end.
+/// user consents, device refresh tokens, refresh tokens of the client. With the opposite order, a
+/// revoke and a delete of the same client running at the same time could each wait for a row the
+/// other one holds, and Postgres would abort one of them as a deadlock. The device refresh tokens
+/// are deleted explicitly for the same reason, instead of with the cascade of the client delete at
+/// the end.
 ///
 /// The refresh token deletes return the `access_token_jti` of their rows, which
 /// [`PgDeletedJtis::revoke`] revokes after these statements, in the same transaction, like the
 /// consent revoke does last. A discard of one of these refresh tokens that runs at the same time
 /// and finds its row deleted leaves the access token to this transaction.
-pub(crate) fn pg_delete_statements(drop_legacy: bool) -> Vec<(&'static str, bool)> {
-    let mut stmts = vec![
-        (SQL_CONSENT_DELETE_BY_CLIENT, true),
-        (
-            r"
+pub(crate) fn pg_delete_statements() -> Vec<&'static str> {
+    vec![
+        SQL_CONSENT_DELETE_BY_CLIENT,
+        r"
 DELETE FROM refresh_tokens_devices
 WHERE device_id IN (SELECT id FROM devices WHERE client_id = $1)
 RETURNING access_token_jti",
-            true,
-        ),
-    ];
-    if drop_legacy {
-        stmts.push((
-            "DELETE FROM refresh_tokens WHERE client_id IS NULL RETURNING access_token_jti",
-            false,
-        ));
-    }
-    stmts.push((
         "DELETE FROM refresh_tokens WHERE client_id = $1 RETURNING access_token_jti",
-        true,
-    ));
-    stmts.push((SQL_CLIENT_DELETE, true));
-    stmts
+        "DELETE FROM clients WHERE id = $1",
+    ]
 }
 
 /// The statements of [`Client::delete`] on hiqlite: those of [`pg_delete_statements`], with the
 /// access tokens of each refresh token table revoked right before it is deleted. hiqlite applies
 /// the transaction as one raft log entry, so no other write sees a part of it.
-pub(crate) fn hql_delete_statements(drop_legacy: bool) -> Vec<(&'static str, bool)> {
+pub(crate) fn hql_delete_statements() -> Vec<&'static str> {
     // Each revoke runs before its delete, while the rows still name the access tokens.
-    let mut stmts = vec![
-        (SQL_CONSENT_DELETE_BY_CLIENT, true),
-        (
-            sql!(
-                r"
+    vec![
+        SQL_CONSENT_DELETE_BY_CLIENT,
+        sql!(
+            r"
 UPDATE issued_tokens SET revoked = true
 WHERE jti IN (
     SELECT access_token_jti FROM refresh_tokens_devices
     WHERE device_id IN (SELECT id FROM devices WHERE client_id = $1)
 )"
-            ),
-            true,
         ),
-        (
-            sql!(
-                r"
+        sql!(
+            r"
 DELETE FROM refresh_tokens_devices
 WHERE device_id IN (SELECT id FROM devices WHERE client_id = $1)"
-            ),
-            true,
         ),
-    ];
-    if drop_legacy {
-        stmts.push((
-            sql!(
-                r"
-UPDATE issued_tokens SET revoked = true
-WHERE jti IN (SELECT access_token_jti FROM refresh_tokens WHERE client_id IS NULL)"
-            ),
-            false,
-        ));
-        stmts.push((
-            sql!("DELETE FROM refresh_tokens WHERE client_id IS NULL"),
-            false,
-        ));
-    }
-    stmts.push((
         sql!(
             r"
 UPDATE issued_tokens SET revoked = true
 WHERE jti IN (SELECT access_token_jti FROM refresh_tokens WHERE client_id = $1)"
         ),
-        true,
-    ));
-    stmts.push((
         sql!("DELETE FROM refresh_tokens WHERE client_id = $1"),
-        true,
-    ));
-    stmts.push((SQL_CLIENT_DELETE, true));
-    stmts
+        sql!("DELETE FROM clients WHERE id = $1"),
+    ]
 }
 
 /// Validates a dynamic-client redirect URI.
@@ -2677,10 +2716,9 @@ pub(crate) mod tests {
     /// and the access tokens of the deleted refresh tokens are revoked.
     #[test]
     fn delete_and_recreate_leaves_no_consent() {
-        for drop_legacy in [false, true] {
-            let mut conn = sqlite_full_schema();
-            conn.execute_batch(
-                r"
+        let mut conn = sqlite_full_schema();
+        conn.execute_batch(
+            r"
 CREATE TEMP TABLE tu AS SELECT * FROM users LIMIT 1;
 UPDATE tu SET id = 'u1', email = 'u1@example.com';
 INSERT INTO users SELECT * FROM tu;
@@ -2696,7 +2734,6 @@ VALUES ('u1', 'c1', '', 'openid', 'h', 1, 1, '127.0.0.1'),
        ('u1', 'c2', '', 'openid', 'h', 1, 1, '127.0.0.1');
 INSERT INTO refresh_tokens (id, user_id, nbf, exp, access_token_jti, client_id)
 VALUES ('rt_c1', 'u1', 1, 2, 'j_c1', 'c1'),
-       ('rt_legacy', 'u1', 1, 2, 'j_legacy', NULL),
        ('rt_c2', 'u1', 1, 2, 'j_c2', 'c2');
 INSERT INTO devices (id, client_id, user_id, created, access_exp, peer_ip, name)
 VALUES ('d1', 'c1', 'u1', 1, 2, '127.0.0.1', 'd1'),
@@ -2705,63 +2742,48 @@ INSERT INTO refresh_tokens_devices (id, device_id, user_id, nbf, exp, access_tok
 VALUES ('rtd_c1', 'd1', 'u1', 1, 2, 'j_d1'),
        ('rtd_c2', 'd2', 'u1', 1, 2, 'j_d2');
 INSERT INTO issued_tokens (jti, user_id, exp)
-VALUES ('j_c1', 'u1', 2), ('j_legacy', 'u1', 2), ('j_c2', 'u1', 2),
+VALUES ('j_c1', 'u1', 2), ('j_c2', 'u1', 2),
        ('j_d1', 'u1', 2), ('j_d2', 'u1', 2);
 ",
-            )
+        )
+        .unwrap();
+
+        let txn = conn.transaction().unwrap();
+        for sql in hql_delete_statements() {
+            txn.execute(sql, ["c1"]).unwrap();
+        }
+        txn.commit().unwrap();
+        conn.execute_batch("UPDATE tc SET id = 'c1'; INSERT INTO clients SELECT * FROM tc;")
             .unwrap();
 
-            let txn = conn.transaction().unwrap();
-            for (sql, binds_id) in hql_delete_statements(drop_legacy) {
-                if binds_id {
-                    txn.execute(sql, ["c1"]).unwrap();
-                } else {
-                    txn.execute(sql, []).unwrap();
-                }
-            }
-            txn.commit().unwrap();
-            conn.execute_batch("UPDATE tc SET id = 'c1'; INSERT INTO clients SELECT * FROM tc;")
-                .unwrap();
-
-            let ids = |sql: &str| -> Vec<String> {
-                let mut stmt = conn.prepare(sql).unwrap();
-                stmt.query_map([], |r| r.get::<_, String>(0))
-                    .unwrap()
-                    .map(|r| r.unwrap())
-                    .collect()
-            };
-            assert_eq!(
-                ids("SELECT client_id FROM user_consents ORDER BY client_id"),
-                vec!["c2".to_string()]
-            );
-            let mut expected_rt = vec!["rt_c2".to_string()];
-            if !drop_legacy {
-                expected_rt.push("rt_legacy".to_string());
-            }
-            assert_eq!(
-                ids("SELECT id FROM refresh_tokens ORDER BY id"),
-                expected_rt,
-                "drop_legacy: {drop_legacy}"
-            );
-            assert_eq!(
-                ids("SELECT id FROM clients WHERE id IN ('c1', 'c2') ORDER BY id"),
-                vec!["c1".to_string(), "c2".to_string()]
-            );
-            assert_eq!(
-                ids("SELECT id FROM refresh_tokens_devices ORDER BY id"),
-                vec!["rtd_c2".to_string()]
-            );
-            // the access tokens of the deleted refresh tokens are revoked, the others are not
-            let mut revoked = vec!["j_c1".to_string(), "j_d1".to_string()];
-            if drop_legacy {
-                revoked.push("j_legacy".to_string());
-            }
-            assert_eq!(
-                ids("SELECT jti FROM issued_tokens WHERE revoked ORDER BY jti"),
-                revoked,
-                "drop_legacy: {drop_legacy}"
-            );
-        }
+        let ids = |sql: &str| -> Vec<String> {
+            let mut stmt = conn.prepare(sql).unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        assert_eq!(
+            ids("SELECT client_id FROM user_consents ORDER BY client_id"),
+            vec!["c2".to_string()]
+        );
+        assert_eq!(
+            ids("SELECT id FROM refresh_tokens ORDER BY id"),
+            vec!["rt_c2".to_string()]
+        );
+        assert_eq!(
+            ids("SELECT id FROM clients WHERE id IN ('c1', 'c2') ORDER BY id"),
+            vec!["c1".to_string(), "c2".to_string()]
+        );
+        assert_eq!(
+            ids("SELECT id FROM refresh_tokens_devices ORDER BY id"),
+            vec!["rtd_c2".to_string()]
+        );
+        // the access tokens of the deleted refresh tokens are revoked, the others are not
+        assert_eq!(
+            ids("SELECT jti FROM issued_tokens WHERE revoked ORDER BY jti"),
+            vec!["j_c1".to_string(), "j_d1".to_string()]
+        );
     }
 
     fn consent_vars(enable: bool) -> VarsConsent {

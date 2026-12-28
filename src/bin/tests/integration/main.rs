@@ -4,7 +4,9 @@
 #[allow(dead_code)]
 mod common;
 
+mod acr;
 mod api_keys;
+mod apple;
 mod atproto;
 mod auth_flow;
 mod backchannel_logout;
@@ -14,6 +16,7 @@ mod clients;
 mod clients_dyn;
 mod cust_attrs;
 mod device_refresh;
+mod events;
 mod federated_email;
 mod generic;
 mod group_admin;
@@ -22,6 +25,7 @@ mod i18n;
 mod idp_hint;
 mod jwks_mldsa;
 mod logout_redirect;
+mod metrics;
 mod mfa_admin_assurance;
 mod mfa_select;
 mod otp_email_secret;
@@ -38,3 +42,4 @@ mod roles;
 mod scopes;
 mod token_exchange;
 mod users;
+mod webauthn_requests;

@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { openEntityDelete } from './helpers/entities.mjs';
 import { test, expect } from './fixtures.mjs';
 import { api } from './helpers/api.mjs';
@@ -340,8 +341,6 @@ test.describe('add provider', () => {
         await dialog.getByRole('button', { name: 'Save' }).click();
         await expect(field(dialog, 'Admin Claim Value')).toHaveAttribute('aria-invalid', 'true');
         await field(dialog, 'Admin Claim Value').fill('idp-admin');
-        await field(dialog, 'MFA Claim Path').fill('$.amr.*');
-        await field(dialog, 'MFA Claim Value').fill('mfa');
         expect(creates).toEqual([]);
 
         // show / hide the secret
@@ -366,8 +365,6 @@ test.describe('add provider', () => {
             client_secret_post: true,
             admin_claim_path: '$.roles.*',
             admin_claim_value: 'idp-admin',
-            mfa_claim_path: '$.amr.*',
-            mfa_claim_value: 'mfa',
         });
         expect(p.scope.replaceAll('+', ' ')).toBe('openid email');
     });
@@ -391,8 +388,6 @@ test.describe('add provider', () => {
         await expect(field(dialog, 'Userinfo Endpoint')).toHaveValue('https://api.github.com/user');
         await expect(field(dialog, 'Scope')).toHaveValue('user:email');
         await expect(field(dialog, 'Client Name')).toHaveValue('GitHub');
-        await expect(field(dialog, 'MFA Claim Path')).toHaveValue('$.two_factor_authentication');
-        await expect(field(dialog, 'MFA Claim Value')).toHaveValue('true');
         await expect(dialog.getByRole('checkbox', { name: 'client_secret_post' })).toBeChecked();
 
         await field(dialog, 'Client Name').fill(name);
@@ -409,7 +404,6 @@ test.describe('add provider', () => {
             issuer: 'github.com',
             use_pkce: false,
             client_id: 'gh-client-id',
-            mfa_claim_path: '$.two_factor_authentication',
         });
     });
 
@@ -431,6 +425,59 @@ test.describe('add provider', () => {
         }
     });
 
+    test.describe('Apple', () => {
+        test.use({ allowErrors: [NO_LOGO] });
+
+        test('the private key is write-only', async ({ page }) => {
+            const name = unique('E2E Apple');
+            cleanupNames.push(name);
+            const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+            const pem = String(privateKey.export({ type: 'pkcs8', format: 'pem' }));
+
+            await page.goto(PAGE);
+            // Never let the backend contact Apple: it looks up its own discovery document instead,
+            // now and again when the provider is saved.
+            await page.route('**/auth/v1/providers/lookup', async route => {
+                expect(route.request().postDataJSON()).toEqual({ issuer: 'appleid.apple.com' });
+                await route.continue({ postData: { issuer: SELF_ISSUER } });
+            });
+            const dialog = await openAddNew(page);
+            await modeButton(dialog, 'Presets').click();
+            await modeButton(dialog, 'Apple').click();
+            await expect(field(dialog, 'Issuer URL')).toHaveValue(`${SELF_ISSUER}/`);
+            await expect(field(dialog, 'Issuer URL')).toBeDisabled();
+            await expect(dialog.getByText('/auth/v1/providers/form_post')).toBeVisible();
+            await expect(secretField(dialog)).toHaveCount(0);
+            await expect(field(dialog, 'Scope')).toHaveValue('name email');
+
+            await field(dialog, 'Client Name').fill(name);
+            await field(dialog, 'Services ID').fill('com.example.web');
+            await field(dialog, 'Team ID').fill('TEAM123456');
+            await field(dialog, 'Key ID').fill('KEY1234567');
+            await dialog.locator('input[type="file"]').setInputFiles({
+                name: 'AuthKey.p8',
+                mimeType: 'text/plain',
+                buffer: Buffer.from(pem),
+            });
+            await expect(field(dialog, 'Private Key (.p8)')).toHaveValue(pem);
+            await dialog.getByRole('button', { name: 'Save' }).click();
+
+            const apple = { team_id: 'TEAM123456', key_id: 'KEY1234567' };
+            const p = await expectCreated(page, dialog, name);
+            expect(p).toMatchObject({ typ: 'apple', client_id: 'com.example.web' });
+            expect(p.apple).toEqual(apple);
+
+            // saving without the key keeps it
+            await openEntry(page, name);
+            const main = page.getByRole('main');
+            await expect(field(main, 'Private Key (.p8)')).toHaveValue('');
+            await field(main, 'Services ID').fill('com.example.other');
+            const saved = page.waitForResponse(res => res.request().method() === 'PUT');
+            await saveButton(page).click();
+            expect((await saved).status()).toBe(200);
+        });
+    });
+
     test('Custom keeps the values of the previous selection', async ({ page }) => {
         await page.goto(PAGE);
         const dialog = await openAddNew(page);
@@ -444,7 +491,6 @@ test.describe('add provider', () => {
             'https://github.com/login/oauth/access_token',
         );
         await expect(field(dialog, 'Client ID')).toHaveValue('gh-client-id');
-        await expect(field(dialog, 'MFA Claim Path')).toHaveValue('$.two_factor_authentication');
 
         // the lookup modes start fresh, only a typed issuer is taken over
         await modeButton(dialog, 'OIDC').click();
@@ -452,7 +498,6 @@ test.describe('add provider', () => {
         await modeButton(dialog, 'Custom').click();
         await expect(field(dialog, 'Issuer URL')).toHaveValue('https://git.example.com');
         await expect(field(dialog, 'Token Endpoint')).toHaveValue('');
-        await expect(field(dialog, 'MFA Claim Path')).toHaveValue('');
     });
 
     test('Google: template discovers its config', async ({ page }) => {
@@ -550,8 +595,6 @@ test.describe('edit provider', () => {
         await expect(main.getByRole('checkbox', { name: 'client_secret_post' })).not.toBeChecked();
         await expect(field(main, 'Admin Claim Path')).toHaveValue('$.roles.*');
         await expect(field(main, 'Admin Claim Value')).toHaveValue('rauthy_admin');
-        await expect(field(main, 'MFA Claim Path')).toHaveValue('');
-        await expect(field(main, 'MFA Claim Value')).toHaveValue('');
     });
 
     test('edit every section, save, reload: persisted', async ({ page }) => {
@@ -578,8 +621,6 @@ test.describe('edit provider', () => {
         await main.getByRole('checkbox', { name: 'client_secret_post' }).check();
         await field(main, 'Admin Claim Path').fill('$.groups.*');
         await field(main, 'Admin Claim Value').fill('admins');
-        await field(main, 'MFA Claim Path').fill('$.acr');
-        await field(main, 'MFA Claim Value').fill('mfa');
         await saveButton(page).click();
 
         const expected = {
@@ -597,8 +638,6 @@ test.describe('edit provider', () => {
             client_secret_post: true,
             admin_claim_path: '$.groups.*',
             admin_claim_value: 'admins',
-            mfa_claim_path: '$.acr',
-            mfa_claim_value: 'mfa',
         };
         await expect
             .poll(async () => {
@@ -627,21 +666,18 @@ test.describe('edit provider', () => {
         await expect(main.getByRole('checkbox', { name: 'client_secret_post' })).toBeChecked();
         await expect(main.getByRole('checkbox', { name: 'client_secret_basic' })).not.toBeChecked();
         await expect(field(main, 'Admin Claim Path')).toHaveValue('$.groups.*');
-        await expect(field(main, 'MFA Claim Value')).toHaveValue('mfa');
 
         // clearing the optional mappings removes them
         await field(main, 'Admin Claim Path').fill('');
         await field(main, 'Admin Claim Value').fill('');
-        await field(main, 'MFA Claim Path').fill('');
-        await field(main, 'MFA Claim Value').fill('');
         await saveButton(page).click();
         await expect
             .poll(async () => {
                 const p = await providerById(page, provider.id);
                 // cleared values come back as null or are left out
-                return [p?.admin_claim_path ?? null, p?.mfa_claim_value ?? null];
+                return [p?.admin_claim_path ?? null];
             })
-            .toEqual([null, null]);
+            .toEqual([null]);
     });
 
     test('invalid input shows errors and blocks the save', async ({ page }) => {
@@ -659,11 +695,6 @@ test.describe('edit provider', () => {
         await expect(field(main, 'Client Name')).toHaveAttribute('aria-invalid', 'true');
         await saveButton(page).click();
         await field(main, 'Client Name').fill(provider.name);
-
-        await field(main, 'MFA Claim Path').fill('$.amr.*');
-        await saveButton(page).click();
-        await expect(field(main, 'MFA Claim Value')).toHaveAttribute('aria-invalid', 'true');
-        await field(main, 'MFA Claim Path').fill('');
 
         // a secret without any auth method
         await secretField(main).fill('some-secret');

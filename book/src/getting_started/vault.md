@@ -141,7 +141,6 @@ services:
         scheme = "https"
         pub_url = "localhost:8443"
         http_workers = 1
-        metrics_enable = false
         swagger_ui_enable = true
         [tls]
         cert_path = "tls/cert-chain.pem"
@@ -300,7 +299,6 @@ services:
         scheme = "https"
         pub_url = "localhost:8443"
         http_workers = 1
-        metrics_enable = false
         swagger_ui_enable = true
         [tls]
         cert_path = "tls/cert-chain.pem"

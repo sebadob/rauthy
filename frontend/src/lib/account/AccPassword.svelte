@@ -161,9 +161,10 @@
     }
 
     async function requestPasswordReset() {
-        let pow = (await fetchSolvePow()) || '';
+        let solved = await fetchSolvePow();
         let payload: RequestResetRequest = {
-            pow,
+            pow: solved.pow || '',
+            pow_solve_dur_ms: solved.durMs,
             email: user.email,
         };
         let res = await fetchPost('/auth/v1/users/request_reset', payload);

@@ -10,6 +10,8 @@ use rauthy_data::entity::refresh_tokens_devices::RefreshTokenDevice;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{JwtCommonClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
+use rauthy_metrics::TOKENS_REVOKED;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 #[inline(always)]
@@ -103,12 +105,14 @@ pub async fn handle_token_revocation(
                 rt.delete().await?;
                 if let Some(jti) = rt.access_token_jti {
                     IssuedToken::revoke(jti).await?;
+                    TOKENS_REVOKED.fetch_add(1, Ordering::Relaxed);
                 }
             }
         } else if let Some(rt) = RefreshToken::find_opt(validation_str).await? {
             rt.delete().await?;
             if let Some(jti) = rt.access_token_jti {
                 IssuedToken::revoke(jti).await?;
+                TOKENS_REVOKED.fetch_add(1, Ordering::Relaxed);
             }
         }
     } else {
@@ -119,6 +123,7 @@ pub async fn handle_token_revocation(
         };
 
         IssuedToken::revoke(jti.to_string()).await?;
+        TOKENS_REVOKED.fetch_add(1, Ordering::Relaxed);
 
         if let Some(user_id) = claims.sub {
             if claims.did.is_some() {

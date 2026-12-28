@@ -8,8 +8,10 @@ use rauthy_data::html::templates::{BlockedHtml, TooManyRequestsHtml};
 use rauthy_data::ipgeo;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{BlacklistReason, IP_BLACKLISTED};
 use std::future::{Ready, ready};
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 use tracing::info;
 
 pub struct RauthyIpBlacklistMiddleware;
@@ -81,6 +83,8 @@ where
             if let Some(blacklisted) = IpBlacklist::get(ip.to_string()).await? {
                 debug_assert_eq!(blacklisted.ip, ip.to_string());
                 debug_assert!(blacklisted.exp >= Utc::now());
+                IP_BLACKLISTED[BlacklistReason::Blacklisted as usize]
+                    .fetch_add(1, Ordering::Relaxed);
 
                 let ts = blacklisted.exp.timestamp();
                 return Err(Error::from(ErrorResponse::new(
@@ -96,6 +100,7 @@ where
 
 #[inline]
 fn blocked_err() -> Result<(), Error> {
+    IP_BLACKLISTED[BlacklistReason::GeoBlock as usize].fetch_add(1, Ordering::Relaxed);
     Err(Error::from(ErrorResponse::new(
         ErrorResponseType::Blocked,
         BlockedHtml::build(),

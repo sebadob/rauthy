@@ -31,6 +31,21 @@ impl From<tokio_postgres::Row> for PamUser {
 }
 
 impl PamUser {
+    pub async fn count() -> Result<i64, ErrorResponse> {
+        let client = DB::hql();
+        let sql = sql!("SELECT COUNT(*) AS count FROM pam_users");
+        let count: i64 = if is_hiqlite() {
+            client
+                .query_raw(sql, params!())
+                .await?
+                .remove(0)
+                .get("count")
+        } else {
+            DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
+        };
+        Ok(count)
+    }
+
     pub async fn insert(username: String, email: String) -> Result<Self, ErrorResponse> {
         let group = PamGroup::insert(username, PamGroupType::User).await?;
 

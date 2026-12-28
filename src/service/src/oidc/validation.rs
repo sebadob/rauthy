@@ -8,6 +8,7 @@ use actix_web::http::header::{HeaderName, HeaderValue};
 use chrono::Utc;
 use rauthy_api_types::oidc::GrantType;
 use rauthy_common::constants::REFRESH_TOKEN_VALIDATION_LEN;
+use rauthy_data::acr::Acr;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::devices::DeviceEntity;
 use rauthy_data::entity::dpop_proof::DPoPProof;
@@ -22,8 +23,10 @@ use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{JwtAmrValue, JwtRefreshClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
+use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::ops::Add;
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tracing::{debug, error, warn};
 
@@ -313,8 +316,7 @@ async fn rotate_refresh_token(
                 ErrorResponseType::Forbidden,
                 "'user_id' does not match",
             ))
-        } else if rt.client_id.as_deref().is_some_and(|c| c != client.id) {
-            // `client_id` is NULL for legacy rows issued before the column existed -> accept those
+        } else if rt.client_id != client.id {
             Err(ErrorResponse::new(
                 ErrorResponseType::Forbidden,
                 "'client_id' does not match",
@@ -400,23 +402,24 @@ async fn rotate_refresh_token(
     };
 
     // Parse the wire strings into `JwtAmrValue` so the issuance pipeline stays typed.
-    let amr: Option<Vec<JwtAmrValue>> = claims
-        .common
-        .amr
-        .as_deref()
-        .map(|amr| {
-            amr.iter()
-                .copied()
-                .map(JwtAmrValue::from_str)
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .transpose()?;
+    let amr = claims.common.amr.as_deref().map(|amr| {
+        amr.iter()
+            .map(|v| JwtAmrValue::from_str(v).unwrap())
+            .collect::<Vec<_>>()
+    });
 
     let result = TokenSet::from_user(
         &user,
         &client,
         auth_time,
-        amr.as_deref(),
+        // a refresh carries its `acr` forward like it carries any other claim, typed again at
+        // the claim boundary
+        claims
+            .common
+            .acr
+            .map(|value| Acr::try_from(i32::from(value)).map_err(refresh_error_as_invalid_grant))
+            .transpose()?,
+        amr,
         dpop_fingerprint,
         None,
         rt_scope.map(TokenScopes::new),
@@ -477,6 +480,8 @@ async fn rotate_refresh_token(
             Some(replacement_id) => rt.finish_rotation(replacement_id).await?,
         },
     }
+
+    TOKENS_ISSUED[TokenFlow::Refresh as usize].fetch_add(1, Ordering::Relaxed);
 
     if RauthyConfig::get().vars.events.generate_token_issued {
         Event::token_issued("refresh", &client.id, Some(&user.email))

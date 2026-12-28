@@ -13,8 +13,9 @@
     import { slide } from 'svelte/transition';
     import type { Snippet } from 'svelte';
     import Section from '#lib/Section.svelte';
+    import ProviderConfigApple from '#lib/admin/providers/blocks/ProviderConfigApple.svelte';
     import ProviderClaimMappings from '#lib/admin/providers/blocks/ProviderClaimMappings.svelte';
-    import type { ClaimMapping } from '#api/types/auth_provider.ts';
+    import type { ClaimMapping, ProviderAppleRequest } from '#api/types/auth_provider.ts';
 
     let {
         scope = $bindable(),
@@ -24,11 +25,10 @@
         clientSecret = $bindable(),
         clientSecretBasic = $bindable(),
         clientSecretPost = $bindable(),
+        apple = $bindable(),
 
         adminClaimPath = $bindable(),
         adminClaimValue = $bindable(),
-        mfaClaimPath = $bindable(),
-        mfaClaimValue = $bindable(),
         claimMappings = $bindable(),
 
         usePKCE,
@@ -42,11 +42,10 @@
         clientSecret: undefined | string;
         clientSecretBasic: boolean;
         clientSecretPost: boolean;
+        apple: undefined | ProviderAppleRequest;
 
         adminClaimPath: undefined | string;
         adminClaimValue: undefined | string;
-        mfaClaimPath: undefined | string;
-        mfaClaimValue: undefined | string;
         claimMappings: undefined | ClaimMapping[];
 
         usePKCE: boolean;
@@ -83,44 +82,50 @@
             <Input
                 bind:value={clientId}
                 autocomplete="off"
-                label="Client ID"
-                placeholder="Client ID"
+                label={apple ? 'Services ID' : 'Client ID'}
+                placeholder={apple ? 'com.example.web' : 'Client ID'}
                 description={ta.providers.config.descClientId}
                 required
                 pattern={PATTERN_URI}
                 width={inputWidth}
             />
-            <InputPassword
-                bind:value={clientSecret}
-                autocomplete="off"
-                label="Client Secret"
-                placeholder="Client Secret"
-                description={ta.providers.config.descClientSecret}
-                maxLength={256}
-                errMsg={ta.providers.config.errConfidential}
-                required={!usePKCE}
-                width={inputWidth}
-            />
+            {#if apple}
+                <ProviderConfigApple bind:apple {inputWidth} />
+            {:else}
+                <InputPassword
+                    bind:value={clientSecret}
+                    autocomplete="off"
+                    label="Client Secret"
+                    placeholder="Client Secret"
+                    description={ta.providers.config.descClientSecret}
+                    maxLength={256}
+                    errMsg={ta.providers.config.errConfidential}
+                    required={!usePKCE}
+                    width={inputWidth}
+                />
+            {/if}
         </div>
     </div>
-    <div class="methods">
-        <h4>{ta.providers.config.sections.tokenAuth}</h4>
-        <div class="switches">
-            {@render clientControls?.()}
-            <InputCheckbox ariaLabel="client_secret_basic" bind:checked={clientSecretBasic}>
-                client_secret_basic
-            </InputCheckbox>
-            <InputCheckbox ariaLabel="client_secret_post" bind:checked={clientSecretPost}>
-                client_secret_post
-            </InputCheckbox>
-        </div>
-        <p class="ui-muted-copy">{@html ta.providers.config.descAuthMethod}</p>
-        {#if !usePKCE && !clientSecretBasic && !clientSecretPost}
-            <div class="err" transition:slide={{ duration: 150 }}>
-                {ta.providers.config.errNoAuthMethod}
+    {#if !apple}
+        <div class="methods">
+            <h4>{ta.providers.config.sections.tokenAuth}</h4>
+            <div class="switches">
+                {@render clientControls?.()}
+                <InputCheckbox ariaLabel="client_secret_basic" bind:checked={clientSecretBasic}>
+                    client_secret_basic
+                </InputCheckbox>
+                <InputCheckbox ariaLabel="client_secret_post" bind:checked={clientSecretPost}>
+                    client_secret_post
+                </InputCheckbox>
             </div>
-        {/if}
-    </div>
+            <p class="ui-muted-copy">{@html ta.providers.config.descAuthMethod}</p>
+            {#if !usePKCE && !clientSecretBasic && !clientSecretPost}
+                <div class="err" transition:slide={{ duration: 150 }}>
+                    {ta.providers.config.errNoAuthMethod}
+                </div>
+            {/if}
+        </div>
+    {/if}
 </Section>
 
 <Section title={ta.providers.config.sections.claims}>
@@ -145,27 +150,6 @@
                 pattern={PATTERN_CLAIM_VALUE}
                 width={inputWidth}
                 required={!!adminClaimPath}
-            />
-        </fieldset>
-        <fieldset class="claim-pair">
-            <legend>{ta.providers.config.sections.mfaMapping}</legend>
-            <p class="ui-muted-copy">{ta.providers.config.mapMfa}</p>
-            <Input
-                bind:value={mfaClaimPath}
-                autocomplete="off"
-                label={ta.providers.config.pathMfaClaim}
-                placeholder="$.amr.*"
-                pattern={PATTERN_JSON_PATH}
-                width={inputWidth}
-            />
-            <Input
-                bind:value={mfaClaimValue}
-                autocomplete="off"
-                label={ta.providers.config.valueMfaClaim}
-                placeholder="mfa"
-                pattern={PATTERN_CLAIM_VALUE}
-                width={inputWidth}
-                required={!!mfaClaimPath}
             />
         </fieldset>
         <ProviderClaimMappings bind:claimMappings {inputWidth} />

@@ -104,11 +104,10 @@ impl Client {
             hide_login: false,
             client_id: "rauthy".to_owned(),
             client_secret: None,
+            apple: None,
             scope: String::new(),
             admin_claim_path: None,
             admin_claim_value: None,
-            mfa_claim_path: None,
-            mfa_claim_value: None,
             claim_mappings: None,
         };
 

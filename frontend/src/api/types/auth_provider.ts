@@ -1,6 +1,6 @@
 import type { CodeChallengeMethod, LoginConsent } from '#api/types/authorize.ts';
 
-export type AuthProviderType = 'auto' | 'custom' | 'github' | 'google' | 'oidc';
+export type AuthProviderType = 'apple' | 'auto' | 'custom' | 'github' | 'google' | 'oidc';
 
 export type ClaimMappingTyp = 'role' | 'group';
 
@@ -12,6 +12,15 @@ export interface ClaimMapping {
     typ: ClaimMappingTyp;
     /// Validation: PATTERN_CLAIM_TARGET_ROLE for `role`, PATTERN_CLAIM_TARGET_GROUP for `group`
     target: string;
+}
+
+export interface ProviderAppleRequest {
+    /// Validation: PATTERN_ALNUM, max 48
+    team_id: string;
+    /// Validation: PATTERN_ALNUM, max 48
+    key_id: string;
+    /// Write-only. Leave it out on an update to keep the stored key.
+    private_key?: string;
 }
 
 export interface ProviderRequest {
@@ -41,6 +50,7 @@ export interface ProviderRequest {
     client_id: string;
     /// Validation: max 256
     client_secret?: string;
+    apple?: ProviderAppleRequest;
     /// Validation: PATTERN_SCOPE_SPACE
     scope: string;
 
@@ -48,10 +58,6 @@ export interface ProviderRequest {
     admin_claim_path?: string;
     /// Validation: PATTERN_CLAIM_VALUE
     admin_claim_value?: string;
-    /// Validation: PATTERN_JSON_PATH
-    mfa_claim_path?: string;
-    /// Validation: PATTERN_CLAIM_VALUE
-    mfa_claim_value?: string;
 
     /// Max 32 rules per provider, validated by the backend at save.
     claim_mappings?: ClaimMapping[];
@@ -98,6 +104,8 @@ export interface ProviderLoginRequest {
     pkce_challenge: string;
 
     pow: string;
+    /// Optional client-side PoW solve duration in milliseconds.
+    pow_solve_dur_ms?: number;
 
     /// Validation: PATTERN_ATPROTO_ID
     handle?: string;
@@ -123,11 +131,10 @@ export interface ProviderResponse {
     userinfo_endpoint?: string;
     client_id: string;
     client_secret?: string;
+    apple?: ProviderAppleRequest;
     scope: string;
     admin_claim_path?: string;
     admin_claim_value?: string;
-    mfa_claim_path?: string;
-    mfa_claim_value?: string;
     claim_mappings: ClaimMapping[];
     use_pkce: boolean;
     client_secret_basic: boolean;

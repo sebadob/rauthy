@@ -35,8 +35,6 @@
             provider.client_secret = provider.client_secret || '';
             provider.admin_claim_path = provider.admin_claim_path || '';
             provider.admin_claim_value = provider.admin_claim_value || '';
-            provider.mfa_claim_path = provider.mfa_claim_path || '';
-            provider.mfa_claim_value = provider.mfa_claim_value || '';
             provider.claim_mappings = provider.claim_mappings ?? [];
         }
     });
@@ -57,7 +55,7 @@
             err = ta.providers.config.errNoAuthMethod;
             return;
         }
-        if (!provider.use_pkce && !provider.client_secret) {
+        if (!provider.use_pkce && !provider.client_secret && !provider.apple) {
             err = ta.providers.config.errConfidential;
             return;
         }
@@ -81,12 +79,14 @@
 
             client_id: provider.client_id,
             client_secret: provider.client_secret || undefined,
+            apple: provider.apple && {
+                ...provider.apple,
+                private_key: provider.apple.private_key || undefined,
+            },
             scope: provider.scope.trim(),
 
             admin_claim_path: provider.admin_claim_path || undefined,
             admin_claim_value: provider.admin_claim_value || undefined,
-            mfa_claim_path: provider.mfa_claim_path || undefined,
-            mfa_claim_value: provider.mfa_claim_value || undefined,
             claim_mappings: provider.claim_mappings.length ? provider.claim_mappings : undefined,
         };
 
@@ -154,6 +154,7 @@
                         bind:tokenEndpoint={provider.token_endpoint}
                         bind:userinfoEndpoint={provider.userinfo_endpoint}
                         {inputWidth}
+                        disabled={!!provider.apple}
                     />
                 </div>
             </Section>
@@ -163,12 +164,11 @@
                 bind:name={provider.name}
                 bind:clientId={provider.client_id}
                 bind:clientSecret={provider.client_secret}
+                bind:apple={provider.apple}
                 bind:clientSecretBasic={provider.client_secret_basic}
                 bind:clientSecretPost={provider.client_secret_post}
                 bind:adminClaimPath={provider.admin_claim_path}
                 bind:adminClaimValue={provider.admin_claim_value}
-                bind:mfaClaimPath={provider.mfa_claim_path}
-                bind:mfaClaimValue={provider.mfa_claim_value}
                 bind:claimMappings={provider.claim_mappings}
                 usePKCE={provider.use_pkce}
                 {inputWidth}

@@ -9,11 +9,12 @@ use rauthy_common::utils::base64_url_encode;
 use rauthy_data::AuthStep;
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::auth_providers::{
-    AuthProvider, AuthProviderCallback, NewFederatedUserCreated,
+    AuthProvider, AuthProviderCallback, AuthProviderType, NewFederatedUserCreated,
 };
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::sessions::{Session, SessionState};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_metrics::{AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod};
 use tracing::error;
 
 /// The callback is single-use: it is atomically taken out of the cache before anything is
@@ -32,7 +33,7 @@ pub async fn login_finish<'a>(
     })?;
 
     let slf = AuthProviderCallback::find_remove(callback_id).await?;
-    let provider = AuthProvider::find(&slf.provider_id).await?;
+    let mut provider = AuthProvider::find(&slf.provider_id).await?;
     provider.validate_enabled()?;
 
     // validate state
@@ -76,8 +77,11 @@ pub async fn login_finish<'a>(
     // request is valid -> fetch token for the user
 
     // deserialize payload and validate the information
-    let (user, provider_mfa_login, is_new_user) = if provider.issuer == PROVIDER_ATPROTO {
+    let (user, acr, is_new_user) = if provider.issuer == PROVIDER_ATPROTO {
         slf.extract_user_at_proto(&provider, payload).await?
+    } else if provider.typ == AuthProviderType::Apple {
+        provider.load_apple_endpoints().await?;
+        slf.extract_user_apple(&provider, payload).await?
     } else {
         slf.extract_user(&provider, payload).await?
     };
@@ -122,7 +126,7 @@ pub async fn login_finish<'a>(
             is_forward_auth: slf.is_forward_auth,
         },
         None,
-        Some(provider_mfa_login),
+        acr,
     )
     .await
     .map_err(|err| {
@@ -136,6 +140,9 @@ pub async fn login_finish<'a>(
             err
         }
     })?;
+
+    LOGIN_SUCCESS.fetch_add(LoginMethod::Provider, AuthFlow::AuthorizationCode);
+    LOGIN_COMPLETE.fetch_add(LoginMethod::Provider, AuthFlow::AuthorizationCode);
 
     Ok((auth_step, cookie, is_new_user))
 }

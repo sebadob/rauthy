@@ -110,6 +110,7 @@ pub const PASSWORD_MAX_LEN_I32: i32 = PASSWORD_MAX_LEN as i32;
 pub const EVENTS_LATEST_LIMIT: u16 = 100;
 pub const UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS: u16 = 300;
 pub const CACHE_TTL_APP: Option<i64> = Some(43200);
+pub const CACHE_TTL_CLIENT_DASHBOARD: Option<i64> = Some(3600);
 pub const CACHE_TTL_AUTH_PROVIDER_CALLBACK: Option<i64> =
     Some(UPSTREAM_AUTH_CALLBACK_TIMEOUT_SECS as i64);
 pub const CACHE_TTL_SESSION: Option<i64> = Some(14400);
@@ -121,6 +122,10 @@ pub const CACHE_TTL_ATPROTO: Option<i64> = Some(900);
 /// does not trigger a fresh DNS or directory lookup on every attempt. Kept short so a transient
 /// network failure clears quickly instead of locking the identifier out for a minute.
 pub const CACHE_TTL_ATPROTO_NEGATIVE: Option<i64> = Some(30);
+/// Cache TTL for the fully rendered `/metrics` response. A scrape within the TTL serves the
+/// cached exposition with a single cache read, so scrape bursts under pressure stay cheap
+/// instead of collecting every gauge again.
+pub const CACHE_TTL_METRICS: Option<i64> = Some(5);
 /// The delay a database write waits before it invalidates the cache entries it changed. A
 /// concurrent cache fill reads the database and only then puts its snapshot, and that put can
 /// land after the write has invalidated. The delay orders the write's delete after the put of
@@ -134,6 +139,7 @@ pub const IDX_AUTH_PROVIDER: &str = "auth_provider_";
 pub const IDX_AUTH_PROVIDER_LOGO: &str = "auth_provider_logo_";
 pub const IDX_AUTH_PROVIDER_TEMPLATE: &str = "provider_json_tpl";
 pub const IDX_CLIENTS: &str = "clients_";
+pub const IDX_CLIENT_DASHBOARD: &str = "clients_dashboard";
 pub const IDX_CLIENT_LOGO: &str = "client_logo_";
 pub const IDX_GROUPS: &str = "groups_";
 pub const IDX_JWK_KID: &str = "jwk_kid_";
@@ -151,6 +157,9 @@ pub const IDX_SESSIONS: &str = "sessions";
 pub const IDX_SMTP_OAUTH_TOKEN: &str = "smtp_oauth_token";
 pub const IDX_USERS: &str = "users_";
 pub const IDX_USER_COUNT: &str = "users_count_total";
+/// Cache key for the fully rendered `/metrics` response, refreshed on a short TTL.
+pub const IDX_METRICS_RESPONSE: &str = "metrics_response";
+
 pub const IDX_USERS_VALUES: &str = "users_values_";
 pub const IDX_USER_ATTR_CONFIG: &str = "user_attrs_";
 pub const IDX_WEBAUTHN: &str = "webauthn_";

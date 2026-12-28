@@ -6,7 +6,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use image::imageops::FilterType;
 use image::{DynamicImage, EncodableLayout, ImageFormat};
 use rauthy_common::constants::{
-    CACHE_TTL_APP, CONTENT_TYPE_WEBP, IDX_AUTH_PROVIDER_LOGO, IDX_CLIENT_LOGO,
+    CACHE_TTL_APP, CONTENT_TYPE_WEBP, IDX_AUTH_PROVIDER_LOGO, IDX_CLIENT_DASHBOARD, IDX_CLIENT_LOGO,
 };
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
@@ -26,6 +26,7 @@ const RES_CLIENT_FAVICON: u32 = 32;
 const RES_PROVIDER_LOGO: u32 = 20;
 // The default height for any logo how it will be saved for possible later use
 const RES_LATER_USE: u32 = 128;
+const MAX_SIZE_SVG: usize = 16 * 1024;
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, postgres_types::FromSql)]
 #[serde(rename_all = "lowercase")]
@@ -103,11 +104,14 @@ impl Logo {
             }
         }
 
-        DB::cache_delete_delayed([
+        let mut entries = vec![
             (Cache::App, Some(Self::cache_idx(typ, id))),
             (Cache::App, Some(Self::cache_idx_updated(typ, id))),
-        ])
-        .await?;
+        ];
+        if typ == &LogoType::Client {
+            entries.push((Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned())));
+        }
+        DB::cache_delete_delayed(entries).await?;
 
         Ok(())
     }
@@ -126,6 +130,7 @@ impl Logo {
                 Cache::App,
                 Some(Self::cache_idx_updated(&LogoType::Client, id)),
             ),
+            (Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned())),
         ])
         .await?;
 
@@ -157,11 +162,14 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
             }
         }
 
-        DB::cache_delete_delayed([
+        let mut entries = vec![
             (Cache::App, Some(Self::cache_idx(typ, id))),
             (Cache::App, Some(Self::cache_idx_updated(typ, id))),
-        ])
-        .await?;
+        ];
+        if typ == &LogoType::Client && res != LogoRes::Favicon.as_str() {
+            entries.push((Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned())));
+        }
+        DB::cache_delete_delayed(entries).await?;
 
         Ok(())
     }
@@ -429,6 +437,10 @@ SET content_type = $3, data = $4, updated = $5"
             .await?;
         }
 
+        if typ == &LogoType::Client && (self.res == LogoRes::Small || self.res == LogoRes::Svg) {
+            DB::cache_delete_delayed([(Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned()))]).await?;
+        }
+
         if with_cache {
             DB::hql()
                 .put(
@@ -641,6 +653,12 @@ impl Logo {
     }
 
     pub fn sanitize_svg(source: &mut [u8]) -> Result<Vec<u8>, ErrorResponse> {
+        if source.len() > MAX_SIZE_SVG {
+            return Err(ErrorResponse::bad_request(format!(
+                "SVG size limit is {MAX_SIZE_SVG}"
+            )));
+        }
+
         let mut filter = svg_hush::Filter::new();
         filter.set_data_url_filter(data_url_filter::allow_standard_images);
 

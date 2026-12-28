@@ -293,7 +293,9 @@
     async function submitRegistration() {
         isLoading = true;
 
-        values.pow = (await fetchSolvePow()) || '';
+        let solved = await fetchSolvePow();
+        values.pow = solved.pow || '';
+        values.pow_solve_dur_ms = solved.durMs;
         values.redirect_uri = redirectUri.get();
 
         const res = await fetchPost(action, values);

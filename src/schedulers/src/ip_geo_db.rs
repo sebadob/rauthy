@@ -1,12 +1,11 @@
 use crate::sleep_schedule_next;
 use rauthy_data::ipgeo::{ip2location, maxmind};
-use rauthy_data::rauthy_config::{GeoDbType, RauthyConfig};
-use std::str::FromStr;
+use rauthy_data::rauthy_config::{GeoDbType, RauthyConfig, parse_cron};
 use tracing::{error, info};
 
 pub async fn update_ip_geo_db() {
     if ip2location::auto_update_enabled() {
-        let schedule = cron::Schedule::from_str(
+        let schedule = parse_cron(
             RauthyConfig::get()
                 .vars
                 .geo
@@ -24,17 +23,20 @@ pub async fn update_ip_geo_db() {
     }
 
     let geo = &RauthyConfig::get().vars.geo;
-    if geo.db_type != GeoDbType::Maxmind
-        || geo.maxmind_account_id.is_none()
-        || geo.maxmind_license_key.is_none()
-    {
-        info!("No MaxMind IpGeo DB configured - not starting Update Cron Scheduler");
-        return;
+    match geo.db_type {
+        GeoDbType::Maxmind => {
+            if geo.maxmind_account_id.is_none() || geo.maxmind_license_key.is_none() {
+                info!("No MaxMind IpGeo DB configured - not starting Update Cron Scheduler");
+                return;
+            }
+        }
+        GeoDbType::Ip2LocationLite | GeoDbType::Ip2Location => {
+            info!("No MaxMind IpGeo DB configured - not starting Update Cron Scheduler");
+            return;
+        }
     }
 
-    let schedule =
-        cron::Schedule::from_str(RauthyConfig::get().vars.geo.maxmind_update_cron.as_ref())
-            .unwrap();
+    let schedule = parse_cron(&RauthyConfig::get().vars.geo.maxmind_update_cron).unwrap();
     loop {
         sleep_schedule_next(&schedule).await;
 

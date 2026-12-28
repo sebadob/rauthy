@@ -1,5 +1,6 @@
 use crate::database::{Cache, DB};
 use crate::entity::users::User;
+use crate::events::event::Event;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
@@ -23,6 +24,21 @@ pub struct Group {
 
 // CRUD
 impl Group {
+    pub async fn count() -> Result<i64, ErrorResponse> {
+        let client = DB::hql();
+        let sql = sql!("SELECT COUNT(*) AS count FROM groups");
+        let count: i64 = if is_hiqlite() {
+            client
+                .query_raw(sql, params!())
+                .await?
+                .remove(0)
+                .get("count")
+        } else {
+            DB::pg_query_rows(sql, &[], 1).await?.remove(0).get("count")
+        };
+        Ok(count)
+    }
+
     // Inserts a new group into the database
     pub async fn create(group_req: GroupRequest) -> Result<Self, ErrorResponse> {
         for group in Group::find_all().await? {
@@ -60,6 +76,7 @@ impl Group {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS))]).await?;
 
+        let _ = Event::group_created(new_group.name.clone()).send().await;
         Ok(new_group)
     }
 
@@ -99,6 +116,7 @@ impl Group {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
 
+        let _ = Event::group_deleted(group.name).send().await;
         Ok(())
     }
 
@@ -163,6 +181,9 @@ impl Group {
             }
 
             DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS))]).await?;
+            let _ = Event::group_updated(&group.name, &new_group.name)
+                .send()
+                .await;
             return Ok(new_group);
         }
 
@@ -209,6 +230,9 @@ impl Group {
 
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
 
+        let _ = Event::group_updated(&group.name, &new_group.name)
+            .send()
+            .await;
         Ok(new_group)
     }
 }

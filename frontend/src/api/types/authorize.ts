@@ -7,6 +7,8 @@ export interface LoginRequest {
     /// Validation: Applies password policy - max 1024 characters
     password?: string;
     pow: string;
+    /// Optional client-side PoW solve duration in milliseconds.
+    pow_solve_dur_ms?: number;
     /// Validation: PATTERN_CLIENT_ID
     client_id: string;
     /// Validation: PATTERN_URI
@@ -63,6 +65,8 @@ export interface RequestResetRequest {
     /// Validation: PATTERN_URI
     redirect_uri?: string;
     pow: string;
+    /// Optional client-side PoW solve duration in milliseconds.
+    pow_solve_dur_ms?: number;
 }
 
 // export interface TokenSet {

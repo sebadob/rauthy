@@ -51,13 +51,15 @@
     width={inputWidth}
     {disabled}
 />
-<Input
-    typ="url"
-    bind:value={userinfoEndpoint}
-    autocomplete="off"
-    label="Userinfo Endpoint"
-    placeholder="Userinfo Endpoint"
-    pattern={PATTERN_URI}
-    width={inputWidth}
-    {disabled}
-/>
+{#if userinfoEndpoint || !disabled}
+    <Input
+        typ="url"
+        bind:value={userinfoEndpoint}
+        autocomplete="off"
+        label="Userinfo Endpoint"
+        placeholder="Userinfo Endpoint"
+        pattern={PATTERN_URI}
+        width={inputWidth}
+        {disabled}
+    />
+{/if}

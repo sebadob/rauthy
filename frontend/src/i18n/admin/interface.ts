@@ -358,6 +358,12 @@ export interface I18nAdmin {
         config: {
             addMapping: string;
             allowInsecureTls: string;
+            apple: {
+                key: string;
+                keyDesc: string;
+                keyFile: string;
+                returnUrlDesc: string;
+            };
             autoLink: string;
             autoLinkDesc1: string;
             autoLinkDesc2: string;
@@ -384,12 +390,12 @@ export interface I18nAdmin {
                 p8: string;
             };
             lookup: string;
-            mapMfa: string;
             mapRoleGroups: string;
             mapUser: string;
             mappingTyp: string;
             maxMappings: string;
             mode: {
+                appleDesc: string;
                 auto: string;
                 autoDesc: string;
                 custom: string;
@@ -404,7 +410,6 @@ export interface I18nAdmin {
             noTargetSelected: string;
             pathAdminClaim: string;
             pathClaim: string;
-            pathMfaClaim: string;
             regexCost: string;
             removeMapping: string;
             rootPemCert: string;
@@ -415,7 +420,6 @@ export interface I18nAdmin {
                 claims: string;
                 client: string;
                 endpoints: string;
-                mfaMapping: string;
                 roleGroupMapping: string;
                 tokenAuth: string;
             };
@@ -425,7 +429,6 @@ export interface I18nAdmin {
             typRole: string;
             valueAdminClaim: string;
             valueClaim: string;
-            valueMfaClaim: string;
         };
         delete: {
             areYouSure: string;
