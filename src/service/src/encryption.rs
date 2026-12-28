@@ -5,6 +5,7 @@ use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::jwk::JWKS;
 use rauthy_data::entity::kv::{KVAccess, KVValue};
+use rauthy_data::entity::one_time_password::OneTimePassword;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use tracing::{error, info};
 
@@ -184,6 +185,12 @@ pub async fn migrate_encryption_alg(new_kid: &str) -> Result<(), ErrorResponse> 
         "Finished KV Values secrets migration to key id: {}",
         new_kid
     );
+
+    // migrate TOTP secrets
+    for otp in OneTimePassword::find_all_totp().await? {
+        otp.save_re_encrypted(new_kid).await?;
+    }
+    info!("Finished TOTP secrets migration to key id: {new_kid}");
 
     info!(
         "Finished secrets migration to key id: {new_kid} after {} ms. Modified {modified} \

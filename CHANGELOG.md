@@ -123,6 +123,33 @@ Rauthy validates all formats now and does not start with an invalid one.
 
 ### Changes
 
+#### TOTP
+
+Time-based one-time passwords (RFC 6238) with an authenticator app are now supported as a 2nd
+factor, in addition to E-Mail OTPs. They are opt-in, and Passkeys still take precedence:
+
+```toml
+[otp.time]
+# default: 'false'
+# overwritten by: OTP_TIME_ENABLE
+enable = false
+```
+
+- Users can register multiple authenticator apps in their account dashboard, and they select the one
+  to use if they have more than one OTP.
+- Only HMAC-SHA2 is supported, with the length from `otp.digest_len_default`. Apps that only support
+  SHA-1 will not work. This is noticed during the registration, which must be confirmed with a code.
+- The secrets are encrypted in the database and included in the encryption key migration.
+- Each code is accepted only once, and the attempts for each TOTP are limited to 5 in 5 minutes.
+
+`otp.digest_len_default` is used for TOTP now. If you change it or `otp.length` later on, all
+existing TOTPs become invalid and must be registered again.
+
+`otp.email.enable` had no effect before. If it is `false`, users cannot register new E-Mail OTPs
+anymore. Existing OTPs always stay valid, so that no account silently loses its 2nd factor.
+
+[#2170](https://github.com/sebadob/rauthy/pull/2170)
+
 #### Scoped Device Entity API Keys
 
 `GET /users/{id}/devices` accepts API keys with `users: read`,

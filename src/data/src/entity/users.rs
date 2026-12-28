@@ -2613,11 +2613,12 @@ impl User {
     }
 
     pub async fn get_otp_kind(&self) -> Result<Vec<ActiveOtp>, ErrorResponse> {
-        Ok(OneTimePassword::find_for_user(&self.id)
+        Ok(OneTimePassword::find_active_for_user(&self.id)
             .await?
             .into_iter()
             .map(|f| ActiveOtp {
                 otp_id: f.id,
+                otp_name: f.name,
                 otp_kind: f.kind,
             })
             .collect())

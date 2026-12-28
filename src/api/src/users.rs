@@ -1743,7 +1743,7 @@ pub async fn get_user_otps(
     tag = "users",
     request_body = OtpCreateRequest,
     responses(
-        (status = 201, description = "Created", body = OtpGetResponse),
+        (status = 201, description = "Created", body = OtpCreateResponse),
         (status = 400, description = "BadRequest", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Forbidden", body = ErrorResponse),
@@ -1773,9 +1773,35 @@ pub async fn post_user_otp(
     let ip = real_ip_from_req(&req)?;
     token.validate(principal.user_id()?, ip)?;
 
+    let vars = &RauthyConfig::get().vars.otp;
+    let is_kind_enabled = match payload.otp_kind {
+        OtpKind::Email => vars.email.enable,
+        OtpKind::Time => vars.time.enable,
+        OtpKind::Phone => false,
+    };
+    if !is_kind_enabled {
+        return Err(ErrorResponse::new(
+            ErrorResponseType::Forbidden,
+            format!("OTPs of kind '{}' are disabled", payload.otp_kind),
+        ));
+    }
+
+    if payload.otp_kind == OtpKind::Time {
+        // The secret is only returned once, so an older registration can never be finished.
+        OneTimePassword::delete_inactive_totp(&user_id).await?;
+
+        let user = User::find(user_id.clone()).await?;
+        let otp = OneTimePassword::create(user_id, payload.otp_name, OtpKind::Time).await?;
+        let totp = otp.totp_setup(&user.email)?;
+        return Ok(HttpResponse::Created().json(OtpCreateResponse {
+            otp: otp.into(),
+            totp: Some(totp),
+        }));
+    }
+
     // Prevents users from having multiple OTPs of the same kind, except for time-base OTPs.
-    let mut otp = if payload.otp_kind.ne(&OtpKind::Time)
-        && let Ok(mut otp) = OneTimePassword::find_kind_for_user(&payload.otp_kind, &user_id).await
+    let mut otp = if let Ok(mut otp) =
+        OneTimePassword::find_kind_for_user(&payload.otp_kind, &user_id).await
     {
         if otp.is_active {
             return Err(ErrorResponse::new(
@@ -1790,8 +1816,10 @@ pub async fn post_user_otp(
         OneTimePassword::create(user_id, payload.otp_name, payload.otp_kind).await?
     };
     otp.request_otp().await?;
-    let resp: OtpGetResponse = otp.into();
-    Ok(HttpResponse::Created().json(resp))
+    Ok(HttpResponse::Created().json(OtpCreateResponse {
+        otp: otp.into(),
+        totp: None,
+    }))
 }
 
 /// Activate an OTP
@@ -1835,7 +1863,7 @@ pub async fn put_user_otp(
     token.validate(principal.user_id()?, ip)?;
 
     let mut otp = OneTimePassword::find_by_id_for_user(&payload.otp_id, &user_id).await?;
-    otp.validate(&payload.otp_code)?;
+    otp.validate(&payload.otp_code).await?;
     otp.activate().await?;
     Ok(HttpResponse::Ok().finish())
 }
