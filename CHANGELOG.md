@@ -28,6 +28,26 @@ that was possible if you had an SVG that was bigger than the max size of a singl
 
 ### Breaking
 
+#### Multiple upstream providers for a user
+
+A user can be linked to multiple upstream auth providers now, once to each of them. Each link logs
+in to the same account. All existing links are migrated automatically.
+
+- The account dashboard shows all links, and new ones can be added even if there is one already.
+  The last link can only be removed if there is a password or a passkey.
+- The E-Mail, name and other profile data are only synced from the oldest link. The claim mappings
+  for roles and groups are still applied for each provider.
+- Links are still only created by the user from an active session, or via `auto_link` for accounts
+  that have no link at all.
+
+This changes the API:
+
+- In the `UserResponse`, `auth_provider_id` and `federation_uid` are replaced by the array
+  `federations`. Each entry contains `auth_provider_id`, `federation_uid` and `created_at`.
+- `DELETE /providers/link` is now `DELETE /providers/{id}/link`.
+
+[#2172](https://github.com/sebadob/rauthy/pull/2172)
+
 #### `acr` for sessions and tokens
 
 `Session`s did carry an `is_mfa` bool flag before. This was not sufficient anymore since the

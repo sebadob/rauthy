@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { federationNames } from '#utils/helpers.ts';
     import { formatDateFromTs } from '#utils/helpers.js';
     import Button from '#lib/button/Button.svelte';
     import { untrack } from 'svelte';
@@ -128,9 +129,7 @@
     );
 
     let isFederated = $derived(user.account_type?.startsWith('federated'));
-    let providerName = $derived(
-        isFederated ? providers.filter(p => p.id == user.auth_provider_id)[0]?.name : '',
-    );
+    let providerNames = $derived(federationNames(user, providers).join(', '));
 
     // Roles and groups are sets: a re-ordered selection is not an edit, so both sides are sorted.
     let watched = $derived.by(() => {
@@ -212,6 +211,7 @@
                 groups: user.groups || [],
                 enabled: user.enabled,
                 account_type: user.account_type,
+                federations: user.federations,
                 email_verified: user.email_verified,
                 created_at: user.created_at,
                 user_expires: user.user_expires,
@@ -435,8 +435,8 @@
                 <div>
                     <LabeledValue label={t.account.accType}>
                         {user.account_type}
-                        {#if providerName}
-                            : {providerName}
+                        {#if providerNames}
+                            : {providerNames}
                         {/if}
                     </LabeledValue>
                 </div>

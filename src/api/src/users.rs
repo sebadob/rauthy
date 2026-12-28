@@ -207,7 +207,7 @@ pub async fn post_users(
         }
     });
 
-    Ok(HttpResponse::Ok().json(user.into_response(None)))
+    Ok(HttpResponse::Ok().json(user.into_response(None).await?))
 }
 
 /// Get the configured / allowed additional custom user attribute
@@ -620,7 +620,7 @@ pub async fn get_user_by_id(
     }
     let values = UserValues::find(&user.id).await?;
 
-    Ok(HttpResponse::Ok().json(user.into_response(values)))
+    Ok(HttpResponse::Ok().json(user.into_response(values).await?))
 }
 
 /// Returns the additional custom attributes for the given user id
@@ -840,7 +840,7 @@ pub async fn post_user_mfa_token(
                 "must provide `password`",
             ));
         }
-    } else if user.account_type() == AccountType::Federated {
+    } else if user.account_type().await? == AccountType::Federated {
         // This is a special case. If the account is federated only, it means that the user has
         // neither a password nor a passkey. In this situation, we cannot request authentication,
         // because the user has no option to provide any. To make everything work, for the very
@@ -2714,7 +2714,7 @@ pub async fn get_user_by_email(
     }
     let values = UserValues::find(&user.id).await?;
 
-    Ok(HttpResponse::Ok().json(user.into_response(values)))
+    Ok(HttpResponse::Ok().json(user.into_response(values).await?))
 }
 
 /// Modifies a user
@@ -2904,7 +2904,7 @@ async fn handle_put_user_by_id(
         }
     });
 
-    Ok(HttpResponse::Ok().json(user.into_response(user_values)))
+    Ok(HttpResponse::Ok().json(user.into_response(user_values).await?))
 }
 
 /// Allows modification of specific user values from the user himself
@@ -2964,9 +2964,9 @@ pub async fn put_user_self(
     });
 
     if email_updated {
-        Ok(HttpResponse::Accepted().json(user.into_response(user_values)))
+        Ok(HttpResponse::Accepted().json(user.into_response(user_values).await?))
     } else {
-        Ok(HttpResponse::Ok().json(user.into_response(user_values)))
+        Ok(HttpResponse::Ok().json(user.into_response(user_values).await?))
     }
 }
 

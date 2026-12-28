@@ -17,6 +17,7 @@ use crate::entity::sessions::Session;
 use crate::entity::theme::ThemeCssFull;
 use crate::entity::tos::ToS;
 use crate::entity::tos_user_accept::ToSUserAccept;
+use crate::entity::user_federations::UserFederation;
 use crate::entity::users_values::UserValues;
 use crate::entity::webauthn::auth_req::WebauthnServiceReq;
 use crate::entity::webauthn::passkey::PasskeyEntity;
@@ -170,9 +171,8 @@ static SQL_SAVE: &str = r"
 UPDATE USERS SET
 email = $1, given_name = $2, family_name = $3, password = $4, roles = $5, groups = $6, enabled = $7,
 email_verified = $8, password_expires = $9, last_login = $10, last_failed_login = $11,
-failed_login_attempts = $12, language = $13, webauthn_user_id = $14, user_expires = $15,
-auth_provider_id = $16, federation_uid = $17
-WHERE id = $18";
+failed_login_attempts = $12, language = $13, webauthn_user_id = $14, user_expires = $15
+WHERE id = $16";
 
 /// Returns `true` for normal Rauthy admins and for group admins.
 pub(crate) fn is_any_admin_role(role: &str) -> bool {
@@ -241,8 +241,6 @@ pub struct User {
     pub language: Language,
     pub webauthn_user_id: Option<String>,
     pub user_expires: Option<i64>,
-    pub auth_provider_id: Option<String>,
-    pub federation_uid: Option<String>,
     /// Updated only by [`Self::set_picture_id`]: [`Self::save`] does not write it.
     pub picture_id: Option<String>,
 }
@@ -254,8 +252,8 @@ impl Debug for User {
             "User {{ id: {}, email: {}, given_name: {}, family_name: {:?}, password: <hidden>, \
         roles: {}, groups: {:?}, enabled: {}, email_verified: {}, password_expires: {:?}, \
         created_at: {}, last_login: {:?}, last_failed_login: {:?}, failed_login_attempts: {:?}, \
-        language: {}, webauthn_user_id: {:?}, user_expires: {:?}, auth_provider_id: {:?}, \
-        federation_uid: {:?}, picture_id: {:?} }}",
+        language: {}, webauthn_user_id: {:?}, user_expires: {:?}, \
+        picture_id: {:?} }}",
             self.id,
             self.email,
             self.given_name,
@@ -272,8 +270,6 @@ impl Debug for User {
             self.language,
             self.webauthn_user_id,
             self.user_expires,
-            self.auth_provider_id,
-            self.federation_uid,
             self.picture_id,
         )
     }
@@ -376,8 +372,13 @@ impl User {
         Ok(slf)
     }
 
-    pub async fn create_federated(new_user: User) -> Result<Self, ErrorResponse> {
-        Self::insert(new_user).await
+    pub async fn create_federated(
+        new_user: User,
+        auth_provider_id: String,
+        federation_uid: String,
+    ) -> Result<Self, ErrorResponse> {
+        let link = UserFederation::new(new_user.id.clone(), auth_provider_id, federation_uid);
+        Self::insert_with_federation(new_user, Some(link)).await
     }
 
     pub async fn create_from_new(mut new_user_req: NewUserRequest) -> Result<User, ErrorResponse> {
@@ -676,7 +677,14 @@ WHERE user_id = $1
             return Ok(slf);
         }
 
-        let sql = sql_map!(User, "SELECT * FROM users WHERE id = $1");
+        let sql = sql_map!(
+            User,
+            r"
+SELECT id, email, given_name, family_name, password, roles, groups, enabled, email_verified,
+password_expires, created_at, last_login, last_failed_login, failed_login_attempts, language,
+webauthn_user_id, user_expires, picture_id
+FROM users WHERE id = $1"
+        );
         let slf: Self = if is_hiqlite() {
             client.query_map_one(sql, params!(id)).await?
         } else {
@@ -697,7 +705,14 @@ WHERE user_id = $1
             return Ok(slf);
         }
 
-        let sql = sql_map!(User, "SELECT * FROM users WHERE email = $1");
+        let sql = sql_map!(
+            User,
+            r"
+SELECT id, email, given_name, family_name, password, roles, groups, enabled, email_verified,
+password_expires, created_at, last_login, last_failed_login, failed_login_attempts, language,
+webauthn_user_id, user_expires, picture_id
+FROM users WHERE email = $1"
+        );
         let slf = if is_hiqlite() {
             client.query_map_one(sql, params!(email)).await?
         } else {
@@ -715,7 +730,12 @@ WHERE user_id = $1
         let sql = sql_map!(
             User,
             r"
-SELECT * FROM users WHERE auth_provider_id = $1 AND federation_uid = $2"
+SELECT u.id, u.email, u.given_name, u.family_name, u.password, u.roles, u.groups, u.enabled,
+u.email_verified, u.password_expires, u.created_at, u.last_login, u.last_failed_login,
+u.failed_login_attempts, u.language, u.webauthn_user_id, u.user_expires, u.picture_id
+FROM users u
+JOIN user_federations f ON f.user_id = u.id
+WHERE f.auth_provider_id = $1 AND f.federation_uid = $2"
         );
 
         let slf = if is_hiqlite() {
@@ -730,7 +750,14 @@ SELECT * FROM users WHERE auth_provider_id = $1 AND federation_uid = $2"
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = sql_map!(User, "SELECT * FROM users ORDER BY created_at ASC");
+        let sql = sql_map!(
+            User,
+            r"
+SELECT id, email, given_name, family_name, password, roles, groups, enabled, email_verified,
+password_expires, created_at, last_login, last_failed_login, failed_login_attempts, language,
+webauthn_user_id, user_expires, picture_id
+FROM users ORDER BY created_at ASC"
+        );
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
         } else {
@@ -792,7 +819,14 @@ ORDER BY created_at ASC"
     /// This is a very expensive query using `LIKE`, use only when necessary.
     pub async fn find_with_group(group_name: &str) -> Result<Vec<Self>, ErrorResponse> {
         let like = format!("%{group_name}%");
-        let sql = sql_map!(User, "SELECT * FROM users WHERE groups LIKE $1");
+        let sql = sql_map!(
+            User,
+            r"
+SELECT id, email, given_name, family_name, password, roles, groups, enabled, email_verified,
+password_expires, created_at, last_login, last_failed_login, failed_login_attempts, language,
+webauthn_user_id, user_expires, picture_id
+FROM users WHERE groups LIKE $1"
+        );
 
         let mut res: Vec<Self> = if is_hiqlite() {
             DB::hql().query_map(sql, params!(like)).await?
@@ -809,7 +843,14 @@ ORDER BY created_at ASC"
     /// This is a very expensive query using `LIKE`, use only when necessary.
     pub async fn find_with_role(role_name: &str) -> Result<Vec<Self>, ErrorResponse> {
         let like = format!("%{role_name}%");
-        let sql = sql_map!(User, "SELECT * FROM users WHERE roles LIKE $1");
+        let sql = sql_map!(
+            User,
+            r"
+SELECT id, email, given_name, family_name, password, roles, groups, enabled, email_verified,
+password_expires, created_at, last_login, last_failed_login, failed_login_attempts, language,
+webauthn_user_id, user_expires, picture_id
+FROM users WHERE roles LIKE $1"
+        );
 
         let mut res: Vec<Self> = if is_hiqlite() {
             DB::hql().query_map(sql, params!(like)).await?
@@ -827,7 +868,14 @@ ORDER BY created_at ASC"
         let now = Timestamp::now()
             .add(jiff::SignedDuration::from_secs(10))
             .as_second();
-        let sql = sql_map!(User, "SELECT * FROM users WHERE user_expires < $1");
+        let sql = sql_map!(
+            User,
+            r"
+SELECT id, email, given_name, family_name, password, roles, groups, enabled, email_verified,
+password_expires, created_at, last_login, last_failed_login, failed_login_attempts, language,
+webauthn_user_id, user_expires, picture_id
+FROM users WHERE user_expires < $1"
+        );
 
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!(now)).await?
@@ -965,54 +1013,69 @@ OFFSET $2"
     }
 
     pub async fn insert(new_user: User) -> Result<Self, ErrorResponse> {
+        Self::insert_with_federation(new_user, None).await
+    }
+
+    async fn insert_with_federation(
+        new_user: User,
+        federation: Option<UserFederation>,
+    ) -> Result<Self, ErrorResponse> {
         let lang = new_user.language.as_str();
         let sql = sql!(
             r"
 INSERT INTO users
 (id, email, given_name, family_name, password, roles, groups, enabled, email_verified,
-password_expires, created_at, last_login, language, user_expires, auth_provider_id,
-federation_uid, picture_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)"
+password_expires, created_at, last_login, language, user_expires, picture_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"
         );
+        let map_err = |err: ErrorResponse| {
+            if err.message.contains("UNIQUE") {
+                ErrorResponse::new(
+                    ErrorResponseType::NotAccepted,
+                    "UNIQUE constraint on: 'email'",
+                )
+            } else {
+                err
+            }
+        };
 
         if is_hiqlite() {
-            DB::hql()
-                .execute(
-                    sql,
-                    params!(
-                        &new_user.id,
-                        &new_user.email,
-                        &new_user.given_name,
-                        &new_user.family_name,
-                        &new_user.password,
-                        &new_user.roles,
-                        &new_user.groups,
-                        new_user.enabled,
-                        new_user.email_verified,
-                        new_user.password_expires,
-                        new_user.created_at,
-                        new_user.last_login,
-                        lang,
-                        new_user.user_expires,
-                        &new_user.auth_provider_id,
-                        &new_user.federation_uid,
-                        &new_user.picture_id
-                    ),
-                )
+            let mut txn = Vec::with_capacity(2);
+            txn.push((
+                sql,
+                params!(
+                    &new_user.id,
+                    &new_user.email,
+                    &new_user.given_name,
+                    &new_user.family_name,
+                    &new_user.password,
+                    &new_user.roles,
+                    &new_user.groups,
+                    new_user.enabled,
+                    new_user.email_verified,
+                    new_user.password_expires,
+                    new_user.created_at,
+                    new_user.last_login,
+                    lang,
+                    new_user.user_expires,
+                    &new_user.picture_id
+                ),
+            ));
+            if let Some(federation) = federation {
+                federation.insert_txn_append(&mut txn);
+            }
+            for res in DB::hql()
+                .txn(txn)
                 .await
-                .map_err(|err| {
-                    let err = ErrorResponse::from(err);
-                    if err.message.contains("UNIQUE") {
-                        ErrorResponse::new(
-                            ErrorResponseType::NotAccepted,
-                            "UNIQUE constraint on: 'email'",
-                        )
-                    } else {
-                        err
-                    }
-                })?;
+                .map_err(|err| map_err(err.into()))?
+            {
+                res.map_err(|err| map_err(err.into()))?;
+            }
         } else {
-            DB::pg_execute(
+            let mut cl = DB::pg().await?;
+            let txn = cl.transaction().await?;
+            DB::pg_txn_append(
+                &txn,
                 sql,
                 &[
                     &new_user.id,
@@ -1029,22 +1092,15 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
                     &new_user.last_login,
                     &lang,
                     &new_user.user_expires,
-                    &new_user.auth_provider_id,
-                    &new_user.federation_uid,
                     &new_user.picture_id,
                 ],
             )
             .await
-            .map_err(|err| {
-                if err.message.contains("UNIQUE") {
-                    ErrorResponse::new(
-                        ErrorResponseType::NotAccepted,
-                        "UNIQUE constraint on: 'email'",
-                    )
-                } else {
-                    err
-                }
-            })?;
+            .map_err(map_err)?;
+            if let Some(federation) = federation {
+                federation.insert_txn(&txn).await?;
+            }
+            txn.commit().await?;
         }
 
         Self::count_inc().await;
@@ -1087,8 +1143,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
                     language: Language::from(row.get::<String>("language")),
                     webauthn_user_id: None,
                     user_expires: None,
-                    auth_provider_id: None,
-                    federation_uid: None,
                     picture_id: row.get("picture_id"),
                 };
                 let values = UserValues {
@@ -1130,8 +1184,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
                     language: Language::from(row.get::<_, String>("language")),
                     webauthn_user_id: None,
                     user_expires: None,
-                    auth_provider_id: None,
-                    federation_uid: None,
                     picture_id: row.get("picture_id"),
                 };
                 let values = UserValues {
@@ -1152,21 +1204,29 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
         Ok(res)
     }
 
-    pub async fn provider_unlink(user_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn provider_unlink(
+        user_id: String,
+        auth_provider_id: &str,
+    ) -> Result<Self, ErrorResponse> {
         // we need to find the user first and validate that it has been set up properly
-        // to work without a provider
-        let mut slf = Self::find(user_id).await?;
-        if slf.password.is_none() && !slf.has_webauthn_enabled() {
+        // to work without this provider
+        let slf = Self::find(user_id).await?;
+        let links = UserFederation::find_for_user(&slf.id).await?;
+        if !links.iter().any(|l| l.auth_provider_id == auth_provider_id) {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                "the account is not linked to this provider",
+            ));
+        }
+        if links.len() == 1 && slf.password.is_none() && !slf.has_webauthn_enabled() {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
-                "You must have at least a password or passkey set up before you can \
-                remove a provider link",
+                "You must have at least a password, a passkey, or another provider link set up \
+                before you can remove this one",
             ));
         }
 
-        slf.auth_provider_id = None;
-        slf.federation_uid = None;
-        slf.save(None).await?;
+        UserFederation::delete(&slf.id, auth_provider_id).await?;
 
         Ok(slf)
     }
@@ -1199,8 +1259,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
                 self.language.as_str().to_string(),
                 self.webauthn_user_id,
                 self.user_expires,
-                self.auth_provider_id,
-                self.federation_uid,
                 self.id
             ),
         ));
@@ -1237,8 +1295,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
                 &lang,
                 &self.webauthn_user_id,
                 &self.user_expires,
-                &self.auth_provider_id,
-                &self.federation_uid,
                 &self.id,
             ],
         )
@@ -1297,8 +1353,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
                         lang,
                         &self.webauthn_user_id,
                         self.user_expires,
-                        &self.auth_provider_id,
-                        &self.federation_uid,
                         &self.id
                     ),
                 )
@@ -1322,8 +1376,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
                     &lang,
                     &self.webauthn_user_id,
                     &self.user_expires,
-                    &self.auth_provider_id,
-                    &self.federation_uid,
                     &self.id,
                 ],
             )
@@ -1966,7 +2018,7 @@ LIMIT $2"
         // The email of a federated user is owned by its auth provider and synced from the
         // upstream claim on every login, so any local change would be silently reverted by
         // the next login and can lock the account out of both logins.
-        if user.federation_uid.is_some() && old_email.is_some() {
+        if old_email.is_some() && UserFederation::exists_for_user(&user.id).await? {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
                 "Cannot change the E-Mail address of a federated user, it is managed by the \
@@ -2091,7 +2143,7 @@ LIMIT $2"
             if email != user.email {
                 // the request-side gate of the federated email lock in `User::update`, so no
                 // useless confirmation mail is sent out for an account the provider owns
-                if user.federation_uid.is_some() {
+                if UserFederation::exists_for_user(&user.id).await? {
                     return Err(ErrorResponse::new(
                         ErrorResponseType::BadRequest,
                         "Cannot change the E-Mail address of a federated user, it is managed \
@@ -2205,7 +2257,7 @@ LIMIT $2"
     pub async fn convert_to_passkey(id: String) -> Result<(), ErrorResponse> {
         let mut user = User::find(id.clone()).await?;
 
-        if user.account_type() != AccountType::Password {
+        if user.account_type().await? != AccountType::Password {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
                 "Only AccountType::Password can be converted",
@@ -2259,10 +2311,13 @@ LIMIT $2"
 }
 
 impl User {
-    #[inline]
-    #[must_use]
-    pub fn account_type(&self) -> AccountType {
-        if self.federation_uid.is_some() {
+    pub async fn account_type(&self) -> Result<AccountType, ErrorResponse> {
+        let is_federated = UserFederation::exists_for_user(&self.id).await?;
+        Ok(self.account_type_with(is_federated))
+    }
+
+    fn account_type_with(&self, is_federated: bool) -> AccountType {
+        if is_federated {
             if self.password.is_some() {
                 AccountType::FederatedPassword
             } else if self.has_webauthn_enabled() {
@@ -2471,7 +2526,7 @@ impl User {
 
         // A link created while the account was still local, or before the lock existed, must
         // not overwrite the address the auth provider owns and syncs on every login.
-        if user.federation_uid.is_some() {
+        if UserFederation::exists_for_user(&user.id).await? {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
                 "Cannot change the E-Mail address of a federated user, it is managed by the \
@@ -2659,16 +2714,21 @@ impl User {
         mfa_methods
     }
 
-    pub fn into_response(self, user_values: Option<UserValues>) -> UserResponse {
+    pub async fn into_response(
+        self,
+        user_values: Option<UserValues>,
+    ) -> Result<UserResponse, ErrorResponse> {
+        let federations = UserFederation::find_for_user(&self.id).await?;
         let roles = self.get_roles();
         let groups = if self.groups.is_some() {
             Some(self.get_groups())
         } else {
             None
         };
-        let account_type = UserAccountTypeResponse::from(self.account_type());
+        let account_type =
+            UserAccountTypeResponse::from(self.account_type_with(!federations.is_empty()));
 
-        UserResponse {
+        Ok(UserResponse {
             id: self.id,
             email: self.email,
             given_name: if self.given_name.is_empty() {
@@ -2691,10 +2751,9 @@ impl User {
             account_type,
             webauthn_user_id: self.webauthn_user_id,
             user_values: user_values.map_or_default(UserValuesResponse::from),
-            auth_provider_id: self.auth_provider_id,
-            federation_uid: self.federation_uid,
+            federations: federations.into_iter().map(Into::into).collect(),
             picture_id: self.picture_id,
-        }
+        })
     }
 
     pub fn is_argon2_uptodate(&self, params: &argon2::Params) -> Result<bool, ErrorResponse> {
@@ -2793,7 +2852,7 @@ impl User {
         redirect_uri: Option<String>,
     ) -> Result<(), ErrorResponse> {
         // deny for passkey only accounts
-        if self.account_type() == AccountType::Passkey {
+        if self.account_type().await? == AccountType::Passkey {
             return Ok(());
         }
 
@@ -2899,8 +2958,6 @@ impl Default for User {
             language: Language::En,
             webauthn_user_id: None,
             user_expires: None,
-            auth_provider_id: None,
-            federation_uid: None,
             picture_id: None,
         }
     }
@@ -2955,8 +3012,6 @@ mod tests {
                     .sub(::time::Duration::seconds(2))
                     .unix_timestamp(),
             ),
-            auth_provider_id: None,
-            federation_uid: None,
             picture_id: None,
         };
         let session = Session::try_new(&user, 1, None);
@@ -3014,8 +3069,6 @@ mod tests {
             language: Language::En,
             webauthn_user_id: None,
             user_expires: None,
-            auth_provider_id: None,
-            federation_uid: None,
             picture_id: None,
         };
 

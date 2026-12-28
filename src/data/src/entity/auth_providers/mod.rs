@@ -4,6 +4,7 @@ use crate::entity::atproto;
 use crate::entity::groups::Group;
 use crate::entity::logos::{Logo, LogoType};
 use crate::entity::roles::Role;
+use crate::entity::user_federations::UserFederation;
 use crate::entity::users::{SaveOutcome, User};
 use crate::entity::users_values::UserValues;
 use crate::rauthy_config::RauthyConfig;
@@ -442,7 +443,10 @@ $21, $22)"
     ) -> Result<Vec<ProviderLinkedUserResponse>, ErrorResponse> {
         let sql = sql_map!(
             ProviderLinkedUserResponse,
-            "SELECT id, email FROM users WHERE auth_provider_id = $1"
+            r"
+SELECT u.id, u.email FROM users u
+JOIN user_federations f ON f.user_id = u.id
+WHERE f.auth_provider_id = $1"
         );
 
         let users = if is_hiqlite() {
@@ -1625,6 +1629,8 @@ impl AuthProviderIdClaims<'_> {
             Err(err) => return Err(err),
         };
 
+        // A new link for an already existing user
+        let mut link_new = false;
         let (user_opt, new_federated_user) = if let Some(link) = link {
             // Attaches the upstream account to exactly the user that started the link. It never
             // logs in as someone else and never onboards.
@@ -1634,11 +1640,15 @@ impl AuthProviderIdClaims<'_> {
                     "this upstream account is already linked",
                 ));
             }
-            let mut user = User::find(link.user_id.clone()).await?;
-            if user.auth_provider_id.is_some() {
+            let user = User::find(link.user_id.clone()).await?;
+            if UserFederation::find_for_user(&user.id)
+                .await?
+                .iter()
+                .any(|l| l.auth_provider_id == provider.id)
+            {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
-                    "user is already federated",
+                    "the account is already linked to this provider",
                 ));
             }
             if Some(&user.email) != email.as_ref() {
@@ -1648,9 +1658,7 @@ impl AuthProviderIdClaims<'_> {
                 ));
             }
 
-            user.auth_provider_id = Some(provider.id.clone());
-            user.federation_uid = Some(claims_user_id.clone());
-
+            link_new = true;
             (Some(user), NewFederatedUserCreated::No)
         } else if let Some(user) = federated {
             (Some(user), NewFederatedUserCreated::No)
@@ -1659,7 +1667,7 @@ impl AuthProviderIdClaims<'_> {
                 return Err(no_email());
             };
             match User::find_by_email(email.clone()).await {
-                Ok(mut user) => {
+                Ok(user) => {
                     // An unverified upstream email must never auto-link, because anyone can
                     // register an address upstream without controlling it, and the local match
                     // would become an account takeover.
@@ -1677,12 +1685,9 @@ impl AuthProviderIdClaims<'_> {
                         && provider.issuer != PROVIDER_ATPROTO
                         // Apple tells if an address is verified
                         && (!is_apple || self.email_verified == Some(true))
-                        && user.federation_uid.is_none()
-                        && user.auth_provider_id.is_none()
+                        && !UserFederation::exists_for_user(&user.id).await?
                     {
-                        user.auth_provider_id = Some(provider.id.clone());
-                        user.federation_uid = Some(claims_user_id.clone());
-
+                        link_new = true;
                         (Some(user), NewFederatedUserCreated::No)
                     } else {
                         return Err(ErrorResponse::new(
@@ -1780,33 +1785,22 @@ impl AuthProviderIdClaims<'_> {
         }
 
         let now = Timestamp::now().as_second();
+        let mut owns_profile = true;
         let user = if let Some(mut user) = user_opt {
-            let mut forbidden_error = None;
-
-            // validate federation_uid
-            // we must reject any upstream login, if a non-federated local user with the same email
-            // exists, as it could lead to an account takeover
-            if user.federation_uid.is_none()
-                || user.federation_uid.as_deref() != Some(claims_user_id.as_str())
-            {
-                forbidden_error = Some("non-federated user or ID mismatch");
+            if link_new {
+                UserFederation::new(user.id.clone(), provider.id.clone(), claims_user_id)
+                    .insert()
+                    .await?;
             }
-
-            // validate auth_provider_id
-            if user.auth_provider_id.as_deref() != Some(provider.id.as_str()) {
-                forbidden_error = Some("invalid login from wrong auth provider");
-            }
-
-            if let Some(err) = forbidden_error {
-                user.save_login_failure().await?;
-
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    err.to_string(),
-                ));
-            }
+            // Only the oldest link owns the profile data. Otherwise, it would change back and forth
+            // with each login, if the providers do not agree.
+            owns_profile = UserFederation::find_for_user(&user.id)
+                .await?
+                .first()
+                .is_some_and(|l| l.auth_provider_id == provider.id);
 
             let old_email = match email {
+                _ if !owns_profile => None,
                 // Apple: only a verified address may replace the stored one
                 Some(email)
                     if !is_apple || user.email == email || self.email_verified == Some(true) =>
@@ -1819,11 +1813,17 @@ impl AuthProviderIdClaims<'_> {
             // check other existing values and possibly update them
             // Apple only sends the name once, a missing part must not erase the stored one
             let given_name = self.given_name();
-            if user.given_name.as_str() != given_name && (!is_apple || self.given_name.is_some()) {
+            if owns_profile
+                && user.given_name.as_str() != given_name
+                && (!is_apple || self.given_name.is_some())
+            {
                 user.given_name = given_name.to_string();
             }
             let family_name = self.family_name();
-            if user.family_name.as_deref() != family_name && (!is_apple || family_name.is_some()) {
+            if owns_profile
+                && user.family_name.as_deref() != family_name
+                && (!is_apple || family_name.is_some())
+            {
                 user.family_name = family_name.map(String::from);
             }
 
@@ -1877,12 +1877,14 @@ impl AuthProviderIdClaims<'_> {
                     .locale
                     .as_ref()
                     .map_or_default(|l| Language::from(l.as_ref())),
-                auth_provider_id: Some(provider.id.clone()),
-                federation_uid: Some(claims_user_id.clone()),
                 ..Default::default()
             };
-            User::create_federated(new_user).await?
+            User::create_federated(new_user, provider.id.clone(), claims_user_id).await?
         };
+
+        if !owns_profile {
+            return Ok((user, acr, new_federated_user));
+        }
 
         // check if we got additional values from the token
         let mut found_values = false;

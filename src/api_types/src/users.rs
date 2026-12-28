@@ -756,6 +756,15 @@ pub enum UserAccountTypeResponse {
 
 #[derive(Serialize, ToSchema)]
 #[cfg_attr(debug_assertions, derive(Deserialize))]
+pub struct UserFederationResponse {
+    pub auth_provider_id: String,
+    pub federation_uid: String,
+    /// Unix timestamp in seconds
+    pub created_at: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+#[cfg_attr(debug_assertions, derive(Deserialize))]
 pub struct UserResponse {
     pub id: String,
     pub email: String,
@@ -790,10 +799,8 @@ pub struct UserResponse {
     pub webauthn_user_id: Option<String>, /* TODO get rid of the webauthn user id ? Not needed
                                            * at all? */
     pub user_values: UserValuesResponse,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub auth_provider_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub federation_uid: Option<String>,
+    /// The links to upstream auth providers, oldest first. The first one owns the profile data.
+    pub federations: Vec<UserFederationResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture_id: Option<String>,
 }

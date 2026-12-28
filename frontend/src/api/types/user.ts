@@ -129,6 +129,12 @@ export interface UserResponseSimple {
     picture_id?: string;
 }
 
+export interface UserFederationResponse {
+    auth_provider_id: string;
+    federation_uid: string;
+    created_at: number;
+}
+
 export interface UserResponse {
     id: string;
     email: string;
@@ -148,8 +154,7 @@ export interface UserResponse {
     account_type: UserAccountTypeResponse;
     webauthn_user_id?: string;
     user_values: UserValuesResponse;
-    auth_provider_id?: string;
-    federation_uid?: string;
+    federations: UserFederationResponse[];
     picture_id?: string;
 }
 

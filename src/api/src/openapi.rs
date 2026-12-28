@@ -492,6 +492,7 @@ use utoipa::{OpenApi, openapi};
             Userinfo,
             UserValuesResponse,
             UserAccountTypeResponse,
+            UserFederationResponse,
             UserResponse,
             WebauthnAuthStartResponse,
             WebauthnLoginFinishResponse,

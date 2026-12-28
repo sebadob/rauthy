@@ -55,7 +55,8 @@ WHERE id IN (
     SELECT DISTINCT user_id
     FROM magic_links
     WHERE exp < $1 AND used = false)
-AND password IS NULL AND webauthn_user_id IS NULL AND auth_provider_id IS NULL
+AND password IS NULL AND webauthn_user_id IS NULL
+AND NOT EXISTS (SELECT 1 FROM user_federations f WHERE f.user_id = users.id)
 RETURNING id, email";
 
     let res = if is_hiqlite() {
@@ -126,7 +127,8 @@ WHERE id IN (
     SELECT DISTINCT user_id
     FROM magic_links
     WHERE exp < $1 AND used = false)
-AND password IS NULL AND webauthn_user_id IS NULL AND auth_provider_id IS NULL";
+AND password IS NULL AND webauthn_user_id IS NULL
+AND NOT EXISTS (SELECT 1 FROM user_federations f WHERE f.user_id = users.id)";
 
             let users: Vec<User> = if is_hiqlite() {
                 DB::hql().query_as(sql, params!(exp)).await?
