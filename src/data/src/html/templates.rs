@@ -75,6 +75,7 @@ pub enum HtmlTemplate {
     ClientLogoUpdated(Option<i64>),
     ConsentContent(LoginConsentContent),
     CsrfToken(String),
+    DashboardEnabled(bool),
     EmailOld(String),
     EmailNew(String),
     ErrorDetails(Cow<'static, str>),
@@ -107,6 +108,7 @@ impl HtmlTemplate {
             Self::ClientLogoUpdated(_) => "tpl_client_logo_updated",
             Self::ConsentContent(_) => "tpl_consent_content",
             Self::CsrfToken(_) => "tpl_csrf_token",
+            Self::DashboardEnabled(_) => "tpl_dashboard_enabled",
             Self::EmailOld(_) => "tpl_email_old",
             Self::EmailNew(_) => "tpl_email_new",
             Self::ErrorDetails(_) => "tpl_error_details",
@@ -132,6 +134,7 @@ impl HtmlTemplate {
     pub fn inner(&self) -> String {
         match self {
             Self::AdminButtonHide(i)
+            | Self::DashboardEnabled(i)
             | Self::IsOtpEnabled(i)
             | Self::IsRegOpen(i)
             | Self::PasswordResetLinkAlways(i) => i.to_string(),
@@ -238,6 +241,13 @@ pub struct IndexHtml<'a> {
 impl IndexHtml<'_> {
     #[must_use]
     pub fn build(lang: &Language, theme_ts: i64) -> String {
+        let vars = &RauthyConfig::get().vars;
+        let templates = vec![
+            HtmlTemplate::AdminButtonHide(vars.access.admin_button_hide),
+            HtmlTemplate::DashboardEnabled(!vars.clients_dashboard.disable),
+            HtmlTemplate::IsRegOpen(vars.user_registration.enable),
+        ];
+
         let res = IndexHtml {
             lang: lang.html_lang(),
             i18n_lang: i18n_code(*lang),
@@ -245,10 +255,36 @@ impl IndexHtml<'_> {
             i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
-            templates: &[
-                HtmlTemplate::AdminButtonHide(RauthyConfig::get().vars.access.admin_button_hide),
-                HtmlTemplate::IsRegOpen(RauthyConfig::get().vars.user_registration.enable),
-            ],
+            templates: &templates,
+        };
+
+        res.render().unwrap()
+    }
+}
+
+#[derive(Default, Template)]
+#[template(path = "html/dashboard.html")]
+pub struct DashboardHtml<'a> {
+    lang: &'a str,
+    i18n_lang: &'a str,
+    i18n_common_hash: String,
+    i18n_admin_link: String,
+    client_id: &'a str,
+    theme_ts: i64,
+    templates: &'a [HtmlTemplate],
+}
+
+impl DashboardHtml<'_> {
+    #[must_use]
+    pub fn build(lang: &Language, theme_ts: i64) -> String {
+        let res = DashboardHtml {
+            lang: lang.html_lang(),
+            i18n_lang: i18n_code(*lang),
+            i18n_common_hash: i18n_common_hash(*lang),
+            i18n_admin_link: String::new(),
+            client_id: "rauthy",
+            theme_ts,
+            templates: &[],
         };
 
         res.render().unwrap()

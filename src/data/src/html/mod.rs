@@ -7,8 +7,8 @@ use crate::html::templates::{
     AdminConfigArgon2Html, AdminConfigBackupsHtml, AdminConfigEncryptionHtml, AdminConfigJwksHtml,
     AdminConfigPolicyHtml, AdminConfigToSHtml, AdminEventsHtml, AdminGroupsHtml, AdminHtml,
     AdminKVHtml, AdminPAMHtml, AdminRolesHtml, AdminScopesHtml, AdminSessionsHtml, AdminUsersHtml,
-    DeviceHtml, FedCMHtml, HtmlTemplate, IndexHtml, LogoutHtml, ProviderCallbackHtml,
-    ProvidersHtml, UserPasswordResetHtml, UserRegisterHtml,
+    DashboardHtml, DeviceHtml, FedCMHtml, HtmlTemplate, IndexHtml, LogoutHtml,
+    ProviderCallbackHtml, ProvidersHtml, UserPasswordResetHtml, UserRegisterHtml,
 };
 use crate::rauthy_config::RauthyConfig;
 use actix_web::body::BoxBody;
@@ -54,6 +54,7 @@ pub enum HtmlCached {
     Docs,
     FedCM,
     Index,
+    Dashboard,
     Logout(String),
     PasswordReset,
     UserRegistration,
@@ -89,6 +90,7 @@ impl HtmlCached {
             Self::Docs => "docs",
             Self::FedCM => "fed_cm",
             Self::Index => "index",
+            Self::Dashboard => "dashboard",
             Self::Logout(_) => "logout",
             Self::PasswordReset => "password_reset",
             Self::UserRegistration => "user_reg",
@@ -185,6 +187,7 @@ impl HtmlCached {
             Self::Docs => AdminDocsHtml::build(&lang, theme_ts),
             Self::FedCM => FedCMHtml::build(&lang, theme_ts),
             Self::Index => IndexHtml::build(&lang, theme_ts),
+            Self::Dashboard => DashboardHtml::build(&lang, theme_ts),
             Self::Logout(csrf_token) => LogoutHtml::build(csrf_token, &lang, theme_ts),
             Self::PasswordReset => {
                 let logo_updated = Logo::find_updated("rauthy", &LogoType::Client).await?;

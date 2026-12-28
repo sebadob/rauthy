@@ -175,6 +175,15 @@ pub enum EventType {
     /// the events UI. The cluster_listener additionally forwards these to
     /// the SSF actor for immediate reconciliation.
     ClientSsfUpdate,
+    GroupCreated,
+    GroupUpdated,
+    GroupDeleted,
+    RoleCreated,
+    RoleUpdated,
+    RoleDeleted,
+    UserGroupsChanged,
+    UserRolesChanged,
+    UserDeleted,
 }
 
 impl Display for EventType {
@@ -208,6 +217,15 @@ impl Display for EventType {
             Self::LdapLogin => write!(f, "LDAP login"),
             Self::ConsentGranted => write!(f, "User consent granted"),
             Self::ClientSsfUpdate => write!(f, "Client SSF update"),
+            Self::GroupCreated => write!(f, "Group created"),
+            Self::GroupUpdated => write!(f, "Group updated"),
+            Self::GroupDeleted => write!(f, "Group deleted"),
+            Self::RoleCreated => write!(f, "Role created"),
+            Self::RoleUpdated => write!(f, "Role updated"),
+            Self::RoleDeleted => write!(f, "Role deleted"),
+            Self::UserGroupsChanged => write!(f, "User groups changed"),
+            Self::UserRolesChanged => write!(f, "User roles changed"),
+            Self::UserDeleted => write!(f, "User deleted"),
         }
     }
 }
@@ -245,6 +263,15 @@ impl From<rauthy_api_types::events::EventType> for EventType {
             rauthy_api_types::events::EventType::LdapLogin => Self::LdapLogin,
             rauthy_api_types::events::EventType::ConsentGranted => Self::ConsentGranted,
             rauthy_api_types::events::EventType::ClientSsfUpdate => Self::ClientSsfUpdate,
+            rauthy_api_types::events::EventType::GroupCreated => Self::GroupCreated,
+            rauthy_api_types::events::EventType::GroupUpdated => Self::GroupUpdated,
+            rauthy_api_types::events::EventType::GroupDeleted => Self::GroupDeleted,
+            rauthy_api_types::events::EventType::RoleCreated => Self::RoleCreated,
+            rauthy_api_types::events::EventType::RoleUpdated => Self::RoleUpdated,
+            rauthy_api_types::events::EventType::RoleDeleted => Self::RoleDeleted,
+            rauthy_api_types::events::EventType::UserGroupsChanged => Self::UserGroupsChanged,
+            rauthy_api_types::events::EventType::UserRolesChanged => Self::UserRolesChanged,
+            rauthy_api_types::events::EventType::UserDeleted => Self::UserDeleted,
         }
     }
 }
@@ -280,11 +307,40 @@ impl From<EventType> for rauthy_api_types::events::EventType {
             EventType::LdapLogin => Self::LdapLogin,
             EventType::ConsentGranted => Self::ConsentGranted,
             EventType::ClientSsfUpdate => Self::ClientSsfUpdate,
+            EventType::GroupCreated => Self::GroupCreated,
+            EventType::GroupUpdated => Self::GroupUpdated,
+            EventType::GroupDeleted => Self::GroupDeleted,
+            EventType::RoleCreated => Self::RoleCreated,
+            EventType::RoleUpdated => Self::RoleUpdated,
+            EventType::RoleDeleted => Self::RoleDeleted,
+            EventType::UserGroupsChanged => Self::UserGroupsChanged,
+            EventType::UserRolesChanged => Self::UserRolesChanged,
+            EventType::UserDeleted => Self::UserDeleted,
         }
     }
 }
 
 impl EventType {
+    fn change_level(&self) -> EventLevel {
+        let events = &RauthyConfig::get().vars.events;
+        let level = match self {
+            Self::GroupCreated => &events.level_group_created,
+            Self::GroupUpdated => &events.level_group_updated,
+            Self::GroupDeleted => &events.level_group_deleted,
+            Self::RoleCreated => &events.level_role_created,
+            Self::RoleUpdated => &events.level_role_updated,
+            Self::RoleDeleted => &events.level_role_deleted,
+            Self::UserGroupsChanged => &events.level_user_groups_changed,
+            Self::UserRolesChanged => &events.level_user_roles_changed,
+            Self::UserDeleted => &events.level_user_deleted,
+            typ => {
+                error!("No configured change event level for {typ:?}");
+                return EventLevel::default();
+            }
+        };
+        level.clone()
+    }
+
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
@@ -316,6 +372,15 @@ impl EventType {
             Self::LdapLogin => "LdapLogin",
             Self::ConsentGranted => "ConsentGranted",
             Self::ClientSsfUpdate => "ClientSsfUpdate",
+            Self::GroupCreated => "GroupCreated",
+            Self::GroupUpdated => "GroupUpdated",
+            Self::GroupDeleted => "GroupDeleted",
+            Self::RoleCreated => "RoleCreated",
+            Self::RoleUpdated => "RoleUpdated",
+            Self::RoleDeleted => "RoleDeleted",
+            Self::UserGroupsChanged => "UserGroupsChanged",
+            Self::UserRolesChanged => "UserRolesChanged",
+            Self::UserDeleted => "UserDeleted",
         }
     }
 
@@ -352,7 +417,16 @@ impl EventType {
             EventType::ConsentRevoked => 24,
             EventType::LdapLogin => 25,
             EventType::ConsentGranted => 26,
-            EventType::ClientSsfUpdate => 27,
+            EventType::GroupCreated => 27,
+            EventType::GroupUpdated => 28,
+            EventType::GroupDeleted => 29,
+            EventType::RoleCreated => 30,
+            EventType::RoleUpdated => 31,
+            EventType::RoleDeleted => 32,
+            EventType::UserGroupsChanged => 33,
+            EventType::UserRolesChanged => 34,
+            EventType::UserDeleted => 35,
+            EventType::ClientSsfUpdate => 36,
         }
     }
 }
@@ -388,6 +462,15 @@ impl From<String> for EventType {
             "LdapLogin" => Self::LdapLogin,
             "ConsentGranted" => Self::ConsentGranted,
             "ClientSsfUpdate" => Self::ClientSsfUpdate,
+            "GroupCreated" => Self::GroupCreated,
+            "GroupUpdated" => Self::GroupUpdated,
+            "GroupDeleted" => Self::GroupDeleted,
+            "RoleCreated" => Self::RoleCreated,
+            "RoleUpdated" => Self::RoleUpdated,
+            "RoleDeleted" => Self::RoleDeleted,
+            "UserGroupsChanged" => Self::UserGroupsChanged,
+            "UserRolesChanged" => Self::UserRolesChanged,
+            "UserDeleted" => Self::UserDeleted,
             // just return test to never panic
             s => {
                 error!("EventType::from() for invalid String: {s}");
@@ -434,7 +517,16 @@ impl From<i64> for EventType {
             24 => EventType::ConsentRevoked,
             25 => EventType::LdapLogin,
             26 => EventType::ConsentGranted,
-            27 => EventType::ClientSsfUpdate,
+            27 => EventType::GroupCreated,
+            28 => EventType::GroupUpdated,
+            29 => EventType::GroupDeleted,
+            30 => EventType::RoleCreated,
+            31 => EventType::RoleUpdated,
+            32 => EventType::RoleDeleted,
+            33 => EventType::UserGroupsChanged,
+            34 => EventType::UserRolesChanged,
+            35 => EventType::UserDeleted,
+            36 => EventType::ClientSsfUpdate,
             _ => EventType::Test,
         }
     }
@@ -526,7 +618,16 @@ impl From<&Event> for Notification {
             | EventType::ConsentRevoked
             | EventType::LdapLogin
             | EventType::ConsentGranted
-            | EventType::ClientSsfUpdate => value.text.clone(),
+            | EventType::ClientSsfUpdate
+            | EventType::GroupCreated
+            | EventType::GroupUpdated
+            | EventType::GroupDeleted
+            | EventType::RoleCreated
+            | EventType::RoleUpdated
+            | EventType::RoleDeleted
+            | EventType::UserGroupsChanged
+            | EventType::UserRolesChanged
+            | EventType::UserDeleted => value.text.clone(),
             EventType::PossibleBruteForce => Some(format!(
                 "From IP: `{}`",
                 value.ip.as_deref().unwrap_or_default()
@@ -1113,6 +1214,88 @@ impl Event {
     }
 
     #[must_use]
+    pub fn group_created(name: String) -> Self {
+        let typ = EventType::GroupCreated;
+        Self::new(typ.change_level(), typ, None, None, Some(name))
+    }
+
+    #[must_use]
+    pub fn group_updated(old_name: &str, new_name: &str) -> Self {
+        let typ = EventType::GroupUpdated;
+        Self::new(
+            typ.change_level(),
+            typ,
+            None,
+            None,
+            Some(format!("{old_name} -> {new_name}")),
+        )
+    }
+
+    #[must_use]
+    pub fn group_deleted(name: String) -> Self {
+        let typ = EventType::GroupDeleted;
+        Self::new(typ.change_level(), typ, None, None, Some(name))
+    }
+
+    #[must_use]
+    pub fn role_created(name: String) -> Self {
+        let typ = EventType::RoleCreated;
+        Self::new(typ.change_level(), typ, None, None, Some(name))
+    }
+
+    #[must_use]
+    pub fn role_updated(old_name: &str, new_name: &str) -> Self {
+        let typ = EventType::RoleUpdated;
+        Self::new(
+            typ.change_level(),
+            typ,
+            None,
+            None,
+            Some(format!("{old_name} -> {new_name}")),
+        )
+    }
+
+    #[must_use]
+    pub fn role_deleted(name: String) -> Self {
+        let typ = EventType::RoleDeleted;
+        Self::new(typ.change_level(), typ, None, None, Some(name))
+    }
+
+    #[must_use]
+    pub fn user_groups_changed(email: &str, old: Option<&str>, new: Option<&str>) -> Self {
+        let old = old.filter(|s| !s.is_empty()).unwrap_or("none");
+        let new = new.filter(|s| !s.is_empty()).unwrap_or("none");
+        let typ = EventType::UserGroupsChanged;
+        Self::new(
+            typ.change_level(),
+            typ,
+            None,
+            None,
+            Some(format!("{email}: {old} -> {new}")),
+        )
+    }
+
+    #[must_use]
+    pub fn user_roles_changed(email: &str, old: &str, new: &str) -> Self {
+        let old = if old.is_empty() { "none" } else { old };
+        let new = if new.is_empty() { "none" } else { new };
+        let typ = EventType::UserRolesChanged;
+        Self::new(
+            typ.change_level(),
+            typ,
+            None,
+            None,
+            Some(format!("{email}: {old} -> {new}")),
+        )
+    }
+
+    #[must_use]
+    pub fn user_deleted(email: String) -> Self {
+        let typ = EventType::UserDeleted;
+        Self::new(typ.change_level(), typ, None, None, Some(email))
+    }
+
+    #[must_use]
     pub fn fmt_data(&self) -> String {
         match self.typ {
             EventType::InvalidLogins => format!("Counter: {}", self.data.unwrap_or_default()),
@@ -1181,7 +1364,16 @@ impl Event {
             | EventType::ConsentRevoked
             | EventType::LdapLogin
             | EventType::ConsentGranted
-            | EventType::ClientSsfUpdate => self.text.clone().unwrap_or_default(),
+            | EventType::ClientSsfUpdate
+            | EventType::GroupCreated
+            | EventType::GroupUpdated
+            | EventType::GroupDeleted
+            | EventType::RoleCreated
+            | EventType::RoleUpdated
+            | EventType::RoleDeleted
+            | EventType::UserGroupsChanged
+            | EventType::UserRolesChanged
+            | EventType::UserDeleted => self.text.clone().unwrap_or_default(),
         }
     }
 
@@ -1269,7 +1461,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
-    fn consent_event_types_round_trip() {
+    fn event_types_round_trip() {
         for (typ, value, name, text) in [
             (
                 EventType::ConsentRevoked,
@@ -1283,6 +1475,25 @@ mod tests {
                 "ConsentGranted",
                 "User consent granted",
             ),
+            (EventType::GroupCreated, 27, "GroupCreated", "Group created"),
+            (EventType::GroupUpdated, 28, "GroupUpdated", "Group updated"),
+            (EventType::GroupDeleted, 29, "GroupDeleted", "Group deleted"),
+            (EventType::RoleCreated, 30, "RoleCreated", "Role created"),
+            (EventType::RoleUpdated, 31, "RoleUpdated", "Role updated"),
+            (EventType::RoleDeleted, 32, "RoleDeleted", "Role deleted"),
+            (
+                EventType::UserGroupsChanged,
+                33,
+                "UserGroupsChanged",
+                "User groups changed",
+            ),
+            (
+                EventType::UserRolesChanged,
+                34,
+                "UserRolesChanged",
+                "User roles changed",
+            ),
+            (EventType::UserDeleted, 35, "UserDeleted", "User deleted"),
         ] {
             assert_eq!(typ.value(), value);
             assert_eq!(EventType::from(typ.value()), typ);
@@ -1290,10 +1501,9 @@ mod tests {
             assert_eq!(typ.as_str(), name);
             assert_eq!(EventType::from(typ.as_str().to_string()), typ);
             assert_eq!(typ.to_string(), text);
-            assert_eq!(
-                EventType::from(rauthy_api_types::events::EventType::from(typ.clone())),
-                typ
-            );
+            let api = rauthy_api_types::events::EventType::from(typ.clone());
+            assert_eq!(serde_json::to_value(&api).unwrap(), name);
+            assert_eq!(EventType::from(api), typ);
         }
     }
 

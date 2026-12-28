@@ -26,7 +26,16 @@ export type EventType =
     | 'ConsentRevoked'
     | 'LdapLogin'
     | 'ConsentGranted'
-    | 'ClientSsfUpdate';
+    | 'ClientSsfUpdate'
+    | 'GroupCreated'
+    | 'GroupUpdated'
+    | 'GroupDeleted'
+    | 'RoleCreated'
+    | 'RoleUpdated'
+    | 'RoleDeleted'
+    | 'UserGroupsChanged'
+    | 'UserRolesChanged'
+    | 'UserDeleted';
 
 export interface EventsRequest {
     /// Unix timestamp in seconds

@@ -139,6 +139,13 @@ export interface ClientResponse {
     ssf?: SsfStreamRequestResponse;
 }
 
+export interface DashboardClientResponse {
+    id: string;
+    name?: string | null;
+    client_uri: string;
+    logo_updated?: number | null;
+}
+
 export interface ClientSecretResponse {
     id: string;
     confidential: boolean;

@@ -411,6 +411,19 @@ pub struct ClientResponse {
     pub ssf: Option<SsfStreamRequestResponse>,
 }
 
+/// A client row for the landing page dashboard. `restrict_group_prefix` is deliberately not
+/// exposed, because it is internal routing information that must not leave the backend.
+#[derive(Serialize, ToSchema)]
+#[cfg_attr(debug_assertions, derive(Debug, Deserialize))]
+pub struct DashboardClientResponse {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub client_uri: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logo_updated: Option<i64>,
+}
+
 #[derive(Serialize, ToSchema)]
 #[cfg_attr(debug_assertions, derive(Deserialize))]
 pub struct ClientSecretResponse {
@@ -556,7 +569,7 @@ mod tests {
         .validate()
         .unwrap();
 
-        for empty_host in ["com.example.app:/home", "app.immich:///home"] {
+        for empty_host in ["", "com.example.app:/home", "app.immich:///home"] {
             assert!(
                 base(Some(empty_host), None).validate().is_err(),
                 "{empty_host}"
