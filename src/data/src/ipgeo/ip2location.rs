@@ -2,7 +2,6 @@ use crate::ipgeo::LookupResponse;
 use crate::rauthy_config::RauthyConfig;
 use arc_swap::ArcSwap;
 use flate2::bufread;
-use form_urlencoded;
 use maxminddb::geoip2;
 use rauthy_common::http_client;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -78,7 +77,7 @@ impl Ip2LocationDb {
 
 #[derive(Debug)]
 enum DownloadSource {
-    /// `https://www.ip2location.com/download?token=...&file=...`
+    /// Form POST to `https://www.ip2location.com/download` (redirects to a presigned download URL)
     Token { token: String, db: Ip2LocationDb },
     /// Direct LITE download without a token
     LiteDirect(Ip2LocationDb),
@@ -212,56 +211,7 @@ pub async fn update_db() -> Result<(), ErrorResponse> {
 
     info!("Downloading IP2Location DB {}", source.db().code());
 
-    let res = match &source {
-        DownloadSource::Token { token, db } => {
-            let query = form_urlencoded::Serializer::new(String::new())
-                .append_pair("token", token)
-                .append_pair("file", db.code())
-                .finish();
-            http_client()
-                .get(format!("{DOWNLOAD_URL_TOKEN}?{query}"))
-                .send()
-                .await
-        }
-        DownloadSource::LiteDirect(db) => http_client().get(db.lite_url().unwrap()).send().await,
-    }
-    .map_err(|err| {
-        // the error may contain the request URL, which includes the token
-        ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error downloading IP2Location DB: {}", err.without_url()),
-        )
-    })?;
-
-    if !res.status().is_success() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error downloading IP2Location DB: HTTP {}", res.status()),
-        ));
-    }
-
-    let etag = res
-        .headers()
-        .get("etag")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim_matches('"').to_string());
-
-    let archive = res.bytes().await.map_err(|err| {
-        ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error downloading IP2Location DB: {}", err.without_url()),
-        )
-    })?;
-
-    // The download endpoint answers with HTTP 200 and a plain text message if the token is
-    // invalid or has no permission, so check that the response is actually a ZIP archive.
-    if !archive.starts_with(b"PK\x03\x04") {
-        let msg = String::from_utf8_lossy(&archive[..archive.len().min(200)]);
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error downloading IP2Location DB: {}", msg.trim()),
-        ));
-    }
+    let (archive, etag) = download_archive(http_client(), DOWNLOAD_URL_TOKEN, &source).await?;
 
     let version = match &source {
         DownloadSource::LiteDirect(_) => etag,
@@ -289,6 +239,78 @@ pub async fn update_db() -> Result<(), ErrorResponse> {
     info!("IP2Location DB updated");
 
     Ok(())
+}
+
+/// Downloads the database ZIP archive.
+///
+/// For token downloads, sends `token` and `file` in an `application/x-www-form-urlencoded` POST
+/// body so the token never appears in a URL. The server responds with a 302 redirect to a
+/// short-lived presigned download URL without the token, which `reqwest` follows as a GET.
+async fn download_archive(
+    client: &reqwest::Client,
+    token_url: &str,
+    source: &DownloadSource,
+) -> Result<(Vec<u8>, Option<String>), ErrorResponse> {
+    let res = match source {
+        DownloadSource::Token { token, db } => {
+            client
+                .post(token_url)
+                .form(&[("token", token.as_str()), ("file", db.code())])
+                .send()
+                .await
+        }
+        DownloadSource::LiteDirect(db) => client.get(db.lite_url().unwrap()).send().await,
+    }
+    .map_err(|err| {
+        ErrorResponse::new(
+            ErrorResponseType::Connection,
+            format!("Error downloading IP2Location DB: {}", err.without_url()),
+        )
+    })?;
+
+    if !res.status().is_success() {
+        return Err(ErrorResponse::new(
+            ErrorResponseType::Connection,
+            format!("Error downloading IP2Location DB: HTTP {}", res.status()),
+        ));
+    }
+
+    let etag = res
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim_matches('"').to_string());
+
+    let is_text = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("text/"));
+
+    let archive = res.bytes().await.map_err(|err| {
+        ErrorResponse::new(
+            ErrorResponseType::Connection,
+            format!("Error downloading IP2Location DB: {}", err.without_url()),
+        )
+    })?;
+
+    // The download endpoint answers with HTTP 200 and a text body (often `text/html`) when the
+    // token is invalid, lacks permission, or hits the 5 downloads per 24 hours limit.
+    if is_text || !archive.starts_with(b"PK\x03\x04") {
+        let msg = String::from_utf8_lossy(&archive[..archive.len().min(200)]);
+        let msg = msg.trim();
+        let detail = if msg.is_empty() {
+            "unexpected non-ZIP response"
+        } else {
+            msg
+        };
+        return Err(ErrorResponse::new(
+            ErrorResponseType::Connection,
+            format!("Error downloading IP2Location DB: {detail}"),
+        ));
+    }
+
+    Ok((archive.to_vec(), etag))
 }
 
 /// Returns a value that changes when a new version of the database is published, or `None` if it
@@ -635,5 +657,107 @@ mod tests {
         assert_eq!(std::fs::read(&db_file).unwrap(), before);
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn ip2location_post_redirect_download() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let secret_token = "test-secret-token-value";
+        let fake_zip = b"PK\x03\x04fake-zip-payload";
+
+        let server = tokio::spawn(async move {
+            // 1. Expect POST /download with token in form body, NOT in the URL
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = stream.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req.lines().next().unwrap_or_default();
+            assert!(
+                first_line.starts_with("POST /download HTTP/"),
+                "{first_line}"
+            );
+            assert!(!first_line.contains(secret_token), "token leaked in URL");
+            assert!(
+                req.contains(&format!("token={secret_token}&file=DB1LITEMMDB")),
+                "expected form body, got: {req}"
+            );
+
+            let redirect = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{addr}/presigned/db.zip?sig=abc\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(redirect.as_bytes()).await.unwrap();
+
+            // 2. Expect reqwest to follow 302 as GET without the token
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = stream.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req.lines().next().unwrap_or_default();
+            assert!(
+                first_line.starts_with("GET /presigned/db.zip?sig=abc HTTP/"),
+                "{first_line}"
+            );
+            assert!(!req.contains(secret_token), "token leaked on redirect");
+
+            let resp_head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nETag: \"v1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                fake_zip.len()
+            );
+            stream.write_all(resp_head.as_bytes()).await.unwrap();
+            stream.write_all(fake_zip).await.unwrap();
+        });
+
+        let client = reqwest::Client::new();
+        let source = DownloadSource::Token {
+            token: secret_token.to_string(),
+            db: Ip2LocationDb::LiteDb1,
+        };
+        let (bytes, etag) = download_archive(&client, &format!("http://{addr}/download"), &source)
+            .await
+            .unwrap();
+        assert_eq!(bytes, fake_zip);
+        assert_eq!(etag.as_deref(), Some("v1"));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn ip2location_rate_limit_text_response() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = "THIS FILE CAN ONLY BE DOWNLOADED 5 TIMES WITHIN 24 HOURS";
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = stream.read(&mut buf).await.unwrap();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let client = reqwest::Client::new();
+        let source = DownloadSource::Token {
+            token: "tok".to_string(),
+            db: Ip2LocationDb::LiteDb1,
+        };
+        let err = download_archive(&client, &format!("http://{addr}/download"), &source)
+            .await
+            .unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::Connection);
+        assert!(
+            err.message.contains(body),
+            "unexpected error: {}",
+            err.message
+        );
+        server.await.unwrap();
     }
 }

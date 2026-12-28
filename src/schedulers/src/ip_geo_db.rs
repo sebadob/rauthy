@@ -1,6 +1,6 @@
 use crate::sleep_schedule_next;
 use rauthy_data::ipgeo::{ip2location, maxmind};
-use rauthy_data::rauthy_config::RauthyConfig;
+use rauthy_data::rauthy_config::{GeoDbType, RauthyConfig};
 use std::str::FromStr;
 use tracing::{error, info};
 
@@ -24,12 +24,10 @@ pub async fn update_ip_geo_db() {
     }
 
     let geo = &RauthyConfig::get().vars.geo;
-    // If an explicit `db_type` selects IP2Location, Maxmind is not used.
-    let maxmind_selected = !matches!(
-        geo.db_type.as_deref(),
-        Some("ip2location_lite" | "ip2location")
-    );
-    if !maxmind_selected || geo.maxmind_account_id.is_none() || geo.maxmind_license_key.is_none() {
+    if geo.db_type != GeoDbType::Maxmind
+        || geo.maxmind_account_id.is_none()
+        || geo.maxmind_license_key.is_none()
+    {
         info!("No MaxMind IpGeo DB configured - not starting Update Cron Scheduler");
         return;
     }

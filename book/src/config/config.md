@@ -2308,18 +2308,17 @@ level_failed_login = 'info'
 # overwritten by: GEO_MAXMIND_UPDATE_CRON
 #maxmind_update_cron = "0 0 5 * * * *"
 
-# Selects which IP geolocation database Rauthy uses. If this is not set,
-# Maxmind is used when `maxmind_account_id` and `maxmind_license_key` are
-# configured, which keeps existing setups working.
+# Selects which IP geolocation database Rauthy uses.
 #
 # Possible Values (case-sensitive):
-# - maxmind: use a Maxmind database, configured with the options above.
+# - maxmind: use a Maxmind database when `maxmind_account_id` and
+#   `maxmind_license_key` are configured.
 # - ip2location_lite: use a free IP2Location LITE database in MMDB format.
 # - ip2location: use a commercial IP2Location database in MMDB format.
 #
-# default: not set
+# default: 'maxmind'
 # overwritten by: GEO_DB_TYPE
-#db_type = 'ip2location_lite'
+#db_type = 'maxmind'
 
 # The options below are used when `db_type` is `ip2location_lite` or
 # `ip2location`.
