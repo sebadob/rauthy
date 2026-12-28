@@ -172,9 +172,9 @@ wal_size = 2097152
 # situations but will end up in more disk usage and longer
 # snapshot creations / log purges.
 #
-# default: 10000
+# default: 100000
 # overwritten by: HQL_LOGS_UNTIL_SNAPSHOT
-logs_until_snapshot = 10000
+logs_until_snapshot = 100000
 ```
 
 This will trigger more often WAL log roll-overs, which of course does more syscalls. But since WAL
