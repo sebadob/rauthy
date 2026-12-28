@@ -1,19 +1,11 @@
 //! SSF stream configuration protocol types.
 
+pub use rauthy_api_types::ssf::SsfDefaultSubjects;
 use rauthy_common::validation::validate_https_url;
 use rauthy_error::ErrorResponse;
 use rauthy_jwt::ssf::SsfAudience;
 use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
-
-/// The default subject behavior advertised by SSF discovery.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SsfDefaultSubjects {
-    #[serde(rename = "ALL")]
-    All,
-    #[serde(rename = "NONE")]
-    None,
-}
 
 /// The delivery configuration of an SSF stream.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

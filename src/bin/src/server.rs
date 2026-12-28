@@ -261,6 +261,7 @@ async fn run_server() -> std::io::Result<()> {
             .service(oidc::get_well_known_oauth)
             .service(oidc::get_well_known_oauth_rfc8414)
             .service(oidc::get_well_known_oauth_rfc8414_trailing)
+            .service(ssf::get_ssf_configuration)
             .service(fed_cm::get_fed_cm_well_known)
             .service(web::resource("/metrics").route(web::get().to(metrics::get_metrics)))
             // Important: Do not move this middleware do need the least amount of computing
@@ -680,6 +681,7 @@ fn api_services() -> actix_web::Scope {
                 .service(themes::delete_theme)
                 .service(oidc::get_well_known)
                 .service(oidc::get_well_known_oauth)
+                .service(ssf::get_ssf_configuration)
                 .service(generic::get_health)
                 .service(web::resource("/metrics").route(web::get().to(metrics::get_metrics)))
                 .service(generic::get_i18n_config)

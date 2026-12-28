@@ -446,6 +446,84 @@ async fn test_single_stream_poll_flow() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
+async fn test_ssf_discovery() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let backend_url = get_backend_url();
+    let origin = backend_url
+        .strip_suffix("/auth/v1")
+        .expect("test backend URL has API prefix");
+    let mut discovery = None;
+    for path in [
+        "/.well-known/ssf-configuration",
+        "/auth/v1/.well-known/ssf-configuration",
+    ] {
+        let res = http.get(format!("{origin}{path}")).send().await?;
+        let res = expect_status!(res, 200, format!("SSF discovery {path}"));
+        assert_eq!(
+            res.headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json"),
+            "{path}"
+        );
+        let body: Value = res.json().await?;
+        assert_eq!(body["spec_version"], "1_0", "{body}");
+        assert_eq!(
+            body["delivery_methods_supported"],
+            json!(["urn:ietf:rfc:8935", "urn:ietf:rfc:8936"]),
+            "{body}"
+        );
+        assert_eq!(body["default_subjects"], "ALL", "{body}");
+        assert_eq!(
+            body["critical_subject_members"],
+            json!(["user", "device", "session", "application"]),
+            "{body}"
+        );
+        assert!(
+            body["jwks_uri"]
+                .as_str()
+                .is_some_and(|uri| uri.ends_with("/oidc/certs")),
+            "{body}"
+        );
+        for field in [
+            "configuration_endpoint",
+            "status_endpoint",
+            "add_subject_endpoint",
+            "remove_subject_endpoint",
+            "verification_endpoint",
+        ] {
+            assert!(
+                body.get(field).is_none(),
+                "{field} must not be advertised: {body}"
+            );
+        }
+        discovery = Some(body);
+    }
+    let discovery = discovery.expect("discovery response");
+
+    let admin = get_auth_headers().await?;
+    let client = new_client("SSF discovery").await?;
+    create_stream(&http, &admin, &client, false).await?;
+    let jti = new_jti("discovery");
+    emit_event(&http, &admin, &client.id, "discovery subject", &jti).await?;
+    wait_for_event(&http, &admin, &jti, |event| event["set_token"].is_string()).await?;
+    let events = client_json(
+        &http,
+        &client,
+        Method::GET,
+        &format!("poll/{}", client.id),
+        None,
+    )
+    .await?;
+    let token = events[0].as_str().expect("signed SET token");
+    let (_, claims) = decode_set(token)?;
+    assert_eq!(claims["iss"], discovery["issuer"], "{claims}");
+    assert_eq!(claims["aud"], client.id.as_str(), "{claims}");
+
+    cleanup(&http, &admin, &client).await
+}
+
+#[tokio::test]
 async fn test_atomic_client_update_preserves_stream_and_event_state() -> Result<(), Box<dyn Error>>
 {
     let http = reqwest::Client::new();

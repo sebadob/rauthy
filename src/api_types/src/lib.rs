@@ -22,6 +22,7 @@ pub mod pam;
 pub mod roles;
 pub mod scopes;
 pub mod sessions;
+pub mod ssf;
 pub mod themes;
 pub mod tos;
 pub mod users;

@@ -4,6 +4,7 @@ use crate::{ReqPrincipal, content_len_limit};
 use actix_web::http::header::CONTENT_LANGUAGE;
 use actix_web::web::{Json, Path};
 use actix_web::{HttpRequest, HttpResponse, get, post};
+use rauthy_api_types::ssf::{SsfConfiguration, SsfDefaultSubjects};
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::ssf::event::{SsfDeliveryFailure, SsfDeliveryStatus, SsfEvent};
@@ -19,6 +20,14 @@ use tokio::time;
 const POLL_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_RECHECK_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_POLL_ERROR_LENGTH: usize = 2048;
+const SSF_SPEC_VERSION: &str = "1_0";
+const SSF_DELIVERY_METHODS: [&str; 2] = ["urn:ietf:rfc:8935", "urn:ietf:rfc:8936"];
+const SSF_CRITICAL_SUBJECT_MEMBERS: [&str; 4] = ["user", "device", "session", "application"];
+
+#[get("/.well-known/ssf-configuration")]
+pub async fn get_ssf_configuration() -> Result<HttpResponse, ErrorResponse> {
+    ssf_configuration_response()
+}
 
 #[derive(Deserialize)]
 struct PollAckRequest {
@@ -261,6 +270,20 @@ pub(crate) fn ensure_ssf_enabled() -> Result<(), ErrorResponse> {
             "SSF is disabled",
         ))
     }
+}
+
+fn ssf_configuration_response() -> Result<HttpResponse, ErrorResponse> {
+    ensure_ssf_enabled()?;
+    let issuer = &RauthyConfig::get().issuer;
+    let configuration = SsfConfiguration {
+        spec_version: SSF_SPEC_VERSION,
+        issuer: String::from(issuer),
+        jwks_uri: format!("{issuer}oidc/certs"),
+        delivery_methods_supported: SSF_DELIVERY_METHODS,
+        critical_subject_members: SSF_CRITICAL_SUBJECT_MEMBERS,
+        default_subjects: SsfDefaultSubjects::All,
+    };
+    Ok(HttpResponse::Ok().json(configuration))
 }
 
 fn stream_not_found(client_id: &str) -> ErrorResponse {
