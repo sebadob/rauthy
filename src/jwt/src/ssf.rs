@@ -2,7 +2,7 @@
 
 use crate::token::{JwtHeaderType, JwtToken};
 use ahash::{HashMap, HashMapExt};
-use chrono::Utc;
+use jiff::Timestamp;
 use language_tags::LanguageTag;
 use rauthy_common::utils::{base64_url_no_pad_decode_buf, new_store_id};
 use rauthy_data::acr::Acr;
@@ -568,7 +568,7 @@ impl SsfSet {
         Self {
             iss: iss.into(),
             jti: new_store_id(),
-            iat: Utc::now().timestamp(),
+            iat: Timestamp::now().as_second(),
             txn: None,
             aud,
             sub_id,

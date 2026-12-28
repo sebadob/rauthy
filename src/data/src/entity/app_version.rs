@@ -1,7 +1,7 @@
 use crate::database::{Cache, DB};
 use crate::entity::config::ConfigEntity;
-use chrono::Utc;
 use hiqlite::macros::{params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_APP_VERSION, RAUTHY_VERSION};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
@@ -83,7 +83,7 @@ impl LatestAppVersion {
         release_url: String,
     ) -> Result<(), ErrorResponse> {
         let slf = Self {
-            timestamp: Utc::now().timestamp(),
+            timestamp: Timestamp::now().as_second(),
             latest_version,
             release_url,
         };

@@ -4,7 +4,7 @@ use actix_web::http::header::{ACCEPT, HeaderName, HeaderValue, LOCATION, VARY};
 use actix_web::mime::TEXT_HTML;
 use actix_web::web::{Json, Query};
 use actix_web::{HttpRequest, HttpResponse, ResponseError, delete, get, patch, post, put, web};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::PatchOp;
 use rauthy_api_types::generic::{PaginationParams, PasswordPolicyResponse};
 use rauthy_api_types::oidc::PasswordResetResponse;
@@ -1479,7 +1479,7 @@ pub async fn get_user_email_confirm(
                 &lang,
                 ThemeCssFull::find_theme_ts_rauthy()
                     .await
-                    .unwrap_or_else(|_| Utc::now().timestamp()),
+                    .unwrap_or_else(|_| Timestamp::now().as_second()),
                 status,
                 err.message,
             );
@@ -1526,7 +1526,7 @@ pub async fn get_user_password_reset(
                             &lang,
                             ThemeCssFull::find_theme_ts_rauthy()
                                 .await
-                                .unwrap_or_else(|_| Utc::now().timestamp()),
+                                .unwrap_or_else(|_| Timestamp::now().as_second()),
                             status,
                             err.message,
                         );
@@ -1556,7 +1556,7 @@ pub async fn get_user_password_reset(
                 &lang,
                 ThemeCssFull::find_theme_ts_rauthy()
                     .await
-                    .unwrap_or_else(|_| Utc::now().timestamp()),
+                    .unwrap_or_else(|_| Timestamp::now().as_second()),
                 status,
                 err.message,
             );
@@ -3289,7 +3289,7 @@ mod tests {
     use rauthy_data::entity::sessions::SessionState;
 
     fn session_principal(user_id: &str, roles: &[&str], is_mfa: bool) -> Principal {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         Principal {
             session: Some(Session {
                 id: "session_id_0123".to_string(),

@@ -12,7 +12,7 @@ use crate::entity::webauthn::passkey::PasskeyEntity;
 use crate::entity::webauthn::{force_mds_attestation, verify_attestation};
 use crate::rauthy_config::RauthyConfig;
 use actix_web::HttpRequest;
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::users::{MfaPurpose, WebauthnAuthFinishRequest, WebauthnAuthStartResponse};
 use rauthy_common::utils::get_rand;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -224,7 +224,7 @@ pub async fn auth_finish(
             LoginLocation::spawn_background_check(user.clone(), req, browser_id)?;
 
             if auth_result.needs_update() {
-                let now = Utc::now().timestamp();
+                let now = Timestamp::now().as_second();
                 let mut pk = pk_entity.get_pk();
                 if pk.update_credential(&auth_result) == Some(true) {
                     pk_entity.passkey = serde_json::to_string(&pk)?;

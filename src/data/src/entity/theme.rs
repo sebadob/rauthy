@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
-use chrono::Utc;
 use hiqlite::macros::{SqlShape, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_api_types::themes::ThemeRequestResponse;
 use rauthy_common::compression::{compress_br, compress_gzip};
 use rauthy_common::constants::BUILD_TIME;
@@ -81,7 +81,7 @@ impl Default for ThemeCssFull {
     fn default() -> Self {
         Self {
             client_id: "rauthy".to_string(),
-            last_update: BUILD_TIME.timestamp(),
+            last_update: BUILD_TIME.as_second(),
             version: 1,
             light: ThemeCss::default_light(),
             dark: ThemeCss::default_dark(),
@@ -220,7 +220,7 @@ impl ThemeCssFull {
         border_radius: String,
     ) -> Result<(), ErrorResponse> {
         let id = client_id.clone();
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let light = light.as_bytes();
         let dark = dark.as_bytes();
 

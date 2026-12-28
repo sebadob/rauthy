@@ -302,7 +302,7 @@ impl GuardedFetcher {
         let too_many = || {
             warn!("Too many concurrent {label} lookups, rejecting {url}");
             ErrorResponse::new(
-                ErrorResponseType::ServiceUnavailable(chrono::Utc::now().timestamp() + 1),
+                ErrorResponseType::ServiceUnavailable(jiff::Timestamp::now().as_second() + 1),
                 format!("too many concurrent {label} lookups"),
             )
         };
@@ -465,7 +465,7 @@ impl SsfPushClient {
             tokio::time::timeout(SSF_PUSH_ACQUIRE_TIMEOUT, self.semaphore.acquire()).await
         else {
             return Err(ErrorResponse::new(
-                ErrorResponseType::ServiceUnavailable(chrono::Utc::now().timestamp() + 1),
+                ErrorResponseType::ServiceUnavailable(jiff::Timestamp::now().as_second() + 1),
                 "too many concurrent SSF push requests",
             ));
         };

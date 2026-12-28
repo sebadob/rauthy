@@ -1,7 +1,7 @@
 use actix_web::Error;
 use actix_web::dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready};
-use chrono::Utc;
 use futures::future::LocalBoxFuture;
+use jiff::Timestamp;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_data::entity::ip_blacklist::IpBlacklist;
 use rauthy_data::html::templates::{BlockedHtml, TooManyRequestsHtml};
@@ -82,11 +82,11 @@ where
 
             if let Some(blacklisted) = IpBlacklist::get(ip.to_string()).await? {
                 debug_assert_eq!(blacklisted.ip, ip.to_string());
-                debug_assert!(blacklisted.exp >= Utc::now());
+                debug_assert!(blacklisted.exp >= Timestamp::now());
                 IP_BLACKLISTED[BlacklistReason::Blacklisted as usize]
                     .fetch_add(1, Ordering::Relaxed);
 
-                let ts = blacklisted.exp.timestamp();
+                let ts = blacklisted.exp.as_second();
                 return Err(Error::from(ErrorResponse::new(
                     ErrorResponseType::TooManyRequests(ts),
                     TooManyRequestsHtml::build(ip.to_string(), ts),

@@ -8,7 +8,7 @@ use actix_web::http::header::{
     ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_METHODS, HeaderName, HeaderValue,
 };
 use aws_lc_rs::digest;
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::oidc::{GrantType, TokenRequest};
 use rauthy_common::constants::HEADER_DPOP_NONCE;
 use rauthy_common::utils::{base64_url_encode, real_ip_from_req};
@@ -130,7 +130,7 @@ pub async fn grant_type_authorization_code(
             "'auth_code' could not be found inside the cache",
         ));
     }
-    if code.exp < Utc::now().timestamp() {
+    if code.exp < Timestamp::now().as_second() {
         warn!("The Authorization Code has expired");
         return Err(ErrorResponse::new(
             ErrorResponseType::InvalidGrant,
@@ -203,7 +203,10 @@ pub async fn grant_type_authorization_code(
     let token_set = TokenSet::from_user(
         &user,
         &client,
-        AuthTime::given(user.last_login.unwrap_or_else(|| Utc::now().timestamp())),
+        AuthTime::given(
+            user.last_login
+                .unwrap_or_else(|| Timestamp::now().as_second()),
+        ),
         acr,
         None,
         dpop_fingerprint,

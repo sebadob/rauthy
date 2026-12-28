@@ -5,8 +5,8 @@ use crate::entity::login_locations::LoginLocation;
 use crate::entity::user_consents::PendingConsent;
 use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
-use chrono::{DateTime, Timelike, Utc};
 use hiqlite::macros::{FromRow, params};
+use jiff::Timestamp;
 use rauthy_api_types::events::EventResponse;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{get_local_hostname, get_rand};
@@ -570,8 +570,8 @@ impl From<&Event> for Notification {
         let prefix = RauthyConfig::get().vars.email.sub_prefix.as_ref();
         let head = format!("{icon} {prefix} - {}", value.level.as_str());
 
-        let d = DateTime::from_timestamp(value.timestamp / 1000, 0).unwrap_or_default();
-        let row_1 = format!("{} {}", d.format("%Y/%m/%d %H:%M:%S"), value.typ);
+        let d = Timestamp::from_second(value.timestamp / 1000).unwrap_or_default();
+        let row_1 = format!("{} {}", d.strftime("%Y/%m/%d %H:%M:%S"), value.typ);
 
         let row_2 = match value.typ {
             EventType::InvalidLogins => Some(format!(
@@ -580,12 +580,11 @@ impl From<&Event> for Notification {
                 value.ip.as_deref().unwrap_or_default()
             )),
             EventType::IpBlacklisted => {
-                let d =
-                    DateTime::from_timestamp(value.data.unwrap_or_default(), 0).unwrap_or_default();
+                let d = Timestamp::from_second(value.data.unwrap_or_default()).unwrap_or_default();
                 Some(format!(
                     "IP `{}` blacklisted until {}",
                     value.ip.as_deref().unwrap_or_default(),
-                    d.format("%Y/%m/%d %H:%M:%S"),
+                    d.strftime("%Y/%m/%d %H:%M:%S"),
                 ))
             }
             EventType::IpBlacklistRemoved => Some(format!(
@@ -664,14 +663,11 @@ impl From<&Event> for Notification {
 
 impl Display for Event {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        let ts = DateTime::from_timestamp_millis(self.timestamp).unwrap_or_default();
+        let ts = Timestamp::from_millisecond(self.timestamp).unwrap_or_default();
         write!(
             f,
-            "EVENT {} {}:{}:{} {} {} {} {}",
-            ts.date_naive(),
-            ts.hour(),
-            ts.minute(),
-            ts.second(),
+            "EVENT {} {} {} {} {}",
+            ts.strftime("%Y-%m-%d %-H:%-M:%-S"),
             self.level,
             self.typ,
             self.fmt_data(),
@@ -801,7 +797,7 @@ impl Event {
 
         Self {
             id,
-            timestamp: Utc::now().timestamp_millis(),
+            timestamp: Timestamp::now().as_millisecond(),
             level,
             typ,
             ip,
@@ -935,12 +931,12 @@ impl Event {
     }
 
     #[must_use]
-    pub fn ip_blacklisted(exp: DateTime<Utc>, ip: String) -> Self {
+    pub fn ip_blacklisted(exp: Timestamp, ip: String) -> Self {
         Self::new(
             RauthyConfig::get().vars.events.level_ip_blacklisted.clone(),
             EventType::IpBlacklisted,
             Some(ip),
-            Some(exp.timestamp()),
+            Some(exp.as_second()),
             None,
         )
     }
@@ -1300,9 +1296,8 @@ impl Event {
         match self.typ {
             EventType::InvalidLogins => format!("Counter: {}", self.data.unwrap_or_default()),
             EventType::IpBlacklisted => {
-                let d =
-                    DateTime::from_timestamp(self.data.unwrap_or_default(), 0).unwrap_or_default();
-                format!("IP blacklisted until {}", d.format("%Y/%m/%d %H:%M:%S"))
+                let d = Timestamp::from_second(self.data.unwrap_or_default()).unwrap_or_default();
+                format!("IP blacklisted until {}", d.strftime("%Y/%m/%d %H:%M:%S"))
             }
             EventType::IpBlacklistRemoved => "IP removed from blacklist".to_string(),
             EventType::CredentialStuffing => format!(

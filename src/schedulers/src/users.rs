@@ -1,4 +1,4 @@
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_data::database::DB;
 use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::pam::authorized_keys::AuthorizedKey;
@@ -46,7 +46,7 @@ pub async fn user_expiry_checker() {
 }
 
 async fn execute(cleanup_after_secs: Option<u64>) -> Result<(), ErrorResponse> {
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
     for mut user in User::find_expired().await? {
         debug!("Found expired user {}: {}", user.id, user.email);
 

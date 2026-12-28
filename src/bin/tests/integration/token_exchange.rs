@@ -4,8 +4,8 @@ use crate::common::{
     password_token_set_for, put_client, rotate_client_secret,
 };
 use crate::expect_status;
-use chrono::Utc;
 use ed25519_compact::Noise;
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use rauthy_api_types::clients::{ClientResponse, NewClientRequest, UpdateClientRequest};
 use rauthy_api_types::oidc::{GrantType, JwkKeyPairAlg, LogoutRequest, TokenRequest, TokenType};
@@ -473,7 +473,7 @@ async fn test_token_exchange() -> Result<(), Box<dyn Error>> {
     );
 
     // (13) the exchanged token never outlives its user
-    let user_expires = chrono::Utc::now().timestamp() + 60;
+    let user_expires = jiff::Timestamp::now().as_second() + 60;
     let patch_user = |body: serde_json::Value| {
         ex.http
             .patch(format!("{}/users/{}", get_backend_url(), subject.id))
@@ -823,7 +823,7 @@ fn dpop_proof(kp: &ed25519_compact::KeyPair, nonce: Option<String>) -> (String, 
         jti: base64_url_encode(Noise::generate().as_slice()),
         htm: "POST".to_string(),
         htu: format!("{}/oidc/token", get_backend_url()),
-        iat: Utc::now().timestamp(),
+        iat: Timestamp::now().as_second(),
         nonce,
     };
     let mut proof = format!(

@@ -1,10 +1,10 @@
 use crate::database::{Cache, DB};
 use crate::entity::auth_providers::AuthProviderTemplate;
 use actix_web::web;
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use image::imageops::FilterType;
 use image::{DynamicImage, EncodableLayout, ImageFormat};
+use jiff::Timestamp;
 use rauthy_common::constants::{
     CACHE_TTL_APP, CONTENT_TYPE_WEBP, IDX_AUTH_PROVIDER_LOGO, IDX_CLIENT_DASHBOARD, IDX_CLIENT_LOGO,
 };
@@ -251,7 +251,7 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
             res,
             content_type,
             data: Self::sanitize_svg(logo.as_mut_slice())?,
-            updated: Utc::now().timestamp_millis(),
+            updated: Timestamp::now().as_millisecond(),
         };
 
         match typ {
@@ -319,7 +319,7 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
                                 * that */
                 content_type: CONTENT_TYPE_WEBP.to_string(),
                 data: buf.into_inner(),
-                updated: Utc::now().timestamp_millis(),
+                updated: Timestamp::now().as_millisecond(),
             };
 
             let img_small = resize(&image_medium, size_small);
@@ -330,7 +330,7 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
                 res: LogoRes::Small,
                 content_type: CONTENT_TYPE_WEBP.to_string(),
                 data: buf.into_inner(),
-                updated: Utc::now().timestamp_millis(),
+                updated: Timestamp::now().as_millisecond(),
             };
 
             Ok::<(Self, Self), ErrorResponse>((slf_medium, slf_small))
@@ -377,7 +377,7 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
                 res: LogoRes::Favicon,
                 content_type: CONTENT_TYPE_WEBP.to_string(),
                 data: buf.into_inner(),
-                updated: Utc::now().timestamp_millis(),
+                updated: Timestamp::now().as_millisecond(),
             })
         })
         .await??;

@@ -1,6 +1,7 @@
 use super::stream::SINGLE_STREAM_SLOT;
 use crate::database::DB;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -74,7 +75,7 @@ impl SsfEvent {
             jti,
         } = input;
         let jti = jti.unwrap_or_else(rauthy_common::utils::new_store_id);
-        let created_at = chrono::Utc::now().timestamp();
+        let created_at = Timestamp::now().as_second();
         let ack_mask = 0_i64;
         let delivery_status = if expected_mask == 0 {
             SsfDeliveryStatus::Dropped

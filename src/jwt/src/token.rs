@@ -1,5 +1,5 @@
 use crate::claims::JwtTokenType;
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_common::utils::{base64_url_no_pad_decode_buf, base64_url_no_pad_encode_buf};
 use rauthy_data::entity::jwk::{JwkKeyPair, JwkKeyPairAlg};
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -226,7 +226,7 @@ impl ValidationClaims<'_> {
         ignore_nbf: bool,
         ignore_exp: bool,
     ) -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let skew = allowed_clock_skew.as_secs() as i64;
 
         if self.iat - skew > now {
@@ -277,7 +277,7 @@ impl ValidationClaims<'_> {
 mod tests {
     use crate::claims::JwtTokenType;
     use crate::token::{JwtHeaderType, JwtToken, ValidationClaims};
-    use chrono::Utc;
+    use jiff::Timestamp;
     use rauthy_common::utils::base64_url_no_pad_decode_buf;
     use rauthy_data::entity::jwk::{JwkKeyPair, JwkKeyPairAlg};
     use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -307,9 +307,9 @@ mod tests {
         };
         let claims = serde_json::json!({
             "iss": "http://localhost:8080/auth/v1",
-            "exp": Utc::now().timestamp() + 60,
-            "iat": Utc::now().timestamp(),
-            "nbf": Utc::now().timestamp(),
+            "exp": Timestamp::now().as_second() + 60,
+            "iat": Timestamp::now().as_second(),
+            "nbf": Timestamp::now().as_second(),
             "typ": "Bearer",
         });
         let token = JwtToken::build(&issuing_kp, &claims, JwtHeaderType::AtJwt)?;
@@ -357,9 +357,9 @@ mod tests {
         };
         let claims = serde_json::json!({
             "iss": "http://localhost:8080/auth/v1",
-            "exp": Utc::now().timestamp() + 60,
-            "iat": Utc::now().timestamp(),
-            "nbf": Utc::now().timestamp(),
+            "exp": Timestamp::now().as_second() + 60,
+            "iat": Timestamp::now().as_second(),
+            "nbf": Timestamp::now().as_second(),
             "typ": "Bearer",
         });
         let token = JwtToken::build(&kp, &claims, JwtHeaderType::AtJwt)?;
@@ -387,7 +387,7 @@ mod tests {
 
     #[test]
     fn test_validation_claims() -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let iss = "http://localhost:8080/auth/v1";
 
         ValidationClaims {
@@ -591,7 +591,7 @@ mod tests {
     fn test_validation_claims_expired_id_token_hint() -> Result<(), ErrorResponse> {
         // An expired ID token is still a valid `id_token_hint` for an RP Initiated Logout, as
         // long as it was issued by us. Everything apart from `exp` must still be checked.
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let iss = "http://localhost:8080/auth/v1";
         let skew = Duration::from_secs(600);
 

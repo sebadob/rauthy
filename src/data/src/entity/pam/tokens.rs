@@ -1,8 +1,8 @@
 use crate::database::{Cache, DB};
 use crate::entity::pam::users::PamUser;
 use crate::entity::users::User;
-use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
+use jiff::Timestamp;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
@@ -60,9 +60,9 @@ impl PamToken {
 
         let slf = Self {
             id: secure_random_alnum(48),
-            exp: Utc::now()
-                .add(chrono::Duration::seconds(lifetime_secs))
-                .timestamp(),
+            exp: Timestamp::now()
+                .add(jiff::SignedDuration::from_secs(lifetime_secs))
+                .as_second(),
             user_id: user.id,
             user_email: user.email,
             uid: pam_user.id,

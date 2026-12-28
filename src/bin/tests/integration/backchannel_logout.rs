@@ -3,7 +3,7 @@ use crate::common::{
     get_backend_url, init_client_bcl_uri, password_token_set_for, session_headers,
 };
 use crate::expect_status;
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::oidc::LogoutRequest;
 use rauthy_common::utils::new_store_id;
 
@@ -76,7 +76,7 @@ async fn test_backchannel_logout() -> Result<(), Box<dyn Error>> {
     eprintln!("token: {token:?}");
     pretty_assertions::assert_eq!(token.iss, "http://localhost:8081/auth/v1/");
     pretty_assertions::assert_eq!(token.aud, test_client.id);
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
     assert!(token.iat <= now);
     assert!(token.exp > now);
     pretty_assertions::assert_eq!(

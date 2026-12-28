@@ -12,7 +12,7 @@ use aws_lc_rs::signature::{
     ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair,
     UnparsedPublicKey,
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use rauthy_common::utils::{
     base64_encode, base64_url_no_pad_decode, base64_url_no_pad_encode, new_store_id,
@@ -139,7 +139,7 @@ async fn test_apple_invalid_id_token() -> Result<(), Box<dyn Error>> {
     for (key, value) in [
         ("iss", "https://evil.example".into()),
         ("aud", "com.example.other".into()),
-        ("exp", (Utc::now().timestamp() - 10).into()),
+        ("exp", (Timestamp::now().as_second() - 10).into()),
         ("nonce", "other".into()),
         ("nonce", Value::Null),
         ("sub", "".into()),
@@ -336,7 +336,7 @@ impl Apple {
         json!({
             "iss": self.payload["issuer"],
             "aud": self.payload["client_id"],
-            "exp": Utc::now().timestamp() + 300,
+            "exp": Timestamp::now().as_second() + 300,
             "email": format!("apple-{}-{}@localhost", name, sub.to_lowercase()),
             "email_verified": "true",
             "sub": sub,
@@ -470,7 +470,7 @@ fn is_client_secret_valid(secret: &str) -> bool {
         && claims["iss"] == TEAM_ID
         && claims["sub"] == "com.example.web"
         && claims["aud"] == "https://appleid.apple.com"
-        && claims["exp"].as_i64() > Some(Utc::now().timestamp())
+        && claims["exp"].as_i64() > Some(Timestamp::now().as_second())
         && UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, CLIENT_KEY.public_key().as_ref())
             .verify(
                 input.as_bytes(),

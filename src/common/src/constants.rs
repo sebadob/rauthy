@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Deserialize;
 use std::env;
 use std::sync::{LazyLock, OnceLock};
@@ -37,9 +37,8 @@ impl CookieMode {
     }
 }
 
-pub static BUILD_TIME: LazyLock<DateTime<Utc>> = LazyLock::new(|| {
-    DateTime::from_timestamp(env!("BUILD_TIME").parse::<i64>().unwrap(), 0).unwrap()
-});
+pub static BUILD_TIME: LazyLock<Timestamp> =
+    LazyLock::new(|| Timestamp::from_second(env!("BUILD_TIME").parse::<i64>().unwrap()).unwrap());
 
 pub const RAUTHY_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -165,7 +164,7 @@ pub const IDX_USER_ATTR_CONFIG: &str = "user_attrs_";
 pub const IDX_WEBAUTHN: &str = "webauthn_";
 pub const IDX_WEBAUTHN_MDS_CA_LIST: &str = "webauthn_mds_ca_list";
 
-pub static APP_START: LazyLock<DateTime<Utc>> = LazyLock::new(Utc::now);
+pub static APP_START: LazyLock<Timestamp> = LazyLock::new(Timestamp::now);
 
 /// Prefix for delegated group-admin roles, e.g. `rauthy_admin:my_group`.
 /// A role with this prefix grants group-scoped user administration.

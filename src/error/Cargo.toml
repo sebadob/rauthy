@@ -10,13 +10,13 @@ actix-multipart = { workspace = true }
 actix-web = { workspace = true }
 argon2 = { workspace = true }
 chacha20poly1305 = { workspace = true }
-chrono = { workspace = true }
 css-color = { workspace = true }
 cryptr = { workspace = true }
 deadpool = { workspace = true }
 ed25519-compact = { workspace = true }
 hiqlite = { workspace = true }
 image = { workspace = true }
+jiff = { workspace = true }
 oxrdf = { workspace = true }
 oxttl = { workspace = true }
 reqwest = { workspace = true }

@@ -1,7 +1,7 @@
 use crate::database::{Cache, DB};
 use crate::entity::clients::Client;
 use crate::rauthy_config::RauthyConfig;
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_common::utils::get_rand;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
@@ -162,7 +162,7 @@ impl AuthCode {
         debug_assert!(lifetime.as_secs() > 0);
 
         let id = get_rand(64);
-        let exp = Utc::now().add(lifetime).timestamp();
+        let exp = Timestamp::now().add(lifetime).as_second();
 
         Self {
             id,
@@ -193,9 +193,9 @@ impl AuthCode {
         &mut self,
         auth_code_lifetime: i64,
     ) -> Result<(), ErrorResponse> {
-        self.exp = Utc::now()
-            .add(chrono::Duration::seconds(auth_code_lifetime))
-            .timestamp();
+        self.exp = Timestamp::now()
+            .add(jiff::SignedDuration::from_secs(auth_code_lifetime))
+            .as_second();
 
         self.save(auth_code_lifetime).await
     }

@@ -1,7 +1,7 @@
 use crate::database::DB;
 use crate::events::event::{Event, EventLevel, EventType};
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::new_store_id;
 use rauthy_derive::FromPgRow;
@@ -47,7 +47,7 @@ impl SsfStream {
         let slf = Self {
             client_id: input.client_id,
             slot: SINGLE_STREAM_SLOT,
-            created_at: Utc::now().timestamp(),
+            created_at: Timestamp::now().as_second(),
             push_uri: input.push_uri,
             is_push: input.is_push,
             credentials: input.credentials,
@@ -98,7 +98,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         let slf = Self {
             client_id: input.client_id,
             slot: SINGLE_STREAM_SLOT,
-            created_at: Utc::now().timestamp(),
+            created_at: Timestamp::now().as_second(),
             push_uri: input.push_uri,
             is_push: input.is_push,
             credentials: input.credentials,
@@ -221,7 +221,7 @@ WHERE client_id = $2
         // SSF actor instead of the regular event router.
         let event = Event {
             id: new_store_id(),
-            timestamp: Utc::now().timestamp(),
+            timestamp: Timestamp::now().as_second(),
             level: EventLevel::Info,
             typ: EventType::ClientSsfUpdate,
             ip: None,

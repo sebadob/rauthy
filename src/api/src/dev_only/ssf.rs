@@ -1,6 +1,7 @@
 use crate::ssf::ensure_ssf_enabled;
 use actix_web::http::header::CONTENT_TYPE;
 use actix_web::{HttpRequest, HttpResponse};
+use jiff::Timestamp;
 use rauthy_common::regex::RE_CLIENT_ID_STRICT;
 use rauthy_common::sha256;
 use rauthy_common::utils::base64_url_no_pad_encode;
@@ -101,7 +102,7 @@ pub async fn receive_push(req: &HttpRequest, bytes: &[u8]) -> Result<HttpRespons
         client_id: client.id.as_str(),
         content_type,
         payload,
-        received_at: chrono::Utc::now().timestamp(),
+        received_at: Timestamp::now().as_second(),
     };
     let mut line = serde_json::to_vec(&record)?;
     line.push(b'\n');

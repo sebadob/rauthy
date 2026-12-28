@@ -1,3 +1,4 @@
+use jiff::Timestamp;
 use rauthy_data::database::DB;
 use rauthy_data::entity::jwk::JwkKeyPairAlg;
 use rauthy_data::entity::ssf::event::{
@@ -208,7 +209,7 @@ impl ActorState {
         if event.ack_mask & bit == bit || self.in_flight.contains(&event.jti) {
             return Ok(());
         }
-        if !force && event.next_attempt_at > chrono::Utc::now().timestamp() {
+        if !force && event.next_attempt_at > Timestamp::now().as_second() {
             return Ok(());
         }
 
@@ -401,7 +402,7 @@ impl SsfActor {
         }
         set.iss.clone_from(&RauthyConfig::get().issuer);
         set.aud = SsfAudience::single(input.client_id.clone());
-        set.iat = chrono::Utc::now().timestamp();
+        set.iat = Timestamp::now().as_second();
         set.validate()?;
         input.jti = Some(set.jti.clone());
         input.payload = serde_json::to_string(&set)?;
@@ -463,7 +464,7 @@ impl SsfActor {
         // SSF actor instead of the regular event router.
         let event = Event {
             id: rauthy_common::utils::new_store_id(),
-            timestamp: chrono::Utc::now().timestamp(),
+            timestamp: Timestamp::now().as_second(),
             level: EventLevel::Info,
             typ: EventType::ClientSsfUpdate,
             ip: None,
@@ -744,7 +745,7 @@ async fn record_push_failure(
         let delay = base.saturating_mul(1_u32 << exponent).min(MAX_RETRY_DELAY);
         let delay = i64::try_from(delay.as_secs()).unwrap_or(i64::MAX);
         SsfDeliveryFailure::Retry {
-            next_attempt_at: chrono::Utc::now().timestamp().saturating_add(delay),
+            next_attempt_at: Timestamp::now().as_second().saturating_add(delay),
         }
     };
     SsfEvent::record_delivery_failure(&event.jti, failure, message).await

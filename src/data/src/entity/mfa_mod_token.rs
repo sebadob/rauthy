@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
-use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
+use jiff::Timestamp;
 use rauthy_api_types::users::MfaModTokenResponse;
 use rauthy_common::constants::IDX_MFA_MOD;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -25,9 +25,9 @@ impl MfaModToken {
         let slf = Self {
             id: secure_random_alnum(32),
             user_id,
-            exp: Utc::now()
-                .add(chrono::Duration::seconds(exp_secs))
-                .timestamp(),
+            exp: Timestamp::now()
+                .add(jiff::SignedDuration::from_secs(exp_secs))
+                .as_second(),
             ip,
         };
 
@@ -63,7 +63,7 @@ impl MfaModToken {
     }
 
     pub fn validate(&self, user_id: &str, ip: IpAddr) -> Result<(), ErrorResponse> {
-        if self.exp < Utc::now().timestamp() {
+        if self.exp < Timestamp::now().as_second() {
             return Err(ErrorResponse::new(
                 ErrorResponseType::Unauthorized,
                 "MfaModToken has expired",

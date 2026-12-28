@@ -2,8 +2,8 @@ use crate::entity::sessions::Session;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::cookie::{Cookie, SameSite};
 use actix_web::{HttpRequest, cookie};
-use chrono::Utc;
 use cryptr::EncValue;
+use jiff::Timestamp;
 use rauthy_common::utils::{
     base64_decode, base64_encode, base64_url_no_pad_decode, base64_url_no_pad_encode, deserialize,
     real_ip_from_req, serialize,
@@ -32,7 +32,7 @@ impl ForwardAuthSession {
         &self,
         danger_insecure: bool,
     ) -> Result<(Cookie<'_>, Cookie<'_>), ErrorResponse> {
-        let max_age = self.inner.exp - Utc::now().timestamp();
+        let max_age = self.inner.exp - Timestamp::now().as_second();
 
         let tagged_sid = tag_sid(&self.client_id, &self.inner.id);
         let cookie_session = build_cookie(

@@ -1,4 +1,5 @@
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::DB;
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -18,8 +19,8 @@ pub async fn ssf_cleanup() {
             continue;
         }
 
-        let retention_cutoff = chrono::Utc::now()
-            .timestamp()
+        let retention_cutoff = Timestamp::now()
+            .as_second()
             .saturating_sub(EVENT_RETENTION_SECS);
         let expire_sql = "UPDATE ssf_events \
                           SET delivery_status = 2, next_attempt_at = 0, \

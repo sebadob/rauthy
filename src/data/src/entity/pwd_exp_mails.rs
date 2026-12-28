@@ -1,6 +1,6 @@
 use crate::database::DB;
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::ErrorResponse;
@@ -22,7 +22,7 @@ ON CONFLICT (user_id) DO UPDATE SET mail_sent_ts = $2
 "
         );
 
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id, now)).await?;
         } else {
@@ -32,8 +32,8 @@ ON CONFLICT (user_id) DO UPDATE SET mail_sent_ts = $2
         Ok(())
     }
 
-    pub async fn cleanup(older_than: chrono::DateTime<Utc>) -> Result<(), ErrorResponse> {
-        let ts = older_than.timestamp();
+    pub async fn cleanup(older_than: jiff::Timestamp) -> Result<(), ErrorResponse> {
+        let ts = older_than.as_second();
 
         let sql = sql!("DELETE FROM pwd_exp_mails WHERE mail_sent_ts < $1");
 
@@ -59,10 +59,8 @@ ON CONFLICT (user_id) DO UPDATE SET mail_sent_ts = $2
     }
 
     // TODO probably use a combined join with users in a single query
-    pub async fn find_since(
-        younger_than: chrono::DateTime<Utc>,
-    ) -> Result<Vec<Self>, ErrorResponse> {
-        let ts = younger_than.timestamp();
+    pub async fn find_since(younger_than: jiff::Timestamp) -> Result<Vec<Self>, ErrorResponse> {
+        let ts = younger_than.as_second();
 
         let sql = sql_map!(
             PasswordExpMail,

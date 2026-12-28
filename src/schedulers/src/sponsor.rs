@@ -1,4 +1,5 @@
-use chrono::{DateTime, Datelike, TimeZone, Utc};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, civil};
 use rauthy_data::database::DB;
 use rauthy_data::email::notification::send_email_notification;
 use rauthy_data::entity::clients::Client;
@@ -28,35 +29,35 @@ pub async fn run_sponsor_reminder() {
     time::sleep(Duration::from_mins(5)).await;
 
     loop {
-        let now = Utc::now();
-        let (from, until) = sponsor_window(now.year());
+        let now = Timestamp::now();
+        let (from, until) = sponsor_window(utc_year(now));
 
         // sleep until the yearly sponsor window is reached
         if now < from || now > until {
             let target = if now < from {
                 from
             } else {
-                sponsor_window(now.year() + 1).0
+                sponsor_window(utc_year(now) + 1).0
             };
             debug!(
                 ?target,
                 "Project sponsoring reminder: sleeping until the sponsor window opens"
             );
-            time::sleep(target.signed_duration_since(now).to_std().unwrap()).await;
+            time::sleep(target.duration_since(now).unsigned_abs()).await;
             continue;
         }
 
         // if it was already sent this year (possibly by another leader), sleep until next year
         if let Some(ts) = SponsorReminder::find().await
-            && let Some(last) = DateTime::from_timestamp(ts, 0)
-            && last.year() == now.year()
+            && let Ok(last) = Timestamp::from_second(ts)
+            && utc_year(last) == utc_year(now)
         {
-            let target = sponsor_window(now.year() + 1).0;
+            let target = sponsor_window(utc_year(now) + 1).0;
             debug!(
                 ?target,
                 "Project sponsoring reminder: already sent this year, sleeping until next year"
             );
-            time::sleep(target.signed_duration_since(now).to_std().unwrap()).await;
+            time::sleep(target.duration_since(now).unsigned_abs()).await;
             continue;
         }
 
@@ -75,13 +76,22 @@ pub async fn run_sponsor_reminder() {
 }
 
 /// Returns the yearly sponsor reminder window (6.12. 12:00 UTC - 28.12. 12:00 UTC)
-fn sponsor_window(year: i32) -> (DateTime<Utc>, DateTime<Utc>) {
-    let from = Utc.with_ymd_and_hms(year, 12, 6, 12, 0, 0).unwrap();
-    let until = Utc.with_ymd_and_hms(year, 12, 28, 12, 0, 0).unwrap();
-    (from, until)
+fn sponsor_window(year: i16) -> (Timestamp, Timestamp) {
+    let noon = |day| {
+        civil::date(year, 12, day)
+            .at(12, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .expect("noon in december is a valid timestamp")
+            .timestamp()
+    };
+    (noon(6), noon(28))
 }
 
-async fn execute(now: DateTime<Utc>) -> Result<(), ErrorResponse> {
+fn utc_year(ts: Timestamp) -> i16 {
+    ts.to_zoned_datetime(TimeZone::UTC).year()
+}
+
+async fn execute(now: Timestamp) -> Result<(), ErrorResponse> {
     // one notification drives the themed e-mail as well as the slack and matrix notifications
     let notification = Notification {
         level: NotificationLevel::Info,
@@ -144,7 +154,7 @@ async fn execute(now: DateTime<Utc>) -> Result<(), ErrorResponse> {
     }
 
     // mark it as sent, so we only do this once a year
-    SponsorReminder::upsert(now.timestamp()).await?;
+    SponsorReminder::upsert(now.as_second()).await?;
 
     Ok(())
 }

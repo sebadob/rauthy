@@ -26,10 +26,10 @@ use crate::rauthy_config::RauthyConfig;
 use crate::{MfaMethod, MfaMethods};
 use actix_web::HttpRequest;
 use argon2::PasswordHash;
-use chrono::Utc;
 use core::str::Split;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_api_types::PatchOp;
 use rauthy_api_types::generic::SearchParamsIdx;
 use rauthy_api_types::users::{
@@ -43,6 +43,7 @@ use rauthy_common::constants::{
 use rauthy_common::is_hiqlite;
 use rauthy_common::language::Language;
 use rauthy_common::password_hasher::{compare_passwords, hash_password};
+use rauthy_common::time_zones::find_time_zone;
 use rauthy_common::utils::{csv_remove, csv_rename, new_store_id, real_ip_from_req};
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -54,7 +55,6 @@ use std::default::Default;
 use std::fmt::{Debug, Formatter};
 use std::mem;
 use std::ops::Add;
-use std::str::FromStr;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use time::OffsetDateTime;
@@ -384,7 +384,7 @@ impl User {
         // The UserValuesValidator is intentionally not used on this path (see post_users), but a
         // broken tz would otherwise be stored as-is, so validate the format here.
         if let Some(tz) = &new_user_req.tz
-            && chrono_tz::Tz::from_str(tz).is_err()
+            && find_time_zone(tz).is_none()
         {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
@@ -824,7 +824,9 @@ ORDER BY created_at ASC"
     }
 
     pub async fn find_expired() -> Result<Vec<Self>, ErrorResponse> {
-        let now = Utc::now().add(chrono::Duration::seconds(10)).timestamp();
+        let now = Timestamp::now()
+            .add(jiff::SignedDuration::from_secs(10))
+            .as_second();
         let sql = sql_map!(User, "SELECT * FROM users WHERE user_expires < $1");
 
         let res = if is_hiqlite() {
@@ -1425,7 +1427,7 @@ RETURNING email"
     /// user is dropped under the email of this copy, and under the stored one, if a concurrent
     /// update changed it.
     pub async fn save_login_success(&mut self) -> Result<(), ErrorResponse> {
-        self.last_login = Some(Utc::now().timestamp());
+        self.last_login = Some(Timestamp::now().as_second());
         self.last_failed_login = None;
         self.failed_login_attempts = None;
 
@@ -1463,7 +1465,7 @@ RETURNING email"
         &mut self,
         new_hash: &str,
     ) -> Result<(), ErrorResponse> {
-        self.last_login = Some(Utc::now().timestamp());
+        self.last_login = Some(Timestamp::now().as_second());
         self.last_failed_login = None;
         self.failed_login_attempts = None;
 
@@ -1507,7 +1509,7 @@ RETURNING email"
     /// counts every failed login, also those that run at the same time. For a user deleted
     /// meanwhile, the counter of this copy is incremented instead.
     pub async fn save_login_failure(&mut self) -> Result<(), ErrorResponse> {
-        self.last_failed_login = Some(Utc::now().timestamp());
+        self.last_failed_login = Some(Timestamp::now().as_second());
 
         let sql = sql!(
             r"
@@ -2425,7 +2427,7 @@ impl User {
     #[inline]
     pub fn check_expired(&self) -> Result<(), ErrorResponse> {
         if let Some(ts) = self.user_expires
-            && Utc::now().timestamp() > ts
+            && Timestamp::now().as_second() > ts
         {
             trace!("User has expired");
             return Err(ErrorResponse::new(
@@ -2827,7 +2829,7 @@ impl User {
         }
 
         if let Some(exp) = self.password_expires
-            && exp < Utc::now().timestamp()
+            && exp < Timestamp::now().as_second()
         {
             if !self.enabled {
                 return Err(ErrorResponse::new(
@@ -2982,7 +2984,7 @@ mod tests {
 
     fn check_password_expired(user: &User) -> Result<(), ErrorResponse> {
         if let Some(exp) = user.password_expires
-            && exp < Utc::now().timestamp()
+            && exp < Timestamp::now().as_second()
         {
             return Err(ErrorResponse::new(
                 ErrorResponseType::PasswordExpired,

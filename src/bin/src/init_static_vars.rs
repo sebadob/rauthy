@@ -2,6 +2,7 @@ use rauthy_common::compression::*;
 use rauthy_common::constants::*;
 use rauthy_common::password_hasher::*;
 use rauthy_common::regex::*;
+use rauthy_common::time_zones::time_zone_names;
 use rauthy_common::utils::build_trusted_proxies;
 use rauthy_common::{DB_TYPE, DbType, HTTP_CLIENT};
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -131,12 +132,7 @@ pub async fn trigger() {
 
     let _ = *I18N_CONFIG;
 
-    let zones = chrono_tz::TZ_VARIANTS
-        .iter()
-        .map(|tz| tz.name())
-        .collect::<Vec<_>>();
-
-    let json = serde_json::to_string(&zones).unwrap();
+    let json = serde_json::to_string(&time_zone_names()).unwrap();
     let data = compress_br(json.as_bytes()).await.unwrap();
     TIMEZONES_BR.set(data).unwrap();
 }

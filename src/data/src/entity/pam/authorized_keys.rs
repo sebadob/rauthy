@@ -1,7 +1,7 @@
 use crate::database::DB;
 use crate::rauthy_config::RauthyConfig;
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_api_types::pam::PamSshAuthKeyResponse;
 use rauthy_common::regex::RE_BASE64_NO_PAD;
 use rauthy_common::utils::base64_encode;
@@ -65,7 +65,7 @@ impl AuthorizedKey {
         }
 
         let expires = if config.forced_key_expiry.as_secs() > 0 {
-            Some(Utc::now().add(config.forced_key_expiry).timestamp())
+            Some(Timestamp::now().add(config.forced_key_expiry).as_second())
         } else {
             None
         };
@@ -76,7 +76,7 @@ INSERT INTO ssh_auth_keys (pam_uid, ts_added, expires, typ, data, comment)
 VALUES ($1, $2, $3, $4, $5, $6)"
         );
 
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         if is_hiqlite() {
             DB::hql()
                 .execute(sql, params!(pam_uid, now, expires, typ, data, comment))
@@ -152,9 +152,11 @@ SELECT * FROM ssh_auth_keys WHERE pam_uid = $1 AND ts_added = $2"
 SELECT * FROM ssh_auth_keys WHERE expires IS NOT NULL AND expires < $1"
         );
 
-        let now = Utc::now()
-            .sub(chrono::Duration::days(i64::from(expired_days_ago)))
-            .timestamp();
+        let now = Timestamp::now()
+            .sub(jiff::SignedDuration::from_hours(
+                i64::from(expired_days_ago) * 24,
+            ))
+            .as_second();
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!(now)).await?
         } else {
@@ -187,7 +189,7 @@ ON CONFLICT (used_key_hash) DO NOTHING
 
             if blacklist {
                 let hash = Self::blacklist_hash(&self.typ, &self.data);
-                let now = Utc::now().timestamp();
+                let now = Timestamp::now().as_second();
                 txn.push((sql_blacklist, params!(hash, now)));
             }
             txn.push((sql_delete, params!(self.pam_uid, self.ts_added)));
@@ -199,7 +201,7 @@ ON CONFLICT (used_key_hash) DO NOTHING
 
             if blacklist {
                 let hash = Self::blacklist_hash(&self.typ, &self.data);
-                let now = Utc::now().timestamp();
+                let now = Timestamp::now().as_second();
                 DB::pg_txn_append(&txn, sql_blacklist, &[&hash, &now]).await?;
             }
             DB::pg_txn_append(
@@ -218,7 +220,7 @@ ON CONFLICT (used_key_hash) DO NOTHING
     pub async fn cleanup_blacklist() -> Result<(), ErrorResponse> {
         let sql = sql!("DELETE FROM ssh_auth_keys_used WHERE ts_added < $1");
 
-        let threshold = Utc::now()
+        let threshold = Timestamp::now()
             .sub(
                 RauthyConfig::get()
                     .vars
@@ -226,7 +228,7 @@ ON CONFLICT (used_key_hash) DO NOTHING
                     .authorized_keys
                     .blacklist_cleanup_threshold,
             )
-            .timestamp();
+            .as_second();
 
         if is_hiqlite() {
             DB::hql().execute(sql, params!(threshold)).await?;
@@ -264,7 +266,7 @@ impl AuthorizedKey {
             .pam
             .authorized_keys
             .include_comments;
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let mut f = String::with_capacity(keys.len() * 80);
 
         for slf in keys {

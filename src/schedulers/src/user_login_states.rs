@@ -1,5 +1,5 @@
-use chrono::Utc;
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::DB;
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -26,10 +26,10 @@ pub async fn user_login_states_cleanup() {
         // It makes no sense to keep login states around for longer than the maximum allowed
         // total lifetime for sessions. Adds 1 day of grace time already.
         // `timestamp` is stored in millis.
-        let threshold = Utc::now()
+        let threshold = Timestamp::now()
             .sub(RauthyConfig::get().vars.lifetimes.session_lifetime)
             .sub(Duration::from_hours(24))
-            .timestamp_millis();
+            .as_millisecond();
         let sql = "DELETE FROM user_login_states WHERE timestamp < $1";
 
         if is_hiqlite() {

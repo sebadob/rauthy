@@ -3,8 +3,8 @@ use crate::entity::jwk::Jwk;
 use crate::entity::magic_links::{MagicLink, MagicLinkUsage};
 use crate::migration::bootstrap::bootstrap_additional_data;
 use crate::rauthy_config::RauthyConfig;
-use chrono::Utc;
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::deserialize;
 use rauthy_error::ErrorResponse;
@@ -198,7 +198,9 @@ ON CONFLICT DO NOTHING";
         user_id: "2PYV3STNz3MN7VnPjJVcPQap".to_string(),
         csrf_token: "8jINPnFznLF9o905QuE2n9CD4rTraQO4E4fOWPZTAkbgNHqM".to_string(),
         cookie: None,
-        exp: Utc::now().add(chrono::Duration::days(1)).timestamp(),
+        exp: Timestamp::now()
+            .add(jiff::SignedDuration::from_hours(24))
+            .as_second(),
         used: false,
         usage: MagicLinkUsage::PasswordReset(None).to_string(),
     };

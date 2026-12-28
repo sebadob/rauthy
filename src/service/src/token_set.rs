@@ -1,6 +1,6 @@
 use aws_lc_rs::digest;
-use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
+use jiff::Timestamp;
 use rauthy_api_types::oidc::{ActClaim, Audience, JktClaim, TokenType};
 use rauthy_common::constants::REFRESH_TOKEN_VALIDATION_LEN;
 use rauthy_common::utils::base64_url_no_pad_encode;
@@ -128,7 +128,7 @@ impl AuthTime {
     #[inline]
     #[must_use]
     pub fn now() -> Self {
-        Self(Utc::now().timestamp())
+        Self(Timestamp::now().as_second())
     }
 
     #[inline]
@@ -225,7 +225,7 @@ impl TokenSet {
         };
 
         let user_id = user.map(|u| u.id.as_str());
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let exp = now + lifetime;
 
         let issued_token =
@@ -395,7 +395,7 @@ impl TokenSet {
         let webid = (config.vars.ephemeral_clients.enable_web_id && scope.contains("webid"))
             .then(|| Cow::from(WebId::resolve_webid_uri(&user.id)));
 
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let mut claims = JwtIdClaims {
             common: JwtCommonClaims {
                 iat: now,
@@ -559,7 +559,7 @@ impl TokenSet {
 
         let config = RauthyConfig::get();
         let lifetimes = &config.vars.lifetimes;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let nbf = if config.vars.access.disable_refresh_token_nbf {
             now
         } else {
@@ -574,15 +574,15 @@ impl TokenSet {
         } else {
             access_exp.add(lifetimes.refresh_token_lifetime)
         }
-        .timestamp();
+        .as_second();
 
         let token = {
             let jti = secure_random_alnum(8);
 
             let claims = rauthy_jwt::claims::JwtRefreshClaims {
                 common: JwtCommonClaims {
-                    iat: now.timestamp(),
-                    nbf: nbf.timestamp(),
+                    iat: now.as_second(),
+                    nbf: nbf.as_second(),
                     exp,
                     iss: &config.issuer,
                     // jti is not really used for any validation, it just exists
@@ -619,7 +619,7 @@ impl TokenSet {
                 validation_string,
                 device_id,
                 user.id.clone(),
-                nbf.timestamp(),
+                nbf.as_second(),
                 exp,
                 scope.map(|s| s.0.into_owned()),
                 Some(jti.0),
@@ -629,7 +629,7 @@ impl TokenSet {
             RefreshToken::create(
                 validation_string,
                 user.id.clone(),
-                nbf.timestamp(),
+                nbf.as_second(),
                 exp,
                 scope.map(|s| s.0.into_owned()),
                 is_mfa,
@@ -794,7 +794,7 @@ impl TokenSet {
         resource: Option<&str>,
         scope: Option<&str>,
     ) -> Result<Self, ErrorResponse> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let issued = IssuedToken::create(Some(&user.id), None, Some(sid), exp).await?;
         // Id tokens issued by Rauthy always carry both claims, so this can only fail for
         // a malformed 'subject_token'.
@@ -919,7 +919,7 @@ impl TokenSet {
 
         // set the correct lifetime
         let lifetime = if let Some(ts) = user.user_expires {
-            let now = Utc::now().timestamp();
+            let now = Timestamp::now().as_second();
             let diff = ts - now;
             if diff < 1 {
                 return Err(ErrorResponse::new(

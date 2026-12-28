@@ -1,5 +1,5 @@
-use chrono::Utc;
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::DB;
 use rauthy_data::entity::clients::Client;
@@ -54,7 +54,7 @@ pub async fn dyn_client_cleanup() {
         let threshold_inactive = if let Some(thres) = cleanup_inactive_threshold
             && !thres.is_zero()
         {
-            Utc::now().sub(thres).timestamp()
+            Timestamp::now().sub(thres).as_second()
         } else {
             0
         };
@@ -79,9 +79,9 @@ pub async fn dyn_client_cleanup() {
             }
         };
 
-        let threshold = Utc::now()
+        let threshold = Timestamp::now()
             .sub(RauthyConfig::get().vars.dynamic_clients.cleanup_threshold)
-            .timestamp();
+            .as_second();
         let mut cleaned_up = 0;
         for client in clients {
             let should_delete = if client.last_used.is_some() {

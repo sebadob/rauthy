@@ -10,7 +10,7 @@ use crate::entity::users::User;
 use crate::html::templates::{FrontendAction, HtmlTemplate, TplPasswordReset};
 use crate::rauthy_config::RauthyConfig;
 use actix_web::cookie::Cookie;
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::generic::PasswordPolicyResponse;
 use rauthy_common::constants::{PROVIDER_ATPROTO, PWD_RESET_COOKIE};
 use rauthy_common::language::Language;
@@ -48,7 +48,7 @@ impl HtmlTemplate {
                 Ok((Self::AuthProviders(json), None))
             }
             "tpl_client_logo_updated" => Ok((
-                Self::ClientLogoUpdated(Some(Utc::now().timestamp_millis())),
+                Self::ClientLogoUpdated(Some(Timestamp::now().as_millisecond())),
                 None,
             )),
             "tpl_client_favicon_updated" => {
@@ -184,7 +184,7 @@ impl HtmlTemplate {
                     user_id: user.id,
                 };
 
-                let max_age_secs = ml.exp - Utc::now().timestamp();
+                let max_age_secs = ml.exp - Timestamp::now().as_second();
                 let cookie = ApiCookie::build(PWD_RESET_COOKIE, ml.cookie.unwrap(), max_age_secs);
 
                 Ok((Self::PasswordReset(tpl), Some(cookie)))

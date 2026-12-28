@@ -2,8 +2,8 @@ use crate::database::DB;
 use crate::email;
 use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_api_types::email_jobs::{EmailJobFilterType, EmailJobRequest, EmailJobResponse};
 use rauthy_common::{is_hiqlite, markdown};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -177,7 +177,7 @@ impl EmailJob {
 
     /// Expects body to be already sanitized if `is_html`!
     pub async fn insert(payload: EmailJobRequest) -> Result<Self, ErrorResponse> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let status = EmailJobStatus::Open.value();
         let filter = if let Some(value) = payload.filter_value {
             match payload.filter_type {
@@ -272,7 +272,7 @@ SELECT * FROM email_jobs
 WHERE status = 0 AND updated < $2 AND (scheduled IS NULL OR scheduled <= $1)"
         );
 
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let threshold = now
             - RauthyConfig::get()
                 .vars
@@ -303,7 +303,7 @@ SET scheduled = $1, status = $2, updated = $3, last_user_ts = $4
 WHERE id = $5"
         );
 
-        self.updated = Utc::now().timestamp();
+        self.updated = Timestamp::now().as_second();
         let status = self.status.value();
         if is_hiqlite() {
             DB::hql()
@@ -377,11 +377,11 @@ impl EmailJob {
             EmailContentType::Html => (None, self.render_html_content().await?),
         };
 
-        let mut cancel_check_ts = Utc::now().timestamp();
+        let mut cancel_check_ts = Timestamp::now().as_second();
 
         loop {
             {
-                let now = Utc::now().timestamp();
+                let now = Timestamp::now().as_second();
                 if now + 30 > cancel_check_ts {
                     let slf = Self::find(self.id).await?;
                     if slf.status == EmailJobStatus::Canceled {

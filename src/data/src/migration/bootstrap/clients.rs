@@ -6,11 +6,11 @@ use crate::migration::bootstrap::bootstrap_data;
 use crate::migration::bootstrap::generated_secrets::{GeneratedSecretEntry, GeneratedSecretKey};
 use crate::migration::bootstrap::types::{Client, ClientSecret};
 use crate::rauthy_config::RauthyConfig;
-use chrono::Utc;
 use cryptr::utils::secure_random_alnum;
 use cryptr::{EncKeys, EncValue};
 use hiqlite::macros::params;
 use itertools::Itertools;
+use jiff::Timestamp;
 use rauthy_api_types::oidc::GrantType;
 use rauthy_common::constants::SECRET_LEN_CLIENTS;
 use rauthy_common::is_hiqlite;
@@ -304,8 +304,10 @@ async fn to_entity(
         allowed_resources: existing.and_then(|e| e.allowed_resources.clone()),
         default_aud: existing.and_then(|e| e.default_aud.clone()),
         actor_same_client: existing.is_some_and(|e| e.actor_same_client),
-        created_micros: existing
-            .map_or_else(|| Some(Utc::now().timestamp_micros()), |e| e.created_micros),
+        created_micros: existing.map_or_else(
+            || Some(Timestamp::now().as_microsecond()),
+            |e| e.created_micros,
+        ),
         consent: existing.and_then(|e| e.consent.clone()),
     })
 }

@@ -1697,7 +1697,7 @@ smtp_url = 'localhost'
 # depending on the users' language.
 #
 # You can generally use all options from
-# https://docs.rs/chrono/0.4.42/chrono/format/strftime/index.html
+# https://docs.rs/jiff/1.1.1/jiff/fmt/strtime/index.html
 #
 # default: '%-d. %-m. %Y %T (%Z)'
 # overwritten by: TZ_FMT_CS
