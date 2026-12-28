@@ -617,20 +617,22 @@ impl OtpLoginReq {
         if RauthyConfig::get().vars.mfa.optional_select_mfa {
             DB::hql().delete(Cache::Webauthn, code.clone()).await?;
         }
-        let res: Option<Self> = DB::hql().get_remove(Cache::OneTimePassword, code).await?;
+        let res: Option<OtpCode> = DB::hql().get_remove(Cache::OneTimePassword, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
                 "OneTimePassword Login Request Data not found",
             )),
-            Some(res) => Ok(res),
+            Some(res) => Self::try_from(res),
         }
     }
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let ttl = Some(RauthyConfig::get().vars.otp.exp.as_secs() as i64);
+        let code = self.code.clone();
+        let value = OtpCodeRef::Login(self);
         DB::hql()
-            .put(Cache::OneTimePassword, self.code.clone(), self, ttl)
+            .put(Cache::OneTimePassword, code, &value, ttl)
             .await?;
         Ok(())
     }
@@ -640,6 +642,49 @@ impl OtpLoginReq {
 pub struct OtpServiceReq {
     pub code: String,
     pub user_id: String,
+}
+
+// Keep the large login payload inline to avoid an allocation on every login cache write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[allow(clippy::large_enum_variant)]
+pub enum OtpCode {
+    Login(OtpLoginReq),
+    Service(OtpServiceReq),
+}
+
+// Borrowed variants avoid cloning large login payloads during cache writes.
+#[derive(Debug, Serialize)]
+enum OtpCodeRef<'a> {
+    Login(&'a OtpLoginReq),
+    Service(&'a OtpServiceReq),
+}
+
+impl TryFrom<OtpCode> for OtpLoginReq {
+    type Error = ErrorResponse;
+
+    fn try_from(req: OtpCode) -> Result<Self, Self::Error> {
+        match req {
+            OtpCode::Login(req) => Ok(req),
+            OtpCode::Service(_) => Err(ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                "OneTimePassword Login Request Data not found",
+            )),
+        }
+    }
+}
+
+impl TryFrom<OtpCode> for OtpServiceReq {
+    type Error = ErrorResponse;
+
+    fn try_from(req: OtpCode) -> Result<Self, Self::Error> {
+        match req {
+            OtpCode::Service(req) => Ok(req),
+            OtpCode::Login(_) => Err(ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                "OTP Service Request Data not found",
+            )),
+        }
+    }
 }
 
 // CRUD
@@ -660,20 +705,22 @@ impl OtpServiceReq {
     }
 
     pub async fn find(code: String) -> Result<Self, ErrorResponse> {
-        let res = DB::hql().get(Cache::OneTimePassword, code).await?;
+        let res: Option<OtpCode> = DB::hql().get(Cache::OneTimePassword, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
                 "OTP Service Request Data not found",
             )),
-            Some(res) => Ok(res),
+            Some(res) => Self::try_from(res),
         }
     }
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
         let ttl = Some(RauthyConfig::get().vars.otp.exp.as_secs() as i64);
+        let code = self.code.clone();
+        let value = OtpCodeRef::Service(self);
         DB::hql()
-            .put(Cache::OneTimePassword, self.code.clone(), self, ttl)
+            .put(Cache::OneTimePassword, code, &value, ttl)
             .await?;
         Ok(())
     }
@@ -961,5 +1008,63 @@ mod tests {
         let a = legacy_code(&[], step, 6);
         let b = legacy_code(&[], step, 6);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn test_otp_request_type_enforcement() -> Result<(), Box<dyn std::error::Error>> {
+        let login = OtpLoginReq {
+            code: "login-code".to_string(),
+            user_id: "user-1".to_string(),
+            header_loc: "https://localhost/callback".to_string(),
+            header_origin: None,
+            tos_await_data: None,
+            needs_user_update: false,
+            session_id: "session-1".to_string(),
+            pending_consent: None,
+        };
+        let service = OtpServiceReq {
+            code: "service-code".to_string(),
+            user_id: "user-1".to_string(),
+        };
+
+        let login_bytes = bincode_next::serde::encode_to_vec(
+            OtpCodeRef::Login(&login),
+            bincode_next::config::legacy(),
+        )?;
+        let (login_code, _) = bincode_next::serde::decode_from_slice::<OtpCode, _>(
+            &login_bytes,
+            bincode_next::config::legacy(),
+        )?;
+        let err = OtpServiceReq::try_from(login_code.clone())
+            .expect_err("login request accepted as a service request");
+        pretty_assertions::assert_eq!(
+            err.error,
+            ErrorResponseType::NotFound,
+            "cross-type lookup must return NotFound"
+        );
+        let login_roundtrip =
+            OtpLoginReq::try_from(login_code).expect("valid login request must round-trip");
+        pretty_assertions::assert_eq!(login_roundtrip, login, "login request round-trip");
+
+        let service_bytes = bincode_next::serde::encode_to_vec(
+            OtpCodeRef::Service(&service),
+            bincode_next::config::legacy(),
+        )?;
+        let (service_code, _) = bincode_next::serde::decode_from_slice::<OtpCode, _>(
+            &service_bytes,
+            bincode_next::config::legacy(),
+        )?;
+        let err = OtpLoginReq::try_from(service_code.clone())
+            .expect_err("service request accepted as a login request");
+        pretty_assertions::assert_eq!(
+            err.error,
+            ErrorResponseType::NotFound,
+            "cross-type lookup must return NotFound"
+        );
+        let service_roundtrip =
+            OtpServiceReq::try_from(service_code).expect("valid service request must round-trip");
+        pretty_assertions::assert_eq!(service_roundtrip, service, "service request round-trip");
+
+        Ok(())
     }
 }

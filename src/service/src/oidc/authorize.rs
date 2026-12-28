@@ -97,6 +97,12 @@ pub async fn post_authorize(
 
     let mut user = match user_res {
         Ok(u) => u,
+        Err(err) if err.is_server_error() => {
+            if let Some(mut pwd) = req_data.password {
+                pwd.zeroize();
+            }
+            return Err(err);
+        }
         Err(err) => {
             // The UI does not show the password input form when there is no user yet.
             // To prevent username enumeration, we should not add a login delay if a user does not
@@ -176,9 +182,14 @@ pub async fn post_authorize(
         ));
     }
 
-    if let Some(pwd) = req_data.password {
+    if let Some(mut pwd) = req_data.password {
         *has_password_been_hashed = true;
         if let Err(err) = user.validate_password(pwd.clone()).await {
+            if err.is_server_error() {
+                pwd.zeroize();
+                return Err(err);
+            }
+
             let ip = real_ip_from_req(req)?;
             CredStuffDetect::trigger(ip, &user.email, Some(&pwd)).await;
 

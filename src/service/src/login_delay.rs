@@ -15,6 +15,13 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 
+/// Logs a server error and returns a generic response for clients.
+#[must_use]
+pub fn generic_server_error(error: &ErrorResponse) -> ErrorResponse {
+    warn!("Server error during login: {:?}", error);
+    ErrorResponse::internal("Internal server error")
+}
+
 /// Handles the login delay.
 ///
 /// With every successful login, a new average login time is calculated for how
@@ -22,7 +29,8 @@ use tracing::{debug, warn};
 /// current average for a successful login, to prevent things like username enumeration.
 ///
 /// With `ip_checks = false`, the per-IP failed login counter is neither read nor touched and the IP
-/// is never blacklisted. The delay then only grows with `user_failed_logins`.
+/// is never blacklisted. The delay then only grows with `user_failed_logins`. Server errors are
+/// logged and returned as generic 500 responses without failed-login tracking.
 pub async fn handle_login_delay<T>(
     peer_ip: IpAddr,
     start: Instant,
@@ -31,6 +39,12 @@ pub async fn handle_login_delay<T>(
     user_failed_logins: Option<i64>,
     ip_checks: bool,
 ) -> Result<T, ErrorResponse> {
+    if let Err(err) = &res
+        && err.is_server_error()
+    {
+        return Err(generic_server_error(err));
+    }
+
     let client = DB::hql();
     let success_time: i64 = client
         .get(Cache::App, IDX_LOGIN_TIME)
@@ -135,6 +149,8 @@ async fn build_send_event<T>(peer_ip: &IpAddr, nbf_seconds: u64) -> Result<T, Er
 #[cfg(test)]
 mod tests {
     use super::*;
+    use actix_web::ResponseError;
+    use actix_web::http::StatusCode;
 
     #[test]
     fn sleep_time_blacklist_steps() {
@@ -161,5 +177,63 @@ mod tests {
         for failed in 0..100 {
             assert!(sleep_time(failed, 0, false).is_ok());
         }
+    }
+
+    #[test]
+    fn server_error_classification() {
+        for typ in [
+            ErrorResponseType::Connection,
+            ErrorResponseType::Database,
+            ErrorResponseType::DatabaseIo,
+            ErrorResponseType::Internal,
+            ErrorResponseType::Timeout,
+        ] {
+            let err = ErrorResponse::new(typ, "sensitive details");
+            assert!(
+                err.is_server_error(),
+                "expected server error: {:?}",
+                err.error
+            );
+        }
+
+        for typ in [
+            ErrorResponseType::BadRequest,
+            ErrorResponseType::Forbidden,
+            ErrorResponseType::NotFound,
+            ErrorResponseType::Unauthorized,
+            ErrorResponseType::PasswordExpired,
+            ErrorResponseType::Disabled,
+            ErrorResponseType::InvalidCredentials,
+            ErrorResponseType::PasswordRequired,
+            ErrorResponseType::PasswordRefresh,
+            ErrorResponseType::ServiceUnavailable(0),
+        ] {
+            let err = ErrorResponse::new(typ, "sensitive details");
+            assert!(
+                !err.is_server_error(),
+                "expected non-server error: {:?}",
+                err.error
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn server_errors_bypass_delay() -> Result<(), Box<dyn std::error::Error>> {
+        let err = ErrorResponse::new(ErrorResponseType::Connection, "sensitive leader details");
+        let result = handle_login_delay(
+            "127.0.0.1".parse()?,
+            std::time::Instant::now(),
+            Err::<(), _>(err),
+            true,
+            None,
+            true,
+        )
+        .await;
+
+        let err = result.unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::Internal);
+        assert_eq!(err.message, "Internal server error");
+        assert_eq!(err.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
+        Ok(())
     }
 }

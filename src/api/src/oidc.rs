@@ -600,7 +600,12 @@ pub async fn post_authorize_handle(
                     LOGIN_COMPLETE.fetch_add(LoginMethod::Webauthn, AuthFlow::AuthorizationCode);
                 }
             }
-            map_auth_step(auth_step, &req, NewFederatedUserCreated::No).await
+            match map_auth_step(auth_step, &req, NewFederatedUserCreated::No).await {
+                Err(err) if err.is_server_error() => {
+                    return Err(login_delay::generic_server_error(&err));
+                }
+                res => res,
+            }
         }
         Err(err) if is_consent_error(&err) => {
             // Only returned after the user checks: the consent content to ask for, which is not
@@ -610,9 +615,13 @@ pub async fn post_authorize_handle(
             return Err(err);
         }
         Err(err) => {
+            if err.is_server_error() {
+                return Err(login_delay::generic_server_error(&err));
+            }
             warn!("POST /authorize Error: {:?}", err);
-            // We always must return the exact same error type, no matter what the actual error is,
-            // to prevent information enumeration. The exceptions, all returned only after the user
+            // Credential and request errors always must return the exact same error type to prevent
+            // information enumeration. Server errors are handled above with a generic 500 and
+            // details only in the logs. The remaining exceptions, all returned only after the user
             // checks, are a missing MFA while the credentials were correct, an expired password, a
             // client group prefix mismatch, and, above, `ConsentRequired` and the back pressure of
             // the consent source or ephemeral client fetcher. In those cases, we return the
