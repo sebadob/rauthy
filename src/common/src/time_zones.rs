@@ -1,15 +1,13 @@
 use jiff::tz::{TimeZone, TimeZoneDatabase};
-use std::sync::LazyLock;
-
-/// The time zones compiled into the binary, because a container image may come without any
-/// zoneinfo.
-static TZ_DB: LazyLock<TimeZoneDatabase> = LazyLock::new(TimeZoneDatabase::bundled);
 
 /// Finds a time zone by its exact IANA name. The lookup of `jiff` ignores the case, but the name
 /// ends up in the `zoneinfo` claim, where other applications may not.
+///
+/// Uses the time zones compiled into the binary, because a container image may come without any
+/// zoneinfo.
 #[must_use]
 pub fn find_time_zone(name: &str) -> Option<TimeZone> {
-    TZ_DB
+    TimeZoneDatabase::bundled()
         .get(name)
         .ok()
         .filter(|tz| tz.iana_name() == Some(name))
@@ -18,7 +16,7 @@ pub fn find_time_zone(name: &str) -> Option<TimeZone> {
 /// The names of all time zones a user can choose from.
 #[must_use]
 pub fn time_zone_names() -> Vec<String> {
-    TZ_DB
+    TimeZoneDatabase::bundled()
         .available()
         .map(|name| name.to_string())
         // a placeholder in the tzdb for a system without a configured time zone

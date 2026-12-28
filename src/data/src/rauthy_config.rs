@@ -18,6 +18,7 @@ use hiqlite::NodeConfig;
 use jiff::fmt::strtime;
 use jiff::{Timestamp, ZonedDateTime};
 use rauthy_common::constants::{CookieMode, DEFAULT_CONFIG_PATH};
+use rauthy_common::language::Language;
 use rauthy_common::logging::LogLevelAccess;
 use rauthy_common::regex::{RE_LINUX_USERNAME, RE_PREFERRED_USERNAME, RE_RESOURCE};
 use rauthy_common::time_zones::find_time_zone;
@@ -5580,6 +5581,27 @@ pub struct VarsEmailTzFmt {
 }
 
 impl VarsEmailTzFmt {
+    #[must_use]
+    pub fn format(&self, lang: Language) -> &str {
+        match lang {
+            Language::Cs => &self.cs,
+            Language::De => &self.de,
+            Language::En => &self.en,
+            Language::Es => &self.es,
+            Language::Fr => &self.fr,
+            Language::It => &self.it,
+            Language::Ja => &self.ja,
+            Language::Ko => &self.ko,
+            Language::Nb => &self.no,
+            Language::Nl => &self.nl,
+            Language::Pl => &self.pl,
+            Language::Pt => &self.pt,
+            Language::Ru => &self.ru,
+            Language::Uk => &self.uk,
+            Language::ZhHans => &self.zhhans,
+        }
+    }
+
     /// # Panics
     ///
     /// If `tz_fallback` is not a known time zone, or a format has an unknown specifier. Rendering a
@@ -5593,25 +5615,10 @@ impl VarsEmailTzFmt {
         };
         let now = Timestamp::now().to_zoned_datetime(tz);
 
-        for (lang, fmt) in [
-            ("cs", &self.cs),
-            ("de", &self.de),
-            ("en", &self.en),
-            ("es", &self.es),
-            ("fr", &self.fr),
-            ("it", &self.it),
-            ("ja", &self.ja),
-            ("ko", &self.ko),
-            ("nl", &self.nl),
-            ("no", &self.no),
-            ("pl", &self.pl),
-            ("pt", &self.pt),
-            ("ru", &self.ru),
-            ("uk", &self.uk),
-            ("zhhans", &self.zhhans),
-        ] {
-            if let Err(err) = strtime::format(fmt.as_ref(), &now) {
-                panic!("Invalid time format for `email.tz_fmt.{lang}` '{fmt}': {err}");
+        for lang in Language::as_iter() {
+            let fmt = self.format(lang);
+            if let Err(err) = strtime::format(fmt, &now) {
+                panic!("Invalid time format in `email.tz_fmt` for {lang:?} '{fmt}': {err}");
             }
         }
     }
@@ -6961,7 +6968,7 @@ url = 'https://consent.example.com'
     }
 
     #[test]
-    #[should_panic(expected = "Invalid time format for `email.tz_fmt.de` '%d.%m.%Y %v'")]
+    #[should_panic(expected = "Invalid time format in `email.tz_fmt` for De '%d.%m.%Y %v'")]
     fn used_after_db_init_invalid_tz_fmt() {
         let mut vars = Vars::default();
         vars.email.tz_fmt.de = "%d.%m.%Y %v".into();

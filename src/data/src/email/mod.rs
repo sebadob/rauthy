@@ -36,25 +36,9 @@ fn email_ts_prettify_with(
         .and_then(find_time_zone)
         .unwrap_or_else(|| find_time_zone(&config.tz_fallback).unwrap());
 
-    let fmt_str = match lang {
-        Language::Cs => config.cs.as_ref(),
-        Language::De => config.de.as_ref(),
-        Language::En => config.en.as_ref(),
-        Language::Es => config.es.as_ref(),
-        Language::Fr => config.fr.as_ref(),
-        Language::It => config.it.as_ref(),
-        Language::Ja => config.ja.as_ref(),
-        Language::Ko => config.ko.as_ref(),
-        Language::Nb => config.no.as_ref(),
-        Language::Nl => config.nl.as_ref(),
-        Language::Pl => config.pl.as_ref(),
-        Language::Pt => config.pt.as_ref(),
-        Language::Ru => config.ru.as_ref(),
-        Language::Uk => config.uk.as_ref(),
-        Language::ZhHans => config.zhhans.as_ref(),
-    };
-
-    dt.to_zoned_datetime(tz).strftime(fmt_str).to_string()
+    dt.to_zoned_datetime(tz)
+        .strftime(config.format(lang))
+        .to_string()
 }
 
 #[cfg(test)]
