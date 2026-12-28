@@ -1392,9 +1392,9 @@ impl AuthProviderTemplate {
 
         let mut slf = Vec::with_capacity(providers.len());
         for provider in providers {
-            let updated = Logo::find_cached(&provider.id, &LogoType::AuthProvider)
-                .await
-                .map_or(0, |l| l.updated);
+            let updated = Logo::find_updated(&provider.id, &LogoType::AuthProvider)
+                .await?
+                .unwrap_or_default();
 
             slf.push(Self {
                 id: provider.id,

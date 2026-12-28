@@ -2,7 +2,7 @@ use crate::api_cookie::ApiCookie;
 use crate::entity::auth_providers::{AuthProvider, AuthProviderTemplate};
 use crate::entity::clients::Client;
 use crate::entity::consent_sources::{ConsentContent, ConsentDocs, LoginConsentContent};
-use crate::entity::logos::{Logo, LogoRes, LogoType};
+use crate::entity::logos::Logo;
 use crate::entity::magic_links::{MagicLink, MagicLinkUsage};
 use crate::entity::password::PasswordPolicy;
 use crate::entity::sessions::Session;
@@ -53,8 +53,7 @@ impl HtmlTemplate {
             )),
             "tpl_client_favicon_updated" => {
                 let updated = if let Some(client_id) = client_id {
-                    Logo::find_updated_with_res(&client_id, LogoRes::Favicon, &LogoType::Client)
-                        .await?
+                    Logo::find_client_favicon_updated(&client_id).await?
                 } else {
                     None
                 };

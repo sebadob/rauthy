@@ -1,6 +1,8 @@
 <script lang="ts">
     import type { DashboardClientResponse } from '#api/types/clients.ts';
     import RauthyLogo from '#lib/RauthyLogo.svelte';
+    import { useTheme } from '#state/theme.svelte.ts';
+    import { themedLogoUrl } from '#utils/helpers.ts';
     import SearchBar from '#lib/search_bar/SearchBar.svelte';
 
     let {
@@ -8,6 +10,7 @@
         standalone = false,
     }: { clients: DashboardClientResponse[]; standalone?: boolean } = $props();
 
+    let theme = useTheme();
     let searchValue = $state('');
     let dashboardElement = $state<HTMLDivElement>();
     let heightBeforeSearch = $state<number>();
@@ -60,7 +63,10 @@
     {/if}
     {#snippet tileContent(c: DashboardClientResponse)}
         {#if c.logo_updated != null}
-            <img src={`/auth/v1/clients/${c.id}/logo?updated=${c.logo_updated}`} alt="" />
+            <img
+                src={themedLogoUrl(`/auth/v1/clients/${c.id}/logo`, theme.isDark(), c.logo_updated)}
+                alt=""
+            />
         {:else}
             <RauthyLogo width="4.5rem" />
         {/if}

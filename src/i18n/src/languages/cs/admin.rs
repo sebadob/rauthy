@@ -52,6 +52,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 preview: "Náhled",
                 assets: "Logo a ikona webu",
                 logo: "Logo",
+                logo_dark_desc: "Volitelné. Bez něj se běžné logo použije i pro tmavý motiv.",
                 advanced: "Pokročilé CSS",
                 reset_theme: "Obnovit motiv",
                 reset_theme_confirm: "Obnovit výchozí barvy a zaoblení rohů?",

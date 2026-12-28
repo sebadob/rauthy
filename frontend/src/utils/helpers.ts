@@ -351,3 +351,15 @@ export function promiseTimeout<T>(prom: Promise<T>, time: number): Promise<T | u
         }),
     ]).finally(() => clearTimeout(timer));
 }
+
+/** The URL of an uploaded logo, which may have an additional version for the dark theme. */
+export function themedLogoUrl(path: string, isDark: undefined | boolean, updated?: number): string {
+    const params = new URLSearchParams();
+    if (updated !== undefined) {
+        params.set('updated', updated.toString());
+    }
+    if (isDark) {
+        params.set('theme', 'dark');
+    }
+    return params.size > 0 ? `${path}?${params}` : path;
+}

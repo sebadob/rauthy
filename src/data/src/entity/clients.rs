@@ -4,7 +4,6 @@ use crate::entity::clients_dyn::ClientDyn;
 use crate::entity::clients_scim::ClientScim;
 use crate::entity::consent_sources::ConsentSource;
 use crate::entity::jwk::JwkKeyPairAlg;
-use crate::entity::logos::LogoRes;
 use crate::entity::refresh_tokens::PgDeletedJtis;
 use crate::entity::scopes::Scope;
 use crate::entity::user_consents::SQL_CONSENT_DELETE_BY_CLIENT;
@@ -1911,22 +1910,19 @@ SELECT
     c.name,
     c.client_uri,
     c.restrict_group_prefix,
-    COALESCE(l_small.updated, l_svg.updated) AS logo_updated
+    (
+        SELECT MAX(l.updated) FROM client_logos AS l
+        WHERE l.client_id = c.id AND l.res IN ('small', 'svg')
+    ) AS logo_updated
 FROM clients AS c
-LEFT JOIN client_logos AS l_small
-    ON l_small.client_id = c.id AND l_small.res = $1
-LEFT JOIN client_logos AS l_svg
-    ON l_svg.client_id = c.id AND l_svg.res = $2
 WHERE c.enabled = true
   AND c.client_uri IS NOT NULL
   AND c.id != 'rauthy'"
         );
-        let small = LogoRes::Small.as_str();
-        let svg = LogoRes::Svg.as_str();
         let mut clients: Vec<DashboardClient> = if is_hiqlite() {
-            DB::hql().query_map(sql, params!(small, svg)).await?
+            DB::hql().query_map(sql, params!()).await?
         } else {
-            DB::pg_query(sql, &[&small, &svg], 2).await?
+            DB::pg_query(sql, &[], 2).await?
         };
 
         // With an open DCR, any client could inject a URI into the page for every user, which must
