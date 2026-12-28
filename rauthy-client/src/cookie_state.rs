@@ -2,7 +2,7 @@ use crate::rauthy_error::RauthyError;
 use crate::{b64_decode, b64_encode, generate_pkce_challenge, secure_random};
 use chacha20poly1305::aead::{Aead, Generate};
 use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce};
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::ops::Sub;
@@ -17,7 +17,7 @@ pub struct OidcCookieState {
     pub nonce: String,
     pub pkce_verifier: String,
     pub state: String,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }
 
 impl OidcCookieState {
@@ -27,7 +27,7 @@ impl OidcCookieState {
             nonce: secure_random(32),
             pkce_verifier,
             state: secure_random(24),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         };
         (slf, challenge)
     }
@@ -44,7 +44,7 @@ impl OidcCookieState {
             bincode_next::config::standard(),
         )?;
 
-        if slf.timestamp < Utc::now().sub(chrono::Duration::minutes(5)) {
+        if slf.timestamp < Timestamp::now().sub(SignedDuration::from_mins(5)) {
             return Err(RauthyError::Request("OIDC state cookie has expired".into()));
         }
         Ok(slf)

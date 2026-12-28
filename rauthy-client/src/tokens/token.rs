@@ -3,7 +3,7 @@ use crate::provider::OidcProvider;
 use crate::rauthy_error::RauthyError;
 use crate::tokens::claims::TokenType;
 use crate::tokens::jwks::{JwkKeyPairAlg, JwkPublicKey};
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -99,7 +99,7 @@ impl ValidationClaims<'_> {
         expected_type: Option<TokenType>,
         allowed_clock_skew_seconds: Option<u16>,
     ) -> Result<(), RauthyError> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let skew = i64::from(allowed_clock_skew_seconds.unwrap_or(0));
 
         if self.iat - skew > now {
@@ -155,13 +155,13 @@ mod tests {
     use crate::rauthy_error::RauthyError;
     use crate::tokens::claims::TokenType;
     use crate::tokens::token::ValidationClaims;
-    use chrono::Utc;
+    use jiff::Timestamp;
     use serde_json::json;
     use std::collections::HashSet;
 
     #[test]
     fn test_validation_claims() -> Result<(), RauthyError> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let iss = "http://localhost:8080/auth/v1";
         let iss_set = HashSet::from([iss.to_string()]);
         let aud = "client1";

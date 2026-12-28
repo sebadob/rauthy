@@ -34,14 +34,10 @@ arc-swap = "1.9"
 base64 = "0.23"
 bincode-next = { version = "3.1.1", features = ["derive", "serde"] }
 chacha20poly1305 = { version = "0.11", features = ["rand_core", "zeroize"] }
-chrono = { version = "0.4.31", default-features = false, features = [
-  "clock",
-  "serde",
-  "std",
-] }
 constant_time_eq = { version = "0.6.1", optional = true }
 ed25519-compact = "2.2"
 http = "1"
+jiff = { version = "1.1", default-features = false, features = ["serde", "std"] }
 ml-dsa = { version = "0.1.2", optional = true }
 percent-encoding = "2"
 rand = "0.10"
