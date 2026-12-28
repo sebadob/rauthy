@@ -1,3 +1,4 @@
+use crate::ssf::ensure_ssf_enabled;
 use actix_web::HttpResponse;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::principal::Principal;
@@ -45,11 +46,6 @@ struct ConfigResponse {
     retry_interval: u64,
 }
 
-#[derive(Serialize)]
-struct EnableResponse {
-    enable: bool,
-}
-
 pub async fn handle(
     typ: &str,
     bytes: &[u8],
@@ -57,6 +53,7 @@ pub async fn handle(
 ) -> Result<HttpResponse, ErrorResponse> {
     match typ {
         "ssf_emit" => {
+            ensure_ssf_enabled()?;
             principal
                 .validate_api_key_or_admin_session(AccessGroup::Events, AccessRights::Create)?;
             let payload = serde_json::from_slice::<EmitRequest>(bytes)?;
@@ -66,15 +63,13 @@ pub async fn handle(
                 jti: payload.jti,
             })
             .await?;
-            let Some(event) = event else {
-                return Ok(HttpResponse::Ok().json(EnableResponse { enable: false }));
-            };
             Ok(HttpResponse::Ok().json(EmitResponse {
                 event,
                 cluster_trigger: false,
             }))
         }
         "ssf_actor" => {
+            ensure_ssf_enabled()?;
             principal.validate_api_key_or_admin_session(AccessGroup::Events, AccessRights::Read)?;
             let payload = serde_json::from_slice::<ClientRequest>(bytes)?;
             let state = ssf::SsfActor::actor_state(&payload.client_id).await?;
@@ -88,6 +83,7 @@ pub async fn handle(
             Ok(HttpResponse::Ok().json(SweepResponse { deleted, remaining }))
         }
         "ssf_retry" => {
+            ensure_ssf_enabled()?;
             principal
                 .validate_api_key_or_admin_session(AccessGroup::Events, AccessRights::Update)?;
             let payload = serde_json::from_slice::<ClientRequest>(bytes)?;
@@ -95,6 +91,7 @@ pub async fn handle(
             Ok(HttpResponse::Ok().json(state))
         }
         "ssf_sync_streams" => {
+            ensure_ssf_enabled()?;
             principal
                 .validate_api_key_or_admin_session(AccessGroup::Events, AccessRights::Update)?;
             let payload = serde_json::from_slice::<ClientRequest>(bytes)?;

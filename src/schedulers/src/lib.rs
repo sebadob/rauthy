@@ -50,6 +50,7 @@ pub fn spawn() {
     tokio::spawn(app_version::app_version_check());
     tokio::spawn(fido_mds::fido_mds_updater());
     tokio::spawn(sponsor::run_sponsor_reminder());
+    tokio::spawn(ssf::ssf_cleanup());
 }
 
 /// sleeps until the next scheduled event

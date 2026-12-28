@@ -1,6 +1,5 @@
 use crate::database::DB;
 use crate::events::event::{Event, EventLevel, EventType};
-use crate::rauthy_config::RauthyConfig;
 use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
@@ -211,9 +210,6 @@ WHERE client_id = $2"
     }
 
     async fn notify_streams_changed(client_id: &str) -> Result<(), ErrorResponse> {
-        if !RauthyConfig::get().vars.ssf.enable {
-            return Ok(());
-        }
         // Send an Event with a special type via Hiqlite notify so all actors
         // in the cluster reconcile immediately. The listener keeps the `Event`
         // type (bincode-compatible), so old Raft log entries replay without

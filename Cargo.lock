@@ -5084,8 +5084,10 @@ dependencies = [
 name = "rauthy-jwt"
 version = "0.39.0-20261226"
 dependencies = [
+ "ahash",
  "chrono",
  "ed25519-compact",
+ "language-tags",
  "rauthy-api-types",
  "rauthy-common",
  "rauthy-data",

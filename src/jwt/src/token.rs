@@ -28,6 +28,8 @@ pub enum JwtHeaderType {
     /// `oauth-id-jag+jwt` for an ID-JAG. Never accepted by `validate_claims_into()`, so an ID-JAG
     /// cannot be used against Rauthy itself.
     IdJag,
+    /// `secevent+jwt` for SSF Security Event Tokens.
+    SeceventJwt,
 }
 
 impl JwtHeaderType {
@@ -37,6 +39,7 @@ impl JwtHeaderType {
             Self::Jwt => "JWT",
             Self::AtJwt => "at+jwt",
             Self::IdJag => "oauth-id-jag+jwt",
+            Self::SeceventJwt => "secevent+jwt",
         }
     }
 }

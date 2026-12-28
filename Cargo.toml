@@ -78,6 +78,7 @@ form_urlencoded = "1"
 futures = "0.3"
 futures-util = "0.3"
 ldap3_proto = "0.9"
+language-tags = "0.3"
 gethostname = "1"
 hex = { version = "0.4", features = ["serde"] }
 hickory-resolver = "0.26.1"

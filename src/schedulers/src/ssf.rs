@@ -7,12 +7,13 @@ use tokio::time;
 use tracing::{debug, error};
 
 pub async fn ssf_cleanup() {
+    if RauthyConfig::get().vars.ssf.enable {
+        return;
+    }
+
     let mut interval = time::interval(RauthyConfig::get().vars.ssf.sweep_interval);
     loop {
         interval.tick().await;
-        if !RauthyConfig::get().vars.ssf.enable {
-            continue;
-        }
         if !DB::hql().is_leader_cache() {
             debug!("Running HA mode without being the leader - skipping SSF cleanup scheduler");
             continue;

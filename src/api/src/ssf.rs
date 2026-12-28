@@ -102,7 +102,7 @@ async fn validate_poll_stream(client_id: &str) -> Result<(), ErrorResponse> {
     Ok(())
 }
 
-fn ensure_ssf_enabled() -> Result<(), ErrorResponse> {
+pub(crate) fn ensure_ssf_enabled() -> Result<(), ErrorResponse> {
     if RauthyConfig::get().vars.ssf.enable {
         Ok(())
     } else {

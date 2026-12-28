@@ -216,9 +216,6 @@ pub async fn run(
     }
 
     rauthy_schedulers::spawn();
-    if RauthyConfig::get().vars.ssf.enable {
-        tokio::spawn(rauthy_schedulers::ssf::ssf_cleanup());
-    }
 
     if RauthyConfig::get().vars.ldap.enable {
         let ldap = &RauthyConfig::get().vars.ldap;

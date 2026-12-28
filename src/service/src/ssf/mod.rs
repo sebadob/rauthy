@@ -12,6 +12,8 @@ use std::time::Duration;
 use tokio::time;
 use tracing::{debug, error, info};
 
+pub mod config;
+
 // Keep the last 256 diagnostic entries per actor. Persisted events remain authoritative.
 const ACTOR_HISTORY_LIMIT: usize = 256;
 
@@ -230,10 +232,7 @@ impl SsfActor {
         tokio::spawn(Self::actor_loop(event_rx, request_rx));
     }
 
-    pub async fn emit_event(input: SsfEventNew) -> Result<Option<SsfEvent>, ErrorResponse> {
-        if !RauthyConfig::get().vars.ssf.enable {
-            return Ok(None);
-        }
+    pub async fn emit_event(input: SsfEventNew) -> Result<SsfEvent, ErrorResponse> {
         let expected_mask = if SsfStream::find_for_client(&input.client_id)
             .await?
             .is_some()
@@ -256,16 +255,10 @@ impl SsfActor {
                     format!("Cannot send local SSF trigger: {err}"),
                 )
             })?;
-        Ok(Some(event))
+        Ok(event)
     }
 
     pub async fn actor_state(client_id: &str) -> Result<ActorState, ErrorResponse> {
-        if !RauthyConfig::get().vars.ssf.enable {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "SSF is disabled",
-            ));
-        }
         let channels = Self::channels();
         let (response_tx, response_rx) = flume::bounded(1);
         channels
@@ -290,12 +283,6 @@ impl SsfActor {
     }
 
     pub async fn sync_streams(client_id: &str) -> Result<Option<SsfStream>, ErrorResponse> {
-        if !RauthyConfig::get().vars.ssf.enable {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "SSF is disabled",
-            ));
-        }
         let channels = Self::channels();
         // Send an Event with a special type via Hiqlite notify so all actors
         // in the cluster reconcile immediately. The listener keeps the `Event`
@@ -343,12 +330,6 @@ impl SsfActor {
     }
 
     pub async fn retry_offline(client_id: &str) -> Result<RetryState, ErrorResponse> {
-        if !RauthyConfig::get().vars.ssf.enable {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "SSF is disabled",
-            ));
-        }
         let channels = Self::channels();
         // Acquire a distributed lock to serialize retry operations for this stream.
         // The lock is held for the duration of the stream re-read and actor refresh.
