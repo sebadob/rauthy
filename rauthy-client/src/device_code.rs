@@ -2,7 +2,7 @@ use crate::rauthy_error::RauthyError;
 use crate::token_set::OidcTokenSet;
 use crate::tokens::claims::RefreshToken;
 use crate::{DangerAcceptInvalidCerts, RauthyHttpsOnly, RootCertificate, VERSION};
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fmt::{Debug, Display, Formatter};
@@ -78,7 +78,7 @@ pub struct DeviceCode {
     // token_endpoint_payload: String,
     interval: u64,
 
-    pub expires: DateTime<Utc>,
+    pub expires: Timestamp,
     pub user_code: String,
     pub verification_uri: String,
     pub verification_uri_complete: Option<String>,
@@ -197,7 +197,8 @@ impl DeviceCode {
                 }),
         )
         .await?;
-        let expires = Utc::now().add(chrono::Duration::seconds(i64::from(device_code.expires_in)));
+        let expires =
+            Timestamp::now().add(SignedDuration::from_secs(i64::from(device_code.expires_in)));
         let token_endpoint_payload = DeviceGrantTokenRequest {
             client_id,
             client_secret,
@@ -372,7 +373,7 @@ impl OidcTokenSet {
         let refresh_token = self.refresh_token.unwrap();
         let refresh_claims =
             OidcTokenSet::danger_claims_unvalidated::<RefreshToken>(&refresh_token)?;
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
 
         if refresh_claims.common.exp < now {
             return Err(RauthyError::Token(Cow::from(
@@ -403,7 +404,7 @@ impl OidcTokenSet {
         danger_insecure: DangerAcceptInvalidCerts,
     ) {
         'main: loop {
-            let sleep_for = refresh_claims.common.nbf - Utc::now().timestamp() + 1;
+            let sleep_for = refresh_claims.common.nbf - Timestamp::now().as_second() + 1;
             if sleep_for >= 10 {
                 // the guard above guarantees a positive value
                 let secs = u64::try_from(sleep_for).unwrap_or(0);

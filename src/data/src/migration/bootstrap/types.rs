@@ -232,7 +232,6 @@ pub struct Client {
     pub scim: Option<ScimClientRequestResponse>,
 }
 
-#[derive(Debug)]
 pub enum ClientSecret {
     // Plain text secret
     Plain(String),
@@ -249,6 +248,12 @@ pub enum ClientSecret {
     // Generate a new confidential-client secret on first bootstrap and store
     // the cleartext in the encrypted generated-secret container.
     Generate,
+}
+
+impl Debug for ClientSecret {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
 }
 
 impl<'de> Deserialize<'de> for ClientSecret {
@@ -311,11 +316,16 @@ pub struct User {
     pub attributes: Option<Vec<UserAttrValueRequest>>,
 }
 
-#[derive(Debug)]
 pub enum UserPassword {
     Plain(String),
     Argon2ID(String),
     Generate,
+}
+
+impl Debug for UserPassword {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
 }
 
 impl<'de> Deserialize<'de> for UserPassword {
@@ -492,5 +502,22 @@ mod tests {
         .unwrap();
 
         assert!(matches!(user.password, UserPassword::Generate));
+    }
+
+    #[test]
+    fn debug_redacts_bootstrap_secrets() {
+        let user_password = UserPassword::Plain("user-plain-secret".to_string());
+        let client_secret = ClientSecret::Plain("client-plain-secret".to_string());
+
+        let user_debug = format!("{user_password:?}");
+        let client_debug = format!("{client_secret:?}");
+        assert!(
+            !user_debug.contains("user-plain-secret"),
+            "user password debug output leaks the secret"
+        );
+        assert!(
+            !client_debug.contains("client-plain-secret"),
+            "client secret debug output leaks the secret"
+        );
     }
 }

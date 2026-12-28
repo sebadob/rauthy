@@ -110,6 +110,16 @@ The seconds are optional now, which means the usual 5-field cron syntax works as
 
 ### Changes
 
+#### Scoped Device Entity API Keys
+
+`GET /users/{id}/devices` accepts API keys with `users: read`,
+`PUT /users/{id}/devices` accepts `users: update`, and
+`DELETE /users/{id}/devices` accepts `users: delete`. This allows complete scoped device management
+without full user management rights. Existing user and admin session authorization remains
+unchanged.
+
+[#2158](https://github.com/sebadob/rauthy/pull/2158)
+
 #### Sign in with Apple
 
 Apple can be used as an upstream auth provider. It has no static client secret, so you configure the
@@ -134,6 +144,9 @@ a client secret.
   is only an error if no usable key is left. In addition, the size of the JWKS document is limited
   to 1 MiB.
   [#2145](https://github.com/sebadob/rauthy/issues/2145)
+- When switching between light and dark mode, buttons, links and inputs briefly kept the old
+  colors. They now change at the same time as the page background.
+  [#2163](https://github.com/sebadob/rauthy/pull/2163)
 
 #### Custom `/metrics` Endpoint
 

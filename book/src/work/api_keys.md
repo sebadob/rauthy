@@ -1,9 +1,7 @@
 # API Keys
 
-API Keys allow you to interact with Rauthy's REST API in a programmatic way. They allow you to do
-almost all the same things as a logged in Admin via the UI is allowed to do. There are only very few
-exceptions, like for instance an API Key is not allowed to manage other API Keys to reduce the
-impact of leaked credentials somewhere in your applications.
+API Keys allow you to interact with Rauthy's REST API in a programmatic way. They can perform most
+actions available to an administrator through the UI.
 
 Each API Key can be configured with very fine-grained access rights, so you only allow actions it
 actually needs to perform for improved security.
@@ -35,17 +33,18 @@ The correct format will be generated automatically, when you create a new secret
 the Admin UI, so you only need to copy & paste it.
 
 > [!NOTE]
-> The only actions API Keys are not allowed to do is interacting with other API Keys and external
-> SSO Providers for
-> logins to limit the likelihood of privilege escalation in case of leaked credentials. 
+> API Keys can manage other API Keys with *ApiKeys* access and external SSO Providers with
+> *AuthProviders* access. Granting *ApiKeys* access is not recommended because it increases the
+> impact of leaked credentials.
 
 ## Creating a new API Key
 
-Apart from the initial [bootstrap](../config/bootstrap.md#api-key), the creation and modification of
-API Keys is only allowed via the Admin UI. API keys declared in `api_keys.json` should have a short
-expiry for production bootstrap, for example around 10 minutes, so first-start automation can finish
-and the credential then becomes useless automatically. Bootstrap JSON is not live reconciliation;
-later file changes do not update existing API keys.
+API Keys can be created and modified via the Admin UI or through the API with *ApiKeys* access.
+The initial [bootstrap](../config/bootstrap.md#api-key) can also create them from `api_keys.json`.
+API keys declared in `api_keys.json` should have a short expiry for production bootstrap, for
+example around 10 minutes, so first-start automation can finish and the credential then becomes
+useless automatically. Bootstrap JSON is not live reconciliation; later file changes do not update
+existing API keys.
 
 Navigate to the `API Keys` section, click `New Key`, fill out the inputs and `Save`. You can set an
 optional key expiry. By default, API Keys never expire.

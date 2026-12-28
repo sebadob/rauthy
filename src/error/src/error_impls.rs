@@ -52,6 +52,12 @@ impl ErrorResponse {
         Self::new(ErrorResponseType::Internal, message)
     }
 
+    /// Returns whether this error is already an HTTP 500 response.
+    #[must_use]
+    pub fn is_server_error(&self) -> bool {
+        self.status_code() == StatusCode::INTERNAL_SERVER_ERROR
+    }
+
     #[must_use]
     pub fn error_response_html(&self, body: String) -> HttpResponse {
         HttpResponseBuilder::new(self.status_code())
