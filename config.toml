@@ -2168,7 +2168,7 @@ disable_app_version_check = false
 #
 # default: false
 # overwritten by: SSF_ENABLE
-enable = false
+enable = true
 
 # Interval between fully-acked SSF event sweeps.
 # type: duration

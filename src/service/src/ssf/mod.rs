@@ -1,6 +1,6 @@
 use rauthy_data::database::DB;
-use rauthy_data::entity::ssf_event::{SsfEvent, SsfEventNew};
-use rauthy_data::entity::ssf_stream::SsfStream;
+use rauthy_data::entity::ssf::event::{SsfEvent, SsfEventNew};
+use rauthy_data::entity::ssf::stream::SsfStream;
 use rauthy_data::events::event::{Event, EventLevel, EventType};
 use rauthy_data::events::listener::{SsfActorMsg, init_ssf_actor};
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -84,12 +84,12 @@ impl ActorState {
     }
 
     async fn refresh_client_streams(&mut self, client_id: &str) -> Result<(), ErrorResponse> {
-        let streams = SsfStream::find_for_client(client_id).await?;
+        let stream = SsfStream::find_for_client(client_id).await?;
         self.receivers
             .retain(|stream| stream.client_id != client_id);
         self.online.retain(|stream| stream.client_id != client_id);
         self.offline.retain(|stream| stream.client_id != client_id);
-        for stream in streams {
+        if let Some(stream) = stream {
             if stream.is_push {
                 self.offline.push(stream.clone());
             } else {
@@ -305,7 +305,7 @@ impl SsfActor {
         })
     }
 
-    pub async fn sync_streams(client_id: &str) -> Result<Vec<SsfStream>, ErrorResponse> {
+    pub async fn sync_streams(client_id: &str) -> Result<Option<SsfStream>, ErrorResponse> {
         if !RauthyConfig::get().vars.ssf.enable {
             return Err(ErrorResponse::new(
                 ErrorResponseType::Internal,
@@ -358,7 +358,7 @@ impl SsfActor {
             })?
     }
 
-    pub async fn retry_offline(client_id: &str, slot: i64) -> Result<RetryState, ErrorResponse> {
+    pub async fn retry_offline(client_id: &str) -> Result<RetryState, ErrorResponse> {
         if !RauthyConfig::get().vars.ssf.enable {
             return Err(ErrorResponse::new(
                 ErrorResponseType::Internal,
@@ -368,17 +368,17 @@ impl SsfActor {
         let channels = Self::channels();
         // Acquire a distributed lock to serialize retry operations for this stream.
         // The lock is held for the duration of the stream re-read and actor refresh.
-        let lock_key = format!("ssf-retry:{client_id}:{slot}");
+        let lock_key = format!("ssf-retry:{client_id}");
         let _lock = DB::hql().lock(lock_key).await?;
 
         // The stream must be re-read after acquiring the distributed lock. A notification may
         // have changed receiver state while waiting for the lock.
-        let stream = SsfStream::find_by_slot(client_id, slot)
+        let stream = SsfStream::find_for_client(client_id)
             .await?
             .ok_or_else(|| {
                 ErrorResponse::new(
                     ErrorResponseType::NotFound,
-                    format!("SSF stream {client_id}/{slot} does not exist"),
+                    format!("SSF stream for client {client_id} does not exist"),
                 )
             })?;
         let (response_tx, response_rx) = flume::bounded(1);
@@ -446,9 +446,8 @@ impl SsfActor {
                                 state
                                     .receivers
                                     .iter()
-                                    .filter(|stream| stream.client_id == client_id)
+                                    .find(|stream| stream.client_id == client_id)
                                     .cloned()
-                                    .collect()
                             });
                             if let Some(ack) = ack
                                 && let Err(err) = ack.send_async(result).await

@@ -1,6 +1,6 @@
 use crate::database::DB;
-use crate::entity::ssf_event::SsfEvent;
-use crate::entity::ssf_stream::SsfStream;
+use crate::entity::ssf::event::SsfEvent;
+use crate::entity::ssf::stream::SsfStream;
 use crate::events::event::{Event, EventLevel, EventType};
 use crate::events::notifier::EventNotifier;
 use crate::rauthy_config::RauthyConfig;
@@ -21,7 +21,7 @@ pub enum SsfActorMsg {
     },
     SyncStreams {
         client_id: String,
-        ack: Option<flume::Sender<Result<Vec<SsfStream>, ErrorResponse>>>,
+        ack: Option<flume::Sender<Result<Option<SsfStream>, ErrorResponse>>>,
     },
 }
 

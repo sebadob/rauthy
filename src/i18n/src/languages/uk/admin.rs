@@ -106,6 +106,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "Має підтримуватися щонайменше ендпоінт <code>/Users</code> із запитами <code>filter=externalId eq \"*\"</code> та <code>filter=userName eq \"*\"</code>.".into(),
                 req_li3: "Якщо групи теж синхронізуються, <code>/Groups</code> має підтримувати <code>filter=displayName eq \"*\"</code>.".into(),
             },
+            ssf: ClientsSsf {
+                desc: "Configure SSF streams.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "Дозволені скоупи",
                 default: "Скоупи за замовчуванням",

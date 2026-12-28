@@ -106,6 +106,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "必须支持至少<code>/Users</code>端点的<code>filter=externalId eq \"*\"</code>和 <code>filter=userName eq \"*\"</code>。".into(),
                 req_li3: "如果应同步组，则<code>/Groups</code>还必须支持 <code>filter=displayName eq \"*\"</code>。".into(),
             },
+            ssf: ClientsSsf {
+                desc: "Configure SSF streams.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "允许的作用域",
                 default: "默认作用域",

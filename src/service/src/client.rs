@@ -4,6 +4,8 @@ use rauthy_api_types::oidc::GrantType;
 use rauthy_common::validation::validate_redirect_uri;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::clients_scim::ClientScim;
+use rauthy_data::entity::ssf::stream::SsfStream;
+use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 
 /// Returns `true` inside `Option<(ClientScim, bool)>` if `ClientScim`
@@ -135,6 +137,29 @@ pub async fn update_client(
         ClientScim::delete(client.id.clone()).await?;
         None
     };
+
+    // Handle SSF stream: create, update, or delete based on the request
+    if RauthyConfig::get().vars.ssf.enable {
+        match client_req.ssf {
+            Some(ssf_req) => {
+                // Delete existing stream if present, then create new one
+                if SsfStream::find_for_client(&client.id).await?.is_some() {
+                    SsfStream::delete(&client.id).await?;
+                }
+                SsfStream::create(rauthy_data::entity::ssf::stream::SsfStreamNew {
+                    client_id: client.id.clone(),
+                    push_uri: ssf_req.push_uri,
+                    is_push: ssf_req.is_push,
+                    credentials: ssf_req.credentials,
+                })
+                .await?;
+            }
+            None => {
+                // No SSF in request - delete existing stream
+                SsfStream::delete(&client.id).await?;
+            }
+        }
+    }
 
     Ok((client, scim))
 }

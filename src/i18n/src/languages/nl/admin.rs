@@ -106,6 +106,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "Minimaal <code>/Users</code>-eindpunten met <code>filter=externalId eq \"*\"</code> en <code>filter=userName eq \"*\"</code> moeten worden ondersteund.".into(),
                 req_li3: "Als groepen moeten worden gesynchroniseerd, moet <code>/Groups</code> ook <code>filter=displayName eq \"*\"</code> ondersteunen.".into(),
             },
+            ssf: ClientsSsf {
+                desc: "Configure SSF streams.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "Toegestane scopes",
                 default: "Standaardscopes",

@@ -9,7 +9,8 @@ use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 
-pub const MAX_STREAM_SLOT: i64 = 62;
+/// The slot is always 0 since each client has at most one SSF stream.
+pub const SINGLE_STREAM_SLOT: i64 = 0;
 
 #[derive(Debug, Deserialize)]
 pub struct SsfStreamNew {
@@ -30,22 +31,23 @@ pub struct SsfStream {
 }
 
 impl SsfStream {
-    pub async fn create(input: SsfStreamNew, slot: Option<i64>) -> Result<Self, ErrorResponse> {
-        // Serialize slot allocation per client to avoid TOCTOU races between
-        // find_free_slot and the INSERT.
+    /// Creates a new SSF stream for a client. Fails if a stream already exists.
+    pub async fn create(input: SsfStreamNew) -> Result<Self, ErrorResponse> {
+        // Serialize creation per client to avoid TOCTOU races.
         let lock_key = format!("ssf-stream-create:{}", input.client_id);
         let _lock = DB::hql().lock(lock_key).await?;
 
-        let slot = match slot {
-            Some(slot) => {
-                Self::validate_slot(slot)?;
-                slot
-            }
-            None => Self::find_free_slot(&input.client_id).await?,
-        };
+        // Fail if a stream already exists for this client
+        if Self::find_for_client(&input.client_id).await?.is_some() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                format!("SSF stream already exists for client {}", input.client_id),
+            ));
+        }
+
         let slf = Self {
             client_id: input.client_id,
-            slot,
+            slot: SINGLE_STREAM_SLOT,
             created_at: Utc::now().timestamp(),
             push_uri: input.push_uri,
             is_push: input.is_push,
@@ -90,10 +92,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
     }
 
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
-        let sql = sql_map!(
-            SsfStream,
-            "SELECT * FROM ssf_streams ORDER BY client_id, slot"
-        );
+        let sql = sql_map!(SsfStream, "SELECT * FROM ssf_streams ORDER BY client_id");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
         } else {
@@ -102,57 +101,39 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         Ok(res)
     }
 
-    pub async fn find_for_client(client_id: &str) -> Result<Vec<Self>, ErrorResponse> {
+    /// Returns the single SSF stream for a client, or `None` if none exists.
+    pub async fn find_for_client(client_id: &str) -> Result<Option<Self>, ErrorResponse> {
         let sql = sql_map!(
             SsfStream,
-            "SELECT * FROM ssf_streams WHERE client_id = $1 ORDER BY slot"
-        );
-        let res = if is_hiqlite() {
-            DB::hql().query_map(sql, params!(client_id)).await?
-        } else {
-            DB::pg_query(sql, &[&client_id], 16).await?
-        };
-        Ok(res)
-    }
-
-    pub async fn find_by_slot(client_id: &str, slot: i64) -> Result<Option<Self>, ErrorResponse> {
-        Self::validate_slot(slot)?;
-        let sql = sql_map!(
-            SsfStream,
-            "SELECT * FROM ssf_streams WHERE client_id = $1 AND slot = $2"
+            "SELECT * FROM ssf_streams WHERE client_id = $1 LIMIT 1"
         );
         let res = if is_hiqlite() {
             DB::hql()
-                .query_map_optional(sql, params!(client_id, slot))
+                .query_map_optional(sql, params!(client_id))
                 .await?
         } else {
-            DB::pg_query_opt(sql, &[&client_id, &slot]).await?
+            DB::pg_query_opt(sql, &[&client_id]).await?
         };
         Ok(res)
     }
 
-    pub async fn delete(client_id: &str, slot: i64) -> Result<(), ErrorResponse> {
-        let bit = Self::bit(slot)?;
+    /// Deletes the SSF stream for a client.
+    pub async fn delete(client_id: &str) -> Result<(), ErrorResponse> {
+        let bit = 1_i64 << SINGLE_STREAM_SLOT;
         let update_sql = sql!(
             r"
 UPDATE ssf_events
 SET expected_mask = expected_mask & ~CAST($1 AS BIGINT),
     ack_mask = ack_mask & ~CAST($1 AS BIGINT)
-WHERE client_id = $2
-  AND EXISTS (
-      SELECT 1
-      FROM ssf_streams
-      WHERE ssf_streams.client_id = $2
-        AND ssf_streams.slot = $3
-  )"
+WHERE client_id = $2"
         );
-        let delete_sql = sql!("DELETE FROM ssf_streams WHERE client_id = $1 AND slot = $2");
+        let delete_sql = sql!("DELETE FROM ssf_streams WHERE client_id = $1");
 
         if is_hiqlite() {
             for res in DB::hql()
                 .txn([
-                    (update_sql, params!(bit, client_id, slot)),
-                    (delete_sql, params!(client_id, slot)),
+                    (update_sql, params!(bit, client_id)),
+                    (delete_sql, params!(client_id)),
                 ])
                 .await?
             {
@@ -161,45 +142,13 @@ WHERE client_id = $2
         } else {
             let mut cl = DB::pg().await?;
             let txn = cl.transaction().await?;
-            let lock_sql =
-                "SELECT slot FROM ssf_streams WHERE client_id = $1 AND slot = $2 FOR UPDATE";
-            let lock_stmt = txn.prepare_cached(lock_sql).await?;
-            txn.query(&lock_stmt, &[&client_id, &slot]).await?;
-            DB::pg_txn_append(&txn, update_sql, &[&bit, &client_id, &slot]).await?;
-            DB::pg_txn_append(&txn, delete_sql, &[&client_id, &slot]).await?;
+            DB::pg_txn_append(&txn, update_sql, &[&bit, &client_id]).await?;
+            DB::pg_txn_append(&txn, delete_sql, &[&client_id]).await?;
             txn.commit().await?;
         }
 
         Self::notify_streams_changed(client_id).await?;
         Ok(())
-    }
-
-    async fn find_free_slot(client_id: &str) -> Result<i64, ErrorResponse> {
-        let streams = Self::find_for_client(client_id).await?;
-        for slot in 0..=MAX_STREAM_SLOT {
-            if !streams.iter().any(|stream| stream.slot == slot) {
-                return Ok(slot);
-            }
-        }
-        Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("no free SSF stream slot for client {client_id}"),
-        ))
-    }
-
-    fn validate_slot(slot: i64) -> Result<(), ErrorResponse> {
-        if !(0..=MAX_STREAM_SLOT).contains(&slot) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("SSF stream slot must be between 0 and {MAX_STREAM_SLOT}, got {slot}"),
-            ));
-        }
-        Ok(())
-    }
-
-    fn bit(slot: i64) -> Result<i64, ErrorResponse> {
-        Self::validate_slot(slot)?;
-        Ok(1_i64 << slot)
     }
 
     async fn notify_streams_changed(client_id: &str) -> Result<(), ErrorResponse> {

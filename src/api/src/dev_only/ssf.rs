@@ -1,6 +1,6 @@
 use actix_web::HttpResponse;
-use rauthy_data::entity::ssf_event::{SsfEvent, SsfEventNew};
-use rauthy_data::entity::ssf_stream::{SsfStream, SsfStreamNew};
+use rauthy_data::entity::ssf::event::{SsfEvent, SsfEventNew};
+use rauthy_data::entity::ssf::stream::{SsfStream, SsfStreamNew};
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::ErrorResponse;
 use rauthy_service::ssf;
@@ -12,7 +12,6 @@ struct CreateStreamRequest {
     push_uri: String,
     is_push: bool,
     credentials: String,
-    slot: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -36,7 +35,6 @@ struct JtiRequest {
 #[derive(Deserialize)]
 struct DeleteStreamRequest {
     client_id: String,
-    slot: i64,
 }
 
 #[derive(Deserialize)]
@@ -47,7 +45,6 @@ struct ClientRequest {
 #[derive(Deserialize)]
 struct RetryRequest {
     client_id: String,
-    slot: i64,
 }
 
 #[derive(Serialize)]
@@ -72,7 +69,7 @@ struct SweepResponse {
 
 #[derive(Serialize)]
 struct SyncResponse {
-    receivers: Vec<SsfStream>,
+    receiver: Option<SsfStream>,
 }
 
 #[derive(Serialize)]
@@ -96,15 +93,12 @@ pub async fn handle(typ: &str, bytes: &[u8]) -> Result<HttpResponse, ErrorRespon
     match typ {
         "ssf_create_stream" => {
             let payload = serde_json::from_slice::<CreateStreamRequest>(bytes)?;
-            let stream = SsfStream::create(
-                SsfStreamNew {
-                    client_id: payload.client_id,
-                    push_uri: payload.push_uri,
-                    is_push: payload.is_push,
-                    credentials: payload.credentials,
-                },
-                payload.slot,
-            )
+            let stream = SsfStream::create(SsfStreamNew {
+                client_id: payload.client_id,
+                push_uri: payload.push_uri,
+                is_push: payload.is_push,
+                credentials: payload.credentials,
+            })
             .await?;
             Ok(HttpResponse::Ok().json(stream))
         }
@@ -148,7 +142,7 @@ pub async fn handle(typ: &str, bytes: &[u8]) -> Result<HttpResponse, ErrorRespon
         }
         "ssf_delete_stream" => {
             let payload = serde_json::from_slice::<DeleteStreamRequest>(bytes)?;
-            SsfStream::delete(&payload.client_id, payload.slot).await?;
+            SsfStream::delete(&payload.client_id).await?;
             Ok(HttpResponse::Ok().json(DeletedResponse { deleted: true }))
         }
         "ssf_sweep" => {
@@ -158,13 +152,13 @@ pub async fn handle(typ: &str, bytes: &[u8]) -> Result<HttpResponse, ErrorRespon
         }
         "ssf_retry" => {
             let payload = serde_json::from_slice::<RetryRequest>(bytes)?;
-            let state = ssf::SsfActor::retry_offline(&payload.client_id, payload.slot).await?;
+            let state = ssf::SsfActor::retry_offline(&payload.client_id).await?;
             Ok(HttpResponse::Ok().json(state))
         }
         "ssf_sync_streams" => {
             let payload = serde_json::from_slice::<ClientRequest>(bytes)?;
-            let receivers = ssf::SsfActor::sync_streams(&payload.client_id).await?;
-            Ok(HttpResponse::Ok().json(SyncResponse { receivers }))
+            let receiver = ssf::SsfActor::sync_streams(&payload.client_id).await?;
+            Ok(HttpResponse::Ok().json(SyncResponse { receiver }))
         }
         "ssf_config" => {
             let vars = &RauthyConfig::get().vars.ssf;

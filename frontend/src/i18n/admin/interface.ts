@@ -117,6 +117,16 @@ export interface I18nAdmin {
             integrations: string;
             tokens: string;
         };
+        ssf: {
+            addStream: string;
+            credentials: string;
+            desc: string;
+            enable: string;
+            globallyDisabled: string;
+            isPush: string;
+            pushUri: string;
+            removeStream: string;
+        };
         tokenLifetime: {
             p1: string;
             p2: string;

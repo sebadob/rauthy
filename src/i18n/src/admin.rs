@@ -126,6 +126,7 @@ pub struct Clients<'a> {
     pub name: &'a str,
     pub password_flow_mfa_warn: Cow<'a, str>,
     pub scim: ClientsScim<'a>,
+    pub ssf: ClientsSsf<'a>,
     pub scopes: ClientsScopes<'a>,
     pub secret: ClientsSecret<'a>,
     pub token_lifetime: ClientsTokenLifetime<'a>,
@@ -166,6 +167,19 @@ pub struct ClientsScim<'a> {
     pub req_li1: &'a str,
     pub req_li2: Cow<'a, str>,
     pub req_li3: Cow<'a, str>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientsSsf<'a> {
+    pub desc: &'a str,
+    pub enable: &'a str,
+    pub push_uri: &'a str,
+    pub credentials: &'a str,
+    pub is_push: &'a str,
+    pub add_stream: &'a str,
+    pub remove_stream: &'a str,
+    pub globally_disabled: &'a str,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

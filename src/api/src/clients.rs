@@ -20,6 +20,7 @@ use rauthy_data::entity::clients_dyn::ClientDyn;
 use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::failed_backchannel_logout::FailedBackchannelLogout;
 use rauthy_data::entity::logos::{Logo, LogoRes, LogoType};
+use rauthy_data::entity::ssf::stream::SsfStream;
 use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -56,7 +57,7 @@ pub async fn get_clients(principal: ReqPrincipal) -> Result<HttpResponse, ErrorR
 
     let mut res = Vec::new();
     for c in clients {
-        res.push(c.into_response(None));
+        res.push(c.into_response(None, None));
     }
 
     Ok(HttpResponse::Ok().json(res))
@@ -87,8 +88,13 @@ pub async fn get_client_by_id(
 
     let client = Client::find(path.into_inner()).await?;
     let scim = ClientScim::find_opt(client.id.clone()).await?;
+    let ssf = if RauthyConfig::get().vars.ssf.enable {
+        SsfStream::find_for_client(&client.id).await?
+    } else {
+        None
+    };
 
-    Ok(HttpResponse::Ok().json(client.into_response(scim)))
+    Ok(HttpResponse::Ok().json(client.into_response(scim, ssf)))
 }
 
 /// Returns the secret in cleartext for a given client by its *id*.
@@ -150,7 +156,7 @@ pub async fn post_clients(
     // The `NewClientRequest` does not allow setting up SCIM immediately - no need to trigger here
 
     let client = Client::create(payload).await?;
-    Ok(HttpResponse::Ok().json(client.into_response(None)))
+    Ok(HttpResponse::Ok().json(client.into_response(None, None)))
 }
 
 /// OIDC Dynamic Client Registration (if enabled)
@@ -311,15 +317,21 @@ pub async fn put_clients(
     let (client, scim) = client::update_client(client_id, payload).await?;
     debug!("scim: {:?}", scim);
 
+    let ssf = if RauthyConfig::get().vars.ssf.enable {
+        SsfStream::find_for_client(&client.id).await?
+    } else {
+        None
+    };
+
     let resp = if let Some((scim, needs_sync)) = scim {
-        let resp = client.into_response(Some(scim.clone()));
+        let resp = client.into_response(Some(scim.clone()), ssf);
         debug!("scim needs sync: {:?}", needs_sync);
         if needs_sync {
             scim.sync_full().await?;
         }
         resp
     } else {
-        client.into_response(None)
+        client.into_response(None, ssf)
     };
 
     Ok(HttpResponse::Ok().json(resp))

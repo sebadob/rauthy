@@ -20,7 +20,7 @@ use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::clients::{
     ClientResponse, DynamicClientRequest, DynamicClientResponse, EphemeralClientRequest,
-    NewClientRequest, ScimClientRequestResponse,
+    NewClientRequest, ScimClientRequestResponse, SsfStreamRequestResponse,
 };
 use rauthy_api_types::oidc::GrantType;
 use rauthy_common::constants::{CACHE_TTL_APP, SECRET_LEN_CLIENTS};
@@ -2043,7 +2043,11 @@ impl Client {
 
 impl Client {
     #[must_use]
-    pub fn into_response(self, scim: Option<ClientScim>) -> ClientResponse {
+    pub fn into_response(
+        self,
+        scim: Option<ClientScim>,
+        ssf: Option<crate::entity::ssf::stream::SsfStream>,
+    ) -> ClientResponse {
         let redirect_uris = self.get_redirect_uris();
         let post_logout_redirect_uris = self.get_post_logout_uris();
         let allowed_origins = self.get_allowed_origins();
@@ -2098,6 +2102,11 @@ impl Client {
                 base_uri: scim.base_uri,
                 sync_groups: scim.sync_groups,
                 group_sync_prefix: scim.group_sync_prefix,
+            }),
+            ssf: ssf.map(|s| SsfStreamRequestResponse {
+                push_uri: s.push_uri,
+                is_push: s.is_push,
+                credentials: s.credentials,
             }),
         }
     }

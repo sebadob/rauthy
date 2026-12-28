@@ -12,7 +12,7 @@ CREATE TABLE ssf_streams
     is_push        BOOLEAN  NOT NULL,
     credentials    VARCHAR  NOT NULL,
     CONSTRAINT ssf_streams_pk
-        PRIMARY KEY (client_id, slot)
+        PRIMARY KEY (client_id)
 );
 
 CREATE TABLE ssf_events
@@ -32,9 +32,6 @@ CREATE TABLE ssf_events
 
 CREATE INDEX ssf_events_client_id_index
     ON ssf_events (client_id);
-
-CREATE INDEX ssf_streams_client_id_index
-    ON ssf_streams (client_id);
 
 CREATE INDEX ssf_events_created_at_index
     ON ssf_events (created_at);
