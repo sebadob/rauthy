@@ -4,6 +4,14 @@
 
 ### Security
 
+#### Original Device Code Hash Binding
+
+Access tokens issued by the initial RFC 8628 device-code grant now carry a `device_code_hash`
+claim bound to the original device code. Refreshed tokens omit this first-claim proof, and
+reserved-claim validation prevents custom claims from shadowing the hash.
+
+[#2168](https://github.com/sebadob/rauthy/pull/2168)
+
 #### User Admin Removal
 
 When you now remove the `rauthy_admin` or a `rauthy_admin:*` role from a user, Rauthy will
