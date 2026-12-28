@@ -8,15 +8,13 @@ use crate::expect_status;
 use rauthy_api_types::clients::{ClientResponse, SsfStreamRequestResponse};
 use rauthy_api_types::oidc::GrantType;
 use rauthy_common::utils::new_store_id;
-use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Method, Response};
 use serde_json::{Value, json};
 use std::error::Error;
-use std::time::Duration;
+use tokio::fs;
 
 const SINGLE_STREAM_MASK: i64 = 1;
-const ACTOR_POLL_ATTEMPTS: usize = 50;
-const ACTOR_POLL_DELAY: Duration = Duration::from_millis(100);
 
 async fn new_client(name: &str) -> Result<TestClient, Box<dyn Error>> {
     create_test_client(&TestClientSetup {
@@ -72,6 +70,20 @@ fn client_headers(client: &TestClient) -> Result<HeaderMap, Box<dyn Error>> {
         HeaderValue::from_str(&format!("Bearer {}", client.secret))?,
     );
     Ok(headers)
+}
+
+async fn post_dev_push(
+    http: &reqwest::Client,
+    client: &TestClient,
+    payload: &str,
+) -> Result<Response, Box<dyn Error>> {
+    Ok(http
+        .post(dev_push_url(&client.id))
+        .headers(client_headers(client)?)
+        .header(CONTENT_TYPE, "application/secevent+jwt")
+        .body(payload.to_string())
+        .send()
+        .await?)
 }
 
 async fn client_json(
@@ -185,6 +197,14 @@ fn new_jti(prefix: &str) -> String {
     format!("ssf-{prefix}-{}", new_store_id()).to_lowercase()
 }
 
+fn dev_push_url(client_id: &str) -> String {
+    format!("{}/dev/ssf_push?client_id={client_id}", get_backend_url())
+}
+
+fn push_target_file(client_id: &str) -> String {
+    format!("tests/test_data/ssf_push_{client_id}.jsonl")
+}
+
 fn field_i64(value: &Value, field: &str) -> i64 {
     value[field]
         .as_i64()
@@ -203,29 +223,6 @@ fn contains_jti(value: &Value, field: &str, jti: &str) -> bool {
             .iter()
             .any(|item| item.as_str() == Some(jti) || item["jti"].as_str() == Some(jti))
     })
-}
-
-async fn wait_for_push_ack(
-    http: &reqwest::Client,
-    admin: &HeaderMap,
-    client_id: &str,
-    jti: &str,
-    expected_mask: i64,
-) -> Result<Value, Box<dyn Error>> {
-    for _ in 0..ACTOR_POLL_ATTEMPTS {
-        let actor = client_dev_json(http, admin, "ssf_actor", client_id).await?;
-        let acked = actor["events"].as_array().is_some_and(|events| {
-            events.iter().any(|event| {
-                event["jti"].as_str() == Some(jti)
-                    && event["ack_mask"].as_i64() == Some(expected_mask)
-            })
-        });
-        if acked {
-            return Ok(actor);
-        }
-        tokio::time::sleep(ACTOR_POLL_DELAY).await;
-    }
-    panic!("SSF push event {jti} was not acknowledged")
 }
 
 async fn existing_events(admin: &HeaderMap) -> Result<Vec<Value>, Box<dyn Error>> {
@@ -414,49 +411,54 @@ async fn test_stream_disable_cleanup_and_recreate() -> Result<(), Box<dyn Error>
 }
 
 #[tokio::test]
-async fn test_push_stream_delivery_and_retry() -> Result<(), Box<dyn Error>> {
+async fn test_dev_push_receiver_and_retry() -> Result<(), Box<dyn Error>> {
     let http = reqwest::Client::new();
     let admin = get_auth_headers().await?;
-    let client = new_client("SSF push retry").await?;
+    let client = new_client("SSF dev push receiver").await?;
+    let push_url = dev_push_url(&client.id);
     let response = configure_stream(
         &http,
         &admin,
         &client,
-        Some(stream_config(
-            "http://127.0.0.1:1/unreachable",
-            true,
-            "encrypted-test-credentials",
-        )),
+        Some(stream_config(&push_url, true, &client.secret)),
     )
     .await?;
-    assert!(response.ssf.as_ref().expect("push stream").is_push);
-    let jti = new_jti("push");
-    let event = emit_event(&http, &admin, &client.id, "push payload", &jti).await?;
-    let expected_mask = field_i64(&event, "expected_mask");
-    let actor = wait_for_push_ack(&http, &admin, &client.id, &jti, expected_mask).await?;
-    assert_eq!(actor["running"].as_bool(), Some(true), "{actor}");
-    assert!(
-        actor["local_triggers"].as_array().is_some_and(|triggers| {
-            triggers
-                .iter()
-                .any(|trigger| trigger["jti"].as_str() == Some(jti.as_str()))
-        }),
-        "local actor did not receive the event: {actor}"
+    let stream = response.ssf.as_ref().expect("push stream");
+    assert!(stream.is_push);
+    assert_eq!(stream.push_uri, push_url);
+
+    let target_file = push_target_file(&client.id);
+    let _ = fs::remove_file(&target_file).await;
+    let payload = "diagnostic-push-payload";
+    let res = post_dev_push(&http, &client, payload).await?;
+    expect_status!(res, 200, "DEV SSF push receiver");
+
+    let wrong_client = TestClient {
+        id: client.id.clone(),
+        secret: "wrong-secret".to_string(),
+    };
+    let res = post_dev_push(&http, &wrong_client, "must-not-be-written").await?;
+    expect_status!(res, 401, "DEV SSF push with wrong client secret");
+
+    let contents = fs::read_to_string(&target_file).await?;
+    let records = contents
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(
+        field_str(&records[0], "client_id"),
+        client.id.as_str(),
+        "{records:?}"
     );
-    assert!(
-        actor["network_requests"]
-            .as_array()
-            .is_some_and(Vec::is_empty),
-        "dummy delivery made a network request: {actor}"
+    assert_eq!(
+        field_str(&records[0], "content_type"),
+        "application/secevent+jwt",
+        "{records:?}"
     );
-    assert!(
-        actor["dummy_logs"].as_array().is_some_and(|logs| {
-            logs.iter().any(|log| {
-                log["jti"].as_str() == Some(jti.as_str()) && log["success"].as_bool() == Some(true)
-            })
-        }),
-        "dummy delivery did not log success: {actor}"
-    );
+    assert_eq!(field_str(&records[0], "payload"), payload, "{records:?}");
+    assert!(field_i64(&records[0], "received_at") > 0, "{records:?}");
+    assert!(records[0].get("authorization").is_none(), "{records:?}");
 
     let retry = client_dev_json(&http, &admin, "ssf_retry", &client.id).await?;
     assert_eq!(retry["stream_refreshed"].as_bool(), Some(true), "{retry}");
@@ -466,7 +468,10 @@ async fn test_push_stream_delivery_and_retry() -> Result<(), Box<dyn Error>> {
         "{retry}"
     );
     assert_eq!(retry["retry_interval"].as_i64(), Some(30), "{retry}");
-    cleanup(&http, &admin, &client).await
+
+    cleanup(&http, &admin, &client).await?;
+    fs::remove_file(target_file).await?;
+    Ok(())
 }
 
 #[tokio::test]

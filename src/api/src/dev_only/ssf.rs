@@ -1,13 +1,22 @@
 use crate::ssf::ensure_ssf_enabled;
-use actix_web::HttpResponse;
+use actix_web::http::header::CONTENT_TYPE;
+use actix_web::{HttpRequest, HttpResponse};
+use rauthy_common::regex::RE_CLIENT_ID_STRICT;
+use rauthy_common::sha256;
+use rauthy_common::utils::base64_url_no_pad_encode;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
+use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::principal::Principal;
 use rauthy_data::entity::ssf::event::{SsfEvent, SsfEventNew};
 use rauthy_data::entity::ssf::stream::SsfStream;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_service::oidc::helpers::get_bearer_token_from_header;
 use rauthy_service::ssf;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use tokio::fs;
+use tokio::io::AsyncWriteExt;
 
 #[derive(Deserialize)]
 struct EmitRequest {
@@ -44,6 +53,71 @@ struct ConfigResponse {
     enable: bool,
     sweep_interval: u64,
     retry_interval: u64,
+}
+
+#[derive(Serialize)]
+struct ReceivedPush {
+    client_id: String,
+    content_type: Option<String>,
+    payload: String,
+    received_at: i64,
+}
+
+pub async fn receive_push(req: &HttpRequest, bytes: &[u8]) -> Result<HttpResponse, ErrorResponse> {
+    ensure_ssf_enabled()?;
+
+    let query = serde_urlencoded::from_str::<ClientRequest>(req.query_string())?;
+    let client = Client::find(query.client_id).await?;
+    let secret = get_bearer_token_from_header(req.headers())?;
+    client.check_secret(secret).await?;
+
+    let stream = SsfStream::find_for_client(&client.id)
+        .await?
+        .ok_or_else(|| {
+            ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                format!("SSF stream for client {} does not exist", client.id),
+            )
+        })?;
+    if !stream.is_push {
+        return Err(ErrorResponse::new(
+            ErrorResponseType::Forbidden,
+            format!("SSF stream for client {} is not push-based", client.id),
+        ));
+    }
+
+    let payload = std::str::from_utf8(bytes)
+        .map_err(|_| ErrorResponse::bad_request("SSF push payload must be valid UTF-8"))?;
+    if payload.is_empty() {
+        return Err(ErrorResponse::bad_request(
+            "SSF push payload must not be empty",
+        ));
+    }
+    let content_type = req
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let record = ReceivedPush {
+        client_id: client.id.clone(),
+        content_type,
+        payload: payload.to_string(),
+        received_at: chrono::Utc::now().timestamp(),
+    };
+    let mut line = serde_json::to_vec(&record)?;
+    line.push(b'\n');
+
+    let dir = PathBuf::from("src/bin/tests/test_data");
+    fs::create_dir_all(&dir).await?;
+    let path = dir.join(format!("ssf_push_{}.jsonl", push_file_id(&client.id)));
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .await?;
+    file.write_all(&line).await?;
+
+    Ok(HttpResponse::Ok().finish())
 }
 
 pub async fn handle(
@@ -108,5 +182,13 @@ pub async fn handle(
             }))
         }
         _ => Ok(HttpResponse::NotFound().finish()),
+    }
+}
+
+fn push_file_id(client_id: &str) -> String {
+    if RE_CLIENT_ID_STRICT.is_match(client_id) {
+        client_id.to_string()
+    } else {
+        base64_url_no_pad_encode(sha256!(client_id.as_bytes()))
     }
 }
