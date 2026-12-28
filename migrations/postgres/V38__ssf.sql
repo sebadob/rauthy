@@ -17,17 +17,22 @@ CREATE TABLE ssf_streams
 
 CREATE TABLE ssf_events
 (
-    jti           VARCHAR   NOT NULL
+    jti               VARCHAR  NOT NULL
         CONSTRAINT ssf_events_pk
             PRIMARY KEY,
-    client_id     VARCHAR    NOT NULL
+    client_id         VARCHAR  NOT NULL
         CONSTRAINT ssf_events_client_id_fk
             REFERENCES clients (id)
             ON DELETE RESTRICT ON UPDATE CASCADE,
-    created_at    BIGINT    NOT NULL,
-    expected_mask BIGINT    NOT NULL,
-    ack_mask      BIGINT    NOT NULL DEFAULT 0,
-    payload       VARCHAR   NOT NULL
+    created_at        BIGINT   NOT NULL,
+    expected_mask     BIGINT   NOT NULL,
+    ack_mask          BIGINT   NOT NULL DEFAULT 0,
+    payload           VARCHAR  NOT NULL,
+    set_token         VARCHAR,
+    delivery_attempts BIGINT   NOT NULL DEFAULT 0,
+    next_attempt_at   BIGINT   NOT NULL DEFAULT 0,
+    last_error        VARCHAR,
+    delivery_status   INTEGER  NOT NULL DEFAULT 0
 );
 
 CREATE INDEX ssf_events_client_id_index

@@ -1,20 +1,52 @@
 //! SSF event retrieval and poll delivery API handlers.
 
-use crate::ReqPrincipal;
+use crate::{ReqPrincipal, content_len_limit};
+use actix_web::http::header::CONTENT_LANGUAGE;
 use actix_web::web::{Json, Path};
 use actix_web::{HttpRequest, HttpResponse, get, post};
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::clients::Client;
-use rauthy_data::entity::ssf::event::SsfEvent;
+use rauthy_data::entity::ssf::event::{SsfDeliveryFailure, SsfDeliveryStatus, SsfEvent};
 use rauthy_data::entity::ssf::stream::SsfStream;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::oidc::helpers::get_bearer_token_from_header;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use tokio::time;
+
+const POLL_TIMEOUT: Duration = Duration::from_secs(5);
+const POLL_RECHECK_INTERVAL: Duration = Duration::from_millis(100);
+const MAX_POLL_ERROR_LENGTH: usize = 2048;
 
 #[derive(Deserialize)]
 struct PollAckRequest {
     jti: String,
+}
+
+#[derive(Deserialize)]
+struct PollRequest {
+    #[serde(rename = "maxEvents")]
+    max_events: Option<usize>,
+    #[serde(rename = "returnImmediately")]
+    return_immediately: Option<bool>,
+    ack: Option<Vec<String>>,
+    #[serde(rename = "setErrs")]
+    set_errs: Option<HashMap<String, PollSetError>>,
+}
+
+#[derive(Deserialize)]
+struct PollSetError {
+    err: String,
+    description: String,
+}
+
+#[derive(Serialize)]
+struct PollResponse {
+    sets: HashMap<String, String>,
+    #[serde(rename = "moreAvailable")]
+    more_available: bool,
 }
 
 #[derive(Serialize)]
@@ -53,9 +85,38 @@ pub async fn get_poll_events(
     authenticate_client(&client_id, &req).await?;
     validate_poll_stream(&client_id).await?;
 
-    let events = SsfEvent::find_unacked_for_client(&client_id).await?;
+    let tokens = find_poll_tokens(&client_id)
+        .await?
+        .into_iter()
+        .map(|(_, token)| token)
+        .collect::<Vec<_>>();
+    Ok(HttpResponse::Ok().json(tokens))
+}
 
-    Ok(HttpResponse::Ok().json(events))
+#[post("/ssf/poll/{client_id}")]
+pub async fn post_poll_events(
+    req: HttpRequest,
+    client_id: Path<String>,
+    Json(payload): Json<PollRequest>,
+) -> Result<HttpResponse, ErrorResponse> {
+    ensure_ssf_enabled()?;
+    content_len_limit(&req, 1)?;
+
+    let client_id = client_id.into_inner();
+    authenticate_client(&client_id, &req).await?;
+    validate_poll_stream(&client_id).await?;
+    process_poll_acknowledgements(&client_id, &req, &payload).await?;
+
+    let (sets, more_available) = find_poll_response(
+        &client_id,
+        payload.max_events,
+        payload.return_immediately.unwrap_or(false),
+    )
+    .await?;
+    Ok(HttpResponse::Ok().json(PollResponse {
+        sets,
+        more_available,
+    }))
 }
 
 #[post("/ssf/poll/{client_id}/ack")]
@@ -65,22 +126,111 @@ pub async fn post_poll_ack(
     Json(payload): Json<PollAckRequest>,
 ) -> Result<HttpResponse, ErrorResponse> {
     ensure_ssf_enabled()?;
+    content_len_limit(&req, 1)?;
 
     let client_id = client_id.into_inner();
     authenticate_client(&client_id, &req).await?;
     validate_poll_stream(&client_id).await?;
 
     let jti = payload.jti;
-    let event = SsfEvent::find_by_jti(&jti)
-        .await?
-        .ok_or_else(|| event_not_found(&jti))?;
-    if event.client_id != client_id {
-        return Err(event_not_found(&jti));
-    }
+    let event = find_event_for_client(&client_id, &jti).await?;
+    ensure_event_not_dropped(&event)?;
     let event = SsfEvent::ack_poll(&jti).await?;
     let fully_acked = SsfEvent::is_fully_acked(&jti).await?;
 
     Ok(HttpResponse::Ok().json(EventResponse { event, fully_acked }))
+}
+
+async fn find_poll_response(
+    client_id: &str,
+    max_events: Option<usize>,
+    return_immediately: bool,
+) -> Result<(HashMap<String, String>, bool), ErrorResponse> {
+    let deadline = Instant::now() + POLL_TIMEOUT;
+    loop {
+        let mut tokens = find_poll_tokens(client_id).await?;
+        let more_available = max_events.is_some_and(|max| tokens.len() > max);
+        if let Some(max) = max_events {
+            tokens.truncate(max);
+        }
+        if !tokens.is_empty()
+            || return_immediately
+            || max_events == Some(0)
+            || Instant::now() >= deadline
+        {
+            return Ok((tokens.into_iter().collect(), more_available));
+        }
+        time::sleep(POLL_RECHECK_INTERVAL).await;
+    }
+}
+
+async fn find_poll_tokens(client_id: &str) -> Result<Vec<(String, String)>, ErrorResponse> {
+    let events = SsfEvent::find_unacked_for_client(client_id).await?;
+    Ok(events
+        .into_iter()
+        .filter_map(|event| event.set_token.map(|token| (event.jti, token)))
+        .collect())
+}
+
+async fn process_poll_acknowledgements(
+    client_id: &str,
+    req: &HttpRequest,
+    payload: &PollRequest,
+) -> Result<(), ErrorResponse> {
+    if let Some(errors) = &payload.set_errs
+        && !errors.is_empty()
+    {
+        if req.headers().get(CONTENT_LANGUAGE).is_none() {
+            return Err(ErrorResponse::bad_request(
+                "SSF poll errors require a Content-Language header",
+            ));
+        }
+        for (jti, error) in errors {
+            if error.err.is_empty()
+                || error.description.is_empty()
+                || error.err.len() > MAX_POLL_ERROR_LENGTH
+                || error.description.len() > MAX_POLL_ERROR_LENGTH
+            {
+                return Err(ErrorResponse::bad_request(
+                    "SSF poll error values are invalid",
+                ));
+            }
+            let event = find_event_for_client(client_id, jti).await?;
+            if event.delivery_status != SsfDeliveryStatus::Pending {
+                return Err(ErrorResponse::bad_request(
+                    "SSF poll errors require a pending event",
+                ));
+            }
+            let message = format!("{}: {}", error.err, error.description);
+            SsfEvent::record_delivery_failure(jti, SsfDeliveryFailure::Drop, message).await?;
+        }
+    }
+
+    if let Some(acks) = &payload.ack {
+        for jti in acks {
+            let event = find_event_for_client(client_id, jti).await?;
+            ensure_event_not_dropped(&event)?;
+            SsfEvent::ack_poll(jti).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn find_event_for_client(client_id: &str, jti: &str) -> Result<SsfEvent, ErrorResponse> {
+    let event = SsfEvent::find_by_jti(jti)
+        .await?
+        .ok_or_else(|| event_not_found(jti))?;
+    if event.client_id != client_id {
+        return Err(event_not_found(jti));
+    }
+    Ok(event)
+}
+
+fn ensure_event_not_dropped(event: &SsfEvent) -> Result<(), ErrorResponse> {
+    if event.delivery_status == SsfDeliveryStatus::Dropped {
+        return Err(ErrorResponse::bad_request("SSF event was dropped"));
+    }
+    Ok(())
 }
 
 async fn authenticate_client(client_id: &str, req: &HttpRequest) -> Result<(), ErrorResponse> {

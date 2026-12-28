@@ -31,21 +31,21 @@ struct ClientRequest {
 }
 
 #[derive(Serialize)]
-struct EmitResponse {
+struct EmitResponse<'a> {
     #[serde(flatten)]
-    event: SsfEvent,
+    event: &'a SsfEvent,
     cluster_trigger: bool,
 }
 
 #[derive(Serialize)]
-struct SweepResponse {
-    deleted: Vec<String>,
-    remaining: Vec<String>,
+struct SweepResponse<'a> {
+    deleted: &'a [String],
+    remaining: &'a [String],
 }
 
 #[derive(Serialize)]
-struct SyncResponse {
-    receiver: Option<SsfStream>,
+struct SyncResponse<'a> {
+    receiver: Option<&'a SsfStream>,
 }
 
 #[derive(Serialize)]
@@ -56,10 +56,10 @@ struct ConfigResponse {
 }
 
 #[derive(Serialize)]
-struct ReceivedPush {
-    client_id: String,
-    content_type: Option<String>,
-    payload: String,
+struct ReceivedPush<'a> {
+    client_id: &'a str,
+    content_type: Option<&'a str>,
+    payload: &'a str,
     received_at: i64,
 }
 
@@ -96,12 +96,11 @@ pub async fn receive_push(req: &HttpRequest, bytes: &[u8]) -> Result<HttpRespons
     let content_type = req
         .headers()
         .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
+        .and_then(|value| value.to_str().ok());
     let record = ReceivedPush {
-        client_id: client.id.clone(),
+        client_id: client.id.as_str(),
         content_type,
-        payload: payload.to_string(),
+        payload,
         received_at: chrono::Utc::now().timestamp(),
     };
     let mut line = serde_json::to_vec(&record)?;
@@ -117,7 +116,7 @@ pub async fn receive_push(req: &HttpRequest, bytes: &[u8]) -> Result<HttpRespons
         .await?;
     file.write_all(&line).await?;
 
-    Ok(HttpResponse::Ok().finish())
+    Ok(HttpResponse::Accepted().finish())
 }
 
 pub async fn handle(
@@ -138,7 +137,7 @@ pub async fn handle(
             })
             .await?;
             Ok(HttpResponse::Ok().json(EmitResponse {
-                event,
+                event: &event,
                 cluster_trigger: false,
             }))
         }
@@ -154,7 +153,10 @@ pub async fn handle(
                 .validate_api_key_or_admin_session(AccessGroup::Events, AccessRights::Update)?;
             let payload = serde_json::from_slice::<ClientRequest>(bytes)?;
             let (deleted, remaining) = SsfEvent::sweep_for_client(&payload.client_id).await?;
-            Ok(HttpResponse::Ok().json(SweepResponse { deleted, remaining }))
+            Ok(HttpResponse::Ok().json(SweepResponse {
+                deleted: &deleted,
+                remaining: &remaining,
+            }))
         }
         "ssf_retry" => {
             ensure_ssf_enabled()?;
@@ -170,7 +172,9 @@ pub async fn handle(
                 .validate_api_key_or_admin_session(AccessGroup::Events, AccessRights::Update)?;
             let payload = serde_json::from_slice::<ClientRequest>(bytes)?;
             let receiver = ssf::SsfActor::sync_streams(&payload.client_id).await?;
-            Ok(HttpResponse::Ok().json(SyncResponse { receiver }))
+            Ok(HttpResponse::Ok().json(SyncResponse {
+                receiver: receiver.as_ref(),
+            }))
         }
         "ssf_config" => {
             principal.validate_api_key_or_admin_session(AccessGroup::Events, AccessRights::Read)?;

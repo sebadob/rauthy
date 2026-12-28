@@ -1,12 +1,18 @@
 use rauthy_data::database::DB;
-use rauthy_data::entity::ssf::event::{SsfEvent, SsfEventNew};
+use rauthy_data::entity::jwk::JwkKeyPairAlg;
+use rauthy_data::entity::ssf::event::{
+    SsfDeliveryFailure, SsfDeliveryStatus, SsfEvent, SsfEventNew,
+};
 use rauthy_data::entity::ssf::stream::{SINGLE_STREAM_SLOT, SsfStream};
 use rauthy_data::events::event::{Event, EventLevel, EventType};
 use rauthy_data::events::listener::{SsfActorMsg, init_ssf_actor};
+use rauthy_data::http_client::ssf_push_client;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_jwt::ssf::{SsfAudience, SsfSet};
+use reqwest::header::HeaderValue;
 use serde::Serialize;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::time;
@@ -16,6 +22,10 @@ pub mod config;
 
 // Keep the last 256 diagnostic entries per actor. Persisted events remain authoritative.
 const ACTOR_HISTORY_LIMIT: usize = 256;
+/// Maximum number of failed push attempts before an event is dropped.
+const MAX_DELIVERY_ATTEMPTS: i64 = 5;
+/// Upper bound for exponential push retry delays.
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Serialize)]
 pub struct SsfTrigger {
@@ -24,13 +34,28 @@ pub struct SsfTrigger {
 }
 
 #[derive(Clone, Serialize)]
-pub struct SsfDummyLog {
+pub struct SsfDeliveryLog {
     pub client_id: String,
     pub jti: String,
     pub success: bool,
 }
 
 #[derive(Clone, Serialize)]
+pub struct SsfNetworkRequest {
+    pub client_id: String,
+    pub jti: String,
+    pub url: String,
+    pub status: Option<u16>,
+    pub error: Option<String>,
+}
+
+struct SsfDeliveryResult {
+    event: SsfEvent,
+    network: Option<SsfNetworkRequest>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
 pub struct ActorState {
     pub running: bool,
     pub receivers: Vec<SsfStream>,
@@ -38,12 +63,16 @@ pub struct ActorState {
     pub offline: Vec<SsfStream>,
     pub events: VecDeque<SsfEvent>,
     pub local_triggers: VecDeque<SsfTrigger>,
-    pub dummy_logs: VecDeque<SsfDummyLog>,
-    pub network_requests: Vec<String>,
+    pub delivery_logs: VecDeque<SsfDeliveryLog>,
+    pub network_requests: VecDeque<SsfNetworkRequest>,
+    #[serde(skip)]
+    delivery_tx: flume::Sender<SsfDeliveryResult>,
+    #[serde(skip)]
+    in_flight: HashSet<String>,
 }
 
 impl ActorState {
-    fn new() -> Self {
+    fn new(delivery_tx: flume::Sender<SsfDeliveryResult>) -> Self {
         Self {
             running: true,
             receivers: Vec::new(),
@@ -51,8 +80,10 @@ impl ActorState {
             offline: Vec::new(),
             events: VecDeque::new(),
             local_triggers: VecDeque::new(),
-            dummy_logs: VecDeque::new(),
-            network_requests: Vec::new(),
+            delivery_logs: VecDeque::new(),
+            network_requests: VecDeque::new(),
+            delivery_tx,
+            in_flight: HashSet::new(),
         }
     }
 
@@ -72,14 +103,11 @@ impl ActorState {
         Ok(())
     }
 
-    async fn reconcile(&mut self) -> Result<(), ErrorResponse> {
+    async fn reconcile(&mut self, force: bool) -> Result<(), ErrorResponse> {
         self.refresh_streams().await?;
         for event in SsfEvent::find_unacked().await? {
-            if let Err(err) = self.dummy_ack_event(event).await {
-                error!(
-                    ?err,
-                    "SSF dummy delivery failed, will retry during next reconciliation"
-                );
+            if let Err(err) = self.process_event(event, force).await {
+                error!(?err, "SSF delivery reconciliation failed");
             }
         }
         Ok(())
@@ -102,6 +130,20 @@ impl ActorState {
         Ok(())
     }
 
+    async fn refresh_client_streams_if_missing(
+        &mut self,
+        client_id: &str,
+    ) -> Result<(), ErrorResponse> {
+        if self
+            .receivers
+            .iter()
+            .any(|stream| stream.client_id == client_id)
+        {
+            return Ok(());
+        }
+        self.refresh_client_streams(client_id).await
+    }
+
     fn upsert_event(&mut self, event: SsfEvent) {
         if let Some(existing) = self
             .events
@@ -115,7 +157,8 @@ impl ActorState {
     }
 
     async fn handle_event(&mut self, event: SsfEvent) -> Result<(), ErrorResponse> {
-        self.refresh_client_streams(&event.client_id).await?;
+        self.refresh_client_streams_if_missing(&event.client_id)
+            .await?;
         Self::push_bounded(
             &mut self.local_triggers,
             SsfTrigger {
@@ -123,30 +166,113 @@ impl ActorState {
                 jti: event.jti.clone(),
             },
         );
-        self.dummy_ack_event(event).await
+        self.upsert_event(event.clone());
+        self.process_event(event, false).await
     }
 
-    async fn dummy_ack_event(&mut self, event: SsfEvent) -> Result<(), ErrorResponse> {
-        let push_mask = Self::push_mask(&event, &self.receivers);
-        let unacked_push_mask = push_mask & !event.ack_mask;
-        let client_id = event.client_id.clone();
-        let event_jti = event.jti.clone();
-        self.upsert_event(event);
+    async fn process_event(&mut self, event: SsfEvent, force: bool) -> Result<(), ErrorResponse> {
+        if event.delivery_status != SsfDeliveryStatus::Pending {
+            self.upsert_event(event);
+            return Ok(());
+        }
+        let Some(stream) = self
+            .receivers
+            .iter()
+            .find(|stream| stream.client_id == event.client_id)
+            .cloned()
+        else {
+            self.upsert_event(event);
+            return Ok(());
+        };
 
-        if unacked_push_mask != 0 {
-            let acked = SsfEvent::ack_push(&event_jti, unacked_push_mask).await?;
-            self.upsert_event(acked);
-            info!("SSF dummy delivery succeeded for {event_jti}");
+        let event = match self.prepare_event(event.clone()).await {
+            Ok(event) => event,
+            Err(err) => {
+                error!(?err, "Cannot prepare SSF SET");
+                let failed = SsfEvent::record_delivery_failure(
+                    &event.jti,
+                    SsfDeliveryFailure::Drop,
+                    err.message.to_string(),
+                )
+                .await?;
+                self.upsert_event(failed);
+                return Ok(());
+            }
+        };
+        self.upsert_event(event.clone());
+        if !stream.is_push {
+            return Ok(());
+        }
+
+        let bit = 1_i64 << stream.slot;
+        if event.ack_mask & bit == bit || self.in_flight.contains(&event.jti) {
+            return Ok(());
+        }
+        if !force && event.next_attempt_at > chrono::Utc::now().timestamp() {
+            return Ok(());
+        }
+
+        self.in_flight.insert(event.jti.clone());
+        let delivery_tx = self.delivery_tx.clone();
+        tokio::spawn(async move {
+            let result = match deliver_push(event.clone(), stream).await {
+                Ok(result) => result,
+                Err(err) => SsfDeliveryResult {
+                    event,
+                    network: None,
+                    error: Some(err.message.to_string()),
+                },
+            };
+            if let Err(err) = delivery_tx.send_async(result).await {
+                error!(?err, "Error returning SSF delivery result");
+            }
+        });
+        Ok(())
+    }
+
+    async fn prepare_event(&self, event: SsfEvent) -> Result<SsfEvent, ErrorResponse> {
+        if event.set_token.is_some() {
+            return Ok(event);
+        }
+        let token = Self::build_set_token(&event).await?;
+        SsfEvent::store_set_token(&event.jti, token).await
+    }
+
+    async fn build_set_token(event: &SsfEvent) -> Result<String, ErrorResponse> {
+        let mut set: SsfSet = serde_json::from_str(&event.payload)?;
+        set.jti = event.jti.clone();
+        set.iss.clone_from(&RauthyConfig::get().issuer);
+        set.aud = SsfAudience::single(event.client_id.clone());
+        set.iat = event.created_at;
+        set.validate()?;
+        set.into_token(JwkKeyPairAlg::default()).await
+    }
+
+    fn handle_delivery_result(&mut self, result: SsfDeliveryResult) {
+        self.in_flight.remove(&result.event.jti);
+        let client_id = result.event.client_id.clone();
+        let jti = result.event.jti.clone();
+        let has_network_request = result.network.is_some();
+        let success = result.error.is_none();
+        if let Some(network) = result.network {
+            Self::push_bounded(&mut self.network_requests, network);
+        }
+        if has_network_request {
             Self::push_bounded(
-                &mut self.dummy_logs,
-                SsfDummyLog {
+                &mut self.delivery_logs,
+                SsfDeliveryLog {
                     client_id,
-                    jti: event_jti,
-                    success: true,
+                    jti: jti.clone(),
+                    success,
                 },
             );
         }
-        Ok(())
+        self.upsert_event(result.event);
+        if let Some(err) = result.error {
+            error!("SSF push delivery failed for {jti}: {err}");
+        } else if success && has_network_request {
+            info!("SSF push delivery succeeded for {jti}");
+        }
     }
 
     fn push_bounded<T>(history: &mut VecDeque<T>, value: T) {
@@ -156,26 +282,54 @@ impl ActorState {
         }
     }
 
-    fn push_mask(event: &SsfEvent, receivers: &[SsfStream]) -> i64 {
-        let mut push_mask = 0_i64;
-        for stream in receivers {
-            if stream.client_id == event.client_id && stream.is_push {
-                push_mask |= 1_i64 << stream.slot;
-            }
-        }
-        event.expected_mask & push_mask
-    }
-
     fn for_client(&self, client_id: &str) -> Self {
-        let mut slf = self.clone();
-        slf.receivers.retain(|stream| stream.client_id == client_id);
-        slf.online.retain(|stream| stream.client_id == client_id);
-        slf.offline.retain(|stream| stream.client_id == client_id);
-        slf.events.retain(|event| event.client_id == client_id);
-        slf.local_triggers
-            .retain(|trigger| trigger.client_id == client_id);
-        slf.dummy_logs.retain(|log| log.client_id == client_id);
-        slf
+        Self {
+            running: self.running,
+            receivers: self
+                .receivers
+                .iter()
+                .filter(|stream| stream.client_id == client_id)
+                .cloned()
+                .collect(),
+            online: self
+                .online
+                .iter()
+                .filter(|stream| stream.client_id == client_id)
+                .cloned()
+                .collect(),
+            offline: self
+                .offline
+                .iter()
+                .filter(|stream| stream.client_id == client_id)
+                .cloned()
+                .collect(),
+            events: self
+                .events
+                .iter()
+                .filter(|event| event.client_id == client_id)
+                .cloned()
+                .collect(),
+            local_triggers: self
+                .local_triggers
+                .iter()
+                .filter(|trigger| trigger.client_id == client_id)
+                .cloned()
+                .collect(),
+            delivery_logs: self
+                .delivery_logs
+                .iter()
+                .filter(|log| log.client_id == client_id)
+                .cloned()
+                .collect(),
+            network_requests: self
+                .network_requests
+                .iter()
+                .filter(|request| request.client_id == client_id)
+                .cloned()
+                .collect(),
+            delivery_tx: self.delivery_tx.clone(),
+            in_flight: self.in_flight.clone(),
+        }
     }
 }
 
@@ -191,7 +345,7 @@ enum SsfRequest {
         client_id: String,
         tx: flume::Sender<ActorState>,
     },
-    RefreshClient {
+    RetryClient {
         client_id: String,
         tx: flume::Sender<Result<(), ErrorResponse>>,
     },
@@ -232,7 +386,26 @@ impl SsfActor {
         tokio::spawn(Self::actor_loop(event_rx, request_rx));
     }
 
-    pub async fn emit_event(input: SsfEventNew) -> Result<SsfEvent, ErrorResponse> {
+    pub async fn emit_event(mut input: SsfEventNew) -> Result<SsfEvent, ErrorResponse> {
+        let mut set: SsfSet = serde_json::from_str(&input.payload)?;
+        if let Some(jti) = input.jti.take() {
+            if !set.jti.is_empty() && set.jti != jti {
+                return Err(ErrorResponse::bad_request(
+                    "SSF event jti does not match the SET jti",
+                ));
+            }
+            set.jti = jti;
+        }
+        if set.jti.is_empty() {
+            set.jti = rauthy_common::utils::new_store_id();
+        }
+        set.iss.clone_from(&RauthyConfig::get().issuer);
+        set.aud = SsfAudience::single(input.client_id.clone());
+        set.iat = chrono::Utc::now().timestamp();
+        set.validate()?;
+        input.jti = Some(set.jti.clone());
+        input.payload = serde_json::to_string(&set)?;
+
         let expected_mask = if SsfStream::find_for_client(&input.client_id)
             .await?
             .is_some()
@@ -349,7 +522,7 @@ impl SsfActor {
         let (response_tx, response_rx) = flume::bounded(1);
         channels
             .requests
-            .send_async(SsfRequest::RefreshClient {
+            .send_async(SsfRequest::RetryClient {
                 client_id: client_id.to_string(),
                 tx: response_tx,
             })
@@ -379,8 +552,9 @@ impl SsfActor {
         event_rx: flume::Receiver<SsfActorMsg>,
         request_rx: flume::Receiver<SsfRequest>,
     ) {
-        let mut state = ActorState::new();
-        if let Err(err) = state.reconcile().await {
+        let (delivery_tx, delivery_rx) = flume::unbounded();
+        let mut state = ActorState::new(delivery_tx);
+        if let Err(err) = state.reconcile(false).await {
             error!(?err, "Initial SSF stream reconciliation failed");
         }
 
@@ -432,19 +606,31 @@ impl SsfActor {
                                 error!(?err, "Error acknowledging SSF actor state query");
                             }
                         }
-                        SsfRequest::RefreshClient { client_id, tx } => {
-                            let result = state.refresh_client_streams(&client_id).await;
+                        SsfRequest::RetryClient { client_id, tx } => {
+                            let result = if let Err(err) =
+                                state.refresh_client_streams(&client_id).await
+                            {
+                                Err(err)
+                            } else {
+                                state.reconcile(true).await
+                            };
                             if let Err(err) = &result {
-                                error!(?err, "SSF client stream reconciliation failed");
+                                error!(?err, "SSF client stream retry failed");
                             }
                             if let Err(err) = tx.send_async(result).await {
-                                error!(?err, "Error acknowledging SSF client stream refresh");
+                                error!(?err, "Error acknowledging SSF client stream retry");
                             }
                         }
                     }
                 }
+                result = delivery_rx.recv_async() => {
+                    let Ok(result) = result else {
+                        break;
+                    };
+                    state.handle_delivery_result(result);
+                }
                 _ = interval.tick() => {
-                    if let Err(err) = state.reconcile().await {
+                    if let Err(err) = state.reconcile(false).await {
                         error!(?err, "Periodic SSF stream reconciliation failed");
                     }
                 }
@@ -452,4 +638,114 @@ impl SsfActor {
         }
         state.running = false;
     }
+}
+
+#[derive(Clone, Copy)]
+enum DeliveryFailureKind {
+    Permanent,
+    Transient,
+}
+
+async fn deliver_push(
+    event: SsfEvent,
+    stream: SsfStream,
+) -> Result<SsfDeliveryResult, ErrorResponse> {
+    let lock_key = format!("ssf-delivery:{}", event.jti);
+    let _lock = DB::hql().lock(lock_key).await?;
+    let Some(current) = SsfEvent::find_by_jti(&event.jti).await? else {
+        return Ok(SsfDeliveryResult {
+            event,
+            network: None,
+            error: None,
+        });
+    };
+    if current.delivery_status != SsfDeliveryStatus::Pending
+        || (current.ack_mask & current.expected_mask) == current.expected_mask
+    {
+        return Ok(SsfDeliveryResult {
+            event: current,
+            network: None,
+            error: None,
+        });
+    }
+    let Some(token) = current.set_token.clone() else {
+        return Err(ErrorResponse::new(
+            ErrorResponseType::Internal,
+            format!("SSF event {} has no signed SET", current.jti),
+        ));
+    };
+
+    let mut network = SsfNetworkRequest {
+        client_id: current.client_id.clone(),
+        jti: current.jti.clone(),
+        url: stream.push_uri.clone(),
+        status: None,
+        error: None,
+    };
+    let authorization = HeaderValue::from_str(&format!("Bearer {}", stream.credentials))
+        .map_err(|_| ErrorResponse::bad_request("invalid SSF push authorization header"))?;
+    let result = ssf_push_client()
+        .post(&stream.push_uri, token, authorization)
+        .await;
+    match result {
+        Ok(status) if (200..300).contains(&status) => {
+            network.status = Some(status);
+            let bit = 1_i64 << stream.slot;
+            let acked = SsfEvent::ack_push(&current.jti, bit).await?;
+            Ok(SsfDeliveryResult {
+                event: acked,
+                network: Some(network),
+                error: None,
+            })
+        }
+        Ok(status) => {
+            network.status = Some(status);
+            let kind = if (400..500).contains(&status) {
+                DeliveryFailureKind::Permanent
+            } else {
+                DeliveryFailureKind::Transient
+            };
+            let message = format!("SSF push receiver returned HTTP {status}");
+            network.error = Some(message.clone());
+            let failed = record_push_failure(&current, kind, message.clone()).await?;
+            Ok(SsfDeliveryResult {
+                event: failed,
+                network: Some(network),
+                error: Some(message),
+            })
+        }
+        Err(err) => {
+            let message = err.message.to_string();
+            network.error = Some(message.clone());
+            let failed =
+                record_push_failure(&current, DeliveryFailureKind::Transient, message.clone())
+                    .await?;
+            Ok(SsfDeliveryResult {
+                event: failed,
+                network: Some(network),
+                error: Some(message),
+            })
+        }
+    }
+}
+
+async fn record_push_failure(
+    event: &SsfEvent,
+    kind: DeliveryFailureKind,
+    message: String,
+) -> Result<SsfEvent, ErrorResponse> {
+    let failure = if matches!(kind, DeliveryFailureKind::Permanent)
+        || event.delivery_attempts.saturating_add(1) >= MAX_DELIVERY_ATTEMPTS
+    {
+        SsfDeliveryFailure::Drop
+    } else {
+        let exponent = event.delivery_attempts.clamp(0, 8) as u32;
+        let base = RauthyConfig::get().vars.ssf.retry_interval;
+        let delay = base.saturating_mul(1_u32 << exponent).min(MAX_RETRY_DELAY);
+        let delay = i64::try_from(delay.as_secs()).unwrap_or(i64::MAX);
+        SsfDeliveryFailure::Retry {
+            next_attempt_at: chrono::Utc::now().timestamp().saturating_add(delay),
+        }
+    };
+    SsfEvent::record_delivery_failure(&event.jti, failure, message).await
 }

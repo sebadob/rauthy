@@ -453,6 +453,7 @@ fn api_services() -> actix_web::Scope {
                 .service(events::post_event_test)
                 .service(ssf::get_event)
                 .service(ssf::get_poll_events)
+                .service(ssf::post_poll_events)
                 .service(ssf::post_poll_ack)
                 .service(dev_only::get_template)
                 .service(dev_only::get_dev_consent)

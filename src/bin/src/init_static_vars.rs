@@ -75,6 +75,9 @@ pub async fn trigger() {
         .build()
         .expect("Cannot build global HTTP client");
     HTTP_CLIENT.set(http_client).unwrap();
+    if vars.ssf.enable {
+        rauthy_data::http_client::init_ssf_push_client();
+    }
     // fail the boot on a bad TLS / resolver config instead of the first CIMD request
     if vars.ephemeral_clients.enable {
         rauthy_data::http_client::init_ephemeral_fetcher();

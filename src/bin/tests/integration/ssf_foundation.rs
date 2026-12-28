@@ -1,4 +1,4 @@
-//! SSF foundation flows for the single stream owned by each client.
+//! SSF foundation and delivery flows for the single stream owned by each client.
 
 use crate::common::{
     TestClient, TestClientSetup, create_test_client, delete_test_client, get_auth_headers,
@@ -7,14 +7,18 @@ use crate::common::{
 use crate::expect_status;
 use rauthy_api_types::clients::{ClientResponse, SsfStreamRequestResponse};
 use rauthy_api_types::oidc::GrantType;
-use rauthy_common::utils::new_store_id;
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
+use rauthy_common::utils::{base64_url_no_pad_decode, new_store_id};
+use reqwest::header::{AUTHORIZATION, CONTENT_LANGUAGE, CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Method, Response};
 use serde_json::{Value, json};
 use std::error::Error;
-use tokio::fs;
+use std::time::Duration;
+use tokio::{fs, time};
 
 const SINGLE_STREAM_MASK: i64 = 1;
+const ACTOR_POLL_ATTEMPTS: usize = 100;
+const ACTOR_POLL_DELAY: Duration = Duration::from_millis(100);
+const SESSION_REVOKED: &str = "https://schemas.openid.net/secevent/caep/event-type/session-revoked";
 
 async fn new_client(name: &str) -> Result<TestClient, Box<dyn Error>> {
     create_test_client(&TestClientSetup {
@@ -160,16 +164,24 @@ async fn emit_event(
     http: &reqwest::Client,
     admin: &HeaderMap,
     client_id: &str,
-    payload: &str,
+    subject: &str,
     jti: &str,
 ) -> Result<Value, Box<dyn Error>> {
+    let set = json!({
+        "iss": get_backend_url(),
+        "jti": jti,
+        "iat": 0,
+        "aud": client_id,
+        "sub_id": { "format": "opaque", "id": subject },
+        "events": { SESSION_REVOKED: {} }
+    });
     dev_json(
         http,
         admin,
         "ssf_emit",
         &json!({
             "client_id": client_id,
-            "payload": payload,
+            "payload": set.to_string(),
             "jti": jti,
         }),
     )
@@ -225,6 +237,89 @@ fn contains_jti(value: &Value, field: &str, jti: &str) -> bool {
     })
 }
 
+fn decode_set(token: &str) -> Result<(Value, Value), Box<dyn Error>> {
+    let mut split = token.split('.');
+    let (Some(header), Some(claims), Some(signature), None) =
+        (split.next(), split.next(), split.next(), split.next())
+    else {
+        return Err("invalid SET token format".into());
+    };
+    if signature.is_empty() {
+        return Err("empty SET signature".into());
+    }
+    let header_bytes = base64_url_no_pad_decode(header)
+        .map_err(|err| format!("SET header decoding failed: {err:?}"))?;
+    let claims_bytes = base64_url_no_pad_decode(claims)
+        .map_err(|err| format!("SET claims decoding failed: {err:?}"))?;
+    let header = serde_json::from_slice(&header_bytes)?;
+    let claims = serde_json::from_slice(&claims_bytes)?;
+    Ok((header, claims))
+}
+
+async fn wait_for_event<F>(
+    http: &reqwest::Client,
+    admin: &HeaderMap,
+    jti: &str,
+    predicate: F,
+) -> Result<Value, Box<dyn Error>>
+where
+    F: Fn(&Value) -> bool,
+{
+    for _ in 0..ACTOR_POLL_ATTEMPTS {
+        let event = event_state(http, admin, jti).await?;
+        if predicate(&event) {
+            return Ok(event);
+        }
+        time::sleep(ACTOR_POLL_DELAY).await;
+    }
+    panic!("SSF event {jti} did not reach the expected state")
+}
+
+async fn wait_for_actor<F>(
+    http: &reqwest::Client,
+    admin: &HeaderMap,
+    client_id: &str,
+    predicate: F,
+) -> Result<Value, Box<dyn Error>>
+where
+    F: Fn(&Value) -> bool,
+{
+    for _ in 0..ACTOR_POLL_ATTEMPTS {
+        let actor = client_dev_json(http, admin, "ssf_actor", client_id).await?;
+        if predicate(&actor) {
+            return Ok(actor);
+        }
+        time::sleep(ACTOR_POLL_DELAY).await;
+    }
+    panic!("SSF actor state for {client_id} did not reach the expected state")
+}
+
+async fn read_push_records(client_id: &str) -> Result<Vec<Value>, Box<dyn Error>> {
+    let contents = match fs::read_to_string(push_target_file(client_id)).await {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err.into()),
+    };
+    Ok(contents
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+async fn wait_for_push_records(
+    client_id: &str,
+    count: usize,
+) -> Result<Vec<Value>, Box<dyn Error>> {
+    for _ in 0..ACTOR_POLL_ATTEMPTS {
+        let records = read_push_records(client_id).await?;
+        if records.len() >= count {
+            return Ok(records);
+        }
+        time::sleep(ACTOR_POLL_DELAY).await;
+    }
+    panic!("SSF DEV receiver did not record {count} pushes for {client_id}")
+}
+
 async fn existing_events(admin: &HeaderMap) -> Result<Vec<Value>, Box<dyn Error>> {
     let res = reqwest::Client::new()
         .post(format!("{}/events", get_backend_url()))
@@ -258,7 +353,9 @@ async fn test_single_stream_poll_flow() -> Result<(), Box<dyn Error>> {
     let jti = new_jti("poll");
     let event = emit_event(&http, &admin, &client.id, "poll payload", &jti).await?;
     assert_eq!(field_str(&event, "jti"), jti.as_str(), "{event}");
-    assert_eq!(field_str(&event, "payload"), "poll payload", "{event}");
+    let stored: Value = serde_json::from_str(field_str(&event, "payload"))?;
+    assert_eq!(stored["sub_id"]["id"], "poll payload", "{stored}");
+    assert_eq!(field_str(&event, "delivery_status"), "pending", "{event}");
     assert_eq!(
         field_i64(&event, "expected_mask"),
         SINGLE_STREAM_MASK,
@@ -266,6 +363,7 @@ async fn test_single_stream_poll_flow() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(field_i64(&event, "ack_mask"), 0, "{event}");
     assert_eq!(event["cluster_trigger"].as_bool(), Some(false), "{event}");
+    wait_for_event(&http, &admin, &jti, |event| event["set_token"].is_string()).await?;
 
     let poll_path = format!("poll/{}", client.id);
     let unauthorized = http
@@ -282,12 +380,26 @@ async fn test_single_stream_poll_flow() -> Result<(), Box<dyn Error>> {
     expect_status!(wrong_secret, 401, "poll with wrong client secret");
 
     let events = client_json(&http, &client, Method::GET, &poll_path, None).await?;
-    assert!(
-        events.as_array().is_some_and(|items| items
-            .iter()
-            .any(|item| item["jti"].as_str() == Some(jti.as_str()))),
-        "poll did not return the pending event: {events}"
-    );
+    let tokens = events.as_array().expect("poll token array");
+    assert_eq!(tokens.len(), 1, "{events}");
+    let token = tokens[0].as_str().expect("signed SET token");
+    let (header, claims) = decode_set(token)?;
+    assert_eq!(header["typ"], "secevent+jwt", "{header}");
+    assert_eq!(claims["jti"], jti.as_str(), "{claims}");
+    assert_eq!(claims["aud"], client.id.as_str(), "{claims}");
+    assert!(claims.get("sub").is_none(), "{claims}");
+    assert!(claims.get("exp").is_none(), "{claims}");
+
+    let polled = client_json(
+        &http,
+        &client,
+        Method::POST,
+        &poll_path,
+        Some(&json!({ "returnImmediately": true })),
+    )
+    .await?;
+    assert!(polled["sets"][jti.as_str()].is_string(), "{polled}");
+    assert_eq!(polled["moreAvailable"].as_bool(), Some(false), "{polled}");
 
     let pending = client_dev_json(&http, &admin, "ssf_sweep", &client.id).await?;
     assert!(!contains_jti(&pending, "deleted", &jti), "{pending}");
@@ -296,8 +408,8 @@ async fn test_single_stream_poll_flow() -> Result<(), Box<dyn Error>> {
     let ack_path = format!("poll/{}/ack", client.id);
     let ack_payload = json!({ "jti": jti });
     let (first_ack, second_ack) = tokio::join!(
-        client_json(&http, &client, Method::POST, &ack_path, Some(&ack_payload),),
-        client_json(&http, &client, Method::POST, &ack_path, Some(&ack_payload),)
+        client_json(&http, &client, Method::POST, &ack_path, Some(&ack_payload)),
+        client_json(&http, &client, Method::POST, &ack_path, Some(&ack_payload))
     );
     for acked in [first_ack?, second_ack?] {
         assert_eq!(
@@ -306,15 +418,26 @@ async fn test_single_stream_poll_flow() -> Result<(), Box<dyn Error>> {
             "{acked}"
         );
         assert_eq!(acked["fully_acked"].as_bool(), Some(true), "{acked}");
+        assert_eq!(field_str(&acked, "delivery_status"), "delivered", "{acked}");
     }
 
-    let events = client_json(&http, &client, Method::GET, &poll_path, None).await?;
+    let acked = client_json(
+        &http,
+        &client,
+        Method::POST,
+        &poll_path,
+        Some(&json!({ "ack": [jti], "returnImmediately": true })),
+    )
+    .await?;
     assert!(
-        !events.as_array().is_some_and(|items| items
-            .iter()
-            .any(|item| item["jti"].as_str() == Some(jti.as_str()))),
-        "acknowledged event remained pollable: {events}"
+        acked["sets"]
+            .as_object()
+            .is_some_and(serde_json::Map::is_empty),
+        "{acked}"
     );
+
+    let events = client_json(&http, &client, Method::GET, &poll_path, None).await?;
+    assert!(events.as_array().is_some_and(Vec::is_empty), "{events}");
     let swept = client_dev_json(&http, &admin, "ssf_sweep", &client.id).await?;
     assert!(contains_jti(&swept, "deleted", &jti), "{swept}");
     assert!(!contains_jti(&swept, "remaining", &jti), "{swept}");
@@ -333,6 +456,7 @@ async fn test_atomic_client_update_preserves_stream_and_event_state() -> Result<
     let created_at = field_i64(&before["receiver"], "created_at");
     let jti = new_jti("atomic");
     emit_event(&http, &admin, &client.id, "before update", &jti).await?;
+    wait_for_event(&http, &admin, &jti, |event| event["set_token"].is_string()).await?;
     let ack_path = format!("poll/{}/ack", client.id);
     client_json(
         &http,
@@ -373,6 +497,7 @@ async fn test_atomic_client_update_preserves_stream_and_event_state() -> Result<
         SINGLE_STREAM_MASK,
         "{persisted}"
     );
+    assert_eq!(field_str(&persisted, "delivery_status"), "delivered");
     cleanup(&http, &admin, &client).await
 }
 
@@ -390,11 +515,8 @@ async fn test_stream_disable_cleanup_and_recreate() -> Result<(), Box<dyn Error>
     let persisted = event_state(&http, &admin, &old_jti).await?;
     assert_eq!(field_i64(&persisted, "expected_mask"), 0, "{persisted}");
     assert_eq!(field_i64(&persisted, "ack_mask"), 0, "{persisted}");
-    assert_eq!(
-        persisted["fully_acked"].as_bool(),
-        Some(true),
-        "{persisted}"
-    );
+    assert_eq!(field_str(&persisted, "delivery_status"), "dropped");
+    assert_eq!(persisted["fully_acked"].as_bool(), Some(false));
     let swept = client_dev_json(&http, &admin, "ssf_sweep", &client.id).await?;
     assert!(contains_jti(&swept, "deleted", &old_jti), "{swept}");
 
@@ -411,7 +533,7 @@ async fn test_stream_disable_cleanup_and_recreate() -> Result<(), Box<dyn Error>
 }
 
 #[tokio::test]
-async fn test_dev_push_receiver_and_retry() -> Result<(), Box<dyn Error>> {
+async fn test_dev_push_receiver_authentication() -> Result<(), Box<dyn Error>> {
     let http = reqwest::Client::new();
     let admin = get_auth_headers().await?;
     let client = new_client("SSF dev push receiver").await?;
@@ -431,7 +553,7 @@ async fn test_dev_push_receiver_and_retry() -> Result<(), Box<dyn Error>> {
     let _ = fs::remove_file(&target_file).await;
     let payload = "diagnostic-push-payload";
     let res = post_dev_push(&http, &client, payload).await?;
-    expect_status!(res, 200, "DEV SSF push receiver");
+    expect_status!(res, 202, "DEV SSF push receiver");
 
     let wrong_client = TestClient {
         id: client.id.clone(),
@@ -440,11 +562,7 @@ async fn test_dev_push_receiver_and_retry() -> Result<(), Box<dyn Error>> {
     let res = post_dev_push(&http, &wrong_client, "must-not-be-written").await?;
     expect_status!(res, 401, "DEV SSF push with wrong client secret");
 
-    let contents = fs::read_to_string(&target_file).await?;
-    let records = contents
-        .lines()
-        .map(serde_json::from_str::<Value>)
-        .collect::<Result<Vec<_>, _>>()?;
+    let records = read_push_records(&client.id).await?;
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(
         field_str(&records[0], "client_id"),
@@ -460,18 +578,167 @@ async fn test_dev_push_receiver_and_retry() -> Result<(), Box<dyn Error>> {
     assert!(field_i64(&records[0], "received_at") > 0, "{records:?}");
     assert!(records[0].get("authorization").is_none(), "{records:?}");
 
+    cleanup(&http, &admin, &client).await?;
+    fs::remove_file(target_file).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_push_delivery_and_retry() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let client = new_client("SSF push delivery").await?;
+    configure_stream(
+        &http,
+        &admin,
+        &client,
+        Some(stream_config(
+            "http://127.0.0.1:1/unreachable",
+            true,
+            &client.secret,
+        )),
+    )
+    .await?;
+    let target_file = push_target_file(&client.id);
+    let _ = fs::remove_file(&target_file).await;
+
+    let jti = new_jti("push-retry");
+    emit_event(&http, &admin, &client.id, "push subject", &jti).await?;
+    let failed = wait_for_event(&http, &admin, &jti, |event| {
+        field_i64(event, "delivery_attempts") >= 1 && field_i64(event, "ack_mask") == 0
+    })
+    .await?;
+    assert_eq!(field_str(&failed, "delivery_status"), "pending");
+    let token = field_str(&failed, "set_token").to_string();
+    wait_for_actor(&http, &admin, &client.id, |actor| {
+        actor["network_requests"]
+            .as_array()
+            .is_some_and(|requests| !requests.is_empty())
+    })
+    .await?;
+
+    let push_url = dev_push_url(&client.id);
+    configure_stream(
+        &http,
+        &admin,
+        &client,
+        Some(stream_config(&push_url, true, &client.secret)),
+    )
+    .await?;
     let retry = client_dev_json(&http, &admin, "ssf_retry", &client.id).await?;
     assert_eq!(retry["stream_refreshed"].as_bool(), Some(true), "{retry}");
-    assert_eq!(
-        field_str(&retry["stream"], "client_id"),
-        client.id.as_str(),
-        "{retry}"
-    );
     assert_eq!(retry["retry_interval"].as_i64(), Some(30), "{retry}");
+
+    let records = wait_for_push_records(&client.id, 1).await?;
+    let delivered_token = field_str(&records[0], "payload");
+    assert_eq!(delivered_token, token, "retry changed the signed SET");
+    let (header, claims) = decode_set(delivered_token)?;
+    assert_eq!(header["typ"], "secevent+jwt", "{header}");
+    assert_eq!(claims["jti"], jti.as_str(), "{claims}");
+    assert_eq!(claims["aud"], client.id.as_str(), "{claims}");
+    assert_eq!(claims["sub_id"]["id"], "push subject", "{claims}");
+
+    let delivered = wait_for_event(&http, &admin, &jti, |event| {
+        field_str(event, "delivery_status") == "delivered"
+            && field_i64(event, "ack_mask") == SINGLE_STREAM_MASK
+    })
+    .await?;
+    assert_eq!(field_str(&delivered, "set_token"), token);
+    assert_eq!(field_i64(&delivered, "next_attempt_at"), 0);
+    assert!(delivered["last_error"].is_null());
+    let actor = client_dev_json(&http, &admin, "ssf_actor", &client.id).await?;
+    assert!(
+        actor["network_requests"]
+            .as_array()
+            .is_some_and(|requests| {
+                requests.len() >= 2
+                    && requests.iter().any(|request| {
+                        request["jti"].as_str() == Some(jti.as_str())
+                            && request["status"].as_u64() == Some(202)
+                    })
+            }),
+        "missing successful push request: {actor}"
+    );
 
     cleanup(&http, &admin, &client).await?;
     fs::remove_file(target_file).await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn test_push_permanent_failure_drops_event() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let client = new_client("SSF push permanent failure").await?;
+    let wrong_secret = "x".repeat(64);
+    configure_stream(
+        &http,
+        &admin,
+        &client,
+        Some(stream_config(
+            &dev_push_url(&client.id),
+            true,
+            &wrong_secret,
+        )),
+    )
+    .await?;
+    let target_file = push_target_file(&client.id);
+    let _ = fs::remove_file(&target_file).await;
+
+    let jti = new_jti("push-permanent");
+    emit_event(&http, &admin, &client.id, "permanent subject", &jti).await?;
+    let dropped = wait_for_event(&http, &admin, &jti, |event| {
+        field_str(event, "delivery_status") == "dropped"
+    })
+    .await?;
+    assert_eq!(field_i64(&dropped, "delivery_attempts"), 1, "{dropped}");
+    assert_eq!(dropped["fully_acked"].as_bool(), Some(false), "{dropped}");
+    assert!(read_push_records(&client.id).await?.is_empty());
+    let swept = client_dev_json(&http, &admin, "ssf_sweep", &client.id).await?;
+    assert!(contains_jti(&swept, "deleted", &jti), "{swept}");
+
+    cleanup(&http, &admin, &client).await
+}
+
+#[tokio::test]
+async fn test_poll_set_errors_drop_event() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let client = new_client("SSF poll errors").await?;
+    create_stream(&http, &admin, &client, false).await?;
+    let jti = new_jti("poll-error");
+    emit_event(&http, &admin, &client.id, "error subject", &jti).await?;
+    wait_for_event(&http, &admin, &jti, |event| event["set_token"].is_string()).await?;
+
+    let mut errors = serde_json::Map::new();
+    errors.insert(
+        jti.clone(),
+        json!({ "err": "invalid_key", "description": "bad signature" }),
+    );
+    let mut headers = client_headers(&client)?;
+    headers.insert(CONTENT_LANGUAGE, HeaderValue::from_static("en-US"));
+    let res = ssf_request(
+        &http,
+        &headers,
+        Method::POST,
+        &format!("poll/{}", client.id),
+        Some(&json!({
+            "setErrs": errors,
+            "returnImmediately": true
+        })),
+    )
+    .await?;
+    expect_status!(res, 200, "poll setErrs");
+
+    let dropped = wait_for_event(&http, &admin, &jti, |event| {
+        field_str(event, "delivery_status") == "dropped"
+    })
+    .await?;
+    assert!(field_str(&dropped, "last_error").contains("invalid_key"));
+    assert_eq!(dropped["fully_acked"].as_bool(), Some(false));
+    let swept = client_dev_json(&http, &admin, "ssf_sweep", &client.id).await?;
+    assert!(contains_jti(&swept, "deleted", &jti), "{swept}");
+    cleanup(&http, &admin, &client).await
 }
 
 #[tokio::test]

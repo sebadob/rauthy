@@ -182,8 +182,12 @@ RETURNING *"
             r"
 UPDATE ssf_events
 SET expected_mask = expected_mask & ~CAST($1 AS BIGINT),
-    ack_mask = ack_mask & ~CAST($1 AS BIGINT)
-WHERE client_id = $2"
+    ack_mask = ack_mask & ~CAST($1 AS BIGINT),
+    delivery_status = 2,
+    next_attempt_at = 0,
+    last_error = COALESCE(last_error, 'SSF stream removed')
+WHERE client_id = $2
+  AND delivery_status = 0"
         );
         let delete_sql = sql!("DELETE FROM ssf_streams WHERE client_id = $1");
 
