@@ -1,6 +1,6 @@
 fn main() {
     println!(
         "cargo::rustc-env=BUILD_TIME={}",
-        chrono::Utc::now().timestamp()
+        jiff::Timestamp::now().as_second()
     );
 }

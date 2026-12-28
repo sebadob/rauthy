@@ -10,16 +10,18 @@ use crate::migration::bootstrap::generated_secrets;
 use crate::secrets::RauthySecrets;
 use crate::vault_config::VaultConfig;
 use crate::{ListenScheme, UdsPermissions};
-use chrono::{DateTime, Utc};
 use croner::Cron;
 use croner::errors::CronError;
 use croner::parser::{CronParser, Seconds, Year};
 use cryptr::EncKeys;
 use hiqlite::NodeConfig;
-use jiff::ZonedDateTime;
+use jiff::fmt::strtime;
+use jiff::{Timestamp, ZonedDateTime};
 use rauthy_common::constants::{CookieMode, DEFAULT_CONFIG_PATH};
+use rauthy_common::language::Language;
 use rauthy_common::logging::LogLevelAccess;
 use rauthy_common::regex::{RE_LINUX_USERNAME, RE_PREFERRED_USERNAME, RE_RESOURCE};
+use rauthy_common::time_zones::find_time_zone;
 use rauthy_common::utils::{base64_encode, get_rand};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use regex::Regex;
@@ -5131,12 +5133,7 @@ impl Vars {
 
         self.validate_smtp();
 
-        if let Err(err) = chrono_tz::Tz::from_str(&self.email.tz_fmt.tz_fallback) {
-            panic!(
-                "Invalid time zone for `email.tz_fmt.tz_fallback` '{}': {err}",
-                self.email.tz_fmt.tz_fallback
-            );
-        }
+        self.email.tz_fmt.validate();
 
         if self.events.matrix_user_id.is_some() {
             if self.events.matrix_room_id.is_none() {
@@ -5583,6 +5580,50 @@ pub struct VarsEmailTzFmt {
     pub tz_fallback: Cow<'static, str>,
 }
 
+impl VarsEmailTzFmt {
+    #[must_use]
+    pub fn format(&self, lang: Language) -> &str {
+        match lang {
+            Language::Cs => &self.cs,
+            Language::De => &self.de,
+            Language::En => &self.en,
+            Language::Es => &self.es,
+            Language::Fr => &self.fr,
+            Language::It => &self.it,
+            Language::Ja => &self.ja,
+            Language::Ko => &self.ko,
+            Language::Nb => &self.no,
+            Language::Nl => &self.nl,
+            Language::Pl => &self.pl,
+            Language::Pt => &self.pt,
+            Language::Ru => &self.ru,
+            Language::Uk => &self.uk,
+            Language::ZhHans => &self.zhhans,
+        }
+    }
+
+    /// # Panics
+    ///
+    /// If `tz_fallback` is not a known time zone, or a format has an unknown specifier. Rendering a
+    /// timestamp in an email relies on both.
+    fn validate(&self) {
+        let Some(tz) = find_time_zone(&self.tz_fallback) else {
+            panic!(
+                "Invalid time zone for `email.tz_fmt.tz_fallback` '{}'",
+                self.tz_fallback
+            );
+        };
+        let now = Timestamp::now().to_zoned_datetime(tz);
+
+        for lang in Language::as_iter() {
+            let fmt = self.format(lang);
+            if let Err(err) = strtime::format(fmt, &now) {
+                panic!("Invalid time format in `email.tz_fmt` for {lang:?} '{fmt}': {err}");
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct VarsEncryption {
     pub key_active: String,
@@ -5847,11 +5888,7 @@ impl VarsLifetimes {
     /// of 500 s on; below it the duration moves `nbf` to, or before, `iat`, which makes the refresh
     /// token valid at its own issuance.
     #[must_use]
-    pub fn refresh_token_nbf(
-        &self,
-        iat: DateTime<Utc>,
-        access_lifetime: Duration,
-    ) -> DateTime<Utc> {
+    pub fn refresh_token_nbf(&self, iat: Timestamp, access_lifetime: Duration) -> Timestamp {
         let from_access_exp = iat.add(access_lifetime).sub(self.refresh_nbf_skew_duration);
         let from_iat = iat.add(Duration::from_secs(
             access_lifetime.as_secs() * u64::from(self.refresh_nbf_skew_percent) / 100,
@@ -6931,6 +6968,14 @@ url = 'https://consent.example.com'
     }
 
     #[test]
+    #[should_panic(expected = "Invalid time format in `email.tz_fmt` for De '%d.%m.%Y %v'")]
+    fn used_after_db_init_invalid_tz_fmt() {
+        let mut vars = Vars::default();
+        vars.email.tz_fmt.de = "%d.%m.%Y %v".into();
+        vars.validate_used_after_db_init();
+    }
+
+    #[test]
     #[should_panic(expected = "`events.matrix_room_id` is not")]
     fn used_after_db_init_matrix_missing_room() {
         let mut vars = Vars::default();
@@ -7485,7 +7530,7 @@ default_scopes = ['profile']
         let mut lifetimes = Vars::default().lifetimes;
         lifetimes.refresh_nbf_skew_duration = Duration::from_secs(150);
         lifetimes.refresh_nbf_skew_percent = 70;
-        let iat = DateTime::from_timestamp(1_700_000_000, 0).expect("a valid timestamp");
+        let iat = Timestamp::from_second(1_700_000_000).expect("a valid timestamp");
 
         // `access_token_lifetime` -> the `nbf` distance from `iat`: the percentage wins above
         // 500 s, the duration below it, and below a lifetime of 150 s the `nbf` ends up before
@@ -7502,7 +7547,7 @@ default_scopes = ['profile']
         ] {
             let nbf = lifetimes.refresh_token_nbf(iat, Duration::from_secs(lifetime));
             assert_eq!(
-                nbf.timestamp() - iat.timestamp(),
+                nbf.as_second() - iat.as_second(),
                 offset,
                 "lifetime {lifetime}"
             );
@@ -7514,12 +7559,12 @@ default_scopes = ['profile']
         let mut lifetimes = Vars::default().lifetimes;
         lifetimes.refresh_nbf_skew_duration = Duration::from_secs(150);
         lifetimes.refresh_nbf_skew_percent = 70;
-        let iat = DateTime::from_timestamp(1_700_000_000, 0).expect("a valid timestamp");
+        let iat = Timestamp::from_second(1_700_000_000).expect("a valid timestamp");
 
         let mut prev = -1_000_000_i64;
         for lifetime in 10_u64..=86_400 {
             let nbf = lifetimes.refresh_token_nbf(iat, Duration::from_secs(lifetime));
-            let offset = nbf.timestamp() - iat.timestamp();
+            let offset = nbf.as_second() - iat.as_second();
             assert!(
                 offset <= i64::try_from(lifetime).expect("lifetime in range"),
                 "the refresh token must become valid before its access token expires: {lifetime}"

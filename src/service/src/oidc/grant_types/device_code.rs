@@ -2,7 +2,7 @@ use crate::token_set::{
     AuthCodeFlow, AuthTime, ConsentCheck, DeviceCodeFlow, TokenNonce, TokenScopes, TokenSet,
 };
 use actix_web::HttpResponse;
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::oidc::{OAuth2ErrorResponse, OAuth2ErrorTypeResponse, TokenRequest};
 use rauthy_common::utils::new_store_id;
 use rauthy_data::entity::clients::Client;
@@ -88,9 +88,11 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
     // Check last_poll and make sure interval is being respected.
     // We allow it to be 500ms shorter than specified to not get into
     // possible problems with slightly inaccurate client implementations.
-    let now = Utc::now();
+    let now = Timestamp::now();
     let interval = RauthyConfig::get().vars.device_grant.poll_interval;
-    let poll_thres = now.sub(interval).add(chrono::Duration::milliseconds(100));
+    let poll_thres = now
+        .sub(interval)
+        .add(jiff::SignedDuration::from_millis(100));
     if poll_thres < code.last_poll {
         warn!("device does not respect the poll interval");
         code.warnings += 1;
@@ -193,7 +195,7 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
             id: id.clone(),
             client_id: code.client_id,
             user_id: Some(user.id.clone()),
-            created: now.timestamp(),
+            created: now.as_second(),
             access_exp,
             refresh_exp,
             peer_ip: peer_ip.to_string(),

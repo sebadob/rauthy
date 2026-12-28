@@ -1,7 +1,7 @@
 use crate::database::{Cache, DB};
 use crate::entity::browser_id::BrowserId;
 use crate::entity::sessions::Session;
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_common::utils::get_rand;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
@@ -28,9 +28,9 @@ impl ResidentKeyToken {
     pub async fn new(session_id: String, browser_id: BrowserId) -> Result<Self, ErrorResponse> {
         let slf = Self {
             code: get_rand(Self::LEN),
-            exp: Utc::now()
-                .add(chrono::Duration::seconds(Self::TTL_SECS))
-                .timestamp(),
+            exp: Timestamp::now()
+                .add(jiff::SignedDuration::from_secs(Self::TTL_SECS))
+                .as_second(),
             session_id,
             browser_id: browser_id.as_str().unwrap_or_default().to_string(),
         };
@@ -69,7 +69,7 @@ impl ResidentKeyToken {
             ));
         };
 
-        if slf.exp < Utc::now().timestamp() {
+        if slf.exp < Timestamp::now().as_second() {
             return Err(ErrorResponse::new(
                 ErrorResponseType::Forbidden,
                 "Resident Key has expired",

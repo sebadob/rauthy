@@ -1,7 +1,7 @@
 use actix_web::http::StatusCode;
 use actix_web::http::header::{HeaderName, HeaderValue, LOCATION};
 use actix_web::{HttpRequest, HttpResponse};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::forward_auth::{ForwardAuthCallbackParams, ForwardAuthParams};
 use rauthy_common::constants::TRUSTED_PROXIES;
 use rauthy_common::sha256;
@@ -133,7 +133,7 @@ pub async fn get_forward_auth_client(
     let mut session = session.unwrap().inner;
 
     // we don't have the middleware auto-updater for last_seen at this point
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
     if session.last_seen < now - 10 {
         session.touch_last_seen().await?;
     }
@@ -267,7 +267,7 @@ pub async fn get_forward_auth_client_callback(
             "The internal `state` binding is missing",
         ));
     }
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
     if auth_code.exp < now {
         return Err(ErrorResponse::new(
             ErrorResponseType::BadRequest,
@@ -307,7 +307,7 @@ pub async fn get_forward_auth_client_callback(
         session.roles = Some(user.roles);
         session.groups = user.groups;
     }
-    session.last_seen = Utc::now().timestamp();
+    session.last_seen = Timestamp::now().as_second();
     session.upsert().await?;
 
     let fwd_session = ForwardAuthSession {

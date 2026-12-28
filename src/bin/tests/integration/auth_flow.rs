@@ -9,8 +9,8 @@ use crate::common::{
 use crate::{expect_status, expect_status_json};
 use actix_web::{App, HttpResponse, HttpServer, http, web};
 use aws_lc_rs::{digest, signature};
-use chrono::Utc;
 use ed25519_compact::Noise;
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use rauthy_api_types::clients::{ClientResponse, NewClientRequest, UpdateClientRequest};
 use rauthy_api_types::generic::KeepAliveResponse;
@@ -387,7 +387,7 @@ async fn test_keep_alive_beats_for_the_login_page() -> Result<(), Box<dyn Error>
     let headers = cookie_csrf_headers_from_res(res).await?;
 
     let first = keep_alive_deadline(&client, &url_keep_alive, headers.clone()).await?;
-    let delta = first - Utc::now().timestamp();
+    let delta = first - Timestamp::now().as_second();
     assert!(delta > 60, "the deadline has to be in the future: {delta}");
     assert!(
         delta < 24 * 3600,
@@ -407,7 +407,7 @@ async fn test_keep_alive_beats_for_the_login_page() -> Result<(), Box<dyn Error>
     let (auth_headers, _ts) = session_headers().await;
     let auth = keep_alive_deadline(&client, &url_keep_alive, auth_headers).await?;
     assert!(
-        auth > Utc::now().timestamp(),
+        auth > Timestamp::now().as_second(),
         "an Auth session must answer a deadline: {auth}"
     );
 
@@ -994,7 +994,7 @@ async fn test_concurrent_logins() -> Result<(), Box<dyn Error>> {
 
 #[tokio::test]
 async fn test_password_flow() -> Result<(), Box<dyn Error>> {
-    let before = Utc::now().timestamp();
+    let before = Timestamp::now().as_second();
 
     let url = format!("{}/oidc/token", get_backend_url());
     let mut body = TokenRequest {
@@ -1045,7 +1045,7 @@ async fn test_password_flow() -> Result<(), Box<dyn Error>> {
     // make sure `auth_time` is handled properly
     let auth_time_refresh = auth_time_from_token(ts.refresh_token.as_ref().unwrap());
     assert!(before <= auth_time_refresh);
-    assert!(auth_time_refresh <= Utc::now().timestamp());
+    assert!(auth_time_refresh <= Timestamp::now().as_second());
 
     let auth_time_orig = auth_time_from_token(ts.id_token.as_ref().unwrap());
     assert_eq!(auth_time_refresh, auth_time_orig);
@@ -1210,7 +1210,7 @@ async fn test_dpop() -> Result<(), Box<dyn Error>> {
         jti: "-BwC3ESc6acc2lTc".to_string(),
         htm: http::Method::POST.to_string(),
         htu: DPOP_TOKEN_ENDPOINT.get().unwrap().clone(),
-        iat: Utc::now().timestamp(),
+        iat: Timestamp::now().as_second(),
         // ath: None,
         nonce: None,
     };

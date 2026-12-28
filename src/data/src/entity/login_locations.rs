@@ -7,8 +7,8 @@ use crate::events::event::Event;
 use crate::ipgeo::get_location;
 use actix_web::HttpRequest;
 use actix_web::http::header::USER_AGENT;
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_derive::FromPgRow;
@@ -35,7 +35,7 @@ impl LoginLocation {
         user_agent: String,
         location: Option<String>,
     ) -> Result<Self, ErrorResponse> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let ip = ip.to_string();
         let browser_id = browser_id.inner().unwrap_or_default();
 
@@ -125,7 +125,7 @@ SELECT * FROM login_locations WHERE user_id = $1 AND ip = $2"
         ip_new: IpAddr,
         location: Option<String>,
     ) -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let ip = ip_new.to_string();
 
         let sql = sql!(
@@ -154,7 +154,7 @@ WHERE user_id = $4 AND browser_id = $5"
     }
 
     pub async fn update_by_ip(self, location: Option<String>) -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let sql = sql!(
             r"
 UPDATE login_locations

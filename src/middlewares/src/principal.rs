@@ -1,7 +1,7 @@
 use actix_web::dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready};
 use actix_web::{Error, HttpMessage, http};
-use chrono::Utc;
 use futures::future::LocalBoxFuture;
+use jiff::Timestamp;
 use rauthy_common::constants::{COOKIE_SESSION, TOKEN_API_KEY};
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_data::api_cookie::ApiCookie;
@@ -125,7 +125,7 @@ async fn get_session_from_cookie(req: &ServiceRequest) -> Result<Option<Session>
                 remote_ip,
                 req.path(),
             ) {
-                let now = Utc::now().timestamp();
+                let now = Timestamp::now().as_second();
                 // only update the last_seen, if it is older than 10 seconds
                 if session.last_seen < now - 10 {
                     session.touch_last_seen().await?;

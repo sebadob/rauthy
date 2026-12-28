@@ -1,6 +1,6 @@
 use crate::common::{get_auth_headers, get_backend_url};
 use crate::{expect_status, expect_status_json};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::api_keys::{AccessGroup, AccessRights, ApiKeyAccess, ApiKeyRequest};
 use rauthy_api_types::groups::GroupRequest;
 use rauthy_common::utils::get_rand;
@@ -212,7 +212,9 @@ async fn test_api_keys() -> Result<(), Box<dyn Error>> {
     expect_status!(res, 403);
 
     // let our key expire
-    let exp_ts = Utc::now().sub(chrono::Duration::seconds(1)).timestamp();
+    let exp_ts = Timestamp::now()
+        .sub(jiff::SignedDuration::from_secs(1))
+        .as_second();
     payload.exp = Some(exp_ts);
     let res = client
         .put(&url_put)

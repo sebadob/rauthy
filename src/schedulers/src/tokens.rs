@@ -1,5 +1,5 @@
-use chrono::Utc;
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::DB;
 use std::time::Duration;
@@ -21,7 +21,7 @@ pub async fn refresh_tokens_cleanup() {
 
         debug!("Running refresh_tokens_cleanup scheduler");
 
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let sql = "DELETE FROM refresh_tokens WHERE exp < $1";
 
         if is_hiqlite() {

@@ -1,5 +1,5 @@
-use chrono::Utc;
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::DB;
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -22,9 +22,9 @@ pub async fn events_cleanup() {
 
         debug!("Running events_cleanup scheduler");
 
-        let threshold = Utc::now()
+        let threshold = Timestamp::now()
             .sub(RauthyConfig::get().vars.events.cleanup_threshold)
-            .timestamp_millis();
+            .as_millisecond();
 
         let sql = "DELETE FROM events WHERE timestamp < $1";
         if is_hiqlite() {

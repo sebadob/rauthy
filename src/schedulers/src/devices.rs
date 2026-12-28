@@ -1,5 +1,5 @@
-use chrono::Utc;
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::DB;
 use std::ops::Sub;
@@ -22,7 +22,9 @@ pub async fn devices_cleanup() {
 
         debug!("Running devices_cleanup scheduler");
 
-        let threshold = Utc::now().sub(chrono::Duration::days(1)).timestamp();
+        let threshold = Timestamp::now()
+            .sub(jiff::SignedDuration::from_hours(24))
+            .as_second();
         let sql = r"
 DELETE FROM devices
 WHERE access_exp < $1

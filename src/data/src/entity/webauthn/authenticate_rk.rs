@@ -9,7 +9,7 @@ use crate::entity::webauthn::rk_token::ResidentKeyToken;
 use crate::entity::webauthn::verify_attestation;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::HttpRequest;
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::users::WebauthnAuthStartResponse;
 use rauthy_common::utils::get_rand;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -179,7 +179,7 @@ pub async fn auth_finish_discover(
             LoginLocation::spawn_background_check(user.clone(), req, browser_id.clone())?;
 
             if auth_result.needs_update() {
-                let now = Utc::now().timestamp();
+                let now = Timestamp::now().as_second();
                 let mut pk = pk_entity.get_pk();
                 if pk.update_credential(&auth_result) == Some(true) {
                     pk_entity.passkey = serde_json::to_string(&pk)?;

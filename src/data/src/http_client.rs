@@ -289,7 +289,7 @@ impl GuardedFetcher {
         let too_many = || {
             warn!("Too many concurrent {label} lookups, rejecting {url}");
             ErrorResponse::new(
-                ErrorResponseType::ServiceUnavailable(chrono::Utc::now().timestamp() + 1),
+                ErrorResponseType::ServiceUnavailable(jiff::Timestamp::now().as_second() + 1),
                 format!("too many concurrent {label} lookups"),
             )
         };

@@ -127,7 +127,7 @@ pub fn default_file_path(data_dir: &str) -> String {
 /// timestamps so a shared volume mounted on multiple hosts compares the same
 /// instant regardless of local time zone.
 fn now_utc() -> i64 {
-    chrono::Utc::now().timestamp()
+    jiff::Timestamp::now().as_second()
 }
 
 fn is_expired(deadline: i64, now: i64) -> bool {

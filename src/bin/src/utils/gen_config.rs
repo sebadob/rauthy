@@ -2,11 +2,11 @@ use crate::cli_args::ArgsGenConfig;
 use crate::utils::StdError;
 use crate::utils::stdin::{PromptPassword, read_line_stdin, read_line_stdin_yes};
 use argon2::{Algorithm, Argon2, PasswordHasher, Version};
-use chrono::Utc;
 use cidr::IpCidr;
 use colored::Colorize;
 use cryptr::EncKeys;
 use cryptr::utils::secure_random_alnum;
+use jiff::Timestamp;
 use std::fmt::{Display, Formatter};
 use std::path::PathBuf;
 use tokio::fs;
@@ -295,7 +295,8 @@ smtp_from = '{}'"#,
             self.smtp_url, self.smtp_username, self.smtp_password, self.smtp_from
         )?;
 
-        let keys = EncKeys::generate_with_id(Utc::now().date_naive().to_string()).unwrap();
+        let keys =
+            EncKeys::generate_with_id(Timestamp::now().strftime("%Y-%m-%d").to_string()).unwrap();
         let keys_b64 = keys.keys_as_b64_vec();
         writeln!(
             f,

@@ -1,5 +1,5 @@
 use crate::database::{Cache, DB};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -9,12 +9,12 @@ use std::time::Duration;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct IpBlacklist {
     pub ip: String,
-    pub exp: DateTime<Utc>,
+    pub exp: Timestamp,
 }
 
 impl IpBlacklist {
     pub async fn put(ip: String, ttl: Duration) -> Result<(), ErrorResponse> {
-        let exp = Utc::now().add(ttl);
+        let exp = Timestamp::now().add(ttl);
         let slf = Self {
             ip: ip.clone(),
             exp,

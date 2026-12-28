@@ -3,9 +3,9 @@ use crate::entity::password::PasswordPolicy;
 use crate::entity::users::User;
 use crate::fido_mds::mds_entry::MdsEntrySimple;
 use crate::rauthy_config::RauthyConfig;
-use chrono::Utc;
 use hiqlite::Params;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_api_types::users::PasskeyResponse;
 use rauthy_common::constants::IDX_WEBAUTHN;
 use rauthy_common::is_hiqlite;
@@ -66,7 +66,7 @@ impl PasskeyEntity {
     ) -> Result<(), ErrorResponse> {
         // json, because bincode does not support deserialize from any, which would be the case here
         let passkey = serde_json::to_string(&pk)?;
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
 
         let entity = Self {
             user_id,
@@ -197,9 +197,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
             if let Some(valid_days) = policy.valid_days {
                 if user.password.is_some() {
                     user.password_expires = Some(
-                        Utc::now()
-                            .add(chrono::Duration::days(i64::from(valid_days)))
-                            .timestamp(),
+                        Timestamp::now()
+                            .add(jiff::SignedDuration::from_hours(i64::from(valid_days) * 24))
+                            .as_second(),
                     );
                 } else {
                     user.password_expires = None;

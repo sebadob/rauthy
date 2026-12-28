@@ -5,7 +5,7 @@ use crate::token_set::{
 };
 use actix_web::HttpRequest;
 use actix_web::http::header::{HeaderName, HeaderValue};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::oidc::GrantType;
 use rauthy_common::constants::REFRESH_TOKEN_VALIDATION_LEN;
 use rauthy_data::acr::Acr;
@@ -218,7 +218,7 @@ async fn rotate_refresh_token(
 
     // Both kinds of refresh tokens are kept until their replacement exists, to fence the rotation.
     // A failed row check is permanent for the token -> it is deleted.
-    let now_plus_skew = Utc::now().add(clock_skew).timestamp();
+    let now_plus_skew = Timestamp::now().add(clock_skew).as_second();
     let (rt_scope, session_id, source) = if let Some(device_id) = claims.common.did {
         let mut rt = RefreshTokenDevice::find_opt(validation_str)
             .await?
@@ -287,7 +287,7 @@ async fn rotate_refresh_token(
         // update skips a device whose refresh tokens have been revoked since `find_opt`, and the
         // refresh stops there. How a revocation interleaves with each step of this refresh is
         // drawn at `DeviceEntity::delete_refresh_tokens`.
-        let (access_exp, refresh_exp) = DeviceEntity::expiries(&client, Utc::now());
+        let (access_exp, refresh_exp) = DeviceEntity::expiries(&client, Timestamp::now());
         if !DeviceEntity::update_exp(device_id, access_exp, refresh_exp).await? {
             if let Err(err) = rt.delete().await {
                 error!(?err, "deleting the refresh token of a revoked device");

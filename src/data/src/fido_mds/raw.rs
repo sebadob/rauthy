@@ -12,6 +12,8 @@ use crate::fido_mds::masks::{
     AttachmentHintMask, AttestationTypeMask, KeyProtectionMask, MdsCertLevel,
 };
 use crate::fido_mds::mds_entry::MdsEntry;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use rauthy_common::utils::{base64_decode, base64_url_no_pad_decode};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::Deserialize;
@@ -68,8 +70,9 @@ fn is_terminal_bad(status: &str) -> bool {
 
 /// The `nextUpdate` field is a plain `YYYY-MM-DD` date, taken at midnight UTC.
 fn next_update_ts(date: &str) -> Result<i64, ErrorResponse> {
-    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
-        .map(|d| d.and_time(chrono::NaiveTime::MIN).and_utc().timestamp())
+    Date::strptime("%Y-%m-%d", date)
+        .and_then(|d| d.to_zoned_datetime(TimeZone::UTC))
+        .map(|dt| dt.timestamp().as_second())
         .map_err(|err| {
             ErrorResponse::new(
                 ErrorResponseType::BadRequest,

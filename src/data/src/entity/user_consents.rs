@@ -7,8 +7,8 @@ use crate::events::event::Event;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::HttpRequest;
 use actix_web::http::header;
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql};
+use jiff::Timestamp;
 use rauthy_api_types::users::UserConsentResponse;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::real_ip_from_req;
@@ -506,7 +506,7 @@ impl PendingConsent {
     pub async fn upsert(&self, user: &User, req: &HttpRequest) -> Result<(), ErrorResponse> {
         let resource = resource_key(self.resource.as_deref());
         let scopes = self.scopes.join(",");
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let ip = real_ip_from_req(req)?;
         let ip_str = ip.to_string();
         let user_agent = req

@@ -1,8 +1,8 @@
 use crate::database::{Cache, DB};
 use crate::entity::clients::Client;
 use crate::rauthy_config::RauthyConfig;
-use chrono::{DateTime, Utc};
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_api_types::users::DeviceResponse;
 use rauthy_common::constants::DEVICE_KEY_LENGTH;
 use rauthy_common::is_hiqlite;
@@ -67,16 +67,16 @@ impl DeviceEntity {
     /// `client`, on the initial grant and on each refresh. Each of them is the `exp` of the token
     /// issued at `now`: the refresh token's lifetime runs from the access token's `exp`.
     #[must_use]
-    pub fn expiries(client: &Client, now: DateTime<Utc>) -> (i64, Option<i64>) {
-        let access_exp = now.add(chrono::Duration::seconds(i64::from(
+    pub fn expiries(client: &Client, now: Timestamp) -> (i64, Option<i64>) {
+        let access_exp = now.add(jiff::SignedDuration::from_secs(i64::from(
             client.access_token_lifetime,
         )));
         let refresh_exp = client.allow_refresh_token().then(|| {
             access_exp
                 .add(RauthyConfig::get().vars.device_grant.refresh_token_lifetime)
-                .timestamp()
+                .as_second()
         });
-        (access_exp.timestamp(), refresh_exp)
+        (access_exp.as_second(), refresh_exp)
     }
 
     pub async fn insert(self) -> Result<(), ErrorResponse> {
@@ -148,9 +148,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
 
     /// Deletes all devices where access and refresh token expirations are in the past
     pub async fn delete_expired() -> Result<(), ErrorResponse> {
-        let exp = Utc::now()
-            .sub(chrono::Duration::try_hours(1).unwrap())
-            .timestamp();
+        let exp = Timestamp::now()
+            .sub(jiff::SignedDuration::from_hours(1))
+            .as_second();
 
         let sql = sql!(
             r"
@@ -298,8 +298,8 @@ pub struct DeviceAuthCode {
     /// user will reset the lifetime, which means without the additional
     /// check here, it could be possible that a code lives longer than
     /// allowed.
-    pub exp: DateTime<Utc>,
-    pub last_poll: DateTime<Utc>,
+    pub exp: Timestamp,
+    pub last_poll: Timestamp,
     pub scopes: Option<String>,
     pub nonce: Option<String>,
     // TODO we should probably save it hashed, even though it is only very short-lived
@@ -334,7 +334,7 @@ impl DeviceAuthCode {
         resource: Option<String>,
         device_name: Option<String>,
     ) -> Result<Self, ErrorResponse> {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let ttl = RauthyConfig::get().vars.device_grant.code_lifetime;
         let exp = now.add(ttl);
         let slf = Self {
@@ -385,7 +385,7 @@ impl DeviceAuthCode {
     async fn validate_expiry(slf: Option<Self>) -> Result<Option<Self>, ErrorResponse> {
         match slf {
             Some(slf) => {
-                if slf.exp < Utc::now() {
+                if slf.exp < Timestamp::now() {
                     slf.delete().await?;
                     Ok(None)
                 } else {
@@ -466,7 +466,7 @@ mod tests {
 
     #[test]
     fn test_device_code_is_for_client() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let code = DeviceAuthCode {
             client_id: "client_1".to_string(),
             client_created_micros: Some(1),

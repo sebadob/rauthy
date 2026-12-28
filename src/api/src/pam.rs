@@ -3,7 +3,7 @@ use actix_web::http::header::AUTHORIZATION;
 use actix_web::mime::TEXT_PLAIN;
 use actix_web::web::{Json, Path};
 use actix_web::{HttpRequest, HttpResponse, delete, get, post, put};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::pam::{
     Getent, PamGetentRequest, PamGetentResponse, PamGroupCreateRequest, PamGroupHostsCountResponse,
     PamGroupMembersResponse, PamGroupResponse, PamHostAccessResponse, PamHostCreateRequest,
@@ -1267,7 +1267,7 @@ pub async fn get_validate_user(
             "User ID mismatch",
         ));
     }
-    if token.exp < Utc::now().timestamp() {
+    if token.exp < Timestamp::now().as_second() {
         return Err(ErrorResponse::new(
             ErrorResponseType::Forbidden,
             "Token has expired",

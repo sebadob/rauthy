@@ -1,5 +1,5 @@
-use chrono::Utc;
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::DB;
 use rauthy_data::entity::user_login_states::UserLoginState;
@@ -30,7 +30,9 @@ pub async fn magic_link_cleanup() {
         debug!("Running magic_link_cleanup scheduler");
 
         // allow 300 seconds of clock skew before cleaning up magic links
-        let exp = Utc::now().sub(chrono::Duration::seconds(300)).timestamp();
+        let exp = Timestamp::now()
+            .sub(jiff::SignedDuration::from_secs(300))
+            .as_second();
 
         // Check for expired and unused magic links that are bound to a user which has no password
         // at all. These users should be deleted since they never cared about the (very important)

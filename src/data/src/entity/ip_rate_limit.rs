@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
 use crate::rauthy_config::RauthyConfig;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};
 use std::ops::Add;
@@ -12,7 +12,7 @@ use std::time::Duration;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceIpRateLimit {
     pub ip: String,
-    pub exp: DateTime<Utc>,
+    pub exp: Timestamp,
 }
 
 impl DeviceIpRateLimit {
@@ -22,7 +22,7 @@ impl DeviceIpRateLimit {
             .device_grant
             .rate_limit
             .unwrap_or(Duration::from_secs(1));
-        let limit = Utc::now().add(limit_secs);
+        let limit = Timestamp::now().add(limit_secs);
         DB::hql()
             .put(
                 Cache::IpRateLimit,
@@ -35,7 +35,7 @@ impl DeviceIpRateLimit {
         Ok(())
     }
 
-    pub async fn is_limited(ip: String) -> Result<Option<DateTime<Utc>>, ErrorResponse> {
+    pub async fn is_limited(ip: String) -> Result<Option<Timestamp>, ErrorResponse> {
         let dt = DB::hql().get(Cache::IpRateLimit, ip).await?;
         Ok(dt)
     }

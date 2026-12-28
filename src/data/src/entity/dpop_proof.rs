@@ -3,7 +3,7 @@ use crate::entity::jwk::{JWKSPublicKey, JwkKeyPairAlg};
 use crate::rauthy_config::RauthyConfig;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use actix_web::{HttpRequest, http};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rauthy_common::constants::{DPOP_TOKEN_ENDPOINT, TOKEN_DPOP};
 use rauthy_common::regex::RE_TOKEN_68;
 use rauthy_common::utils::{base64_url_no_pad_decode, get_rand};
@@ -16,7 +16,7 @@ use tracing::error;
 /// A DPoP nonce that only live inside the cache to limit client's DPoP lifetimes
 #[derive(Serialize, Deserialize)]
 pub struct DPoPNonce {
-    pub exp: DateTime<Utc>,
+    pub exp: Timestamp,
     pub value: String,
 }
 
@@ -30,7 +30,7 @@ impl DPoPNonce {
     /// Creates a new DPoP nonce, inserts it into the cache and returns its value.
     pub async fn new_value() -> Result<String, ErrorResponse> {
         let nonce_exp = RauthyConfig::get().vars.dpop.nonce_exp;
-        let exp = Utc::now().add(nonce_exp);
+        let exp = Timestamp::now().add(nonce_exp);
         let slf = Self {
             exp,
             value: get_rand(32),
@@ -64,22 +64,18 @@ impl DPoPNonce {
     pub async fn is_valid(value: String) -> bool {
         let lookup: Result<Option<Self>, hiqlite::Error> =
             DB::hql().get(Cache::DPoPNonce, value.as_str()).await;
-        Self::accepts(&value, lookup, Utc::now())
+        Self::accepts(&value, lookup, Timestamp::now())
     }
 
     /// A nonce handed out must stay valid long enough for the client's retry.
-    fn expires_soon(exp: DateTime<Utc>, now: DateTime<Utc>) -> bool {
-        exp < now.add(chrono::Duration::seconds(15))
+    fn expires_soon(exp: Timestamp, now: Timestamp) -> bool {
+        exp < now.add(jiff::SignedDuration::from_secs(15))
     }
 
     /// Only a nonce this cluster issued and that has not expired is valid. A lookup that finds
     /// nothing, or fails, is not. The nonce must also be the entry's own value, because the
     /// same cache holds a copy of the current nonce under the fixed key `latest`.
-    fn accepts(
-        value: &str,
-        lookup: Result<Option<Self>, hiqlite::Error>,
-        now: DateTime<Utc>,
-    ) -> bool {
+    fn accepts(value: &str, lookup: Result<Option<Self>, hiqlite::Error>, now: Timestamp) -> bool {
         match lookup {
             Ok(Some(slf)) => slf.value == value && slf.exp > now,
             Ok(None) => false,
@@ -97,7 +93,7 @@ impl DPoPNonce {
         match slf {
             None => Self::new_value().await,
             Some(slf) => {
-                if Self::expires_soon(slf.exp, Utc::now()) {
+                if Self::expires_soon(slf.exp, Timestamp::now()) {
                     Self::new_value().await
                 } else {
                     Ok(slf.value)
@@ -336,7 +332,7 @@ impl DPoPProof {
         // acceptable window (see Section 11.1).
         //
         // We will accept an 'iat' of 1 minute old, and it must not be in the future
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let now_minus_1 = now - 60;
         if self.claims.iat < now_minus_1 || self.claims.iat > now {
             return Err("DPoP 'iat' claim is out of range".to_string());
@@ -380,8 +376,8 @@ mod tests {
     use aws_lc_rs::rand::SystemRandom;
     use aws_lc_rs::rsa::{KeySize, PublicKeyComponents};
     use aws_lc_rs::signature::{KeyPair, RSA_PKCS1_SHA256, RsaKeyPair};
-    use chrono::Utc;
     use ed25519_compact::Noise;
+    use jiff::Timestamp;
     use rauthy_common::constants::DPOP_TOKEN_ENDPOINT;
     use rauthy_common::utils::{base64_url_encode, base64_url_no_pad_encode};
     use std::fmt::Write;
@@ -414,7 +410,7 @@ mod tests {
             jti: "-BwC3ESc6acc2lTc".to_string(),
             htm: http::Method::POST.to_string(),
             htu: DPOP_TOKEN_ENDPOINT.get().unwrap().clone(),
-            iat: Utc::now().timestamp(),
+            iat: Timestamp::now().as_second(),
             nonce: None,
         };
 
@@ -470,7 +466,7 @@ mod tests {
             jti: "-BwC3ESc6acc2lTc".to_string(),
             htm: http::Method::POST.to_string(),
             htu: DPOP_TOKEN_ENDPOINT.get().unwrap().clone(),
-            iat: Utc::now().timestamp(),
+            iat: Timestamp::now().as_second(),
             nonce: None,
         };
 
@@ -506,17 +502,17 @@ mod tests {
     #[test]
     fn test_dpop_nonce_accepts() {
         use crate::entity::dpop_proof::DPoPNonce;
-        use chrono::Duration;
+        use jiff::SignedDuration;
         use std::borrow::Cow;
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let issued = |value: &str, exp| {
             Ok(Some(DPoPNonce {
                 exp,
                 value: value.to_string(),
             }))
         };
-        let later = now + Duration::seconds(60);
+        let later = now + SignedDuration::from_secs(60);
 
         // issued and live
         assert!(DPoPNonce::accepts("n1", issued("n1", later), now));
@@ -524,14 +520,20 @@ mod tests {
         // replaced): the lookup finds nothing
         assert!(!DPoPNonce::accepts("forged", Ok(None), now));
         // still in the cache but past its expiry
-        let earlier = now - Duration::seconds(1);
+        let earlier = now - SignedDuration::from_secs(1);
         assert!(!DPoPNonce::accepts("n1", issued("n1", earlier), now));
         assert!(!DPoPNonce::accepts("n1", issued("n1", now), now));
         // the fixed key `latest` finds the current nonce, whose value is not `latest`
         assert!(!DPoPNonce::accepts("latest", issued("n1", later), now));
         // `get_latest` replaces a nonce with less than 15 s left
-        assert!(DPoPNonce::expires_soon(now + Duration::seconds(14), now));
-        assert!(!DPoPNonce::expires_soon(now + Duration::seconds(16), now));
+        assert!(DPoPNonce::expires_soon(
+            now + SignedDuration::from_secs(14),
+            now
+        ));
+        assert!(!DPoPNonce::expires_soon(
+            now + SignedDuration::from_secs(16),
+            now
+        ));
 
         // the cache could not be read
         let err = hiqlite::Error::Cache(Cow::Borrowed("test"));

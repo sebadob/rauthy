@@ -13,7 +13,6 @@ rauthy-notify = { path = "../notify" }
 rauthy-service = { path = "../service" }
 
 actix-web = { workspace = true }
-chrono = { workspace = true }
 croner = { workspace = true }
 hiqlite = { workspace = true }
 jiff = { workspace = true }

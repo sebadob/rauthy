@@ -1,4 +1,4 @@
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_common::constants::IDX_LOGIN_TIME;
 use rauthy_data::database::{Cache, DB};
 use rauthy_data::entity::failed_login_counter::FailedLoginCounter;
@@ -129,8 +129,8 @@ fn sleep_time(failed_logins: u64, sleep_time_median: u64, blacklist: bool) -> Re
 
 async fn build_send_event<T>(peer_ip: &IpAddr, nbf_seconds: u64) -> Result<T, ErrorResponse> {
     let nbf = Duration::from_secs(nbf_seconds);
-    let not_before = Utc::now().add(nbf);
-    let ts = not_before.timestamp();
+    let not_before = Timestamp::now().add(nbf);
+    let ts = not_before.as_second();
     let html = TooManyRequestsHtml::build(peer_ip.to_string(), ts);
 
     RauthyConfig::get()

@@ -16,8 +16,8 @@ use crate::rauthy_config::RauthyConfig;
 use actix_web::cookie::SameSite;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use actix_web::{HttpRequest, cookie, web};
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_api_types::generic::SearchParamsIdx;
 use rauthy_common::constants::{
     CACHE_TTL_SESSION, COOKIE_SESSION, COOKIE_SESSION_FED_CM, CSRF_HEADER,
@@ -136,7 +136,7 @@ impl Session {
     pub async fn find_active_count() -> Result<i64, ErrorResponse> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM sessions WHERE state = 'auth' AND exp > $1");
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let count: i64 = if is_hiqlite() {
             client
                 .query_raw(sql, params!(now))
@@ -354,7 +354,7 @@ OFFSET $3"
 
     /// Invalidates all sessions by setting the expiry to `now()`
     pub async fn invalidate_all() -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp() - 1;
+        let now = Timestamp::now().as_second() - 1;
         let sql = sql!("UPDATE sessions SET exp = $1 WHERE exp > $1");
 
         let rows_affected = if is_hiqlite() {
@@ -406,7 +406,7 @@ OFFSET $3"
 
     /// Inserts or updates a live session; expired sessions are rejected.
     pub async fn upsert(&self) -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         if self.exp <= now {
             return Err(ErrorResponse::new(
                 ErrorResponseType::Forbidden,
@@ -480,7 +480,7 @@ WHERE sessions.exp > $11"
 
     /// Refreshes `last_seen` without inserting or resurrecting a session.
     pub async fn touch_last_seen(&mut self) -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let sql = sql!("UPDATE sessions SET last_seen = $1 WHERE id = $2 AND exp > $1");
 
         let rows_affected = if is_hiqlite() {
@@ -542,7 +542,7 @@ WHERE sessions.exp > $11"
 
     #[inline]
     pub async fn set_authenticated(&mut self, user: &User, acr: Acr) -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         // An expired session must never be resurrected
         if self.exp <= now {
             return Err(ErrorResponse::new(
@@ -635,7 +635,7 @@ impl Session {
     pub fn new(exp_in: Duration, remote_ip: Option<IpAddr>) -> Self {
         let id = get_rand(32);
         let csrf_token = get_rand(32);
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         Self {
             id,
@@ -645,8 +645,8 @@ impl Session {
             groups: None,
             acr: 0, // no level until a ceremony authenticates the session
             state: SessionState::Init,
-            exp: now.add(exp_in).timestamp(),
-            last_seen: now.timestamp(),
+            exp: now.add(exp_in).as_second(),
+            last_seen: now.as_second(),
             remote_ip: remote_ip.map(|ip| ip.to_string()),
         }
     }
@@ -663,23 +663,23 @@ impl Session {
         let roles = Some(user.roles.clone());
         let groups = user.groups.clone();
 
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         // make sure to check the max session lifetime for expiring users
         let exp = if let Some(ts) = user.user_expires {
-            if now.timestamp() > ts {
+            if now.as_second() > ts {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::Forbidden,
                     "User has expired",
                 ));
             }
             let target = now
-                .add(chrono::Duration::seconds(i64::from(exp_in)))
-                .timestamp();
+                .add(jiff::SignedDuration::from_secs(i64::from(exp_in)))
+                .as_second();
             if ts < target { ts } else { target }
         } else {
-            now.add(chrono::Duration::seconds(i64::from(exp_in)))
-                .timestamp()
+            now.add(jiff::SignedDuration::from_secs(i64::from(exp_in)))
+                .as_second()
         };
 
         Ok(Self {
@@ -691,14 +691,14 @@ impl Session {
             acr: 0, // no level until a ceremony authenticates the session
             state: SessionState::Init,
             exp,
-            last_seen: now.timestamp(),
+            last_seen: now.as_second(),
             remote_ip,
         })
     }
 
     #[must_use]
     pub fn client_cookie(&self) -> cookie::Cookie<'_> {
-        let max_age = self.exp - Utc::now().timestamp();
+        let max_age = self.exp - Timestamp::now().as_second();
         ApiCookie::build(COOKIE_SESSION, Cow::from(&self.id), max_age)
     }
 
@@ -744,7 +744,7 @@ impl Session {
     }
 
     pub async fn invalidate(self) -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp() - 1;
+        let now = Timestamp::now().as_second() - 1;
         let state = SessionState::LoggedOut.as_str().to_string();
 
         let sql = sql!("UPDATE sessions SET exp = $1, state = $2 WHERE id = $3");
@@ -774,7 +774,7 @@ impl Session {
         remote_ip: Option<IpAddr>,
         req_path: &str,
     ) -> bool {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         if self.exp < now {
             return false;
         }
@@ -949,7 +949,7 @@ impl Session {
 
     pub fn validate_user_expiry(&mut self, user: &User) -> Result<(), ErrorResponse> {
         if let Some(ts) = user.user_expires {
-            if Utc::now().timestamp() > ts {
+            if Timestamp::now().as_second() > ts {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::Forbidden,
                     "User has expired",

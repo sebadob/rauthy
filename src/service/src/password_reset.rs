@@ -1,6 +1,6 @@
 use actix_web::http::header::LOCATION;
 use actix_web::{HttpRequest, HttpResponse, cookie};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::generic::PasswordPolicyResponse;
 use rauthy_api_types::users::{
     PasswordResetRequest, WebauthnRegFinishRequest, WebauthnRegStartRequest,
@@ -59,7 +59,7 @@ pub async fn handle_get_pwd_reset<'a>(
     ml.cookie = Some(cookie_val);
     ml.save().await?;
 
-    let max_age_secs = ml.exp - Utc::now().timestamp();
+    let max_age_secs = ml.exp - Timestamp::now().as_second();
     let cookie = ApiCookie::build(PWD_RESET_COOKIE, ml.cookie.unwrap(), max_age_secs);
 
     Ok((content, cookie))

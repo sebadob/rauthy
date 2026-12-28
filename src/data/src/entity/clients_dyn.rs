@@ -1,8 +1,8 @@
 use crate::database::{Cache, DB};
 use crate::rauthy_config::RauthyConfig;
-use chrono::Utc;
 use cryptr::EncValue;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -63,7 +63,7 @@ impl ClientDyn {
     }
 
     pub async fn update_used(id: &str) -> Result<(), ErrorResponse> {
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let sql = sql!("UPDATE clients_dyn SET last_used = $1 WHERE id = $2");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(now, id)).await?;
@@ -101,7 +101,7 @@ impl ClientDyn {
                 format!("You hit a rate limit. You may try again at: {retry_at}"),
             ));
         }
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         client
             .put(Cache::IpRateLimit, ip.to_string(), &now, Some(ttl))
             .await?;

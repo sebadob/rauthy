@@ -38,8 +38,6 @@ rauthy-service = { path = "../service" }
 
 actix-web = { workspace = true }
 argon2 = { workspace = true }
-chrono = { workspace = true }
-chrono-tz = { workspace = true }
 cidr = { workspace = true }
 clap = { workspace = true }
 colored = { workspace = true }
@@ -47,6 +45,7 @@ croner = { workspace = true }
 cryptr = { workspace = true }
 dotenvy = { workspace = true }
 flume = { workspace = true }
+jiff = { workspace = true }
 num_cpus = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }

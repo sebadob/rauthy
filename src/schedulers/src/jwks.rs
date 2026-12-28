@@ -1,6 +1,6 @@
 use crate::sleep_schedule_next;
-use chrono::Utc;
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_common::constants::{IDX_JWK_KID, IDX_JWKS};
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::{Cache, DB};
@@ -46,7 +46,9 @@ pub async fn jwks_cleanup() {
         debug!("Running jwks_cleanup scheduler");
 
         // clean up all JWKs older than 90 days
-        let cleanup_threshold = Utc::now().sub(chrono::Duration::days(90)).timestamp();
+        let cleanup_threshold = Timestamp::now()
+            .sub(jiff::SignedDuration::from_hours(90 * 24))
+            .as_second();
 
         let sql = "SELECT * FROM jwks ORDER BY created_at DESC";
         let res: Result<Vec<Jwk>, String> = if is_hiqlite() {

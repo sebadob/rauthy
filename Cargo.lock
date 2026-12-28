@@ -1070,16 +1070,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chrono-tz"
-version = "0.10.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
-dependencies = [
- "chrono",
- "phf 0.12.1",
-]
-
-[[package]]
 name = "cidr"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3120,6 +3110,7 @@ checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
  "jiff-core 1.1.1",
  "jiff-static 1.1.1",
+ "jiff-tzdb 1.0.0",
  "jiff-tzdb-platform 1.0.0",
  "js-sys",
  "log",
@@ -4185,15 +4176,6 @@ dependencies = [
 
 [[package]]
 name = "phf"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
-dependencies = [
- "phf_shared 0.12.1",
-]
-
-[[package]]
-name = "phf"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
@@ -4230,15 +4212,6 @@ checksum = "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100"
 dependencies = [
  "fastrand",
  "phf_shared 0.14.0",
-]
-
-[[package]]
-name = "phf_shared"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
-dependencies = [
- "siphasher",
 ]
 
 [[package]]
@@ -4416,7 +4389,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3902ad2ac8331c9df9985aeeb2f8b194fbbdae9d9ad5f00c33e9cf6aa1536a08"
 dependencies = [
  "bytes",
- "chrono",
  "fallible-iterator 0.2.0",
  "postgres-derive",
  "postgres-protocol",
@@ -4789,8 +4761,6 @@ dependencies = [
  "argon2",
  "aws-lc-rs",
  "bincode-next",
- "chrono",
- "chrono-tz",
  "cidr",
  "clap",
  "colored",
@@ -4800,6 +4770,7 @@ dependencies = [
  "ed25519-compact",
  "flume",
  "futures",
+ "jiff 1.1.1",
  "num_cpus",
  "pretty_assertions",
  "rauthy-api-types",
@@ -4865,10 +4836,10 @@ dependencies = [
  "base64 0.23.1",
  "bincode-next",
  "blake2",
- "chrono",
  "cidr",
  "gethostname",
  "hex",
+ "jiff 1.1.1",
  "pretty_assertions",
  "pulldown-cmark",
  "rand 0.10.5",
@@ -4902,8 +4873,6 @@ dependencies = [
  "async-trait",
  "aws-lc-rs",
  "bincode-next",
- "chrono",
- "chrono-tz",
  "cidr",
  "constant_time_eq",
  "croner",
@@ -4992,13 +4961,13 @@ dependencies = [
  "aws-lc-rs",
  "bincode-next",
  "chacha20poly1305",
- "chrono",
  "cryptr",
  "css-color",
  "deadpool",
  "ed25519-compact",
  "hiqlite",
  "image",
+ "jiff 1.1.1",
  "oxrdf",
  "oxttl",
  "reqwest",
@@ -5024,13 +4993,12 @@ dependencies = [
  "actix-web",
  "aws-lc-rs",
  "bytes",
- "chrono",
- "chrono-tz",
  "constant_time_eq",
  "cryptr",
  "dashmap",
  "form_urlencoded",
  "futures",
+ "jiff 1.1.1",
  "mime_guess",
  "num_cpus",
  "rauthy-api-types",
@@ -5084,8 +5052,8 @@ dependencies = [
 name = "rauthy-jwt"
 version = "0.39.0-20261226"
 dependencies = [
- "chrono",
  "ed25519-compact",
+ "jiff 1.1.1",
  "rauthy-api-types",
  "rauthy-common",
  "rauthy-data",
@@ -5128,8 +5096,8 @@ name = "rauthy-middlewares"
 version = "0.39.0-20261226"
 dependencies = [
  "actix-web",
- "chrono",
  "futures",
+ "jiff 1.1.1",
  "rauthy-common",
  "rauthy-data",
  "rauthy-error",
@@ -5157,7 +5125,6 @@ name = "rauthy-schedulers"
 version = "0.39.0-20261226"
 dependencies = [
  "actix-web",
- "chrono",
  "croner",
  "hiqlite",
  "jiff 1.1.1",
@@ -5178,10 +5145,9 @@ version = "0.39.0-20261226"
 dependencies = [
  "actix-web",
  "aws-lc-rs",
- "chrono",
- "chrono-tz",
  "constant_time_eq",
  "cryptr",
+ "jiff 1.1.1",
  "percent-encoding",
  "rauthy-api-types",
  "rauthy-common",

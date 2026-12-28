@@ -2,7 +2,7 @@ use actix_web::http::header;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use actix_web::web::{Form, Query};
 use actix_web::{HttpRequest, HttpResponse, get, post};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::clients::EphemeralClientRequest;
 use rauthy_api_types::fed_cm::{FedCMAssertionRequest, FedCMClientMetadataRequest};
 use rauthy_api_types::oidc::GrantType;
@@ -301,7 +301,10 @@ pub async fn post_fed_cm_token(
     let ts = TokenSet::from_user(
         &user,
         &client,
-        AuthTime::given(user.last_login.unwrap_or_else(|| Utc::now().timestamp())),
+        AuthTime::given(
+            user.last_login
+                .unwrap_or_else(|| Timestamp::now().as_second()),
+        ),
         None,
         None,
         None,

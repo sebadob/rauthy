@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_api_types::tos::{ToSLatestResponse, ToSResponse};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
@@ -25,7 +25,7 @@ impl ToS {
         opt_until: Option<i64>,
         content: String,
     ) -> Result<(), ErrorResponse> {
-        let ts = Utc::now().timestamp();
+        let ts = Timestamp::now().as_second();
 
         let sql = sql!(
             r"

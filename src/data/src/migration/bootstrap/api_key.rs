@@ -4,9 +4,9 @@ use crate::migration::bootstrap::bootstrap_data;
 use crate::migration::bootstrap::generated_secrets::{GeneratedSecretEntry, GeneratedSecretKey};
 use crate::migration::bootstrap::types::{ApiKey as BootstrapApiKey, ApiKeySecret};
 use crate::rauthy_config::RauthyConfig;
-use chrono::Utc;
 use cryptr::{EncKeys, EncValue};
 use hiqlite::macros::params;
+use jiff::Timestamp;
 use rauthy_api_types::api_keys::ApiKeyRequest;
 use rauthy_common::constants::API_KEY_LENGTH;
 use rauthy_common::utils::{base64_decode, get_rand, serialize};
@@ -79,7 +79,7 @@ async fn bootstrap_api_keys_json() -> Result<(), ErrorResponse> {
                     )
                     .await?;
 
-                    let created = Utc::now().timestamp();
+                    let created = Timestamp::now().as_second();
                     let enc_key_active = EncKeys::get_static().enc_key_active.clone();
                     let secret_enc = EncValue::encrypt(sha256!(secret_plain.as_bytes()))?
                         .into_bytes()

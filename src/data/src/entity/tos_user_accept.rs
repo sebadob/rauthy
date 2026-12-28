@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
-use chrono::Utc;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
+use jiff::Timestamp;
 use rauthy_api_types::tos::ToSUserAcceptResponse;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
@@ -23,7 +23,7 @@ impl ToSUserAccept {
         ip: IpAddr,
         location: Option<String>,
     ) -> Result<(), ErrorResponse> {
-        let accept_ts = Utc::now().timestamp();
+        let accept_ts = Timestamp::now().as_second();
         let location = format!("{} {}", ip, location.unwrap_or_default());
 
         let sql = sql!(

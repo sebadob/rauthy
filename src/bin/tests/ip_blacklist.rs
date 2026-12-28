@@ -1,5 +1,5 @@
 use crate::common::{get_auth_headers, get_backend_url, invalidate_metrics_cache};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::blacklist::IpBlacklistRequest;
 use reqwest::StatusCode;
 use std::error::Error;
@@ -55,7 +55,9 @@ async fn test_ip_blacklist() -> Result<(), Box<dyn Error>> {
     let metrics_before = scrape_metrics(&client).await?;
 
     // blacklist for 2 seconds
-    let exp = Utc::now().add(chrono::Duration::seconds(2)).timestamp();
+    let exp = Timestamp::now()
+        .add(jiff::SignedDuration::from_secs(2))
+        .as_second();
     let payload = IpBlacklistRequest { ip, exp };
     let res = client
         .post(&url)

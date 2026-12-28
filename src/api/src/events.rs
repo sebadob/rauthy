@@ -1,7 +1,7 @@
 use crate::ReqPrincipal;
 use actix_web::web::{Json, Query};
 use actix_web::{HttpRequest, HttpResponse, Responder, get, post};
-use chrono::Utc;
+use jiff::Timestamp;
 use rauthy_api_types::events::{EventResponse, EventsListenParams, EventsRequest};
 use rauthy_common::utils::{get_rand, real_ip_from_req};
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
@@ -37,7 +37,9 @@ pub async fn post_events(
 
     let events = Event::find_all(
         payload.from,
-        payload.until.unwrap_or_else(|| Utc::now().timestamp()),
+        payload
+            .until
+            .unwrap_or_else(|| Timestamp::now().as_second()),
         payload.level.into(),
         payload.typ.map(Into::into),
     )
@@ -145,7 +147,7 @@ pub async fn post_event_test(
         Event::force_logout("dummy@example.com".to_string())
             .send()
             .await?;
-        Event::ip_blacklisted(Utc::now(), ip.to_string())
+        Event::ip_blacklisted(Timestamp::now(), ip.to_string())
             .send()
             .await?;
         Event::ip_blacklist_removed(ip.to_string()).send().await?;
