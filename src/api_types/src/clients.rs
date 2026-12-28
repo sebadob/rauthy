@@ -362,8 +362,6 @@ pub struct SsfStreamRequestResponse {
     pub credentials: String,
 }
 
-
-
 #[derive(Serialize, ToSchema)]
 #[cfg_attr(debug_assertions, derive(Debug, Deserialize))]
 pub struct ClientResponse {

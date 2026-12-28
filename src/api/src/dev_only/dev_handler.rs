@@ -241,7 +241,10 @@ pub async fn post_dev_only_endpoints(
             let payload = serde_json::from_slice::<NewUserRegistrationRequest>(bytes)?;
             users::post_users_register_handle(req, payload).await
         }
-        typ if typ.starts_with("ssf_") => ssf::handle(typ, bytes).await,
+        typ if typ.starts_with("ssf_") => {
+            let principal = web::ReqData::<Principal>::extract(&req).await?;
+            ssf::handle(typ, bytes, &principal).await
+        }
         _ => {
             tracing::warn!("unhandled DEV template request: {}", typ);
             Ok(HttpResponse::NotFound().finish())

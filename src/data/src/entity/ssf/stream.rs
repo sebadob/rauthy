@@ -34,7 +34,7 @@ impl SsfStream {
     /// Creates a new SSF stream for a client. Fails if a stream already exists.
     pub async fn create(input: SsfStreamNew) -> Result<Self, ErrorResponse> {
         // Serialize creation per client to avoid TOCTOU races.
-        let lock_key = format!("ssf-stream-create:{}", input.client_id);
+        let lock_key = format!("ssf-stream-write:{}", input.client_id);
         let _lock = DB::hql().lock(lock_key).await?;
 
         // Fail if a stream already exists for this client
@@ -91,6 +91,63 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         Ok(slf)
     }
 
+    /// Creates or updates the single SSF stream for a client.
+    pub async fn upsert(input: SsfStreamNew) -> Result<Self, ErrorResponse> {
+        let lock_key = format!("ssf-stream-write:{}", input.client_id);
+        let _lock = DB::hql().lock(lock_key).await?;
+
+        let slf = Self {
+            client_id: input.client_id,
+            slot: SINGLE_STREAM_SLOT,
+            created_at: Utc::now().timestamp(),
+            push_uri: input.push_uri,
+            is_push: input.is_push,
+            credentials: input.credentials,
+        };
+        let sql = sql!(
+            r"
+INSERT INTO ssf_streams (client_id, slot, created_at, push_uri, is_push, credentials)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (client_id) DO UPDATE SET
+    slot = EXCLUDED.slot,
+    push_uri = EXCLUDED.push_uri,
+    is_push = EXCLUDED.is_push,
+    credentials = EXCLUDED.credentials
+RETURNING *"
+        );
+        let slf: Self = if is_hiqlite() {
+            DB::hql()
+                .execute_returning_map_one(
+                    sql,
+                    params!(
+                        &slf.client_id,
+                        slf.slot,
+                        slf.created_at,
+                        &slf.push_uri,
+                        slf.is_push,
+                        &slf.credentials
+                    ),
+                )
+                .await?
+        } else {
+            DB::pg_query_one(
+                sql,
+                &[
+                    &slf.client_id,
+                    &slf.slot,
+                    &slf.created_at,
+                    &slf.push_uri,
+                    &slf.is_push,
+                    &slf.credentials,
+                ],
+            )
+            .await?
+        };
+
+        Self::notify_streams_changed(&slf.client_id).await?;
+        Ok(slf)
+    }
+
     pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
         let sql = sql_map!(SsfStream, "SELECT * FROM ssf_streams ORDER BY client_id");
         let res = if is_hiqlite() {
@@ -119,6 +176,8 @@ VALUES ($1, $2, $3, $4, $5, $6)"
 
     /// Deletes the SSF stream for a client.
     pub async fn delete(client_id: &str) -> Result<(), ErrorResponse> {
+        let lock_key = format!("ssf-stream-write:{client_id}");
+        let _lock = DB::hql().lock(lock_key).await?;
         let bit = 1_i64 << SINGLE_STREAM_SLOT;
         let update_sql = sql!(
             r"

@@ -1,17 +1,19 @@
-// Playwright config for testing against the Vite dev server (port 5173).
-// The Vite dev server proxies /auth/v1/* API calls to the backend on port 8080.
+// Playwright config for the SSF lifecycle tests.
+// Set E2E_BASE_URL when the backend serves the UI on a different port.
 import { defineConfig, devices } from '@playwright/test';
+
+const baseURL = process.env.E2E_BASE_URL || 'http://localhost:5173';
 
 export default defineConfig({
     testDir: './tests/e2e',
-    testMatch: /ssf-diagnostic\.spec\.mjs$/,
+    testMatch: /ssf\.spec\.mjs$/,
     outputDir: './test-results/ssf',
     fullyParallel: false,
     workers: 1,
     retries: 0,
     timeout: 60_000,
     use: {
-        baseURL: 'http://localhost:5173',
+        baseURL,
         locale: 'en-US',
         timezoneId: 'Europe/Berlin',
         trace: 'retain-on-failure',
@@ -22,7 +24,7 @@ export default defineConfig({
         {
             name: 'setup',
             testMatch: /global\.setup\.mjs$/,
-            use: { baseURL: 'http://localhost:5173' },
+            use: { baseURL },
         },
         {
             name: 'desktop',

@@ -1,12 +1,39 @@
 use cryptr::EncValue;
-use rauthy_api_types::clients::{ClientSecretResponse, UpdateClientRequest};
+use rauthy_api_types::clients::{
+    ClientSecretResponse, SsfStreamRequestResponse, UpdateClientRequest,
+};
 use rauthy_api_types::oidc::GrantType;
 use rauthy_common::validation::validate_redirect_uri;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::clients_scim::ClientScim;
-use rauthy_data::entity::ssf::stream::SsfStream;
-use rauthy_data::rauthy_config::RauthyConfig;
+use rauthy_data::entity::ssf::stream::{SsfStream, SsfStreamNew};
+use rauthy_data::rauthy_config::{RauthyConfig, VarsSsf};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+
+enum SsfStreamUpdate {
+    Preserve,
+    Delete,
+    Upsert(SsfStreamNew),
+}
+
+fn ssf_update_action(
+    vars: &VarsSsf,
+    client_id: String,
+    request: Option<SsfStreamRequestResponse>,
+) -> SsfStreamUpdate {
+    if !vars.enable {
+        return SsfStreamUpdate::Preserve;
+    }
+    match request {
+        Some(request) => SsfStreamUpdate::Upsert(SsfStreamNew {
+            client_id,
+            push_uri: request.push_uri,
+            is_push: request.is_push,
+            credentials: request.credentials,
+        }),
+        None => SsfStreamUpdate::Delete,
+    }
+}
 
 /// Returns `true` inside `Option<(ClientScim, bool)>` if `ClientScim`
 /// has been updated and therefore needs a full sync.
@@ -138,26 +165,16 @@ pub async fn update_client(
         None
     };
 
-    // Handle SSF stream: create, update, or delete based on the request
-    if RauthyConfig::get().vars.ssf.enable {
-        match client_req.ssf {
-            Some(ssf_req) => {
-                // Delete existing stream if present, then create new one
-                if SsfStream::find_for_client(&client.id).await?.is_some() {
-                    SsfStream::delete(&client.id).await?;
-                }
-                SsfStream::create(rauthy_data::entity::ssf::stream::SsfStreamNew {
-                    client_id: client.id.clone(),
-                    push_uri: ssf_req.push_uri,
-                    is_push: ssf_req.is_push,
-                    credentials: ssf_req.credentials,
-                })
-                .await?;
-            }
-            None => {
-                // No SSF in request - delete existing stream
-                SsfStream::delete(&client.id).await?;
-            }
+    let ssf_update = ssf_update_action(
+        &RauthyConfig::get().vars.ssf,
+        client.id.clone(),
+        client_req.ssf,
+    );
+    match ssf_update {
+        SsfStreamUpdate::Preserve => {}
+        SsfStreamUpdate::Delete => SsfStream::delete(&client.id).await?,
+        SsfStreamUpdate::Upsert(input) => {
+            SsfStream::upsert(input).await?;
         }
     }
 
@@ -208,4 +225,44 @@ pub async fn generate_new_secret(
         confidential: true,
         secret: Some(clear),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn vars(enable: bool) -> VarsSsf {
+        VarsSsf {
+            enable,
+            sweep_interval: Duration::from_secs(1),
+            retry_interval: Duration::from_secs(1),
+        }
+    }
+
+    fn request() -> SsfStreamRequestResponse {
+        SsfStreamRequestResponse {
+            push_uri: "https://push.example.com/events".to_string(),
+            is_push: true,
+            credentials: "secret".to_string(),
+        }
+    }
+
+    #[test]
+    fn test_ssf_update_action_preserves_when_globally_disabled() {
+        let action = ssf_update_action(&vars(false), "client".to_string(), Some(request()));
+        assert!(matches!(action, SsfStreamUpdate::Preserve));
+
+        let action = ssf_update_action(&vars(false), "client".to_string(), None);
+        assert!(matches!(action, SsfStreamUpdate::Preserve));
+    }
+
+    #[test]
+    fn test_ssf_update_action_when_enabled() {
+        let action = ssf_update_action(&vars(true), "client".to_string(), Some(request()));
+        assert!(matches!(action, SsfStreamUpdate::Upsert(_)));
+
+        let action = ssf_update_action(&vars(true), "client".to_string(), None);
+        assert!(matches!(action, SsfStreamUpdate::Delete));
+    }
 }

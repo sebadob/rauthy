@@ -1,8 +1,9 @@
+use super::stream::SINGLE_STREAM_SLOT;
 use crate::database::DB;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
@@ -112,6 +113,21 @@ RETURNING *"
         Ok(res)
     }
 
+    /// Finds unacknowledged events for one client in creation order.
+    pub async fn find_unacked_for_client(client_id: &str) -> Result<Vec<Self>, ErrorResponse> {
+        let sql = sql_map!(
+            SsfEvent,
+            "SELECT * FROM ssf_events WHERE client_id = $1 \
+             AND (ack_mask & expected_mask) <> expected_mask ORDER BY created_at, jti"
+        );
+        let res = if is_hiqlite() {
+            DB::hql().query_map(sql, params!(client_id)).await?
+        } else {
+            DB::pg_query(sql, &[&client_id], 16).await?
+        };
+        Ok(res)
+    }
+
     pub async fn find_by_jti(jti: &str) -> Result<Option<Self>, ErrorResponse> {
         let sql = sql_map!(SsfEvent, "SELECT * FROM ssf_events WHERE jti = $1");
         let res = if is_hiqlite() {
@@ -122,13 +138,8 @@ RETURNING *"
         Ok(res)
     }
 
-    pub async fn ack_poll(jti: &str, slot: i64) -> Result<Self, ErrorResponse> {
-        if !(0..=62).contains(&slot) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("SSF stream slot must be between 0 and 62, got {slot}"),
-            ));
-        }
+    pub async fn ack_poll(jti: &str) -> Result<Self, ErrorResponse> {
+        let slot = SINGLE_STREAM_SLOT;
         let bit = 1_i64 << slot;
         let sql = sql!(
             r"

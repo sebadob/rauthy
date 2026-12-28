@@ -809,6 +809,7 @@ async fn test_authorization_code_flow() -> Result<(), Box<dyn Error>> {
         consent: None,
         actor_same_client: false,
         scim: None,
+        ssf: None,
     };
     let url_client = format!("{}/clients/{}", backend_url, CLIENT_ID);
     let auth_headers = get_auth_headers().await?;

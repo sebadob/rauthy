@@ -1,19 +1,22 @@
-//! Dev-only SSF foundation flows. Each test owns a client and cleans up its streams and events.
+//! SSF foundation flows for the single stream owned by each client.
 
 use crate::common::{
     TestClient, TestClientSetup, create_test_client, delete_test_client, get_auth_headers,
-    get_backend_url,
+    get_backend_url, get_client, put_client, update_request,
 };
 use crate::expect_status;
+use rauthy_api_types::clients::{ClientResponse, SsfStreamRequestResponse};
 use rauthy_api_types::oidc::GrantType;
 use rauthy_common::utils::new_store_id;
-use reqwest::Response;
-use reqwest::header::HeaderMap;
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+use reqwest::{Method, Response};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::time::Duration;
 
-const MAX_STREAM_SLOT: i64 = 62;
+const SINGLE_STREAM_MASK: i64 = 1;
+const ACTOR_POLL_ATTEMPTS: usize = 50;
+const ACTOR_POLL_DELAY: Duration = Duration::from_millis(100);
 
 async fn new_client(name: &str) -> Result<TestClient, Box<dyn Error>> {
     create_test_client(&TestClientSetup {
@@ -26,18 +29,62 @@ async fn new_client(name: &str) -> Result<TestClient, Box<dyn Error>> {
     .await
 }
 
-async fn dev_response(
+fn stream_config(push_uri: &str, is_push: bool, credentials: &str) -> SsfStreamRequestResponse {
+    SsfStreamRequestResponse {
+        push_uri: push_uri.to_string(),
+        is_push,
+        credentials: credentials.to_string(),
+    }
+}
+
+async fn ssf_request(
+    http: &reqwest::Client,
+    headers: &HeaderMap,
+    method: Method,
+    path: &str,
+    payload: Option<&Value>,
+) -> Result<Response, Box<dyn Error>> {
+    let mut request = http
+        .request(method, format!("{}/ssf/{path}", get_backend_url()))
+        .headers(headers.clone());
+    if let Some(payload) = payload {
+        request = request.json(payload);
+    }
+    Ok(request.send().await?)
+}
+
+async fn admin_json(
     http: &reqwest::Client,
     admin: &HeaderMap,
-    typ: &str,
-    payload: &Value,
-) -> Result<Response, Box<dyn Error>> {
-    Ok(http
-        .post(format!("{}/dev/{typ}", get_backend_url()))
-        .headers(admin.clone())
-        .json(payload)
-        .send()
-        .await?)
+    method: Method,
+    path: &str,
+    payload: Option<&Value>,
+) -> Result<Value, Box<dyn Error>> {
+    let res = ssf_request(http, admin, method.clone(), path, payload).await?;
+    let res = expect_status!(res, 200, format!("SSF {method} {path}"));
+    Ok(res.json().await?)
+}
+
+fn client_headers(client: &TestClient) -> Result<HeaderMap, Box<dyn Error>> {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {}", client.secret))?,
+    );
+    Ok(headers)
+}
+
+async fn client_json(
+    http: &reqwest::Client,
+    client: &TestClient,
+    method: Method,
+    path: &str,
+    payload: Option<&Value>,
+) -> Result<Value, Box<dyn Error>> {
+    let headers = client_headers(client)?;
+    let res = ssf_request(http, &headers, method.clone(), path, payload).await?;
+    let res = expect_status!(res, 200, format!("client SSF {method} {path}"));
+    Ok(res.json().await?)
 }
 
 async fn dev_json(
@@ -46,46 +93,53 @@ async fn dev_json(
     typ: &str,
     payload: &Value,
 ) -> Result<Value, Box<dyn Error>> {
-    let res = dev_response(http, admin, typ, payload).await?;
+    let res = http
+        .post(format!("{}/dev/{typ}", get_backend_url()))
+        .headers(admin.clone())
+        .json(payload)
+        .send()
+        .await?;
     let res = expect_status!(res, 200, format!("dev handler {typ}"));
     Ok(res.json().await?)
 }
 
-async fn expect_dev_error(
+async fn client_dev_json(
     http: &reqwest::Client,
     admin: &HeaderMap,
     typ: &str,
-    payload: &Value,
-    context: &str,
-) -> Result<(), Box<dyn Error>> {
-    let res = dev_response(http, admin, typ, payload).await?;
-    let status = res.status();
-    let body = res.text().await.unwrap_or_default();
-    assert!(
-        !status.is_success(),
-        "expected {context} to fail, got {status}: {body}"
-    );
-    Ok(())
+    client_id: &str,
+) -> Result<Value, Box<dyn Error>> {
+    dev_json(http, admin, typ, &json!({ "client_id": client_id })).await
+}
+
+async fn configure_stream(
+    http: &reqwest::Client,
+    admin: &HeaderMap,
+    client: &TestClient,
+    ssf: Option<SsfStreamRequestResponse>,
+) -> Result<ClientResponse, Box<dyn Error>> {
+    let current = get_client(admin, &client.id).await?;
+    let mut request = update_request(current);
+    request.ssf = ssf;
+    put_client(http, admin, &client.id, &request).await
 }
 
 async fn create_stream(
     http: &reqwest::Client,
     admin: &HeaderMap,
-    client_id: &str,
+    client: &TestClient,
     is_push: bool,
-    slot: Option<i64>,
-) -> Result<Value, Box<dyn Error>> {
-    dev_json(
+) -> Result<ClientResponse, Box<dyn Error>> {
+    let push_uri = format!("https://push.example.com/{}", client.id);
+    configure_stream(
         http,
         admin,
-        "ssf_create_stream",
-        &json!({
-            "client_id": client_id,
-            "push_uri": format!("https://push.example.com/{client_id}"),
-            "is_push": is_push,
-            "credentials": "encrypted-test-credentials",
-            "slot": slot,
-        }),
+        client,
+        Some(stream_config(
+            &push_uri,
+            is_push,
+            "encrypted-test-credentials",
+        )),
     )
     .await
 }
@@ -95,7 +149,7 @@ async fn emit_event(
     admin: &HeaderMap,
     client_id: &str,
     payload: &str,
-    jti: Option<&str>,
+    jti: &str,
 ) -> Result<Value, Box<dyn Error>> {
     dev_json(
         http,
@@ -110,55 +164,21 @@ async fn emit_event(
     .await
 }
 
-async fn poll_ack(
-    http: &reqwest::Client,
-    admin: &HeaderMap,
-    jti: &str,
-    slot: i64,
-) -> Result<Value, Box<dyn Error>> {
-    dev_json(
-        http,
-        admin,
-        "ssf_poll_ack",
-        &json!({ "jti": jti, "slot": slot }),
-    )
-    .await
-}
-
 async fn event_state(
     http: &reqwest::Client,
     admin: &HeaderMap,
     jti: &str,
 ) -> Result<Value, Box<dyn Error>> {
-    dev_json(http, admin, "ssf_state", &json!({ "jti": jti })).await
+    admin_json(http, admin, Method::GET, &format!("events/{jti}"), None).await
 }
 
-async fn actor_state(
+async fn cleanup(
     http: &reqwest::Client,
     admin: &HeaderMap,
-    client_id: &str,
-) -> Result<Value, Box<dyn Error>> {
-    dev_json(http, admin, "ssf_actor", &json!({ "client_id": client_id })).await
-}
-
-async fn cleanup_streams(
-    http: &reqwest::Client,
-    admin: &HeaderMap,
-    client_id: &str,
-    slots: &[i64],
+    client: &TestClient,
 ) -> Result<(), Box<dyn Error>> {
-    for slot in slots {
-        dev_json(
-            http,
-            admin,
-            "ssf_delete_stream",
-            &json!({ "client_id": client_id, "slot": slot }),
-        )
-        .await?;
-    }
-    dev_json(http, admin, "ssf_sweep", &json!({ "client_id": client_id })).await?;
-    delete_test_client(client_id).await?;
-    Ok(())
+    configure_stream(http, admin, client, None).await?;
+    delete_test_client(&client.id).await
 }
 
 fn new_jti(prefix: &str) -> String {
@@ -177,18 +197,35 @@ fn field_str<'a>(value: &'a Value, field: &str) -> &'a str {
         .unwrap_or_else(|| panic!("missing string {field} in {value}"))
 }
 
-fn mask(slots: &[i64]) -> i64 {
-    slots
-        .iter()
-        .fold(0_i64, |mask, slot| mask | (1_i64 << *slot))
-}
-
 fn contains_jti(value: &Value, field: &str, jti: &str) -> bool {
     value[field].as_array().is_some_and(|items| {
         items
             .iter()
             .any(|item| item.as_str() == Some(jti) || item["jti"].as_str() == Some(jti))
     })
+}
+
+async fn wait_for_push_ack(
+    http: &reqwest::Client,
+    admin: &HeaderMap,
+    client_id: &str,
+    jti: &str,
+    expected_mask: i64,
+) -> Result<Value, Box<dyn Error>> {
+    for _ in 0..ACTOR_POLL_ATTEMPTS {
+        let actor = client_dev_json(http, admin, "ssf_actor", client_id).await?;
+        let acked = actor["events"].as_array().is_some_and(|events| {
+            events.iter().any(|event| {
+                event["jti"].as_str() == Some(jti)
+                    && event["ack_mask"].as_i64() == Some(expected_mask)
+            })
+        });
+        if acked {
+            return Ok(actor);
+        }
+        tokio::time::sleep(ACTOR_POLL_DELAY).await;
+    }
+    panic!("SSF push event {jti} was not acknowledged")
 }
 
 async fn existing_events(admin: &HeaderMap) -> Result<Vec<Value>, Box<dyn Error>> {
@@ -208,388 +245,204 @@ async fn existing_events(admin: &HeaderMap) -> Result<Vec<Value>, Box<dyn Error>
 }
 
 #[tokio::test]
-async fn test_dev_only_handlers_drive_ssf_flows() -> Result<(), Box<dyn Error>> {
+async fn test_single_stream_poll_flow() -> Result<(), Box<dyn Error>> {
     let http = reqwest::Client::new();
     let admin = get_auth_headers().await?;
-    let client = new_client("SSF basic flows").await?;
-    let stream = create_stream(&http, &admin, &client.id, false, None).await?;
-    let slot = field_i64(&stream, "slot");
-    assert!((0..=MAX_STREAM_SLOT).contains(&slot), "invalid slot {slot}");
+    let client = new_client("SSF single poll").await?;
+    let response = create_stream(&http, &admin, &client, false).await?;
+    let stream = response.ssf.as_ref().expect("stream configuration");
     assert_eq!(
-        field_str(&stream, "client_id"),
-        client.id.as_str(),
-        "{stream}"
+        stream.push_uri,
+        format!("https://push.example.com/{}", client.id)
     );
-    assert_eq!(stream["is_push"].as_bool(), Some(false), "{stream}");
-    assert_eq!(
-        field_str(&stream, "credentials"),
-        "encrypted-test-credentials",
-        "{stream}"
-    );
-    assert!(
-        field_str(&stream, "push_uri").starts_with("https://push.example.com/"),
-        "{stream}"
-    );
+    assert!(!stream.is_push);
+    assert_eq!(stream.credentials, "encrypted-test-credentials");
 
-    let jti = new_jti("basic");
-    let event = emit_event(
-        &http,
-        &admin,
-        &client.id,
-        "basic payload",
-        Some(jti.as_str()),
-    )
-    .await?;
+    let jti = new_jti("poll");
+    let event = emit_event(&http, &admin, &client.id, "poll payload", &jti).await?;
     assert_eq!(field_str(&event, "jti"), jti.as_str(), "{event}");
-    assert_eq!(field_str(&event, "payload"), "basic payload", "{event}");
-    assert!(field_i64(&event, "created_at") > 0, "{event}");
-    let expected = field_i64(&event, "expected_mask");
-    assert_eq!(expected, mask(&[slot]), "{event}");
-    assert!(field_i64(&event, "ack_mask") >= 0, "{event}");
-
-    let acked = poll_ack(&http, &admin, &jti, slot).await?;
+    assert_eq!(field_str(&event, "payload"), "poll payload", "{event}");
     assert_eq!(
-        field_i64(&acked, "ack_mask") & mask(&[slot]),
-        mask(&[slot]),
-        "{acked}"
-    );
-    assert_eq!(acked["fully_acked"].as_bool(), Some(true), "{acked}");
-
-    cleanup_streams(&http, &admin, &client.id, &[slot]).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn test_insertion_error_propagates_without_local_trigger() -> Result<(), Box<dyn Error>> {
-    let http = reqwest::Client::new();
-    let admin = get_auth_headers().await?;
-    let client = new_client("SSF insertion error").await?;
-    let stream = create_stream(&http, &admin, &client.id, false, None).await?;
-    let slot = field_i64(&stream, "slot");
-    let jti = new_jti("duplicate");
-    emit_event(&http, &admin, &client.id, "first", Some(jti.as_str())).await?;
-
-    expect_dev_error(
-        &http,
-        &admin,
-        "ssf_emit",
-        &json!({
-            "client_id": client.id,
-            "payload": "duplicate",
-            "jti": jti,
-        }),
-        "duplicate jti insertion",
-    )
-    .await?;
-    let actor = actor_state(&http, &admin, &client.id).await?;
-    let triggers = actor["local_triggers"]
-        .as_array()
-        .unwrap_or_else(|| panic!("missing local trigger log in {actor}"));
-    assert_eq!(
-        triggers.len(),
-        1,
-        "a failed insert must not send another local trigger: {actor}"
-    );
-
-    cleanup_streams(&http, &admin, &client.id, &[slot]).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn test_event_trigger_stays_on_local_actor() -> Result<(), Box<dyn Error>> {
-    let http = reqwest::Client::new();
-    let admin = get_auth_headers().await?;
-    let client = new_client("SSF local triggers").await?;
-    let stream = create_stream(&http, &admin, &client.id, false, None).await?;
-    let slot = field_i64(&stream, "slot");
-    let jti = new_jti("local");
-    let event = emit_event(
-        &http,
-        &admin,
-        &client.id,
-        "local payload",
-        Some(jti.as_str()),
-    )
-    .await?;
-    assert_eq!(event["cluster_trigger"].as_bool(), Some(false), "{event}");
-
-    let actor = actor_state(&http, &admin, &client.id).await?;
-    assert!(
-        actor["local_triggers"]
-            .as_array()
-            .is_some_and(|triggers| triggers
-                .iter()
-                .any(|trigger| trigger["jti"].as_str() == Some(jti.as_str()))),
-        "local actor did not receive the trigger: {actor}"
-    );
-
-    cleanup_streams(&http, &admin, &client.id, &[slot]).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn test_event_persistence_and_expected_mask_snapshot() -> Result<(), Box<dyn Error>> {
-    let http = reqwest::Client::new();
-    let admin = get_auth_headers().await?;
-    let client = new_client("SSF mask snapshot").await?;
-    let first = create_stream(&http, &admin, &client.id, false, None).await?;
-    let first_slot = field_i64(&first, "slot");
-    let first_jti = new_jti("snapshot-first");
-    let first_event = emit_event(
-        &http,
-        &admin,
-        &client.id,
-        "first payload",
-        Some(first_jti.as_str()),
-    )
-    .await?;
-
-    let second = create_stream(&http, &admin, &client.id, false, None).await?;
-    let second_slot = field_i64(&second, "slot");
-    let persisted = event_state(&http, &admin, &first_jti).await?;
-    assert_eq!(
-        field_str(&persisted, "jti"),
-        first_jti.as_str(),
-        "{persisted}"
-    );
-    assert_eq!(
-        field_str(&persisted, "payload"),
-        "first payload",
-        "{persisted}"
-    );
-    assert!(field_i64(&persisted, "created_at") > 0, "{persisted}");
-    assert_eq!(
-        field_i64(&persisted, "expected_mask"),
-        mask(&[first_slot]),
-        "a later stream changed the existing event snapshot: {persisted}"
-    );
-    assert_ne!(first_slot, second_slot, "stream slots must be unique");
-
-    let second_jti = new_jti("snapshot-second");
-    let second_event = emit_event(
-        &http,
-        &admin,
-        &client.id,
-        "second payload",
-        Some(second_jti.as_str()),
-    )
-    .await?;
-    assert_ne!(
-        field_str(&first_event, "jti"),
-        field_str(&second_event, "jti")
-    );
-    assert_eq!(
-        field_i64(&second_event, "expected_mask"),
-        mask(&[first_slot, second_slot]),
-        "new emission must include both eligible streams: {second_event}"
-    );
-
-    cleanup_streams(&http, &admin, &client.id, &[first_slot, second_slot]).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn test_stream_slot_bounds() -> Result<(), Box<dyn Error>> {
-    let http = reqwest::Client::new();
-    let admin = get_auth_headers().await?;
-    let client = new_client("SSF slot bounds").await?;
-    let upper = create_stream(&http, &admin, &client.id, false, Some(MAX_STREAM_SLOT)).await?;
-    assert_eq!(field_i64(&upper, "slot"), MAX_STREAM_SLOT, "{upper}");
-
-    expect_dev_error(
-        &http,
-        &admin,
-        "ssf_create_stream",
-        &json!({
-            "client_id": client.id,
-            "push_uri": "https://push.example.com/too-large",
-            "is_push": false,
-            "credentials": "encrypted-test-credentials",
-            "slot": MAX_STREAM_SLOT + 1,
-        }),
-        "slot 63",
-    )
-    .await?;
-    expect_dev_error(
-        &http,
-        &admin,
-        "ssf_create_stream",
-        &json!({
-            "client_id": client.id,
-            "push_uri": "https://push.example.com/negative",
-            "is_push": false,
-            "credentials": "encrypted-test-credentials",
-            "slot": -1,
-        }),
-        "negative slot",
-    )
-    .await?;
-
-    let automatic = create_stream(&http, &admin, &client.id, false, None).await?;
-    let automatic_slot = field_i64(&automatic, "slot");
-    assert!(
-        (0..=MAX_STREAM_SLOT).contains(&automatic_slot),
-        "automatic slot outside signed mask range: {automatic}"
-    );
-
-    cleanup_streams(
-        &http,
-        &admin,
-        &client.id,
-        &[MAX_STREAM_SLOT, automatic_slot],
-    )
-    .await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn test_concurrent_and_out_of_order_poll_acks() -> Result<(), Box<dyn Error>> {
-    let http = reqwest::Client::new();
-    let admin = get_auth_headers().await?;
-    let client = new_client("SSF concurrent acks").await?;
-    let first = create_stream(&http, &admin, &client.id, false, None).await?;
-    let second = create_stream(&http, &admin, &client.id, false, None).await?;
-    let third = create_stream(&http, &admin, &client.id, false, None).await?;
-    let first_slot = field_i64(&first, "slot");
-    let second_slot = field_i64(&second, "slot");
-    let third_slot = field_i64(&third, "slot");
-    let jti = new_jti("acks");
-    let event = emit_event(&http, &admin, &client.id, "ack payload", Some(jti.as_str())).await?;
-    let expected = field_i64(&event, "expected_mask");
-    assert_eq!(
-        expected,
-        mask(&[first_slot, second_slot, third_slot]),
+        field_i64(&event, "expected_mask"),
+        SINGLE_STREAM_MASK,
         "{event}"
     );
+    assert_eq!(field_i64(&event, "ack_mask"), 0, "{event}");
+    assert_eq!(event["cluster_trigger"].as_bool(), Some(false), "{event}");
 
-    let later = create_stream(&http, &admin, &client.id, false, None).await?;
-    let later_slot = field_i64(&later, "slot");
-    let wrong_ack = dev_response(
-        &http,
-        &admin,
-        "ssf_poll_ack",
-        &json!({ "jti": jti, "slot": later_slot }),
-    )
-    .await?;
-    let _ = wrong_ack.text().await?;
-    let after_wrong = event_state(&http, &admin, &jti).await?;
-    assert_eq!(
-        field_i64(&after_wrong, "ack_mask") & mask(&[later_slot]),
-        0,
-        "a stream outside the expected snapshot was acked: {after_wrong}"
-    );
+    let poll_path = format!("poll/{}", client.id);
+    let unauthorized = http
+        .get(format!("{}/ssf/{poll_path}", get_backend_url()))
+        .send()
+        .await?;
+    expect_status!(unauthorized, 401, "poll without client authentication");
+    let wrong_client = TestClient {
+        id: client.id.clone(),
+        secret: "wrong-secret".to_string(),
+    };
+    let wrong_headers = client_headers(&wrong_client)?;
+    let wrong_secret = ssf_request(&http, &wrong_headers, Method::GET, &poll_path, None).await?;
+    expect_status!(wrong_secret, 401, "poll with wrong client secret");
 
-    poll_ack(&http, &admin, &jti, third_slot).await?;
-    let hole = event_state(&http, &admin, &jti).await?;
-    assert_eq!(field_i64(&hole, "ack_mask"), mask(&[third_slot]), "{hole}");
-    assert_eq!(hole["fully_acked"].as_bool(), Some(false), "{hole}");
-
-    let (first_ack, second_ack) = tokio::join!(
-        poll_ack(&http, &admin, &jti, first_slot),
-        poll_ack(&http, &admin, &jti, second_slot)
-    );
-    first_ack?;
-    second_ack?;
-    let complete = event_state(&http, &admin, &jti).await?;
-    assert_eq!(field_i64(&complete, "ack_mask"), expected, "{complete}");
-    assert_eq!(complete["fully_acked"].as_bool(), Some(true), "{complete}");
-
-    cleanup_streams(
-        &http,
-        &admin,
-        &client.id,
-        &[first_slot, second_slot, third_slot, later_slot],
-    )
-    .await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn test_sweeper_deletes_only_fully_acked_events() -> Result<(), Box<dyn Error>> {
-    let http = reqwest::Client::new();
-    let admin = get_auth_headers().await?;
-    let client = new_client("SSF sweeper").await?;
-    let first = create_stream(&http, &admin, &client.id, false, None).await?;
-    let second = create_stream(&http, &admin, &client.id, false, None).await?;
-    let first_slot = field_i64(&first, "slot");
-    let second_slot = field_i64(&second, "slot");
-    let jti = new_jti("sweep");
-    emit_event(
-        &http,
-        &admin,
-        &client.id,
-        "sweep payload",
-        Some(jti.as_str()),
-    )
-    .await?;
-
-    poll_ack(&http, &admin, &jti, first_slot).await?;
-    let partial = dev_json(
-        &http,
-        &admin,
-        "ssf_sweep",
-        &json!({ "client_id": client.id }),
-    )
-    .await?;
-    assert!(!contains_jti(&partial, "deleted", &jti), "{partial}");
-    assert!(contains_jti(&partial, "remaining", &jti), "{partial}");
-
-    poll_ack(&http, &admin, &jti, second_slot).await?;
-    let complete = dev_json(
-        &http,
-        &admin,
-        "ssf_sweep",
-        &json!({ "client_id": client.id }),
-    )
-    .await?;
-    assert!(contains_jti(&complete, "deleted", &jti), "{complete}");
-    assert!(!contains_jti(&complete, "remaining", &jti), "{complete}");
-
-    cleanup_streams(&http, &admin, &client.id, &[first_slot, second_slot]).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn test_dummy_delivery_acks_without_network() -> Result<(), Box<dyn Error>> {
-    let http = reqwest::Client::new();
-    let admin = get_auth_headers().await?;
-    let client = new_client("SSF dummy delivery").await?;
-    let stream = create_stream(&http, &admin, &client.id, true, None).await?;
-    let slot = field_i64(&stream, "slot");
-    let jti = new_jti("dummy");
-    let event = emit_event(
-        &http,
-        &admin,
-        &client.id,
-        "dummy payload",
-        Some(jti.as_str()),
-    )
-    .await?;
-    let expected = field_i64(&event, "expected_mask");
-
-    let mut actor = actor_state(&http, &admin, &client.id).await?;
-    let mut dummy_acked = false;
-    for _ in 0..50 {
-        let event = actor["events"].as_array().and_then(|events| {
-            events
-                .iter()
-                .find(|event| event["jti"].as_str() == Some(jti.as_str()))
-                .cloned()
-        });
-        if let Some(event) = event
-            && field_i64(&event, "ack_mask") == expected
-        {
-            dummy_acked = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        actor = actor_state(&http, &admin, &client.id).await?;
-    }
+    let events = client_json(&http, &client, Method::GET, &poll_path, None).await?;
     assert!(
-        dummy_acked,
-        "dummy delivery did not advance all expected bits: {actor}"
+        events.as_array().is_some_and(|items| items
+            .iter()
+            .any(|item| item["jti"].as_str() == Some(jti.as_str()))),
+        "poll did not return the pending event: {events}"
     );
+
+    let pending = client_dev_json(&http, &admin, "ssf_sweep", &client.id).await?;
+    assert!(!contains_jti(&pending, "deleted", &jti), "{pending}");
+    assert!(contains_jti(&pending, "remaining", &jti), "{pending}");
+
+    let ack_path = format!("poll/{}/ack", client.id);
+    let ack_payload = json!({ "jti": jti });
+    let (first_ack, second_ack) = tokio::join!(
+        client_json(&http, &client, Method::POST, &ack_path, Some(&ack_payload),),
+        client_json(&http, &client, Method::POST, &ack_path, Some(&ack_payload),)
+    );
+    for acked in [first_ack?, second_ack?] {
+        assert_eq!(
+            field_i64(&acked, "ack_mask") & SINGLE_STREAM_MASK,
+            SINGLE_STREAM_MASK,
+            "{acked}"
+        );
+        assert_eq!(acked["fully_acked"].as_bool(), Some(true), "{acked}");
+    }
+
+    let events = client_json(&http, &client, Method::GET, &poll_path, None).await?;
+    assert!(
+        !events.as_array().is_some_and(|items| items
+            .iter()
+            .any(|item| item["jti"].as_str() == Some(jti.as_str()))),
+        "acknowledged event remained pollable: {events}"
+    );
+    let swept = client_dev_json(&http, &admin, "ssf_sweep", &client.id).await?;
+    assert!(contains_jti(&swept, "deleted", &jti), "{swept}");
+    assert!(!contains_jti(&swept, "remaining", &jti), "{swept}");
+
+    cleanup(&http, &admin, &client).await
+}
+
+#[tokio::test]
+async fn test_atomic_client_update_preserves_stream_and_event_state() -> Result<(), Box<dyn Error>>
+{
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let client = new_client("SSF atomic update").await?;
+    create_stream(&http, &admin, &client, false).await?;
+    let before = client_dev_json(&http, &admin, "ssf_sync_streams", &client.id).await?;
+    let created_at = field_i64(&before["receiver"], "created_at");
+    let jti = new_jti("atomic");
+    emit_event(&http, &admin, &client.id, "before update", &jti).await?;
+    let ack_path = format!("poll/{}/ack", client.id);
+    client_json(
+        &http,
+        &client,
+        Method::POST,
+        &ack_path,
+        Some(&json!({ "jti": jti })),
+    )
+    .await?;
+
+    let current = get_client(&admin, &client.id).await?;
+    let mut update = update_request(current);
+    update.ssf = Some(stream_config(
+        "https://push.example.com/updated",
+        true,
+        "updated-test-credentials",
+    ));
+    let updated = put_client(&http, &admin, &client.id, &update).await?;
+    let stream = updated.ssf.as_ref().expect("updated stream configuration");
+    assert_eq!(stream.push_uri, "https://push.example.com/updated");
+    assert!(stream.is_push);
+    assert_eq!(stream.credentials, "updated-test-credentials");
+
+    let after = client_dev_json(&http, &admin, "ssf_sync_streams", &client.id).await?;
+    assert_eq!(
+        field_i64(&after["receiver"], "created_at"),
+        created_at,
+        "{after}"
+    );
+    let persisted = event_state(&http, &admin, &jti).await?;
+    assert_eq!(
+        field_i64(&persisted, "expected_mask"),
+        SINGLE_STREAM_MASK,
+        "{persisted}"
+    );
+    assert_eq!(
+        field_i64(&persisted, "ack_mask"),
+        SINGLE_STREAM_MASK,
+        "{persisted}"
+    );
+    cleanup(&http, &admin, &client).await
+}
+
+#[tokio::test]
+async fn test_stream_disable_cleanup_and_recreate() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let client = new_client("SSF delete cleanup").await?;
+    create_stream(&http, &admin, &client, false).await?;
+    let old_jti = new_jti("deleted-stream");
+    emit_event(&http, &admin, &client.id, "old payload", &old_jti).await?;
+
+    let disabled = configure_stream(&http, &admin, &client, None).await?;
+    assert!(disabled.ssf.is_none(), "{disabled:?}");
+    let persisted = event_state(&http, &admin, &old_jti).await?;
+    assert_eq!(field_i64(&persisted, "expected_mask"), 0, "{persisted}");
+    assert_eq!(field_i64(&persisted, "ack_mask"), 0, "{persisted}");
+    assert_eq!(
+        persisted["fully_acked"].as_bool(),
+        Some(true),
+        "{persisted}"
+    );
+    let swept = client_dev_json(&http, &admin, "ssf_sweep", &client.id).await?;
+    assert!(contains_jti(&swept, "deleted", &old_jti), "{swept}");
+
+    create_stream(&http, &admin, &client, false).await?;
+    let new_jti = new_jti("recreated-stream");
+    let new_event = emit_event(&http, &admin, &client.id, "new payload", &new_jti).await?;
+    assert_eq!(
+        field_i64(&new_event, "expected_mask"),
+        SINGLE_STREAM_MASK,
+        "{new_event}"
+    );
+    assert_eq!(field_i64(&new_event, "ack_mask"), 0, "{new_event}");
+    cleanup(&http, &admin, &client).await
+}
+
+#[tokio::test]
+async fn test_push_stream_delivery_and_retry() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let client = new_client("SSF push retry").await?;
+    let response = configure_stream(
+        &http,
+        &admin,
+        &client,
+        Some(stream_config(
+            "http://127.0.0.1:1/unreachable",
+            true,
+            "encrypted-test-credentials",
+        )),
+    )
+    .await?;
+    assert!(response.ssf.as_ref().expect("push stream").is_push);
+    let jti = new_jti("push");
+    let event = emit_event(&http, &admin, &client.id, "push payload", &jti).await?;
+    let expected_mask = field_i64(&event, "expected_mask");
+    let actor = wait_for_push_ack(&http, &admin, &client.id, &jti, expected_mask).await?;
     assert_eq!(actor["running"].as_bool(), Some(true), "{actor}");
+    assert!(
+        actor["local_triggers"].as_array().is_some_and(|triggers| {
+            triggers
+                .iter()
+                .any(|trigger| trigger["jti"].as_str() == Some(jti.as_str()))
+        }),
+        "local actor did not receive the event: {actor}"
+    );
     assert!(
         actor["network_requests"]
             .as_array()
@@ -605,179 +458,44 @@ async fn test_dummy_delivery_acks_without_network() -> Result<(), Box<dyn Error>
         "dummy delivery did not log success: {actor}"
     );
 
-    cleanup_streams(&http, &admin, &client.id, &[slot]).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn test_stream_deletion_and_slot_reuse() -> Result<(), Box<dyn Error>> {
-    let http = reqwest::Client::new();
-    let admin = get_auth_headers().await?;
-    let client = new_client("SSF slot reuse").await?;
-    let stream = create_stream(&http, &admin, &client.id, false, None).await?;
-    let slot = field_i64(&stream, "slot");
-    let old_jti = new_jti("deleted-stream");
-    emit_event(
-        &http,
-        &admin,
-        &client.id,
-        "old payload",
-        Some(old_jti.as_str()),
-    )
-    .await?;
-
-    dev_json(
-        &http,
-        &admin,
-        "ssf_delete_stream",
-        &json!({ "client_id": client.id, "slot": slot }),
-    )
-    .await?;
-    let deleted = event_state(&http, &admin, &old_jti).await?;
-    assert_eq!(
-        field_i64(&deleted, "expected_mask") & mask(&[slot]),
-        0,
-        "{deleted}"
-    );
-    assert_eq!(
-        field_i64(&deleted, "ack_mask") & mask(&[slot]),
-        0,
-        "{deleted}"
-    );
-    assert_eq!(deleted["fully_acked"].as_bool(), Some(true), "{deleted}");
-    let swept = dev_json(
-        &http,
-        &admin,
-        "ssf_sweep",
-        &json!({ "client_id": client.id }),
-    )
-    .await?;
-    assert!(contains_jti(&swept, "deleted", &old_jti), "{swept}");
-
-    let reused = create_stream(&http, &admin, &client.id, false, Some(slot)).await?;
-    assert_eq!(field_i64(&reused, "slot"), slot, "{reused}");
-    let new_jti = new_jti("reused-stream");
-    let new_event = emit_event(
-        &http,
-        &admin,
-        &client.id,
-        "new payload",
-        Some(new_jti.as_str()),
-    )
-    .await?;
-    assert_eq!(
-        field_i64(&new_event, "expected_mask"),
-        mask(&[slot]),
-        "{new_event}"
-    );
-    assert_eq!(
-        field_i64(&new_event, "ack_mask") & mask(&[slot]),
-        0,
-        "{new_event}"
-    );
-
-    cleanup_streams(&http, &admin, &client.id, &[slot]).await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn test_offline_retry_uses_lock_and_fresh_stream_state() -> Result<(), Box<dyn Error>> {
-    let http = reqwest::Client::new();
-    let admin = get_auth_headers().await?;
-    let client = new_client("SSF offline retry").await?;
-    let stream = dev_json(
-        &http,
-        &admin,
-        "ssf_create_stream",
-        &json!({
-            "client_id": client.id,
-            "push_uri": "http://127.0.0.1:1/unreachable",
-            "is_push": true,
-            "credentials": "encrypted-test-credentials",
-            "slot": null,
-        }),
-    )
-    .await?;
-    let slot = field_i64(&stream, "slot");
-    let jti = new_jti("retry");
-    emit_event(
-        &http,
-        &admin,
-        &client.id,
-        "retry payload",
-        Some(jti.as_str()),
-    )
-    .await?;
-
-    let retry = dev_json(
-        &http,
-        &admin,
-        "ssf_retry",
-        &json!({ "client_id": client.id, "slot": slot }),
-    )
-    .await?;
+    let retry = client_dev_json(&http, &admin, "ssf_retry", &client.id).await?;
     assert_eq!(retry["stream_refreshed"].as_bool(), Some(true), "{retry}");
     assert_eq!(
         field_str(&retry["stream"], "client_id"),
         client.id.as_str(),
         "{retry}"
     );
-
-    cleanup_streams(&http, &admin, &client.id, &[slot]).await?;
-    Ok(())
+    assert_eq!(retry["retry_interval"].as_i64(), Some(30), "{retry}");
+    cleanup(&http, &admin, &client).await
 }
 
 #[tokio::test]
-async fn test_stream_change_syncs_local_actor() -> Result<(), Box<dyn Error>> {
+async fn test_cluster_sync_tracks_single_receiver() -> Result<(), Box<dyn Error>> {
     let http = reqwest::Client::new();
     let admin = get_auth_headers().await?;
     let client = new_client("SSF cluster sync").await?;
-    let stream = create_stream(&http, &admin, &client.id, false, None).await?;
-    let slot = field_i64(&stream, "slot");
+    let initial = client_dev_json(&http, &admin, "ssf_sync_streams", &client.id).await?;
+    assert!(initial["receiver"].is_null(), "{initial}");
 
-    let synced = dev_json(
-        &http,
-        &admin,
-        "ssf_sync_streams",
-        &json!({ "client_id": client.id }),
-    )
-    .await?;
-    let receivers = synced["receivers"]
-        .as_array()
-        .unwrap_or_else(|| panic!("missing receivers for local node: {synced}"));
-    assert!(
-        receivers
-            .iter()
-            .any(|receiver| field_i64(receiver, "slot") == slot),
-        "local actor did not synchronize the new stream: {synced}"
+    create_stream(&http, &admin, &client, false).await?;
+    let synced = client_dev_json(&http, &admin, "ssf_sync_streams", &client.id).await?;
+    assert_eq!(
+        field_str(&synced["receiver"], "client_id"),
+        client.id.as_str(),
+        "{synced}"
+    );
+    assert_eq!(field_i64(&synced["receiver"], "slot"), 0, "{synced}");
+    let actor = client_dev_json(&http, &admin, "ssf_actor", &client.id).await?;
+    assert_eq!(
+        actor["receivers"].as_array().map(Vec::len),
+        Some(1),
+        "{actor}"
     );
 
-    dev_json(
-        &http,
-        &admin,
-        "ssf_delete_stream",
-        &json!({ "client_id": client.id, "slot": slot }),
-    )
-    .await?;
-    let synced = dev_json(
-        &http,
-        &admin,
-        "ssf_sync_streams",
-        &json!({ "client_id": client.id }),
-    )
-    .await?;
-    let receivers = synced["receivers"]
-        .as_array()
-        .unwrap_or_else(|| panic!("missing receivers for local node: {synced}"));
-    assert!(
-        !receivers
-            .iter()
-            .any(|receiver| field_i64(receiver, "slot") == slot),
-        "local actor retained a deleted stream: {synced}"
-    );
-
-    cleanup_streams(&http, &admin, &client.id, &[]).await?;
-    Ok(())
+    configure_stream(&http, &admin, &client, None).await?;
+    let synced = client_dev_json(&http, &admin, "ssf_sync_streams", &client.id).await?;
+    assert!(synced["receiver"].is_null(), "{synced}");
+    cleanup(&http, &admin, &client).await
 }
 
 #[tokio::test]
@@ -785,7 +503,7 @@ async fn test_enabled_actor_without_streams_has_no_receivers() -> Result<(), Box
     let http = reqwest::Client::new();
     let admin = get_auth_headers().await?;
     let client = new_client("SSF no streams").await?;
-    let actor = actor_state(&http, &admin, &client.id).await?;
+    let actor = client_dev_json(&http, &admin, "ssf_actor", &client.id).await?;
     assert_eq!(actor["running"].as_bool(), Some(true), "{actor}");
     assert!(
         actor["receivers"].as_array().is_some_and(Vec::is_empty),
@@ -795,8 +513,32 @@ async fn test_enabled_actor_without_streams_has_no_receivers() -> Result<(), Box
         actor["events"].as_array().is_some_and(Vec::is_empty),
         "actor without streams has events: {actor}"
     );
+    cleanup(&http, &admin, &client).await
+}
 
-    cleanup_streams(&http, &admin, &client.id, &[]).await?;
+#[tokio::test]
+async fn test_client_delete_cleans_up_ssf_rows() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let client = new_client("SSF client delete").await?;
+    create_stream(&http, &admin, &client, false).await?;
+    let jti = new_jti("client-delete");
+    emit_event(&http, &admin, &client.id, "payload", &jti).await?;
+    delete_test_client(&client.id).await?;
+
+    let res = http
+        .get(format!("{}/clients/{}", get_backend_url(), client.id))
+        .headers(admin.clone())
+        .send()
+        .await?;
+    expect_status!(res, 404, "client after deletion");
+    let res = http
+        .get(format!("{}/ssf/events/{jti}", get_backend_url()))
+        .headers(admin.clone())
+        .send()
+        .await?;
+    expect_status!(res, 404, "event after client deletion");
+    client_dev_json(&http, &admin, "ssf_sync_streams", &client.id).await?;
     Ok(())
 }
 
@@ -806,8 +548,9 @@ async fn test_existing_events_api_remains_unchanged() -> Result<(), Box<dyn Erro
     let admin = get_auth_headers().await?;
     existing_events(&admin).await?;
     let client = new_client("SSF existing events").await?;
+    create_stream(&http, &admin, &client, false).await?;
     let jti = new_jti("existing-events");
-    emit_event(&http, &admin, &client.id, "SSF payload", Some(jti.as_str())).await?;
+    emit_event(&http, &admin, &client.id, "SSF payload", &jti).await?;
 
     let events = existing_events(&admin).await?;
     assert!(
@@ -817,9 +560,7 @@ async fn test_existing_events_api_remains_unchanged() -> Result<(), Box<dyn Erro
         }),
         "SSF event leaked into the existing events API: {events:?}"
     );
-
-    cleanup_streams(&http, &admin, &client.id, &[]).await?;
-    Ok(())
+    cleanup(&http, &admin, &client).await
 }
 
 #[tokio::test]

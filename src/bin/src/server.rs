@@ -20,7 +20,7 @@ use rauthy_handlers::swagger_ui::{OPENAPI_CONFIG, OPENAPI_JSON};
 use rauthy_handlers::{
     api_keys, atproto, auth_providers, backup, blacklist, clients, cors_preflight, dev_only, email,
     events, fed_cm, generic, groups, html, i18n, kv, metrics, oidc, pam, roles, scopes, sessions,
-    swagger_ui, themes, tos, users,
+    ssf, swagger_ui, themes, tos, users,
 };
 use rauthy_middlewares::csrf_protection::CsrfProtectionMiddleware;
 use rauthy_middlewares::ip_blacklist::RauthyIpBlacklistMiddleware;
@@ -454,6 +454,9 @@ fn api_services() -> actix_web::Scope {
                 .service(events::post_events)
                 .service(events::sse_events)
                 .service(events::post_event_test)
+                .service(ssf::get_event)
+                .service(ssf::get_poll_events)
+                .service(ssf::post_poll_ack)
                 .service(dev_only::get_template)
                 .service(dev_only::get_dev_consent)
                 .service(dev_only::post_dev_only_endpoints)

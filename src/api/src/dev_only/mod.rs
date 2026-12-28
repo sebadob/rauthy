@@ -10,6 +10,7 @@ pub mod atproto_mock;
 
 #[cfg(debug_assertions)]
 pub mod ssf;
+
 // dev-only endpoint - in prod, values will be inserted into the HTML directly.
 // Returns the inner template value, as it would be rendered during prod, inside the body,
 // which is different depending on the id.

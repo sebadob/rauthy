@@ -77,6 +77,7 @@ async fn admin_update_client(
         actor_same_client: c.actor_same_client,
         scim: c.scim,
         consent: c.consent,
+        ssf: c.ssf,
     };
     modify(&mut req);
 

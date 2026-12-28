@@ -106,6 +106,7 @@ async fn test_scopes() -> Result<(), Box<dyn Error>> {
         consent: None,
         actor_same_client: false,
         scim: None,
+        ssf: linked_client.ssf,
     };
     let res = client
         .put(&url_client)

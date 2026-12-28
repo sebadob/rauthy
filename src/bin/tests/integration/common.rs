@@ -259,6 +259,7 @@ pub async fn create_test_client(setup: &TestClientSetup) -> Result<TestClient, B
             actor_same_client: false,
             scim: None,
             consent: None,
+            ssf: None,
         })
         .send()
         .await?;
@@ -380,6 +381,7 @@ pub fn update_request(c: ClientResponse) -> UpdateClientRequest {
         consent: c.consent,
         actor_same_client: c.actor_same_client,
         scim: None,
+        ssf: c.ssf,
     }
 }
 

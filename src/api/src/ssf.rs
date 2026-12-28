@@ -1,0 +1,128 @@
+//! SSF event retrieval and poll delivery API handlers.
+
+use crate::ReqPrincipal;
+use actix_web::web::{Json, Path};
+use actix_web::{HttpRequest, HttpResponse, get, post};
+use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
+use rauthy_data::entity::clients::Client;
+use rauthy_data::entity::ssf::event::SsfEvent;
+use rauthy_data::entity::ssf::stream::SsfStream;
+use rauthy_data::rauthy_config::RauthyConfig;
+use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_service::oidc::helpers::get_bearer_token_from_header;
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+struct PollAckRequest {
+    jti: String,
+}
+
+#[derive(Serialize)]
+struct EventResponse {
+    #[serde(flatten)]
+    event: SsfEvent,
+    fully_acked: bool,
+}
+
+#[get("/ssf/events/{jti}")]
+pub async fn get_event(
+    principal: ReqPrincipal,
+    jti: Path<String>,
+) -> Result<HttpResponse, ErrorResponse> {
+    ensure_ssf_enabled()?;
+
+    principal.validate_api_key_or_admin_session(AccessGroup::Events, AccessRights::Read)?;
+
+    let jti = jti.into_inner();
+    let event = SsfEvent::find_by_jti(&jti)
+        .await?
+        .ok_or_else(|| event_not_found(&jti))?;
+    let fully_acked = SsfEvent::is_fully_acked(&jti).await?;
+
+    Ok(HttpResponse::Ok().json(EventResponse { event, fully_acked }))
+}
+
+#[get("/ssf/poll/{client_id}")]
+pub async fn get_poll_events(
+    req: HttpRequest,
+    client_id: Path<String>,
+) -> Result<HttpResponse, ErrorResponse> {
+    ensure_ssf_enabled()?;
+
+    let client_id = client_id.into_inner();
+    authenticate_client(&client_id, &req).await?;
+    validate_poll_stream(&client_id).await?;
+
+    let events = SsfEvent::find_unacked_for_client(&client_id).await?;
+
+    Ok(HttpResponse::Ok().json(events))
+}
+
+#[post("/ssf/poll/{client_id}/ack")]
+pub async fn post_poll_ack(
+    req: HttpRequest,
+    client_id: Path<String>,
+    Json(payload): Json<PollAckRequest>,
+) -> Result<HttpResponse, ErrorResponse> {
+    ensure_ssf_enabled()?;
+
+    let client_id = client_id.into_inner();
+    authenticate_client(&client_id, &req).await?;
+    validate_poll_stream(&client_id).await?;
+
+    let jti = payload.jti;
+    let event = SsfEvent::find_by_jti(&jti)
+        .await?
+        .ok_or_else(|| event_not_found(&jti))?;
+    if event.client_id != client_id {
+        return Err(event_not_found(&jti));
+    }
+    let event = SsfEvent::ack_poll(&jti).await?;
+    let fully_acked = SsfEvent::is_fully_acked(&jti).await?;
+
+    Ok(HttpResponse::Ok().json(EventResponse { event, fully_acked }))
+}
+
+async fn authenticate_client(client_id: &str, req: &HttpRequest) -> Result<(), ErrorResponse> {
+    let secret = get_bearer_token_from_header(req.headers())?;
+    let client = Client::find(client_id.to_string()).await?;
+    client.check_secret(secret).await
+}
+
+async fn validate_poll_stream(client_id: &str) -> Result<(), ErrorResponse> {
+    let stream = SsfStream::find_for_client(client_id)
+        .await?
+        .ok_or_else(|| stream_not_found(client_id))?;
+    if stream.is_push {
+        return Err(ErrorResponse::new(
+            ErrorResponseType::Forbidden,
+            format!("SSF stream for client {client_id} is not poll-based"),
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_ssf_enabled() -> Result<(), ErrorResponse> {
+    if RauthyConfig::get().vars.ssf.enable {
+        Ok(())
+    } else {
+        Err(ErrorResponse::new(
+            ErrorResponseType::Disabled,
+            "SSF is disabled",
+        ))
+    }
+}
+
+fn stream_not_found(client_id: &str) -> ErrorResponse {
+    ErrorResponse::new(
+        ErrorResponseType::NotFound,
+        format!("SSF stream for client {client_id} does not exist"),
+    )
+}
+
+fn event_not_found(jti: &str) -> ErrorResponse {
+    ErrorResponse::new(
+        ErrorResponseType::NotFound,
+        format!("SSF event {jti} does not exist"),
+    )
+}

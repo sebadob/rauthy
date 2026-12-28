@@ -65,6 +65,7 @@ fn base_update(flows: Vec<GrantType>) -> UpdateClientRequest {
         consent: None,
         actor_same_client: false,
         scim: None,
+        ssf: None,
     }
 }
 

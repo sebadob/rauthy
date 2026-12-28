@@ -1,6 +1,6 @@
 use rauthy_data::database::DB;
 use rauthy_data::entity::ssf::event::{SsfEvent, SsfEventNew};
-use rauthy_data::entity::ssf::stream::SsfStream;
+use rauthy_data::entity::ssf::stream::{SINGLE_STREAM_SLOT, SsfStream};
 use rauthy_data::events::event::{Event, EventLevel, EventType};
 use rauthy_data::events::listener::{SsfActorMsg, init_ssf_actor};
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -185,10 +185,6 @@ pub struct RetryState {
 }
 
 enum SsfRequest {
-    ExpectedMask {
-        client_id: String,
-        tx: flume::Sender<i64>,
-    },
     ActorState {
         client_id: String,
         tx: flume::Sender<ActorState>,
@@ -238,28 +234,16 @@ impl SsfActor {
         if !RauthyConfig::get().vars.ssf.enable {
             return Ok(None);
         }
-        let channels = Self::channels();
-        let (response_tx, response_rx) = flume::bounded(1);
-        channels
-            .requests
-            .send_async(SsfRequest::ExpectedMask {
-                client_id: input.client_id.clone(),
-                tx: response_tx,
-            })
-            .await
-            .map_err(|err| {
-                ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    format!("Cannot query SSF expected mask: {err}"),
-                )
-            })?;
-        let expected_mask = response_rx.recv_async().await.map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("SSF actor stopped during expected mask query: {err}"),
-            )
-        })?;
+        let expected_mask = if SsfStream::find_for_client(&input.client_id)
+            .await?
+            .is_some()
+        {
+            1_i64 << SINGLE_STREAM_SLOT
+        } else {
+            0
+        };
         let event = SsfEvent::insert(input, expected_mask).await?;
+        let channels = Self::channels();
         channels
             .events
             .send_async(SsfActorMsg::Event {
@@ -462,17 +446,6 @@ impl SsfActor {
                         break;
                     };
                     match req {
-                        SsfRequest::ExpectedMask { client_id, tx } => {
-                            let mut expected_mask = 0_i64;
-                            for stream in &state.receivers {
-                                if stream.client_id == client_id {
-                                    expected_mask |= 1_i64 << stream.slot;
-                                }
-                            }
-                            if let Err(err) = tx.send_async(expected_mask).await {
-                                error!(?err, "Error acknowledging SSF expected mask query");
-                            }
-                        }
                         SsfRequest::ActorState { client_id, tx } => {
                             if let Err(err) = tx.send_async(state.for_client(&client_id)).await {
                                 error!(?err, "Error acknowledging SSF actor state query");
