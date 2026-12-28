@@ -1,5 +1,5 @@
 use crate::database::{Cache, DB};
-use crate::entity::webauthn::{force_mds_attestation, verify_mds_attestation};
+use crate::entity::webauthn::verify_mds_attestation;
 use crate::fido_mds::mds_entry::MdsEntrySimple;
 use crate::rauthy_config::RauthyConfig;
 use ahash::{HashMap, HashMapExt};
@@ -80,18 +80,11 @@ impl MdsAuthenticator {
 
     async fn build_ca_list() -> Result<Option<AttestationCaList>, ErrorResponse> {
         let mut authenticators = Self::find_all().await?;
-        if force_mds_attestation() {
-            // In this case, we can pre-filter the list
-            let config = &RauthyConfig::get().vars.webauthn;
-            authenticators.retain(|a| {
-                verify_mds_attestation(
-                    &a.entry,
-                    config.force_passkey_cert_level.as_ref(),
-                    config.force_passkey_protection.as_ref(),
-                    config.force_passkey_attachment.as_ref(),
-                )
-                .is_ok()
-            });
+        // The list is shared between all users, so it can only be pre-filtered by the baseline, which
+        // applies to everyone. Stricter policies are checked per user when the registration finishes.
+        let baseline = &RauthyConfig::get().vars.webauthn.attestation;
+        if baseline.is_enforced() {
+            authenticators.retain(|a| verify_mds_attestation(&a.entry, baseline).is_ok());
         }
         if authenticators.is_empty() {
             error!("Filtered FIDO MDS dataset is empty - no passkey attestation can be verified");

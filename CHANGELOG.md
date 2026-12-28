@@ -126,8 +126,36 @@ a client secret.
 
 [#2128](https://github.com/sebadob/rauthy/issues/2128)
 
+#### Passkey Attestation per Role and Group
+
+The requirements for enforced passkey attestation can now be different for users, admins and
+individual groups. The existing `webauthn.force_passkey_*` values are the baseline for everyone, and
+these new sections accept the same values:
+
+- `[webauthn.user]` for everyone who is not an admin
+- `[webauthn.admin]` for `rauthy_admin` and all `rauthy_admin:*` roles
+- `[[webauthn.group_policy]]` for the members of a group
+
+A passkey must meet all policies that match the user, so a more specific section can only add
+requirements, but never relax them. Nothing changes for existing configs.
+
+```toml
+[webauthn.admin]
+force_passkey_cert_level = 'FIDO_CERTIFIED_L2'
+force_passkey_protection = ['hardware', 'secure_element']
+
+[[webauthn.group_policy]]
+group = 'my_group'
+force_passkey_cert_level = 'FIDO_CERTIFIED_L1'
+```
+
+[#2167](https://github.com/sebadob/rauthy/pull/2167)
+
 ### Bugfix
 
+- The documented value `smart` for `webauthn.force_passkey_attachment` was rejected at startup. The
+  correct value is `smart-card`.
+  [#2167](https://github.com/sebadob/rauthy/pull/2167)
 - The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm
   Rauthy does not support, like an `ES256` or `RSA-OAEP` key beside the `RS256` one, made all keys
   unusable and each backchannel logout from that provider failed. Such keys are now skipped, and it

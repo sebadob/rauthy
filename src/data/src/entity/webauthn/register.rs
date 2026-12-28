@@ -4,7 +4,7 @@ use crate::entity::users::User;
 use crate::entity::webauthn::aaguid::attested_aaguid;
 use crate::entity::webauthn::ceremony::{RegistrationState, requires_uv};
 use crate::entity::webauthn::passkey::PasskeyEntity;
-use crate::entity::webauthn::{force_mds_attestation, verify_attestation};
+use crate::entity::webauthn::verify_attestation;
 use crate::fido_mds::authenticator::MdsAuthenticator;
 use crate::rauthy_config::RauthyConfig;
 use rauthy_api_types::users::{WebauthnRegFinishRequest, WebauthnRegStartRequest};
@@ -50,11 +50,12 @@ pub async fn reg_start(
     let require_uv =
         requires_uv(user.account_type(), cfg.force_uv) || payload.magic_link_id.is_some();
 
-    let attestation_ca_list = if cfg.optimistic_attestation || force_mds_attestation() {
-        MdsAuthenticator::get_ca_list().await?
-    } else {
-        None
-    };
+    let attestation_ca_list =
+        if cfg.optimistic_attestation || cfg.attestation_for(&user).is_enforced() {
+            MdsAuthenticator::get_ca_list().await?
+        } else {
+            None
+        };
 
     match RegistrationState::start(
         &RauthyConfig::get().webauthn,
@@ -173,12 +174,8 @@ pub async fn reg_finish(
                 // We should deny the registration when the currently set requirements for
                 // attestation are not met.
                 if let Some(aaguid) = aaguid {
-                    match verify_attestation(
-                        Some(aaguid.as_slice()),
-                        &user.id,
-                        &payload.passkey_name,
-                    )
-                    .await
+                    match verify_attestation(Some(aaguid.as_slice()), &user, &payload.passkey_name)
+                        .await
                     {
                         Ok(()) => Some(aaguid),
                         Err(err) => {
@@ -193,7 +190,7 @@ pub async fn reg_finish(
                 None
             };
 
-            if aaguid.is_none() && force_mds_attestation() {
+            if aaguid.is_none() && cfg.attestation_for(&user).is_enforced() {
                 // Do NOT update this error message. If you need to, also update the check
                 // in the acc dashboard -> frontend/src/lib/account/AccMFA.svelte
                 // It grabs the `Missing attestation` from it.

@@ -11,16 +11,9 @@ use tokio::time;
 use tracing::{debug, error, info};
 
 pub async fn fido_mds_updater() {
-    {
-        let config = &RauthyConfig::get().vars.webauthn;
-        if !config.optimistic_attestation
-            && config.force_passkey_cert_level.is_none()
-            && config.force_passkey_protection.is_none()
-            && config.force_passkey_attachment.is_none()
-        {
-            info!("No FIDO device attestation configured. Exiting update scheduler.");
-            return;
-        }
+    if !RauthyConfig::get().vars.webauthn.uses_attestation() {
+        info!("No FIDO device attestation configured. Exiting update scheduler.");
+        return;
     }
     time::sleep(Duration::from_secs(3)).await;
 
