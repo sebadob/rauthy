@@ -9,6 +9,7 @@ use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::oidc::logout;
+use rauthy_service::ssf::SsfActor;
 use std::time::Duration;
 use tokio::time;
 use tracing::{debug, error, info};
@@ -68,6 +69,11 @@ async fn execute(cleanup_after_secs: Option<u64>) -> Result<(), ErrorResponse> {
 
         Session::invalidate_for_user(&user.id).await?;
         RefreshToken::invalidate_for_user(&user.id).await?;
+        if SsfActor::is_active()
+            && let Err(err) = SsfActor::session_revoked(user.id.clone(), None).await
+        {
+            error!(?err, "Could not emit SSF session-revoked for expired user");
+        }
         logout::execute_backchannel_logout(None, Some(user.id.clone())).await?;
 
         // expire possibly existing SSH keys

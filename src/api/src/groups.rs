@@ -6,8 +6,10 @@ use rauthy_api_types::users::UserResponseSimple;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::groups::Group;
-use rauthy_data::entity::users::User;
+use rauthy_data::entity::users::{MembershipChangeTracking, User};
 use rauthy_error::ErrorResponse;
+use rauthy_service::ssf::SsfActor;
+use tracing::error;
 use validator::Validate;
 
 /// Returns all existing *groups*
@@ -94,7 +96,19 @@ pub async fn put_group(
     principal.validate_api_key_or_admin_session(AccessGroup::Groups, AccessRights::Update)?;
     payload.validate()?;
 
-    let group = Group::update(id.into_inner(), payload.group, payload.meta).await?;
+    let old_name = id.into_inner();
+    let tracking = if SsfActor::is_active() {
+        MembershipChangeTracking::Enabled
+    } else {
+        MembershipChangeTracking::Disabled
+    };
+    let update = Group::update(old_name.clone(), payload.group, payload.meta, tracking).await?;
+    let group = update.group;
+    if old_name != group.name
+        && let Err(err) = SsfActor::group_membership_changes(update.membership_changes).await
+    {
+        error!(?err, "Could not emit SSF events for group rename");
+    }
 
     for client in ClientScim::find_all().await? {
         client.create_update_group(group.clone()).await?;
@@ -127,6 +141,11 @@ pub async fn delete_group(
     principal.validate_api_key_or_admin_session(AccessGroup::Groups, AccessRights::Delete)?;
 
     let gid = id.into_inner();
+    let tracking = if SsfActor::is_active() {
+        MembershipChangeTracking::Enabled
+    } else {
+        MembershipChangeTracking::Disabled
+    };
 
     let clients = ClientScim::find_all().await?;
     if !clients.is_empty() {
@@ -136,7 +155,10 @@ pub async fn delete_group(
         }
     }
 
-    Group::delete(gid).await?;
+    let membership_changes = Group::delete(gid, tracking).await?;
+    if let Err(err) = SsfActor::group_membership_changes(membership_changes).await {
+        error!(?err, "Could not emit SSF events for group deletion");
+    }
 
     Ok(HttpResponse::Ok().finish())
 }

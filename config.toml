@@ -2247,6 +2247,13 @@ disable_app_version_check = false
 # overwritten by: SSF_ENABLE
 enable = true
 
+# Enables session-established and session-presented CAEP events.
+# These events are throttled to one per user every 10 seconds.
+#
+# default: false
+# overwritten by: SSF_SESSION_EVENTS
+session_events = false
+
 # Interval between fully-acked SSF event sweeps.
 # type: duration
 # default: '600s'

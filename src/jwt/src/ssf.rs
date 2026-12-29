@@ -9,6 +9,7 @@ use rauthy_data::acr::Acr;
 use rauthy_data::entity::jwk::{JwkKeyPair, JwkKeyPairAlg};
 use rauthy_error::ErrorResponse;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::net::IpAddr;
 
 /// A localized administrative or end-user message keyed by BCP47 language tag.
@@ -65,7 +66,7 @@ pub enum SsfSubjectIdentifier {
     #[serde(rename = "email")]
     Email { email: String },
     #[serde(rename = "iss_sub")]
-    IssSub { iss: String, sub: String },
+    IssSub { iss: Cow<'static, str>, sub: String },
     #[serde(rename = "opaque")]
     Opaque { id: String },
     #[serde(rename = "phone_number")]
@@ -393,12 +394,23 @@ pub struct SessionRevokedEvent {
     pub common: CaepOptionalClaims,
 }
 
+/// The changed claims of a `token-claims-change` event.
+pub type SsfClaims = HashMap<String, serde_json::Value>;
+
+const SSF_CLAIMS_INITIAL_CAPACITY: usize = 16;
+
+/// Creates a claim map with capacity for the expected initial claim count.
+#[must_use]
+pub fn new_claims() -> SsfClaims {
+    HashMap::with_capacity(SSF_CLAIMS_INITIAL_CAPACITY)
+}
+
 /// The token-claims-change event payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TokenClaimsChangeEvent {
     #[serde(flatten)]
     pub common: CaepOptionalClaims,
-    pub claims: HashMap<String, serde_json::Value>,
+    pub claims: SsfClaims,
 }
 
 /// The credential-change event payload.
@@ -541,6 +553,50 @@ impl SsfEvent {
     }
 }
 
+/// A borrowed SET with one audience, used to serialize fan-out payloads.
+#[derive(Serialize)]
+pub struct SsfSetRef<'a> {
+    pub iss: &'a str,
+    pub jti: &'a str,
+    pub iat: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub txn: Option<&'a str>,
+    pub aud: &'a str,
+    pub sub_id: &'a SsfSubject,
+    pub events: &'a SsfEvent,
+}
+
+impl SsfSetRef<'_> {
+    /// Validates the borrowed SET profile and its CAEP event.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for empty required values or invalid subjects and events.
+    pub fn validate(&self) -> Result<(), ErrorResponse> {
+        validate_nonempty(self.iss, "iss")?;
+        validate_nonempty(self.jti, "jti")?;
+        validate_opt(self.txn, "txn")?;
+        validate_nonempty(self.aud, "aud")?;
+        self.sub_id.validate()?;
+        self.events.validate()
+    }
+
+    /// Signs an already serialized borrowed SET with the latest JWK.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when validation, key lookup, or signing fails.
+    pub async fn into_token_from_json(
+        self,
+        alg: JwkKeyPairAlg,
+        claims_json: &str,
+    ) -> Result<String, ErrorResponse> {
+        self.validate()?;
+        let kp = JwkKeyPair::find_latest(alg).await?;
+        JwtToken::build_from_json(&kp, claims_json, JwtHeaderType::SeceventJwt)
+    }
+}
+
 /// The claims of an SSF Security Event Token.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SsfSet {
@@ -607,6 +663,21 @@ impl SsfSet {
     pub async fn into_token(self, alg: JwkKeyPairAlg) -> Result<String, ErrorResponse> {
         let kp = JwkKeyPair::find_latest(alg).await?;
         self.into_token_with_kp(&kp)
+    }
+
+    /// Signs an already serialized SET with the latest JWK.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when validation, key lookup, or signing fails.
+    pub async fn into_token_from_json(
+        self,
+        alg: JwkKeyPairAlg,
+        claims_json: &str,
+    ) -> Result<String, ErrorResponse> {
+        self.validate()?;
+        let kp = JwkKeyPair::find_latest(alg).await?;
+        JwtToken::build_from_json(&kp, claims_json, JwtHeaderType::SeceventJwt)
     }
 
     /// Signs the SET with the given JWK.
@@ -742,7 +813,7 @@ mod tests {
 
     fn subject() -> SsfSubject {
         SsfSubject::Simple(SsfSubjectIdentifier::IssSub {
-            iss: "https://idp.example.com".to_string(),
+            iss: "https://idp.example.com".into(),
             sub: "user-1".to_string(),
         })
     }
@@ -782,6 +853,30 @@ mod tests {
         assert_eq!(claims["sub_id"]["format"], "iss_sub");
         assert_eq!(claims["txn"], "txn-1");
         assert!(claims["events"].get(EVENT_SESSION_REVOKED).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn borrowed_set_validates_and_signs_existing_json() -> Result<(), ErrorResponse> {
+        let set = set();
+        let payload = serde_json::to_string(&set)?;
+        let SsfAudience::Single(audience) = &set.aud else {
+            panic!("test SET must have a single audience");
+        };
+        let set_ref = SsfSetRef {
+            iss: &set.iss,
+            jti: &set.jti,
+            iat: set.iat,
+            txn: set.txn.as_deref(),
+            aud: audience,
+            sub_id: &set.sub_id,
+            events: &set.events,
+        };
+        set_ref.validate()?;
+
+        let kp = key_pair();
+        let token = JwtToken::build_from_json(&kp, &payload, JwtHeaderType::SeceventJwt)?;
+        assert_eq!(SsfSet::from_str_validated(&token, &kp)?, set);
         Ok(())
     }
 
@@ -848,7 +943,7 @@ mod tests {
             SsfSubject::Complex(SsfComplexSubject {
                 format: SsfComplexSubjectFormat::Complex,
                 user: Some(SsfSubjectIdentifier::IssSub {
-                    iss: "https://idp.example.com".to_string(),
+                    iss: "https://idp.example.com".into(),
                     sub: "user-1".to_string(),
                 }),
                 device: Some(SsfSubjectIdentifier::Opaque {
@@ -873,13 +968,13 @@ mod tests {
         let simple = subject();
         assert!(simple.is_match(&simple));
         let other = SsfSubject::Simple(SsfSubjectIdentifier::IssSub {
-            iss: "https://idp.example.com".to_string(),
+            iss: "https://idp.example.com".into(),
             sub: "user-2".to_string(),
         });
         assert!(!simple.is_match(&other));
 
         let user = SsfSubjectIdentifier::IssSub {
-            iss: "https://idp.example.com".to_string(),
+            iss: "https://idp.example.com".into(),
             sub: "user-1".to_string(),
         };
         let device = SsfSubjectIdentifier::Opaque {

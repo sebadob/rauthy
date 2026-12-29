@@ -947,14 +947,7 @@ impl TokenSet {
         // every issuance and revalidated on every refresh - a refresh never upgrades `acr`, it
         // can only downgrade it.
         let vars = &RauthyConfig::get().vars.mfa;
-        let allow_select_mfa =
-            !(user.is_admin() && vars.admin_passkey_only) && vars.optional_select_mfa;
-        let should_cap_acr = allow_select_mfa && user.has_otp_enabled().await;
-        let acr: Option<Acr> = if should_cap_acr {
-            acr.map(|level| level.min(Acr::otp()))
-        } else {
-            acr
-        };
+        let (acr, should_cap_acr) = cap_acr_for_user(user, acr).await;
 
         let amr = if let Some(amr) = amr {
             if let Some(acr) = acr
@@ -1063,6 +1056,19 @@ impl TokenSet {
             issued_token_type: None,
         })
     }
+}
+
+pub(crate) async fn cap_acr_for_user(user: &User, acr: Option<Acr>) -> (Option<Acr>, bool) {
+    let vars = &RauthyConfig::get().vars.mfa;
+    let allow_select_mfa =
+        !(user.is_admin() && vars.admin_passkey_only) && vars.optional_select_mfa;
+    let should_cap = allow_select_mfa && user.has_otp_enabled().await;
+    let acr = if should_cap {
+        acr.map(|level| level.min(Acr::otp()))
+    } else {
+        acr
+    };
+    (acr, should_cap)
 }
 
 fn downgrade_amr(acr: Acr, amr: Vec<JwtAmrValue>) -> Vec<JwtAmrValue> {

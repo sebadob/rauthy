@@ -1,5 +1,8 @@
 use crate::database::{Cache, DB};
-use crate::entity::users::User;
+use crate::entity::users::{
+    MembershipChangeTracking, SQL_UPDATE_MEMBERSHIPS_HQL, SQL_UPDATE_MEMBERSHIPS_PG, User,
+    UserMembership, UserMembershipChange, UserMembershipUpdate, membership_updates_json,
+};
 use crate::events::event::Event;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
@@ -20,6 +23,13 @@ pub struct Group {
     // We don't want to store `serde_json::Value` directly, because it might produce a
     // `Bincode: Serde(AnyNotSupported)`
     pub meta: Option<Vec<u8>>,
+}
+
+/// A group update and the membership changes it caused.
+#[derive(Debug)]
+pub struct GroupUpdate {
+    pub group: Group,
+    pub membership_changes: Vec<UserMembershipChange>,
 }
 
 // CRUD
@@ -81,33 +91,55 @@ impl Group {
     }
 
     // Deletes a group
-    pub async fn delete(id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(
+        id: String,
+        tracking: MembershipChangeTracking,
+    ) -> Result<Vec<UserMembershipChange>, ErrorResponse> {
         let group = Group::find(id).await?;
         let users = User::find_with_group(&group.name).await?;
+        let should_track = tracking.is_enabled();
+        let mut membership_changes = if should_track {
+            Vec::with_capacity(users.len())
+        } else {
+            Vec::new()
+        };
+        let mut membership_updates = Vec::with_capacity(users.len());
 
+        for mut user in users {
+            let previous = should_track.then(|| UserMembership::from(&user));
+            user.delete_group(&group.name);
+            if let Some(previous) = previous {
+                let current = UserMembership::from(&user);
+                membership_changes.push(UserMembershipChange { previous, current });
+            }
+            membership_updates.push(UserMembershipUpdate::from(user));
+        }
+
+        let membership_count = membership_updates.len();
+        let membership_json = membership_updates_json(&membership_updates)?;
         let sql = sql!("DELETE FROM groups WHERE id = $1");
 
         if is_hiqlite() {
-            let mut txn: Vec<(&str, Params)> = Vec::with_capacity(users.len() + 1);
+            let mut txn: Vec<(&str, Params)> = Vec::with_capacity(2);
 
-            for mut user in users {
-                user.delete_group(&group.name);
-                user.save_txn_append(&mut txn);
+            if let Some(json) = membership_json {
+                txn.push((sql!(SQL_UPDATE_MEMBERSHIPS_HQL), params!(json)));
             }
-
             txn.push((sql, params!(group.id.clone())));
 
-            for res in DB::hql().txn(txn).await? {
-                let rows_affected = res?;
-                debug_assert_eq!(rows_affected, 1);
+            let mut results = DB::hql().txn(txn).await?.into_iter();
+            if membership_count > 0 {
+                let rows_affected = results.next().expect("membership batch result missing")?;
+                debug_assert_eq!(rows_affected, membership_count);
             }
+            let rows_affected = results.next().expect("group delete result missing")?;
+            debug_assert_eq!(rows_affected, 1);
         } else {
             let mut cl = DB::pg().await?;
             let txn = cl.transaction().await?;
 
-            for mut user in users {
-                user.delete_group(&group.name);
-                user.save_txn(&txn).await?;
+            if let Some(json) = membership_json {
+                DB::pg_txn_append(&txn, SQL_UPDATE_MEMBERSHIPS_PG, &[&json]).await?;
             }
             DB::pg_txn_append(&txn, sql, &[&group.id]).await?;
 
@@ -117,7 +149,7 @@ impl Group {
         DB::cache_delete_delayed([(Cache::App, Some(IDX_GROUPS)), (Cache::User, None)]).await?;
 
         let _ = Event::group_deleted(group.name).send().await;
-        Ok(())
+        Ok(membership_changes)
     }
 
     // Returns a single group by id
@@ -158,7 +190,8 @@ impl Group {
         id: String,
         new_name: String,
         meta: Option<serde_json::Value>,
-    ) -> Result<Self, ErrorResponse> {
+        tracking: MembershipChangeTracking,
+    ) -> Result<GroupUpdate, ErrorResponse> {
         let client = DB::hql();
         let group = Group::find(id).await?;
 
@@ -184,19 +217,40 @@ impl Group {
             let _ = Event::group_updated(&group.name, &new_group.name)
                 .send()
                 .await;
-            return Ok(new_group);
+            return Ok(GroupUpdate {
+                group: new_group,
+                membership_changes: Vec::new(),
+            });
         }
 
         let users = User::find_with_group(&group.name).await?;
+        let should_track = tracking.is_enabled();
+        let mut membership_changes = if should_track {
+            Vec::with_capacity(users.len())
+        } else {
+            Vec::new()
+        };
+        let mut membership_updates = Vec::with_capacity(users.len());
+
+        for mut user in users {
+            let previous = should_track.then(|| UserMembership::from(&user));
+            user.rename_group(&group.name, &new_group.name);
+            if let Some(previous) = previous {
+                let current = UserMembership::from(&user);
+                membership_changes.push(UserMembershipChange { previous, current });
+            }
+            membership_updates.push(UserMembershipUpdate::from(user));
+        }
+
+        let membership_count = membership_updates.len();
+        let membership_json = membership_updates_json(&membership_updates)?;
         let sql = sql!("UPDATE groups SET name = $1, meta = $2 WHERE id = $3");
         if is_hiqlite() {
-            let mut txn: Vec<(&str, Params)> = Vec::with_capacity(users.len() + 1);
+            let mut txn: Vec<(&str, Params)> = Vec::with_capacity(2);
 
-            for mut user in users {
-                user.rename_group(&group.name, &new_group.name);
-                user.save_txn_append(&mut txn);
+            if let Some(json) = membership_json {
+                txn.push((sql!(SQL_UPDATE_MEMBERSHIPS_HQL), params!(json)));
             }
-
             txn.push((
                 sql,
                 params!(
@@ -206,17 +260,19 @@ impl Group {
                 ),
             ));
 
-            for res in DB::hql().txn(txn).await? {
-                let rows_affected = res?;
-                debug_assert_eq!(rows_affected, 1);
+            let mut results = DB::hql().txn(txn).await?.into_iter();
+            if membership_count > 0 {
+                let rows_affected = results.next().expect("membership batch result missing")?;
+                debug_assert_eq!(rows_affected, membership_count);
             }
+            let rows_affected = results.next().expect("group update result missing")?;
+            debug_assert_eq!(rows_affected, 1);
         } else {
             let mut cl = DB::pg().await?;
             let txn = cl.transaction().await?;
 
-            for mut user in users {
-                user.rename_group(&group.name, &new_group.name);
-                user.save_txn(&txn).await?;
+            if let Some(json) = membership_json {
+                DB::pg_txn_append(&txn, SQL_UPDATE_MEMBERSHIPS_PG, &[&json]).await?;
             }
             DB::pg_txn_append(
                 &txn,
@@ -233,7 +289,10 @@ impl Group {
         let _ = Event::group_updated(&group.name, &new_group.name)
             .send()
             .await;
-        Ok(new_group)
+        Ok(GroupUpdate {
+            group: new_group,
+            membership_changes,
+        })
     }
 }
 

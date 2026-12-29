@@ -1,4 +1,5 @@
 use crate::oidc::consent_grant::{ConsentAsk, ConsentRequest, consent_to_ask, consented_docs};
+use crate::ssf::{SsfActor, SsfAssuranceLevel};
 use crate::user_values_validator::UserValuesValidator;
 use actix_web::HttpRequest;
 use actix_web::http::header;
@@ -19,7 +20,7 @@ use rauthy_data::entity::forward_auth::ForwardAuthCallbackState;
 use rauthy_data::entity::login_locations::LoginLocation;
 use rauthy_data::entity::mfa_cookie::MfaCookie;
 use rauthy_data::entity::one_time_password::{OtpLoginReq, OtpToSAwaitData};
-use rauthy_data::entity::sessions::Session;
+use rauthy_data::entity::sessions::{Session, SessionState};
 use rauthy_data::entity::user_consents::{PendingConsent, UserConsent};
 use rauthy_data::entity::users::{AccountType, User};
 use rauthy_data::entity::webauthn::auth_req::{WebauthnLoginReq, WebauthnToSAwaitData};
@@ -35,7 +36,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::time;
 use tokio::time::Instant;
-use tracing::{trace, warn};
+use tracing::{error, trace, warn};
 use zeroize::Zeroize;
 
 // The time taken between a "user does not exists" and a "user needs to provide password".
@@ -627,7 +628,36 @@ pub(crate) async fn finish_authorize(
         Ok(AuthStep::AwaitMfa(step))
     } else {
         // password only account
+        let previous_state = session.state.clone();
+        let previous_acr = if SsfActor::is_active() {
+            match session.acr() {
+                Some(acr) => Some(SsfAssuranceLevel::find_for_user(&user, acr).await?),
+                None => None,
+            }
+        } else {
+            None
+        };
         session.set_authenticated(&user, acr).await?;
+
+        if SsfActor::is_active()
+            && previous_acr.is_some()
+            && let Err(err) = SsfActor::assurance_level_change(
+                user.id.clone(),
+                previous_acr,
+                SsfAssuranceLevel {
+                    acr,
+                    backup_eligible: None,
+                },
+            )
+            .await
+        {
+            error!(?err, "Could not emit SSF assurance-level-change");
+        }
+        if previous_state == SessionState::Init
+            && let Err(err) = SsfActor::session_established(&user, session).await
+        {
+            error!(?err, "Could not emit SSF session-established");
+        }
 
         if need_tos_accept {
             let code_await = AuthCodeToSAwait {

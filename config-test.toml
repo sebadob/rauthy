@@ -119,6 +119,7 @@ basic_auth = 'integration:123SuperSafe'
 
 [ssf]
 enable = true
+session_events = false
 sweep_interval = 600
 retry_interval = 30
 

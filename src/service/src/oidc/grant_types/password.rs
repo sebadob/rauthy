@@ -1,4 +1,5 @@
 use crate::password_login::password_login;
+use crate::ssf::SsfActor;
 use crate::token_set::{
     AuthCodeFlow, AuthTime, ConsentCheck, DeviceCodeFlow, DpopFingerprint, TokenSet,
 };
@@ -112,6 +113,13 @@ pub async fn grant_type_password(
         ConsentCheck::Exempt,
     )
     .await?;
+
+    if let Err(err) = SsfActor::session_established_for_user(&user, Acr::password()).await {
+        tracing::error!(
+            ?err,
+            "Could not emit SSF session-established for password grant"
+        );
+    }
 
     TOKENS_ISSUED[TokenFlow::Password as usize].fetch_add(1, Ordering::Relaxed);
 

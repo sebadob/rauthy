@@ -1,7 +1,8 @@
 use crate::oidc::consent_grant::effective_scope;
+use crate::ssf::{SsfActor, SsfAssuranceLevel};
 use crate::token_set::{
     AuthCodeFlow, AuthTime, ConsentCheck, DeviceCodeFlow, DpopFingerprint, SessionId, TokenScopes,
-    TokenSet,
+    TokenSet, cap_acr_for_user,
 };
 use actix_web::HttpRequest;
 use actix_web::http::header::{HeaderName, HeaderValue};
@@ -18,6 +19,7 @@ use rauthy_data::entity::refresh_tokens_devices::RefreshTokenDevice;
 use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::user_consents::UserConsent;
 use rauthy_data::entity::users::User;
+use rauthy_data::entity::webauthn::passkey::PasskeyEntity;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -408,17 +410,23 @@ async fn rotate_refresh_token(
             .collect::<Vec<_>>()
     });
 
+    let previous_acr = claims
+        .common
+        .acr
+        .map(|value| Acr::try_from(i32::from(value)).map_err(refresh_error_as_invalid_grant))
+        .transpose()?;
+    let (current_acr, _) = if SsfActor::is_active() {
+        cap_acr_for_user(&user, previous_acr).await
+    } else {
+        (previous_acr, false)
+    };
+    let presented_session_id = session_id.as_ref().map(|sid| sid.0.clone());
     let result = TokenSet::from_user(
         &user,
         &client,
         auth_time,
-        // a refresh carries its `acr` forward like it carries any other claim, typed again at
-        // the claim boundary
-        claims
-            .common
-            .acr
-            .map(|value| Acr::try_from(i32::from(value)).map_err(refresh_error_as_invalid_grant))
-            .transpose()?,
+        // a refresh carries its effective `acr` forward like any other claim
+        current_acr,
         amr,
         dpop_fingerprint,
         None,
@@ -481,6 +489,37 @@ async fn rotate_refresh_token(
         },
     }
 
+    if SsfActor::is_active()
+        && let Some(session_id) = presented_session_id
+        && let Err(err) = SsfActor::session_presented_by_id(&user, session_id).await
+    {
+        error!(?err, "Could not emit SSF session-presented after refresh");
+    }
+
+    if SsfActor::is_active()
+        && let (Some(previous), Some(current)) = (previous_acr, current_acr)
+        && previous > current
+    {
+        let result = async {
+            let passkeys = if previous == Acr::Six || current == Acr::Six {
+                PasskeyEntity::find_for_user(&user.id).await?
+            } else {
+                Vec::new()
+            };
+            let previous_level = SsfAssuranceLevel::from_passkeys(previous, &passkeys);
+            let current_level = SsfAssuranceLevel::from_passkeys(current, &passkeys);
+            SsfActor::assurance_level_change(user.id.clone(), Some(previous_level), current_level)
+                .await
+        }
+        .await;
+        if let Err(err) = result {
+            error!(
+                ?err,
+                "Could not emit SSF assurance-level-change after ACR downgrade"
+            );
+        }
+    }
+
     TOKENS_ISSUED[TokenFlow::Refresh as usize].fetch_add(1, Ordering::Relaxed);
 
     if RauthyConfig::get().vars.events.generate_token_issued {
@@ -525,6 +564,18 @@ async fn invalidate_early_usage(refresh_token: &str) {
         if let Err(err) = IssuedToken::revoke_for_device(device_rt.device_id.as_str()).await {
             error!(?err, "revoking the issued tokens of an early usage");
         }
+        if SsfActor::is_active()
+            && let Err(err) = SsfActor::session_revoked_for_device(
+                device_rt.user_id.clone(),
+                device_rt.device_id.clone(),
+            )
+            .await
+        {
+            error!(
+                ?err,
+                "Could not emit SSF session-revoked for early device token usage"
+            );
+        }
         return;
     }
 
@@ -553,6 +604,7 @@ async fn invalidate_early_usage(refresh_token: &str) {
     if let Some(sid) = rt.session_id.as_deref() {
         match Session::find(sid.to_string()).await {
             Ok(session) => {
+                let session_id = session.id.clone();
                 if let Err(err) = RefreshToken::delete_by_sid(session.id.clone()).await {
                     error!(?err, "deleting the refresh tokens of an early usage");
                 }
@@ -561,6 +613,15 @@ async fn invalidate_early_usage(refresh_token: &str) {
                 }
                 if let Err(err) = session.delete().await {
                     error!(?err, "deleting the session of an early usage");
+                }
+                if SsfActor::is_active()
+                    && let Err(err) =
+                        SsfActor::session_revoked(rt.user_id.clone(), Some(session_id)).await
+                {
+                    error!(
+                        ?err,
+                        "Could not emit SSF session-revoked for early token usage"
+                    );
                 }
             }
             // the session is already gone, so there is nothing left to invalidate

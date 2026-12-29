@@ -1,5 +1,6 @@
 use crate::database::{Cache, DB};
 use crate::entity::roles::Role as RoleEntity;
+use crate::entity::users::MembershipChangeTracking;
 use crate::migration::bootstrap::types::Role;
 use crate::migration::bootstrap::{bootstrap_data, find_existing_entry};
 use hiqlite::macros::params;
@@ -43,7 +44,13 @@ pub async fn reconcile(roles: Vec<Role>) -> Result<(), ErrorResponse> {
                     .meta
                     .as_deref()
                     .and_then(|m| serde_json::from_slice(m).ok());
-                RoleEntity::update(e.id.clone(), role.name, meta).await?;
+                RoleEntity::update(
+                    e.id.clone(),
+                    role.name,
+                    meta,
+                    MembershipChangeTracking::Disabled,
+                )
+                .await?;
                 updated += 1;
             }
             None => {

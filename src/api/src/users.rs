@@ -59,11 +59,16 @@ use rauthy_data::ipgeo::get_location;
 use rauthy_data::rauthy_config::{RauthyConfig, UserValueConfigValue, VarsUserValuesConfig};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_jwt::claims::{JwtCommonClaims, JwtTokenType};
+use rauthy_jwt::ssf::{
+    CaepOptionalClaims, CredentialChangeEvent, CredentialChangeType, CredentialType, SsfClaims,
+    new_claims,
+};
 use rauthy_jwt::token::JwtToken;
 use rauthy_metrics::{AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod, POW_SOLVE_DURATION};
 use rauthy_service::oidc::helpers::get_bearer_token_from_header;
 use rauthy_service::oidc::logout;
 use rauthy_service::password_reset;
+use rauthy_service::ssf::{SsfActor, SsfAssuranceLevel};
 use rauthy_service::user_values_validator::UserValuesValidator;
 use spow::pow::Pow;
 use std::cmp::max;
@@ -745,11 +750,50 @@ pub async fn put_user_attr(
     payload.validate()?;
 
     let user = User::find(user_id).await?;
+    let mut claims = None;
+    if SsfActor::is_active() {
+        let previous_values = UserAttrValueEntity::find_for_user(&user.id).await?;
+        let mut previous = HashMap::with_capacity(previous_values.len());
+        for value in previous_values {
+            previous.insert(
+                value.key,
+                serde_json::from_slice::<serde_json::Value>(&value.value)?,
+            );
+        }
+        let mut changed = new_claims();
+        for value in &payload.values {
+            let is_delete =
+                value.value.is_null() || value.value.as_str().is_some_and(str::is_empty);
+            let previous_value = previous.get(&value.key);
+            if (is_delete && previous_value.is_none()) || previous_value == Some(&value.value) {
+                continue;
+            }
+            changed.insert(
+                value.key.clone(),
+                if is_delete {
+                    serde_json::Value::Null
+                } else {
+                    value.value.clone()
+                },
+            );
+        }
+        claims = Some(changed);
+    }
+
     let values = UserAttrValueEntity::upsert_for_user(&user.id, payload)
         .await?
         .drain(..)
         .map(UserAttrValueResponse::from)
         .collect::<Vec<UserAttrValueResponse>>();
+    if SsfActor::is_active()
+        && let Some(claims) = claims
+        && let Err(err) = SsfActor::token_claims_change(user.id.clone(), claims).await
+    {
+        error!(
+            ?err,
+            "Could not emit SSF token-claims-change for custom attributes"
+        );
+    }
 
     task::spawn(async move {
         let email = user.email.clone();
@@ -907,9 +951,29 @@ pub async fn put_user_picture(
 
     content_len_limit(&req, RauthyConfig::get().vars.user_pictures.upload_limit_mb)?;
 
+    let previous_picture = if SsfActor::is_active() {
+        Some(User::find(user_id.clone()).await?.picture_uri())
+    } else {
+        None
+    };
     let resp = UserPicture::upload(user_id.clone(), payload).await?;
 
     let user = User::find(user_id).await?;
+    if SsfActor::is_active()
+        && let Some(previous_picture) = previous_picture
+    {
+        let current_picture = user.picture_uri();
+        if previous_picture != current_picture {
+            let value = current_picture.map_or(serde_json::Value::Null, serde_json::Value::String);
+            let claims = SsfClaims::from_iter([("picture".to_string(), value)]);
+            if let Err(err) = SsfActor::token_claims_change(user.id.clone(), claims).await {
+                error!(
+                    ?err,
+                    "Could not emit SSF token-claims-change for picture upload"
+                );
+            }
+        }
+    }
     task::spawn(async move {
         let email = user.email.clone();
         if let Err(err) = ClientScim::create_update_user(user).await {
@@ -1045,9 +1109,29 @@ pub async fn delete_user_picture(
         principal.validate_group_admin_can_manage(target.roles_iter(), target.groups_iter())?;
     }
 
+    let previous_picture = if SsfActor::is_active() {
+        Some(User::find(user_id.clone()).await?.picture_uri())
+    } else {
+        None
+    };
     UserPicture::remove(picture_id, user_id.clone()).await?;
 
     let user = User::find(user_id).await?;
+    if SsfActor::is_active()
+        && let Some(previous_picture) = previous_picture
+    {
+        let current_picture = user.picture_uri();
+        if previous_picture != current_picture {
+            let value = current_picture.map_or(serde_json::Value::Null, serde_json::Value::String);
+            let claims = SsfClaims::from_iter([("picture".to_string(), value)]);
+            if let Err(err) = SsfActor::token_claims_change(user.id.clone(), claims).await {
+                error!(
+                    ?err,
+                    "Could not emit SSF token-claims-change for picture deletion"
+                );
+            }
+        }
+    }
     task::spawn(async move {
         let email = user.email.clone();
         if let Err(err) = ClientScim::create_update_user(user).await {
@@ -1178,6 +1262,14 @@ pub async fn delete_user_device(
     }
 
     DeviceEntity::delete_refresh_tokens(&payload.device_id).await?;
+    if SsfActor::is_active()
+        && let Err(err) = SsfActor::session_revoked_for_device(user_id, device.id).await
+    {
+        error!(
+            ?err,
+            "Could not emit SSF session-revoked for device deletion"
+        );
+    }
 
     Ok(HttpResponse::Ok().finish())
 }
@@ -1286,6 +1378,14 @@ pub async fn delete_user_consent(
     } = delete_consent(&user, target, revoked_by, real_ip_from_req(&req)?).await?;
 
     Session::invalidate_for_user(&user.id).await?;
+    if SsfActor::is_active()
+        && let Err(err) = SsfActor::session_revoked(user.id.clone(), None).await
+    {
+        error!(
+            ?err,
+            "Could not emit SSF session-revoked for consent revocation"
+        );
+    }
     logout::execute_backchannel_logout(None, Some(user.id)).await?;
 
     Ok(HttpResponse::Ok().json(UserConsentDeleteResponse {
@@ -1345,6 +1445,14 @@ pub async fn delete_user_consents_all(
     }
 
     Session::invalidate_for_user(&user.id).await?;
+    if SsfActor::is_active()
+        && let Err(err) = SsfActor::session_revoked(user.id.clone(), None).await
+    {
+        error!(
+            ?err,
+            "Could not emit SSF session-revoked for consent revocation"
+        );
+    }
     logout::execute_backchannel_logout(None, Some(user.id)).await?;
 
     Ok(HttpResponse::Ok().json(resp))
@@ -1468,11 +1576,39 @@ pub async fn get_user_email_confirm(
 ) -> HttpResponse {
     let lang = Language::try_from(&req).unwrap_or_default();
     let (user_id, confirm_id) = path.into_inner();
-    match User::confirm_email_address(req, user_id, confirm_id).await {
-        Ok(html) => HttpResponse::Ok()
-            .insert_header(HEADER_HTML)
-            .insert_header((VARY, VARY_LOCALE))
-            .body(html),
+    let ssf_active = SsfActor::is_active();
+    let previous = if ssf_active {
+        User::find(user_id.clone()).await.ok()
+    } else {
+        None
+    };
+    let previous_values = if ssf_active {
+        UserValues::find(&user_id).await.ok().flatten()
+    } else {
+        None
+    };
+    match User::confirm_email_address(req, user_id.clone(), confirm_id).await {
+        Ok(html) => {
+            if let Some(previous) = previous
+                && let Ok(current) = User::find(user_id.clone()).await
+            {
+                let current_values = UserValues::find(&user_id).await.ok().flatten();
+                if let Err(err) = SsfActor::user_updated(
+                    &previous,
+                    &current,
+                    previous_values.as_ref(),
+                    current_values.as_ref(),
+                )
+                .await
+                {
+                    error!(?err, "Could not emit SSF events for email confirmation");
+                }
+            }
+            HttpResponse::Ok()
+                .insert_header(HEADER_HTML)
+                .insert_header((VARY, VARY_LOCALE))
+                .body(html)
+        }
         Err(err) => {
             let status = err.status_code();
             let body = Error3Html::build(
@@ -1666,6 +1802,14 @@ async fn user_revoke_handle(
 
     Session::invalidate_for_user(&revoke.user_id).await?;
     RefreshToken::invalidate_for_user(&revoke.user_id).await?;
+    if SsfActor::is_active()
+        && let Err(err) = SsfActor::session_revoked(revoke.user_id.clone(), None).await
+    {
+        error!(
+            ?err,
+            "Could not emit SSF session-revoked for suspicious login"
+        );
+    }
     LoginLocation::delete_for_user(revoke.user_id.clone()).await?;
     logout::execute_backchannel_logout(None, Some(revoke.user_id.clone())).await?;
 
@@ -1790,6 +1934,12 @@ pub async fn post_user_otp(
         OneTimePassword::create(user_id, payload.otp_name, payload.otp_kind).await?
     };
     otp.request_otp().await?;
+    if let Err(err) = SsfActor::otp_credential_change(&otp, CredentialChangeType::Create).await {
+        error!(
+            ?err,
+            "Could not emit SSF credential-change for OTP creation"
+        );
+    }
     let resp: OtpGetResponse = otp.into();
     Ok(HttpResponse::Created().json(resp))
 }
@@ -1829,6 +1979,11 @@ pub async fn put_user_otp(
 
     let user_id: String = id.into_inner();
     principal.validate_user_session(&user_id)?;
+    let previous_acr = if principal.is_user(&user_id).is_ok() {
+        principal.session.as_ref().and_then(Session::acr)
+    } else {
+        None
+    };
 
     let token = MfaModToken::find(&payload.mfa_mod_token_id).await?;
     let ip = real_ip_from_req(&req)?;
@@ -1837,6 +1992,30 @@ pub async fn put_user_otp(
     let mut otp = OneTimePassword::find_by_id_for_user(&payload.otp_id, &user_id).await?;
     otp.validate(&payload.otp_code)?;
     otp.activate().await?;
+    if let Err(err) = SsfActor::otp_credential_change(&otp, CredentialChangeType::Update).await {
+        error!(
+            ?err,
+            "Could not emit SSF credential-change for OTP activation"
+        );
+    }
+    if SsfActor::is_active()
+        && let Some(previous_acr) = previous_acr.filter(|acr| *acr < Acr::otp())
+    {
+        let user = User::find(user_id.clone()).await?;
+        let previous = SsfAssuranceLevel::find_for_user(&user, previous_acr).await?;
+        let current = SsfAssuranceLevel {
+            acr: Acr::otp(),
+            backup_eligible: None,
+        };
+        if let Err(err) =
+            SsfActor::assurance_level_change(user.id.clone(), Some(previous), current).await
+        {
+            error!(
+                ?err,
+                "Could not emit SSF assurance-level-change for OTP activation"
+            );
+        }
+    }
     Ok(HttpResponse::Ok().finish())
 }
 
@@ -1874,6 +2053,11 @@ pub async fn delete_user_otp(
     payload.validate()?;
 
     let user_id: String = id.into_inner();
+    let previous_acr = if principal.is_user(&user_id).is_ok() {
+        principal.session.as_ref().and_then(Session::acr)
+    } else {
+        None
+    };
 
     if principal
         .validate_api_key_or_admin_session(AccessGroup::Users, AccessRights::Delete)
@@ -1920,6 +2104,32 @@ pub async fn delete_user_otp(
 
     let otp = OneTimePassword::find_by_id_for_user(&payload.otp_id, &user_id).await?;
     OneTimePassword::delete(&otp.id).await?;
+    if let Err(err) = SsfActor::otp_credential_change(&otp, CredentialChangeType::Delete).await {
+        error!(
+            ?err,
+            "Could not emit SSF credential-change for OTP deletion"
+        );
+    }
+    if SsfActor::is_active()
+        && previous_acr == Some(Acr::otp())
+        && OneTimePassword::find_for_user(&user_id).await?.is_empty()
+        && PasskeyEntity::find_for_user(&user_id).await?.is_empty()
+    {
+        let user = User::find(user_id.clone()).await?;
+        let previous = SsfAssuranceLevel::find_for_user(&user, Acr::otp()).await?;
+        let current = SsfAssuranceLevel {
+            acr: Acr::password(),
+            backup_eligible: None,
+        };
+        if let Err(err) =
+            SsfActor::assurance_level_change(user.id.clone(), Some(previous), current).await
+        {
+            error!(
+                ?err,
+                "Could not emit SSF assurance-level-change for OTP removal"
+            );
+        }
+    }
     // make sure to delete any existing MFA cookie when a key is deleted
     let cookie = ApiCookie::build(COOKIE_MFA, "", 0);
     Ok(HttpResponse::Ok().cookie(cookie).finish())
@@ -2030,8 +2240,19 @@ pub async fn post_otp_auth_finish_login(
     // -> indirect validation through existing code.
 
     let principal = principal.into_inner();
+    let previous_session = principal.session.clone();
     let res = one_time_password::auth_finish(&req, browser_id, principal.session, payload).await?;
-    if let OtpAdditionalData::Login(_) = &res {
+    if let OtpAdditionalData::Login(login) = &res {
+        if SsfActor::is_active()
+            && let Err(err) = SsfActor::mfa_login_events(
+                previous_session,
+                login.user_id.clone(),
+                login.session_id.clone(),
+            )
+            .await
+        {
+            error!(?err, "Could not observe MFA login for SSF");
+        }
         LOGIN_SUCCESS.fetch_add(LoginMethod::Otp, AuthFlow::AuthorizationCode);
         LOGIN_COMPLETE.fetch_add(LoginMethod::Otp, AuthFlow::AuthorizationCode);
     }
@@ -2289,6 +2510,7 @@ pub async fn post_webauthn_auth_finish_login(
     // -> indirect validation through existing code.
 
     let principal = principal.into_inner();
+    let previous_session = principal.session.clone();
     let res = webauthn::authenticate::auth_finish(&req, browser_id, principal.session, payload)
         .await
         .map_err(|err| {
@@ -2306,7 +2528,17 @@ pub async fn post_webauthn_auth_finish_login(
                 )
             }
         })?;
-    if let WebauthnAdditionalData::Login(_) = &res {
+    if let WebauthnAdditionalData::Login(login) = &res {
+        if SsfActor::is_active()
+            && let Err(err) = SsfActor::mfa_login_events(
+                previous_session,
+                login.user_id.clone(),
+                login.session_id.clone(),
+            )
+            .await
+        {
+            error!(?err, "Could not observe WebAuthn login for SSF");
+        }
         LOGIN_SUCCESS.fetch_add(LoginMethod::Webauthn, AuthFlow::AuthorizationCode);
         LOGIN_COMPLETE.fetch_add(LoginMethod::Webauthn, AuthFlow::AuthorizationCode);
     }
@@ -2372,7 +2604,62 @@ pub async fn delete_webauthn(
         Some(target)
     };
 
-    PasskeyEntity::delete(id, name.clone()).await?;
+    let ssf_active = SsfActor::is_active();
+    let previous_acr = if principal.is_user(&id).is_ok() {
+        principal.session.as_ref().and_then(Session::acr)
+    } else {
+        None
+    };
+    let previous_assurance = if ssf_active {
+        let target_user = User::find(id.clone()).await?;
+        match previous_acr {
+            Some(acr) => Some(SsfAssuranceLevel::find_for_user(&target_user, acr).await?),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let passkey = if ssf_active {
+        match PasskeyEntity::find(&id, &name).await {
+            Ok(passkey) => Some(passkey),
+            Err(err) if err.error == ErrorResponseType::NotFound => None,
+            Err(err) => return Err(err),
+        }
+    } else {
+        None
+    };
+    PasskeyEntity::delete(id.clone(), name.clone()).await?;
+    if ssf_active && let Some(passkey) = passkey {
+        if let Err(err) =
+            SsfActor::passkey_credential_change(&passkey, CredentialChangeType::Delete).await
+        {
+            error!(
+                ?err,
+                "Could not emit SSF credential-change for passkey deletion"
+            );
+        }
+        if PasskeyEntity::find_for_user(&id).await?.is_empty() {
+            let new_acr = if OneTimePassword::find_for_user(&id).await?.is_empty() {
+                Acr::password()
+            } else {
+                Acr::otp()
+            };
+            if previous_acr.is_some_and(|acr| acr > new_acr) {
+                let current = SsfAssuranceLevel {
+                    acr: new_acr,
+                    backup_eligible: None,
+                };
+                if let Err(err) =
+                    SsfActor::assurance_level_change(id.clone(), previous_assurance, current).await
+                {
+                    error!(
+                        ?err,
+                        "Could not emit SSF assurance-level-change for passkey removal"
+                    );
+                }
+            }
+        }
+    }
 
     let mut resp = HttpResponse::Ok().finish();
 
@@ -2481,7 +2768,29 @@ pub async fn post_webauthn_reg_finish(
         let id = id.into_inner();
         principal.is_user(&id)?;
 
-        let acr = webauthn::register::reg_finish(id, payload, false).await?;
+        let ssf_active = SsfActor::is_active();
+        let previous_assurance = if ssf_active {
+            let previous_user = User::find(id.clone()).await?;
+            match principal.session.as_ref().and_then(Session::acr) {
+                Some(acr) => Some(SsfAssuranceLevel::find_for_user(&previous_user, acr).await?),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let passkey_name = payload.passkey_name.clone();
+        let acr = webauthn::register::reg_finish(id.clone(), payload, false).await?;
+        if ssf_active {
+            let passkey = PasskeyEntity::find(&id, &passkey_name).await?;
+            if let Err(err) =
+                SsfActor::passkey_credential_change(&passkey, CredentialChangeType::Create).await
+            {
+                error!(
+                    ?err,
+                    "Could not emit SSF credential-change for passkey registration"
+                );
+            }
+        }
 
         // The registration ceremony is a fresh proof of possession for this very session, and
         // starting it already required an `MfaModToken`. Upgrade the session in place so the user
@@ -2490,10 +2799,23 @@ pub async fn post_webauthn_reg_finish(
         // The session lookup is deliberately graceful: the passkey has already been persisted at
         // this point, so a flow that gets here without a session (during an initial account setup,
         // for instance) must never have its successful registration turned into an error.
-        if let Some(mut session) = principal.into_inner().session
+        let principal = principal.into_inner();
+        if let Some(mut session) = principal.session
             && should_update_acr(&session, acr)
         {
             session.set_acr(acr).await?;
+            if ssf_active && previous_assurance.is_some() {
+                let user = User::find(id.clone()).await?;
+                let current = SsfAssuranceLevel::find_for_user(&user, acr).await?;
+                if let Err(err) =
+                    SsfActor::assurance_level_change(id.clone(), previous_assurance, current).await
+                {
+                    error!(
+                        ?err,
+                        "Could not emit SSF assurance-level-change after passkey registration"
+                    );
+                }
+            }
         }
 
         Ok(HttpResponse::Created().finish())
@@ -2872,6 +3194,14 @@ async fn handle_put_user_by_id(
     } else {
         None
     };
+    let previous = if SsfActor::is_active() {
+        let previous = User::find(user_id.clone()).await?;
+        let previous_values = UserValues::find(&user_id).await?;
+        Some((previous, previous_values))
+    } else {
+        None
+    };
+    let password_changed = payload.password.is_some();
     let (user, user_values, is_new_admin) = User::update(
         user_id,
         payload,
@@ -2881,6 +3211,37 @@ async fn handle_put_user_by_id(
         password_reset_by.as_deref(),
     )
     .await?;
+
+    if SsfActor::is_active()
+        && password_changed
+        && let Err(err) = SsfActor::credential_change(
+            user.id.clone(),
+            CredentialChangeEvent {
+                common: CaepOptionalClaims::default(),
+                credential_type: CredentialType::Password,
+                change_type: CredentialChangeType::Update,
+                friendly_name: None,
+                fido2_aaguid: None,
+            },
+        )
+        .await
+    {
+        error!(
+            ?err,
+            "Could not emit SSF credential-change for password update"
+        );
+    }
+    if let Some((previous, previous_values)) = previous
+        && let Err(err) = SsfActor::user_updated(
+            &previous,
+            &user,
+            previous_values.as_ref(),
+            user_values.as_ref(),
+        )
+        .await
+    {
+        error!(?err, "Could not emit SSF events for user update");
+    }
 
     if is_new_admin {
         RauthyConfig::get()
@@ -2950,7 +3311,46 @@ pub async fn put_user_self(
         preferred_username.as_deref(),
     ))?;
 
-    let (user, user_values, email_updated) = User::update_self_req(id, payload).await?;
+    let previous = if SsfActor::is_active() {
+        let previous = User::find(id.clone()).await?;
+        let previous_values = UserValues::find(&id).await?;
+        Some((previous, previous_values))
+    } else {
+        None
+    };
+    let password_changed = payload.password_new.is_some();
+    let (user, user_values, email_updated) = User::update_self_req(id.clone(), payload).await?;
+
+    if SsfActor::is_active()
+        && password_changed
+        && let Err(err) = SsfActor::credential_change(
+            user.id.clone(),
+            CredentialChangeEvent {
+                common: CaepOptionalClaims::default(),
+                credential_type: CredentialType::Password,
+                change_type: CredentialChangeType::Update,
+                friendly_name: None,
+                fido2_aaguid: None,
+            },
+        )
+        .await
+    {
+        error!(
+            ?err,
+            "Could not emit SSF credential-change for self password update"
+        );
+    }
+    if let Some((previous, previous_values)) = previous
+        && let Err(err) = SsfActor::user_updated(
+            &previous,
+            &user,
+            previous_values.as_ref(),
+            user_values.as_ref(),
+        )
+        .await
+    {
+        error!(?err, "Could not emit SSF events for self user update");
+    }
 
     let cloned = user.clone();
     task::spawn(async move {
@@ -3068,6 +3468,11 @@ async fn handle_user_delete(user: User) -> Result<HttpResponse, ErrorResponse> {
 
     // sessions and other tables have a cascading FK to the users table
     user.delete().await?;
+    if SsfActor::is_active()
+        && let Err(err) = SsfActor::session_revoked(user.id.clone(), None).await
+    {
+        error!(?err, "Could not emit SSF session-revoked for user deletion");
+    }
 
     let clients_scim = ClientScim::find_all().await?;
     task::spawn(async move {
@@ -3108,7 +3513,25 @@ pub async fn post_user_self_convert_passkey(
     let id = id.into_inner();
     principal.validate_user_session(&id)?;
 
-    User::convert_to_passkey(id).await?;
+    User::convert_to_passkey(id.clone()).await?;
+    if SsfActor::is_active()
+        && let Err(err) = SsfActor::credential_change(
+            id,
+            CredentialChangeEvent {
+                common: CaepOptionalClaims::default(),
+                credential_type: CredentialType::Password,
+                change_type: CredentialChangeType::Delete,
+                friendly_name: None,
+                fido2_aaguid: None,
+            },
+        )
+        .await
+    {
+        error!(
+            ?err,
+            "Could not emit SSF credential-change for passkey conversion"
+        );
+    }
     Ok(HttpResponse::Ok().finish())
 }
 
@@ -3162,6 +3585,16 @@ pub async fn put_user_self_preferred_username(
 
     let id = id.into_inner();
     let payload = payload.into_inner();
+    let ssf_active = SsfActor::is_active();
+    let previous_username = if ssf_active {
+        UserValues::find(&id)
+            .await?
+            .and_then(|values| values.preferred_username)
+    } else {
+        None
+    };
+    let new_username = payload.preferred_username.clone();
+    let username_changed = ssf_active && previous_username != new_username;
     let force_overwrite = payload.force_overwrite == Some(true);
 
     if principal
@@ -3235,9 +3668,20 @@ pub async fn put_user_self_preferred_username(
     }
 
     if is_empty {
-        UserValues::delete_preferred_username(id).await?;
+        UserValues::delete_preferred_username(id.clone()).await?;
     } else {
-        UserValues::upsert_preferred_username(id, payload.preferred_username.unwrap()).await?;
+        UserValues::upsert_preferred_username(id.clone(), payload.preferred_username.unwrap())
+            .await?;
+    }
+    if SsfActor::is_active() && username_changed {
+        let value = new_username.map_or(serde_json::Value::Null, serde_json::Value::String);
+        let claims = SsfClaims::from_iter([("preferred_username".to_string(), value)]);
+        if let Err(err) = SsfActor::token_claims_change(id, claims).await {
+            error!(
+                ?err,
+                "Could not emit SSF token-claims-change for preferred username"
+            );
+        }
     }
 
     Ok(HttpResponse::Ok().finish())
@@ -3274,6 +3718,7 @@ fn should_update_acr(session: &Session, new: Acr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rauthy_data::entity::sessions::SessionState;
     #[test]
     fn test_passkey_registration_upgrades_existing_mfa_session() {
         let session = session_principal("alice", &[], true).session.unwrap();
@@ -3286,8 +3731,6 @@ mod tests {
             "weaker ACR must not upgrade"
         );
     }
-    use rauthy_data::entity::sessions::SessionState;
-
     fn session_principal(user_id: &str, roles: &[&str], is_mfa: bool) -> Principal {
         let now = Timestamp::now().as_second();
         Principal {

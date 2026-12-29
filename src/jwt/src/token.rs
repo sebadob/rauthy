@@ -52,6 +52,20 @@ impl JwtToken {
         claims: &C,
         typ: JwtHeaderType,
     ) -> Result<String, ErrorResponse> {
+        let claims = serde_json::to_string(claims)?;
+        Self::build_from_json(jwk, &claims, typ)
+    }
+
+    /// Signs an already serialized JSON claims object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when signing fails.
+    pub fn build_from_json(
+        jwk: &JwkKeyPair,
+        claims_json: &str,
+        typ: JwtHeaderType,
+    ) -> Result<String, ErrorResponse> {
         let mut token = String::with_capacity(1024);
 
         let header = format!(
@@ -63,8 +77,7 @@ impl JwtToken {
         base64_url_no_pad_encode_buf(header.as_bytes(), &mut token);
         token.push('.');
 
-        let claims = serde_json::to_string(claims)?;
-        base64_url_no_pad_encode_buf(claims.as_bytes(), &mut token);
+        base64_url_no_pad_encode_buf(claims_json.as_bytes(), &mut token);
 
         let sig = jwk.sign(token.as_bytes())?;
         token.push('.');

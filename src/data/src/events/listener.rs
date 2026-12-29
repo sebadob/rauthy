@@ -1,6 +1,5 @@
 use crate::database::DB;
-use crate::entity::ssf::event::SsfEvent;
-use crate::entity::ssf::stream::SsfStream;
+use crate::entity::ssf::event::{SsfActorMsg, is_ssf_actor_active, send_ssf_actor_msg};
 use crate::events::event::{Event, EventLevel, EventType};
 use crate::events::notifier::EventNotifier;
 use crate::rauthy_config::RauthyConfig;
@@ -8,30 +7,10 @@ use actix_sse as sse;
 use rauthy_common::constants::EVENTS_LATEST_LIMIT;
 use rauthy_error::ErrorResponse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time;
 use tracing::{debug, error, info};
-
-#[derive(Debug, Clone)]
-pub enum SsfActorMsg {
-    Event {
-        event: SsfEvent,
-    },
-    SyncStreams {
-        client_id: String,
-        ack: Option<flume::Sender<Result<Option<SsfStream>, ErrorResponse>>>,
-    },
-}
-
-static SSF_ACTOR_TX: OnceLock<flume::Sender<SsfActorMsg>> = OnceLock::new();
-
-pub fn init_ssf_actor(tx: flume::Sender<SsfActorMsg>) {
-    if SSF_ACTOR_TX.set(tx).is_err() {
-        panic!("SSF actor channel was initialized twice");
-    }
-}
 
 #[derive(Debug, Clone)]
 pub enum EventRouterMsg {
@@ -113,13 +92,14 @@ impl EventListener {
 
         while let Ok(event) = DB::hql().listen::<Event>().await {
             if event.typ == EventType::ClientSsfUpdate
-                && let (Some(actor_tx), Some(client_id)) = (SSF_ACTOR_TX.get(), event.text.clone())
+                && let Some(client_id) = event.text.clone()
+                && is_ssf_actor_active()
             {
                 let actor_msg = SsfActorMsg::SyncStreams {
                     client_id,
                     ack: None,
                 };
-                if let Err(err) = actor_tx.send_async(actor_msg).await {
+                if let Err(err) = send_ssf_actor_msg(actor_msg).await {
                     error!(?err, "Error forwarding SSF stream sync to actor");
                 }
             }

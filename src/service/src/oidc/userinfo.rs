@@ -1,4 +1,5 @@
 use crate::oidc::helpers;
+use crate::ssf::SsfActor;
 use actix_web::HttpRequest;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use rauthy_api_types::users::Userinfo;
@@ -37,14 +38,16 @@ pub async fn get_userinfo(
         ));
     };
 
-    if let Some(jti) = claims.jti
-        && IssuedToken::validate_not_revoked(jti).await.is_err()
-    {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("token-revoked".to_string()),
-            "The token has been revoked",
-        ));
-    }
+    let issued_token = if let Some(jti) = claims.jti {
+        Some(IssuedToken::validate_not_revoked(jti).await.map_err(|_| {
+            ErrorResponse::new(
+                ErrorResponseType::WWWAuthenticate("token-revoked".to_string()),
+                "The token has been revoked",
+            )
+        })?)
+    } else {
+        None
+    };
 
     let scope = claims.scope.unwrap_or_else(|| Cow::from("openid"));
     let user = User::find(sub.to_string()).await.map_err(|_| {
@@ -96,6 +99,13 @@ pub async fn get_userinfo(
     } else {
         None
     };
+
+    if SsfActor::is_active()
+        && let Some(session_id) = issued_token.as_ref().and_then(|token| token.sid.as_deref())
+        && let Err(err) = SsfActor::session_presented_by_id(&user, session_id.to_string()).await
+    {
+        tracing::error!(?err, "Could not emit SSF session-presented for userinfo");
+    }
 
     let roles = user.get_roles();
     let groups = scope.contains("groups").then(|| user.get_groups());

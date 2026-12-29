@@ -235,6 +235,7 @@ mod tests {
     fn vars(enable: bool) -> VarsSsf {
         VarsSsf {
             enable,
+            session_events: false,
             sweep_interval: Duration::from_secs(1),
             retry_interval: Duration::from_secs(1),
         }

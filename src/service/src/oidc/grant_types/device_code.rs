@@ -1,3 +1,4 @@
+use crate::ssf::SsfActor;
 use crate::token_set::{
     AuthCodeFlow, AuthTime, ConsentCheck, DeviceCodeFlow, TokenNonce, TokenScopes, TokenSet,
 };
@@ -191,6 +192,7 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
         };
 
         let id = new_store_id();
+        let device_id = id.clone();
         let device = DeviceEntity {
             id: id.clone(),
             client_id: code.client_id,
@@ -248,6 +250,15 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
                 });
             }
         };
+
+        if SsfActor::is_active()
+            && let Err(err) = SsfActor::session_established_for_device(&user, device_id).await
+        {
+            error!(
+                ?err,
+                "Could not emit SSF session-established for device code"
+            );
+        }
 
         TOKENS_ISSUED[TokenFlow::DeviceCode as usize].fetch_add(1, Ordering::Relaxed);
 

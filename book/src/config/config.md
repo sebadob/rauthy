@@ -2264,6 +2264,14 @@ level_failed_login = 'info'
 # overwritten by: SSF_ENABLE
 enable = false
 
+# Enables session-established and session-presented CAEP events.
+# These events are throttled to one per user every 10 seconds, but
+# a busy instance will produce lots of them.
+#
+# default: false
+# overwritten by: SSF_SESSION_EVENTS
+session_events = false
+
 # Interval between fully-acked SSF event sweeps.
 # type: duration
 # default: '600s'

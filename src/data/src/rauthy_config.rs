@@ -776,6 +776,7 @@ impl Default for Vars {
             },
             ssf: VarsSsf {
                 enable: false,
+                session_events: false,
                 sweep_interval: Duration::from_secs(600),
                 retry_interval: Duration::from_secs(30),
             },
@@ -4200,6 +4201,9 @@ impl Vars {
         if let Some(v) = t_bool(&mut table, "ssf", "enable", "SSF_ENABLE") {
             self.ssf.enable = v;
         }
+        if let Some(v) = t_bool(&mut table, "ssf", "session_events", "SSF_SESSION_EVENTS") {
+            self.ssf.session_events = v;
+        }
         if let Some(v) = t_duration(&mut table, "ssf", "sweep_interval", "SSF_SWEEP_INTERVAL") {
             if v.is_zero() {
                 panic!("`ssf.sweep_interval` must be greater than 0");
@@ -6015,6 +6019,7 @@ pub struct VarsPow {
 #[derive(Debug)]
 pub struct VarsSsf {
     pub enable: bool,
+    pub session_events: bool,
     pub sweep_interval: Duration,
     pub retry_interval: Duration,
 }
@@ -7863,5 +7868,15 @@ alg = 'ML-DSA-65'
         let mut table: toml::Table = toml::from_str("[server]\nuds_permissions = 'owner'").unwrap();
         vars.parse_server(&mut table);
         assert_eq!(vars.server.uds_permissions, UdsPermissions::Owner);
+    }
+
+    #[test]
+    fn ssf_session_events_default_and_parse() {
+        let mut vars = Vars::default();
+        assert!(!vars.ssf.session_events);
+
+        let mut table: toml::Table = toml::from_str("[ssf]\nsession_events = true").unwrap();
+        vars.parse_ssf(&mut table);
+        assert!(vars.ssf.session_events);
     }
 }

@@ -1,4 +1,4 @@
-use super::stream::SINGLE_STREAM_SLOT;
+use super::stream::{SINGLE_STREAM_SLOT, SsfStream};
 use crate::database::DB;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use jiff::Timestamp;
@@ -6,6 +6,45 @@ use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone)]
+pub enum SsfActorMsg {
+    Event {
+        event: SsfEvent,
+    },
+    SyncStreams {
+        client_id: String,
+        ack: Option<flume::Sender<Result<Option<SsfStream>, ErrorResponse>>>,
+    },
+}
+
+static SSF_ACTOR_TX: OnceLock<flume::Sender<SsfActorMsg>> = OnceLock::new();
+
+/// Initializes the SSF actor channel during startup.
+pub fn init_ssf_actor(tx: flume::Sender<SsfActorMsg>) {
+    if SSF_ACTOR_TX.set(tx).is_err() {
+        panic!("SSF actor channel was initialized twice");
+    }
+}
+
+/// Returns whether the SSF actor channel was initialized during startup.
+#[must_use]
+pub fn is_ssf_actor_active() -> bool {
+    SSF_ACTOR_TX.get().is_some()
+}
+
+pub(crate) async fn send_ssf_actor_msg(msg: SsfActorMsg) -> Result<(), ErrorResponse> {
+    let tx = SSF_ACTOR_TX.get().ok_or_else(|| {
+        ErrorResponse::new(ErrorResponseType::Disabled, "SSF actor is not active")
+    })?;
+    tx.send_async(msg).await.map_err(|err| {
+        ErrorResponse::new(
+            ErrorResponseType::Internal,
+            format!("Cannot send local SSF trigger: {err}"),
+        )
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,6 +107,26 @@ pub struct SsfEvent {
 }
 
 impl SsfEvent {
+    /// Persists a finished SSF event and notifies the local actor.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the actor is inactive, persistence fails, or notification fails.
+    pub async fn emit(input: SsfEventNew, expected_mask: i64) -> Result<Self, ErrorResponse> {
+        if !is_ssf_actor_active() {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::Disabled,
+                "SSF actor is not active",
+            ));
+        }
+        let event = Self::insert(input, expected_mask).await?;
+        send_ssf_actor_msg(SsfActorMsg::Event {
+            event: event.clone(),
+        })
+        .await?;
+        Ok(event)
+    }
+
     pub async fn insert(input: SsfEventNew, expected_mask: i64) -> Result<Self, ErrorResponse> {
         let SsfEventNew {
             client_id,

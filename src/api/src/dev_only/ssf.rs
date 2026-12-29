@@ -52,6 +52,7 @@ struct SyncResponse<'a> {
 #[derive(Serialize)]
 struct ConfigResponse {
     enable: bool,
+    session_events: bool,
     sweep_interval: u64,
     retry_interval: u64,
 }
@@ -182,6 +183,7 @@ pub async fn handle(
             let vars = &RauthyConfig::get().vars.ssf;
             Ok(HttpResponse::Ok().json(ConfigResponse {
                 enable: vars.enable,
+                session_events: vars.session_events,
                 sweep_interval: vars.sweep_interval.as_secs(),
                 retry_interval: vars.retry_interval.as_secs(),
             }))

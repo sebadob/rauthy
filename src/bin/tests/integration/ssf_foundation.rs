@@ -4,9 +4,13 @@ use crate::common::{
     TestClient, TestClientSetup, create_test_client, delete_test_client, get_auth_headers,
     get_backend_url, get_client, put_client, update_request,
 };
-use crate::expect_status;
+use crate::{expect_status, expect_status_json};
 use rauthy_api_types::clients::{ClientResponse, SsfStreamRequestResponse};
+use rauthy_api_types::groups::GroupRequest;
 use rauthy_api_types::oidc::GrantType;
+use rauthy_api_types::roles::RoleRequest;
+use rauthy_api_types::users::{NewUserRequest, UserResponse};
+use rauthy_common::language::Language;
 use rauthy_common::utils::{base64_url_no_pad_decode, new_store_id};
 use reqwest::header::{AUTHORIZATION, CONTENT_LANGUAGE, CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Method, Response};
@@ -19,6 +23,8 @@ const SINGLE_STREAM_MASK: i64 = 1;
 const ACTOR_POLL_ATTEMPTS: usize = 100;
 const ACTOR_POLL_DELAY: Duration = Duration::from_millis(100);
 const SESSION_REVOKED: &str = "https://schemas.openid.net/secevent/caep/event-type/session-revoked";
+const TOKEN_CLAIMS_CHANGE: &str =
+    "https://schemas.openid.net/secevent/caep/event-type/token-claims-change";
 
 async fn new_client(name: &str) -> Result<TestClient, Box<dyn Error>> {
     create_test_client(&TestClientSetup {
@@ -442,6 +448,165 @@ async fn test_single_stream_poll_flow() -> Result<(), Box<dyn Error>> {
     assert!(contains_jti(&swept, "deleted", &jti), "{swept}");
     assert!(!contains_jti(&swept, "remaining", &jti), "{swept}");
 
+    cleanup(&http, &admin, &client).await
+}
+
+#[tokio::test]
+async fn test_membership_change_events_use_current_snapshots() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let backend_url = get_backend_url();
+    let client = new_client("SSF membership snapshots").await?;
+    let _stream = create_stream(&http, &admin, &client, false).await?;
+
+    let suffix = new_store_id();
+    let group_name = format!("ssf-group-{suffix}");
+    let group_name_upd = format!("{group_name}-upd");
+    let role_name = format!("ssf-role-{suffix}");
+    let role_name_upd = format!("{role_name}-upd");
+
+    let res = http
+        .post(format!("{backend_url}/groups"))
+        .headers(admin.clone())
+        .json(&GroupRequest {
+            group: group_name.clone(),
+            meta: None,
+        })
+        .send()
+        .await?;
+    let group: Value = expect_status!(res, 200, "create group").json().await?;
+    let group_id = field_str(&group, "id").to_string();
+
+    let res = http
+        .post(format!("{backend_url}/roles"))
+        .headers(admin.clone())
+        .json(&RoleRequest {
+            role: role_name.clone(),
+            meta: None,
+        })
+        .send()
+        .await?;
+    let role: Value = expect_status!(res, 200, "create role").json().await?;
+    let role_id = field_str(&role, "id").to_string();
+
+    let mut user_ids = Vec::with_capacity(2);
+    for index in 0..2 {
+        let res = http
+            .post(format!("{backend_url}/users"))
+            .headers(admin.clone())
+            .json(&NewUserRequest {
+                given_name: Some(format!("SSF{index}")),
+                family_name: Some("Membership".to_string()),
+                email: format!("ssf-membership-{index}-{suffix}@localhost.de"),
+                preferred_username: None,
+                language: Language::En,
+                roles: vec![role_name.clone()],
+                groups: Some(vec![group_name.clone()]),
+                user_expires: None,
+                tz: None,
+            })
+            .send()
+            .await?;
+        let user: Value = expect_status!(res, 200, format!("create user {index}"))
+            .json()
+            .await?;
+        user_ids.push(field_str(&user, "id").to_string());
+    }
+
+    let res = http
+        .put(format!("{backend_url}/groups/{group_id}"))
+        .headers(admin.clone())
+        .json(&GroupRequest {
+            group: group_name_upd.clone(),
+            meta: None,
+        })
+        .send()
+        .await?;
+    expect_status!(res, 200, "rename group");
+
+    let res = http
+        .put(format!("{backend_url}/roles/{role_id}"))
+        .headers(admin.clone())
+        .json(&RoleRequest {
+            role: role_name_upd.clone(),
+            meta: None,
+        })
+        .send()
+        .await?;
+    expect_status!(res, 200, "rename role");
+
+    let res = http
+        .delete(format!("{backend_url}/groups/{group_id}"))
+        .headers(admin.clone())
+        .send()
+        .await?;
+    expect_status!(res, 200, "delete group");
+
+    let res = http
+        .delete(format!("{backend_url}/roles/{role_id}"))
+        .headers(admin.clone())
+        .send()
+        .await?;
+    expect_status!(res, 200, "delete role");
+
+    let events = client_json(
+        &http,
+        &client,
+        Method::GET,
+        &format!("poll/{}", client.id),
+        None,
+    )
+    .await?;
+    let expected = [
+        (TOKEN_CLAIMS_CHANGE, "groups", json!([group_name_upd])),
+        (TOKEN_CLAIMS_CHANGE, "roles", json!([role_name_upd])),
+        (TOKEN_CLAIMS_CHANGE, "groups", json!([])),
+        (TOKEN_CLAIMS_CHANGE, "roles", json!([])),
+    ];
+    let mut found = vec![[false; 4]; user_ids.len()];
+    for token in events.as_array().expect("poll token array") {
+        let token = token.as_str().expect("signed SET token");
+        let (_, claims) = decode_set(token)?;
+        let Some(user_index) = user_ids
+            .iter()
+            .position(|id| claims["sub_id"]["sub"].as_str() == Some(id.as_str()))
+        else {
+            continue;
+        };
+        for (index, (event_type, claim, expected_value)) in expected.iter().enumerate() {
+            let Some(actual) = claims["events"]
+                .get(*event_type)
+                .and_then(|event| event["claims"].get(*claim))
+            else {
+                continue;
+            };
+            if actual == expected_value {
+                found[user_index][index] = true;
+            }
+        }
+    }
+    assert!(
+        found.iter().flatten().all(|found| *found),
+        "missing membership events: {found:?} in {events}"
+    );
+
+    for user_id in &user_ids {
+        let res = http
+            .get(format!("{backend_url}/users/{user_id}"))
+            .headers(admin.clone())
+            .send()
+            .await?;
+        let user = expect_status_json!(res, 200, UserResponse);
+        assert!(user.groups.is_none(), "groups not empty for {}", user.id);
+        assert!(user.roles.is_empty(), "roles not empty for {}", user.id);
+
+        let res = http
+            .delete(format!("{backend_url}/users/{user_id}"))
+            .headers(admin.clone())
+            .send()
+            .await?;
+        expect_status!(res, 204, format!("delete user {user_id}"));
+    }
     cleanup(&http, &admin, &client).await
 }
 
@@ -919,6 +1084,7 @@ async fn test_ssf_config_interval_defaults() -> Result<(), Box<dyn Error>> {
     let admin = get_auth_headers().await?;
     let config = dev_json(&http, &admin, "ssf_config", &json!({})).await?;
     assert_eq!(config["enable"].as_bool(), Some(true), "{config}");
+    assert_eq!(config["session_events"].as_bool(), Some(false), "{config}");
     assert_eq!(config["sweep_interval"].as_i64(), Some(600), "{config}");
     assert_eq!(config["retry_interval"].as_i64(), Some(30), "{config}");
     Ok(())
