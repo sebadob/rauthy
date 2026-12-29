@@ -2417,8 +2417,7 @@ level_failed_login = 'info'
 #
 # If you use the free LITE database, please add the following
 # attribution to your documentation or about page:
-# "This site or product includes IP2Location LITE data available
-# from https://www.ip2location.com."
+# "[Product Name] uses the IP2Location LITE database for IP geolocation"
 # The commercial databases do not require this attribution.
 
 # Path to an IP2Location database in MMDB format that you manage
@@ -2448,8 +2447,8 @@ level_failed_login = 'info'
 
 # Download token from your IP2Location account. You get a free token when
 # you sign up at https://www.ip2location.com/register?id=lite . With a
-# token, the database is downloaded from
-# `https://www.ip2location.com/download?token=...&file=<ip2location_db_code>`.
+# token, the database is downloaded with a form POST to
+# `https://www.ip2location.com/download`, so the token is never part of the URL.
 # A commercial database always needs a token.
 #
 # Without a token, the LITE databases are downloaded directly from
