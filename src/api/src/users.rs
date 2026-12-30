@@ -1227,17 +1227,17 @@ pub async fn get_user_consents(
     Ok(HttpResponse::Ok().json(resp))
 }
 
-/// DELETE a consent, the refresh tokens of this user for the client, and all its sessions
+/// DELETE a consent and the refresh tokens of this user for the client, and log the user out of it
 ///
-/// `resource` is left out for a consent without a resource. All sessions of the user are deleted,
-/// with a backchannel logout, whoever revokes and whether or not there was anything to revoke, so
-/// the user signs in again everywhere. Refresh tokens are revoked for the client as a whole,
-/// independent of `resource`. With `consent.enable` on, the user's
-/// legacy refresh tokens issued without a `client_id` are deleted as well; with it off, they are
-/// kept. Only the access token of each deleted refresh token, the one issued with its latest
-/// rotation, is revoked. Access tokens from earlier rotations and access tokens issued without a
-/// refresh token stay valid until they expire. With `consent.enable` off, an authorization code
-/// issued before the revoke can still be exchanged within its lifetime.
+/// `resource` is left out for a consent without a resource. The user is logged out of the client
+/// with a backchannel logout, and stays logged in everywhere else. The `rauthy` client is Rauthy
+/// itself: revoking its consent deletes all sessions of the user, with a backchannel logout for all
+/// clients. Refresh tokens are revoked for the client as a whole, independent of `resource`. With
+/// `consent.enable` on, the user's legacy refresh tokens issued without a `client_id` are deleted
+/// as well; with it off, they are kept. Only the access token of each deleted refresh token, the
+/// one issued with its latest rotation, is revoked. Access tokens from earlier rotations and access
+/// tokens issued without a refresh token stay valid until they expire. With `consent.enable` off,
+/// an authorization code issued before the revoke can still be exchanged within its lifetime.
 ///
 /// The request is idempotent: `consent_deleted` is `false` when there was no consent to delete.
 ///
@@ -1283,8 +1283,12 @@ pub async fn delete_user_consent(
         refresh_tokens_deleted,
     } = delete_consent(&user, target, revoked_by, real_ip_from_req(&req)?).await?;
 
-    Session::invalidate_for_user(&user.id).await?;
-    logout::execute_backchannel_logout(None, Some(user.id)).await?;
+    if params.client_id == "rauthy" {
+        Session::invalidate_for_user(&user.id).await?;
+        logout::execute_backchannel_logout(None, Some(user.id)).await?;
+    } else if consent_deleted || refresh_tokens_deleted > 0 {
+        logout::execute_backchannel_logout_by_client_user(&params.client_id, &user.id).await?;
+    }
 
     Ok(HttpResponse::Ok().json(UserConsentDeleteResponse {
         consent_deleted,

@@ -12,6 +12,7 @@
         UserConsentResponse,
         UserConsentsDeleteResponse,
     } from '#api/types/user.ts';
+    import { CLIENT_ID } from '#utils/constants.ts';
     import { formatDateFromTs, redirectToLogin } from '#utils/helpers.ts';
 
     let {
@@ -28,9 +29,9 @@
         empty: string;
         revokeDesc: string;
         revokeAllDesc: string;
-        // a revoke deletes all sessions of the user, the confirm dialog says so
+        // the confirm dialog says it for a revoke that deletes all sessions of the user
         sessionsWarning: string;
-        // set when the revoke ends the session of the viewer itself: after a revoke, the next
+        // set when such a revoke ends the session of the viewer itself: after it, the next
         // request would fail with a 401, so the viewer is sent to this login instead
         loginState?: 'account' | 'admin';
     } = $props();
@@ -44,6 +45,9 @@
     let target = $state<UserConsentResponse | 'all'>();
     let showRevoke = $state(false);
     let closeRevoke = $state<() => void>();
+
+    // Any other app is logged out on its own, the user stays logged in to Rauthy.
+    let deletesSessions = $derived(target === 'all' || target?.client_id === CLIENT_ID);
 
     onMount(() => {
         fetchConsents();
@@ -93,7 +97,7 @@
 
             if (error) {
                 err = error.message;
-            } else if (loginState) {
+            } else if (loginState && deletesSessions) {
                 // the revoke deleted the viewer's own sessions
                 redirecting = true;
                 redirectToLogin(loginState);
@@ -186,7 +190,7 @@
             <p><strong>{target.client_name || target.client_id}</strong></p>
             <p class="ui-muted-copy description">{revokeDesc}</p>
         {/if}
-        <p class="warning">{sessionsWarning}</p>
+        {#if deletesSessions}<p class="warning">{sessionsWarning}</p>{/if}
         {#if err}<p class="err" role="alert">{err}</p>{/if}
         <div class="actions">
             <Button level={2} onclick={() => closeRevoke?.()} isDisabled={isRevoking}
@@ -231,11 +235,12 @@
     }
 
     .warning {
-        margin-block: 0.5rem 1rem;
+        margin-block: 0.5rem 0;
         font-weight: 600;
     }
 
     .actions {
         justify-content: flex-end;
+        margin-top: 1rem;
     }
 </style>

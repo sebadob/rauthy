@@ -1,6 +1,7 @@
 // Built-UI contract test for the consent views: the account's "Privacy" tab and the admin's user
-// "Consents" tab. A revoke deletes all sessions of the user, so the account sends the user to the
-// login right after it instead of an error, while an admin keeps the list of another user.
+// "Consents" tab. A revoke for an app keeps the user logged in. A revoke for Rauthy itself or of all
+// consents deletes all sessions of the user, so the account sends the user to the login right after
+// it instead of an error, while an admin keeps the list of another user.
 // All requests are intercepted; no backend needs to run.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -164,7 +165,7 @@ async function openPrivacy(page) {
     await page.getByText('My App', { exact: true }).waitFor();
 }
 
-test('account: a single revoke warns about the logout and sends the user to the login', async () => {
+test('account: a revoke for an app says nothing about a logout and keeps the user there', async () => {
     const { page, s } = await open({
         documentPath: ACCOUNT_PATH,
         html: accountHtml,
@@ -175,11 +176,34 @@ test('account: a single revoke warns about the logout and sends the user to the 
         await openPrivacy(page);
         await page.getByRole('button', { name: 'Revoke Access', exact: true }).first().click();
         const dialog = page.getByRole('dialog');
+        await dialog.getByText('My App', { exact: true }).waitFor();
+        assert.equal(await dialog.getByText(LOGOUT_WARNING).count(), 0);
+        await dialog.getByRole('button', { name: 'Revoke Access', exact: true }).click();
+        await page.getByText('No application has been granted access yet.').waitFor();
+
+        assert.deepEqual(s.deletes, [`/auth/v1/users/${USER_ID}/consents?client_id=app`]);
+        assert.equal(s.login, undefined);
+    } finally {
+        await s.context.close();
+    }
+});
+
+test('account: a revoke for Rauthy warns about the logout and sends the user to the login', async () => {
+    const { page, s } = await open({
+        documentPath: ACCOUNT_PATH,
+        html: accountHtml,
+        session: session(USER_ID, ''),
+        consents: [...CONSENTS, { ...CONSENTS[0], client_id: 'rauthy', client_name: 'Rauthy' }],
+    });
+    try {
+        await openPrivacy(page);
+        await page.getByRole('button', { name: 'Revoke Access', exact: true }).last().click();
+        const dialog = page.getByRole('dialog');
         await dialog.getByText(LOGOUT_WARNING).waitFor();
         await dialog.getByRole('button', { name: 'Revoke Access', exact: true }).click();
         await page.waitForURL((/** @type {URL} */ url) => url.pathname === AUTHORIZE_PATH);
 
-        assert.deepEqual(s.deletes, [`/auth/v1/users/${USER_ID}/consents?client_id=app`]);
+        assert.deepEqual(s.deletes, [`/auth/v1/users/${USER_ID}/consents?client_id=rauthy`]);
         assert.equal(s.login?.searchParams.get('state'), 'account');
     } finally {
         await s.context.close();

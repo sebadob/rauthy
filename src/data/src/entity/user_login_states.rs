@@ -218,6 +218,17 @@ SELECT * FROM user_login_states WHERE client_id = $1 AND session_id IS NULL"
         Ok(())
     }
 
+    pub async fn delete_all_by_uid_cid(uid: &str, cid: &str) -> Result<(), ErrorResponse> {
+        let sql = sql!("DELETE FROM user_login_states WHERE user_id = $1 AND client_id = $2");
+        if is_hiqlite() {
+            DB::hql().execute(sql, params!(uid, cid)).await?;
+        } else {
+            DB::pg_execute(sql, &[&uid, &cid]).await?;
+        }
+
+        Ok(())
+    }
+
     pub async fn delete_all_by_sid(sid: String) -> Result<(), ErrorResponse> {
         let sql = sql!("DELETE FROM user_login_states WHERE session_id = $1");
         if is_hiqlite() {

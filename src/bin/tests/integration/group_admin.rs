@@ -396,14 +396,14 @@ async fn test_group_admin_delegation() -> Result<(), Box<dyn Error>> {
     expect_status!(res, 200);
     let res = client
         .delete(format!(
-            "{backend}/users/{}/consents?client_id=init_client",
+            "{backend}/users/{}/consents?client_id=rauthy",
             ga.id
         ))
         .headers(ga_headers.clone())
         .send()
         .await?;
     expect_status!(res, 200);
-    // a revoke deletes all sessions of the user, here the one of the group admin itself
+    // a revoke for Rauthy itself deletes all sessions of the user, here the ones of the group admin
     let res = client
         .get(format!("{backend}/users/{}/consents", ga.id))
         .headers(ga_headers.clone())
