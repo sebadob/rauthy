@@ -2148,14 +2148,13 @@ LIMIT $2"
             if let Some(pwd_curr) = upd_user.password_current {
                 user.validate_password(pwd_curr).await?;
             } else if let Some(mfa_code) = upd_user.mfa_code {
-                let svc_req = WebauthnServiceReq::find(mfa_code).await?;
+                let svc_req = WebauthnServiceReq::find_remove(mfa_code).await?;
                 if svc_req.user_id != user.id {
                     return Err(ErrorResponse::new(
                         ErrorResponseType::Forbidden,
                         "User ID does not match",
                     ));
                 }
-                svc_req.delete().await?;
             } else {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,

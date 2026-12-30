@@ -183,15 +183,13 @@ pub async fn handle_put_user_password_reset<'a>(
                 ));
             }
             Some(code) => {
-                let svc_req = WebauthnServiceReq::find(code).await?;
+                let svc_req = WebauthnServiceReq::find_remove(code).await?;
                 if svc_req.user_id != user.id {
                     return Err(ErrorResponse::new(
                         ErrorResponseType::Forbidden,
                         "User ID does not match",
                     ));
                 }
-
-                svc_req.delete().await?;
             }
         }
     }

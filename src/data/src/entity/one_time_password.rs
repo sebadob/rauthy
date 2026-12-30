@@ -478,15 +478,21 @@ pub struct OtpData {
 
 // CRUD
 impl OtpData {
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .delete(Cache::OneTimePassword, self.code.clone())
-            .await?;
-        Ok(())
-    }
-
     pub async fn find(code: String) -> Result<Self, ErrorResponse> {
         let res = DB::hql().get(Cache::OneTimePassword, code).await?;
+        match res {
+            None => Err(ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                "Otp Data not found",
+            )),
+            Some(res) => Ok(res),
+        }
+    }
+
+    /// Claims and removes the entry in a single raft log entry, so two concurrent `auth_finish`
+    /// requests cannot both validate a guess against the same code.
+    pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
+        let res: Option<Self> = DB::hql().get_remove(Cache::OneTimePassword, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
@@ -697,15 +703,10 @@ impl OtpServiceReq {
         }
     }
 
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .delete(Cache::OneTimePassword, self.code.clone())
-            .await?;
-        Ok(())
-    }
-
-    pub async fn find(code: String) -> Result<Self, ErrorResponse> {
-        let res: Option<OtpCode> = DB::hql().get(Cache::OneTimePassword, code).await?;
+    /// Claims and removes the entry in a single raft log entry, so two concurrent requests
+    /// cannot both consume the same service request.
+    pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
+        let res: Option<OtpCode> = DB::hql().get_remove(Cache::OneTimePassword, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
@@ -797,8 +798,7 @@ pub async fn auth_finish(
     session: Option<Session>,
     payload: OtpAuthFinishRequest,
 ) -> Result<OtpAdditionalData, ErrorResponse> {
-    let auth_data = OtpData::find(payload.code).await?;
-    auth_data.delete().await?;
+    let auth_data = OtpData::find_remove(payload.code).await?;
 
     let (user_id, is_login) = match &auth_data.data {
         OtpAdditionalData::Login(d) => (&d.user_id, true),
