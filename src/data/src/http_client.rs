@@ -62,7 +62,6 @@ fn tls_config(vars: &Vars) -> (tls::Version, Vec<Certificate>) {
 /// is parsed on each call, so nothing is kept around once the clients are built.
 pub fn http_client_builder() -> reqwest::ClientBuilder {
     let vars = &RauthyConfig::get().vars;
-    let (tls_version, certs) = tls_config(vars);
 
     #[cfg(debug_assertions)]
     let https_only = !(vars.http_client.danger_unencrypted || vars.dev.dev_mode);
@@ -72,6 +71,12 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
     let insecure = vars.http_client.danger_insecure || vars.dev.dev_mode;
     #[cfg(not(debug_assertions))]
     let insecure = vars.http_client.danger_insecure;
+
+    client_builder(vars, https_only, insecure)
+}
+
+fn client_builder(vars: &Vars, https_only: bool, insecure: bool) -> reqwest::ClientBuilder {
+    let (tls_version, certs) = tls_config(vars);
 
     let mut builder = reqwest::Client::builder()
         .connect_timeout(vars.http_client.connect_timeout)
@@ -88,6 +93,25 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
     }
 
     builder
+}
+
+/// Same as [`http_client_builder`], but always HTTPS only with certificate validation,
+/// regardless of `http_client.danger_unencrypted`, `http_client.danger_insecure` and the dev mode.
+fn tls_only_client_builder(vars: &Vars) -> reqwest::ClientBuilder {
+    client_builder(vars, true, false)
+}
+
+/// A global HTTP client that is always TLS only and never accepts invalid certificates, built on
+/// first use. For requests where a weakened global client would hand out access, like the JWKS
+/// of trusted issuers.
+#[must_use]
+pub fn tls_only_http_client() -> &'static reqwest::Client {
+    static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+        tls_only_client_builder(&RauthyConfig::get().vars)
+            .build()
+            .expect("Cannot build the TLS only HTTP client")
+    });
+    &CLIENT
 }
 
 /// Fetcher for documents from external URLs (ephemeral / CIMD clients, consent sources):
@@ -1321,5 +1345,99 @@ mod tests {
         assert_eq!(hits(&hits_map, "/hang"), FETCH_PERMITS);
         fetcher.fetch_bounded(url, 1024).await.unwrap();
         assert_eq!(hits(&hits_map, "/ok"), 1);
+    }
+
+    /// Vars that allow plain HTTP and invalid certificates in every way.
+    fn danger_vars() -> Vars {
+        let mut vars = Vars::default();
+        vars.http_client.danger_unencrypted = true;
+        vars.http_client.danger_insecure = true;
+        vars.dev.dev_mode = true;
+        vars
+    }
+
+    /// Serves one TLS handshake after the other with a fresh self-signed certificate and answers
+    /// with an empty `200`. Returns the port.
+    fn spawn_tls_server() -> u16 {
+        use rustls::crypto::aws_lc_rs::default_provider;
+        use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der()));
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], key)
+            .unwrap();
+        let config = Arc::new(config);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+
+            for stream in listener.incoming().flatten() {
+                let conn = rustls::ServerConnection::new(config.clone()).unwrap();
+                let mut tls = rustls::StreamOwned::new(conn, stream);
+                let mut buf = [0u8; 1024];
+                if tls.read(&mut buf).is_ok_and(|n| n > 0) {
+                    let _ = tls.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    tls.conn.send_close_notify();
+                    let _ = tls.flush();
+                }
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn test_tls_only_client_refuses_plain_http() {
+        let (port, hits) = spawn_server(HashMap::from([(
+            "/jwks",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        )]))
+        .await;
+        let url = format!("http://127.0.0.1:{port}/jwks");
+
+        // the same settings with the danger options honored do reach the server
+        let res = client_builder(&danger_vars(), false, false)
+            .build()
+            .unwrap()
+            .get(&url)
+            .send()
+            .await
+            .unwrap();
+        assert!(res.status().is_success());
+        assert_eq!(hits.lock().unwrap().len(), 1);
+
+        let client = tls_only_client_builder(&danger_vars()).build().unwrap();
+        let err = client.get(&url).send().await.unwrap_err();
+        assert!(err.is_builder(), "{err:?}");
+        assert_eq!(hits.lock().unwrap().values().sum::<usize>(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_tls_only_client_rejects_untrusted_certificate() {
+        let port = spawn_tls_server();
+        let url = format!("https://localhost:{port}/jwks");
+
+        // the server works for a client that accepts any certificate
+        let res = reqwest::Client::builder()
+            .use_rustls_tls()
+            .danger_accept_invalid_certs(true)
+            .build()
+            .unwrap()
+            .get(&url)
+            .send()
+            .await
+            .unwrap();
+        assert!(res.status().is_success());
+
+        let client = tls_only_client_builder(&danger_vars()).build().unwrap();
+        let err = client.get(&url).send().await.unwrap_err();
+        assert!(err.is_connect(), "{err:?}");
     }
 }

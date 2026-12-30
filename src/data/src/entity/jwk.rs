@@ -1,6 +1,7 @@
 use crate::database::{Cache, DB};
 use crate::entity::auth_providers::AuthProvider;
 use crate::events::event::Event;
+use crate::http_client::tls_only_http_client;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::web;
 use aws_lc_rs::encoding::AsDer;
@@ -487,8 +488,10 @@ pub struct RemoteJwks<'a> {
 
 #[derive(Debug)]
 enum JwksSource<'a> {
-    /// Fetched from the `url` of the [`RemoteJwks`].
+    /// Fetched from the `url` of the [`RemoteJwks`] with the global HTTP client.
     Http,
+    /// Fetched from the `url` of the [`RemoteJwks`] with the TLS only HTTP client.
+    HttpsOnly,
     File(&'a Path),
 }
 
@@ -546,7 +549,7 @@ impl<'a> RemoteJwks<'a> {
                     format!("Invalid JWKS URL: {err}"),
                 )
             })?;
-            JwksSource::Http
+            JwksSource::HttpsOnly
         } else {
             return Err(invalid(
                 "The JWKS location must start with `https://` or `file:`",
@@ -577,14 +580,19 @@ impl<'a> RemoteJwks<'a> {
 
         let url = self.url;
         let body = match self.source {
-            JwksSource::Http => {
+            JwksSource::Http | JwksSource::HttpsOnly => {
                 let cannot_fetch = || {
                     ErrorResponse::new(ErrorResponseType::Connection, "Error fetching remote JWKS")
                 };
 
-                // With the global HTTP client, plain HTTP and invalid certificates are accepted if
-                // `http_client.danger_unencrypted` and `http_client.danger_insecure` say so.
-                let res = match http_client()
+                // The global HTTP client accepts plain HTTP and invalid certificates if
+                // `http_client.danger_unencrypted` and `http_client.danger_insecure` say so. The
+                // keys of a trusted issuer must not depend on them.
+                let client = match self.source {
+                    JwksSource::HttpsOnly => tls_only_http_client(),
+                    _ => http_client(),
+                };
+                let res = match client
                     .get(url)
                     .header(CONTENT_TYPE, APPLICATION_JSON)
                     .send()
@@ -1660,7 +1668,7 @@ mod tests {
             let remote = RemoteJwks::from_location(url, TTL).unwrap();
             assert_eq!((remote.url, remote.cache_prefix), (url, url));
             assert_eq!(remote.key_ttl, TTL);
-            assert!(matches!(remote.source, JwksSource::Http), "{url}");
+            assert!(matches!(remote.source, JwksSource::HttpsOnly), "{url}");
         }
 
         let location = "file:/etc/my jwks%20.json";
