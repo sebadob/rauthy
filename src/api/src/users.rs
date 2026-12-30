@@ -817,23 +817,21 @@ pub async fn post_user_mfa_token(
         }
     } else if let Some(code) = payload.mfa_code {
         if user.has_webauthn_enabled() {
-            let svc_req = WebauthnServiceReq::find(code).await?;
+            let svc_req = WebauthnServiceReq::find_remove(code).await?;
             if svc_req.user_id != user.id {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
                     "mismatch in UserID",
                 ));
             }
-            svc_req.delete().await?;
         } else if RauthyConfig::get().vars.otp.enable && user.has_otp_enabled().await {
-            let svc_req = OtpServiceReq::find(code).await?;
+            let svc_req = OtpServiceReq::find_remove(code).await?;
             if svc_req.user_id != user.id {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
                     "mismatch in UserID",
                 ));
             }
-            svc_req.delete().await?;
         } else {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,

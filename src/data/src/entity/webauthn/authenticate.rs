@@ -203,8 +203,6 @@ pub async fn auth_finish(
                     // TODO If this happens, this can only be a try to attack and get into another
                     //  user account. We should probably blacklist the source IP after enough
                     //  testing. We must be sure that this can never happen by accident.
-                    data.delete().await?;
-
                     return Err(ErrorResponse::new(
                         ErrorResponseType::Forbidden,
                         "Session / User ID mismatch for login ceremony",
@@ -236,8 +234,6 @@ pub async fn auth_finish(
             info!(user.id = uid, "Webauthn Authentication successful");
 
             if let WebauthnAdditionalData::Login(data) = auth_data.data {
-                data.delete().await?;
-
                 if let Some(tos_data) = data.tos_await_data {
                     let code_await = AuthCodeToSAwait {
                         auth_code: tos_data.auth_code,

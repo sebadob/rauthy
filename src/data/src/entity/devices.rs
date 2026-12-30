@@ -8,7 +8,7 @@ use rauthy_common::constants::DEVICE_KEY_LENGTH;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::get_rand;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 use std::ops::{Add, Sub};
 use tracing::info;
@@ -435,6 +435,24 @@ impl DeviceAuthCode {
     pub fn user_code(&self) -> &str {
         let len = RauthyConfig::get().vars.device_grant.user_code_length as usize;
         &self.device_code[..len]
+    }
+
+    /// Acquires the distributed lock for serializing read-modify-write cycles on a device
+    /// code. Takes the raw code as submitted by the client — either the full `device_code`
+    /// from the polling device or the `user_code` from the verify endpoint — normalizes it
+    /// to the `user_code` cache key and acquires the lock.
+    ///
+    /// The returned guard releases the lock automatically on drop. Both the polling device
+    /// and the accepting user must hold this lock while reading, modifying and writing back
+    /// the cache entry, so a stale read from the polling device can never overwrite a
+    /// concurrent approval from the user.
+    pub async fn acquire_lock(code: &str) -> Result<hiqlite::Lock, ErrorResponse> {
+        let len = RauthyConfig::get().vars.device_grant.user_code_length as usize;
+        let user_code = code.get(..len).ok_or_else(|| {
+            ErrorResponse::new(ErrorResponseType::BadRequest, "invalid code length")
+        })?;
+        let key = format!("device_auth_{user_code}");
+        Ok(DB::hql().lock(key).await?)
     }
 
     #[must_use]

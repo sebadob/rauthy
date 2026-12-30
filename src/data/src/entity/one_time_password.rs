@@ -478,15 +478,21 @@ pub struct OtpData {
 
 // CRUD
 impl OtpData {
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .delete(Cache::OneTimePassword, self.code.clone())
-            .await?;
-        Ok(())
-    }
-
     pub async fn find(code: String) -> Result<Self, ErrorResponse> {
         let res = DB::hql().get(Cache::OneTimePassword, code).await?;
+        match res {
+            None => Err(ErrorResponse::new(
+                ErrorResponseType::NotFound,
+                "Otp Data not found",
+            )),
+            Some(res) => Ok(res),
+        }
+    }
+
+    /// Claims and removes the entry in a single raft log entry, so two concurrent `auth_finish`
+    /// requests cannot both validate a guess against the same code.
+    pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
+        let res: Option<Self> = DB::hql().get_remove(Cache::OneTimePassword, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
@@ -515,15 +521,6 @@ pub enum OtpAdditionalData {
 }
 
 impl OtpAdditionalData {
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        match self {
-            Self::Login(d) => d.delete().await,
-            // The service req data is not deleted here, but actually further down the road
-            // after the service req has been made.
-            Self::Service(_) | Self::Test(_) | Self::LoginToSAwait(_) => Ok(()),
-        }
-    }
-
     pub fn into_response(self) -> HttpResponse {
         match self {
             Self::Login(login_req) => {
@@ -604,13 +601,6 @@ pub struct OtpToSAwaitData {
 
 // CRUD
 impl OtpLoginReq {
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .delete(Cache::OneTimePassword, self.code.clone())
-            .await?;
-        Ok(())
-    }
-
     /// Removes the whole login. If `optional_select_mfa` is enabled, this also removes the
     /// `WebauthnLoginReq` offered with the same `code`.
     pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
@@ -697,15 +687,10 @@ impl OtpServiceReq {
         }
     }
 
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql()
-            .delete(Cache::OneTimePassword, self.code.clone())
-            .await?;
-        Ok(())
-    }
-
-    pub async fn find(code: String) -> Result<Self, ErrorResponse> {
-        let res: Option<OtpCode> = DB::hql().get(Cache::OneTimePassword, code).await?;
+    /// Claims and removes the entry in a single raft log entry, so two concurrent requests
+    /// cannot both consume the same service request.
+    pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
+        let res: Option<OtpCode> = DB::hql().get_remove(Cache::OneTimePassword, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,
@@ -768,7 +753,6 @@ pub async fn auth_start(
     let mut otp = OneTimePassword::find_by_id_for_user(&payload.otp_id, &user_id).await?;
     otp.request_otp().await?;
 
-    add_data.delete().await?;
     let auth_data = OtpData {
         code: get_rand(48),
         otp_id: payload.otp_id.clone(),
@@ -797,8 +781,7 @@ pub async fn auth_finish(
     session: Option<Session>,
     payload: OtpAuthFinishRequest,
 ) -> Result<OtpAdditionalData, ErrorResponse> {
-    let auth_data = OtpData::find(payload.code).await?;
-    auth_data.delete().await?;
+    let auth_data = OtpData::find_remove(payload.code).await?;
 
     let (user_id, is_login) = match &auth_data.data {
         OtpAdditionalData::Login(d) => (&d.user_id, true),
@@ -819,7 +802,6 @@ pub async fn auth_finish(
                     unreachable!("is_login is only ever true for OtpAdditionalData::Login")
                 };
                 if data.session_id != session.id || &data.user_id != user_id {
-                    data.delete().await?;
                     return Err(ErrorResponse::new(
                         ErrorResponseType::Forbidden,
                         "Session / User ID mismatch for login ceremony",
@@ -839,8 +821,6 @@ pub async fn auth_finish(
             );
 
             if let OtpAdditionalData::Login(data) = auth_data.data {
-                data.delete().await?;
-
                 if let Some(tos_data) = data.tos_await_data {
                     let code_await = AuthCodeToSAwait {
                         auth_code: tos_data.auth_code,

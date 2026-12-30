@@ -684,14 +684,13 @@ pub async fn post_login(
             pwd_login_fail(&mut user, err).await?;
         }
     } else if let Some(code) = payload.webauthn_code {
-        let svc_req = WebauthnServiceReq::find(code).await?;
+        let svc_req = WebauthnServiceReq::find_remove(code).await?;
         if user.id != svc_req.user_id {
             return Err(ErrorResponse::new(
                 ErrorResponseType::Forbidden,
                 "User ID mismatch",
             ));
         }
-        svc_req.delete().await?;
     } else if let Some(password) = payload.remote_password {
         if host.force_mfa && !user.has_webauthn_enabled() {
             pwd_login_fail(
