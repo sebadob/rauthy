@@ -28,9 +28,10 @@ that was possible if you had an SVG that was bigger than the max size of a singl
 
 #### TLS Only JWKS Fetching
 
-The keys of trusted issuers are always fetched over HTTPS with certificate validation, regardless
-of `http_client.danger_unencrypted` and `http_client.danger_insecure`. Auth providers keep using
-the global HTTP client.
+Preparation for trusted external issuers, which cannot be configured yet: if their JWKS is fetched
+from a URL, this always requires HTTPS with a valid certificate, regardless of
+`http_client.danger_unencrypted` and `http_client.danger_insecure`. Auth providers keep using the
+global HTTP client.
 
 ### Breaking
 

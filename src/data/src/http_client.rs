@@ -1385,7 +1385,8 @@ mod tests {
     }
 
     /// Serves one TLS handshake after the other with a fresh self-signed certificate and answers
-    /// with an empty `200`. Returns the port and the certificate as PEM.
+    /// with a `200` echoing the request head, or a `302` to `/jwks` for paths under `/redirect`.
+    /// Returns the port and the certificate as PEM.
     fn spawn_tls_server() -> (u16, String) {
         use rustls::crypto::aws_lc_rs::default_provider;
         use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -1409,14 +1410,33 @@ mod tests {
             for stream in listener.incoming().flatten() {
                 let conn = rustls::ServerConnection::new(config.clone()).unwrap();
                 let mut tls = rustls::StreamOwned::new(conn, stream);
+                let mut head = Vec::new();
                 let mut buf = [0u8; 1024];
-                if tls.read(&mut buf).is_ok_and(|n| n > 0) {
-                    let _ = tls.write_all(
-                        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                    );
-                    tls.conn.send_close_notify();
-                    let _ = tls.flush();
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match tls.read(&mut buf) {
+                        Ok(n) if n > 0 => head.extend_from_slice(&buf[..n]),
+                        _ => break,
+                    }
                 }
+                if head.is_empty() {
+                    continue;
+                }
+                let redirect = head.starts_with(b"GET /redirect");
+                let res = if redirect {
+                    b"HTTP/1.1 302 Found\r\nLocation: /jwks\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                } else {
+                    let mut res = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        head.len()
+                    )
+                    .into_bytes();
+                    res.extend_from_slice(&head);
+                    res
+                };
+                let _ = tls.write_all(&res);
+                tls.conn.send_close_notify();
+                let _ = tls.flush();
             }
         });
         (port, pem)
@@ -1456,6 +1476,25 @@ mod tests {
         let err = client.get(&url).send().await.unwrap_err();
         assert!(err.is_builder(), "{err:?}");
         assert_eq!(hits.lock().unwrap().values().sum::<usize>(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_tls_only_client_sends_no_referer() {
+        let (port, pem) = spawn_tls_server();
+        let mut vars = danger_vars();
+        vars.http_client.root_ca_bundle = Some(pem);
+        let client = build_tls_only_client(&vars).unwrap();
+
+        let res = client
+            .get(format!("https://localhost:{port}/redirect?token=secret"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.url().path(), "/jwks");
+        let head = res.text().await.unwrap().to_lowercase();
+        assert!(head.starts_with("get /jwks"), "{head}");
+        assert!(!head.contains("referer"), "{head}");
+        assert!(!head.contains("secret"), "{head}");
     }
 
     #[tokio::test]
