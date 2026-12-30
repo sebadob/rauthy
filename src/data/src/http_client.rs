@@ -57,24 +57,36 @@ fn tls_config(vars: &Vars) -> (tls::Version, Vec<Certificate>) {
     (tls_version, certs)
 }
 
+/// How far the global HTTP client is weakened by the config.
+#[derive(Debug, Clone, Copy)]
+struct TlsPolicy {
+    /// Only HTTPS requests are allowed.
+    https_only: bool,
+    /// Invalid certificates are accepted.
+    insecure: bool,
+}
+
+impl TlsPolicy {
+    fn from_vars(vars: &Vars) -> Self {
+        // the dev mode weakens the client in debug builds only
+        let dev_mode = cfg!(debug_assertions) && vars.dev.dev_mode;
+        TlsPolicy {
+            https_only: !(vars.http_client.danger_unencrypted || dev_mode),
+            insecure: vars.http_client.danger_insecure || dev_mode,
+        }
+    }
+}
+
 /// `reqwest::ClientBuilder` with the globally configured timeouts, TLS settings and Root CA
 /// bundle. Base for the global HTTP client and the ephemeral client fetcher. The TLS config
 /// is parsed on each call, so nothing is kept around once the clients are built.
 pub fn http_client_builder() -> reqwest::ClientBuilder {
     let vars = &RauthyConfig::get().vars;
-
-    #[cfg(debug_assertions)]
-    let https_only = !(vars.http_client.danger_unencrypted || vars.dev.dev_mode);
-    #[cfg(not(debug_assertions))]
-    let https_only = !vars.http_client.danger_unencrypted;
-    #[cfg(debug_assertions)]
-    let insecure = vars.http_client.danger_insecure || vars.dev.dev_mode;
-    #[cfg(not(debug_assertions))]
-    let insecure = vars.http_client.danger_insecure;
-
-    client_builder(vars, https_only, insecure)
+    let policy = TlsPolicy::from_vars(vars);
+    client_builder(vars, policy.https_only, policy.insecure)
 }
 
+/// No redirect sends a `Referer`, because the URL it would carry may hold a secret in its query.
 fn client_builder(vars: &Vars, https_only: bool, insecure: bool) -> reqwest::ClientBuilder {
     let (tls_version, certs) = tls_config(vars);
 
@@ -84,6 +96,7 @@ fn client_builder(vars: &Vars, https_only: bool, insecure: bool) -> reqwest::Cli
         .pool_idle_timeout(vars.http_client.idle_timeout)
         .min_tls_version(tls_version)
         .user_agent(format!("Rauthy Client v{RAUTHY_VERSION}"))
+        .referer(false)
         .https_only(https_only)
         .danger_accept_invalid_certs(insecure)
         .use_rustls_tls();
@@ -96,39 +109,43 @@ fn client_builder(vars: &Vars, https_only: bool, insecure: bool) -> reqwest::Cli
 }
 
 /// Builds the TLS only client from `vars`, regardless of `http_client.danger_unencrypted`,
-/// `http_client.danger_insecure` and the dev mode. No redirect sends a `Referer`, because the
-/// URL it would carry may hold a secret in its query.
+/// `http_client.danger_insecure` and the dev mode.
 ///
 /// # Panics
 ///
 /// If `http_client.min_tls` is invalid or `http_client.root_ca_bundle` is not parseable PEM.
 fn build_tls_only_client(vars: &Vars) -> Result<reqwest::Client, ErrorResponse> {
-    client_builder(vars, true, false)
-        .referer(false)
-        .build()
-        .map_err(|err| {
-            error!(?err, "building the TLS only HTTP client");
-            ErrorResponse::new(
-                ErrorResponseType::Connection,
-                "Cannot build the TLS only HTTP client",
-            )
-        })
+    client_builder(vars, true, false).build().map_err(|err| {
+        error!(?err, "building the TLS only HTTP client");
+        ErrorResponse::new(
+            ErrorResponseType::Connection,
+            "Cannot build the TLS only HTTP client",
+        )
+    })
 }
 
-/// A global HTTP client that is always TLS only and never accepts invalid certificates, built on
-/// first use. For requests where a weakened global client would hand out access, like the JWKS
-/// of trusted issuers.
+/// An HTTP client that is always TLS only and never accepts invalid certificates. For requests
+/// where a weakened global client would hand out access, like the JWKS of trusted issuers.
+///
+/// This is the global client itself, unless the config weakens that one. Only then a separate
+/// client is built on first use.
 ///
 /// # Errors
 ///
-/// If the client cannot be built, for example with an unusable root CA certificate.
+/// If the separate client cannot be built, for example with an unusable root CA certificate.
 ///
 /// # Panics
 ///
-/// If `http_client.min_tls` is invalid or `http_client.root_ca_bundle` is not parseable PEM.
+/// If `http_client.min_tls` is invalid or `http_client.root_ca_bundle` is not parseable PEM, or
+/// if the global client is needed and not initialized yet.
 pub fn tls_only_http_client() -> Result<&'static reqwest::Client, ErrorResponse> {
     static CLIENT: LazyLock<Result<reqwest::Client, ErrorResponse>> =
         LazyLock::new(|| build_tls_only_client(&RauthyConfig::get().vars));
+
+    let policy = TlsPolicy::from_vars(&RauthyConfig::get().vars);
+    if policy.https_only && !policy.insecure {
+        return Ok(rauthy_common::http_client());
+    }
     CLIENT.as_ref().map_err(Clone::clone)
 }
 
@@ -1382,6 +1399,31 @@ mod tests {
         vars.http_client.danger_insecure = true;
         vars.dev.dev_mode = true;
         vars
+    }
+
+    #[test]
+    fn test_tls_policy() {
+        let policy = TlsPolicy::from_vars(&Vars::default());
+        assert!(policy.https_only && !policy.insecure, "{policy:?}");
+
+        let mut vars = Vars::default();
+        vars.http_client.danger_unencrypted = true;
+        let policy = TlsPolicy::from_vars(&vars);
+        assert!(!policy.https_only && !policy.insecure, "{policy:?}");
+
+        let mut vars = Vars::default();
+        vars.http_client.danger_insecure = true;
+        let policy = TlsPolicy::from_vars(&vars);
+        assert!(policy.https_only && policy.insecure, "{policy:?}");
+
+        let mut vars = Vars::default();
+        vars.dev.dev_mode = true;
+        let policy = TlsPolicy::from_vars(&vars);
+        if cfg!(debug_assertions) {
+            assert!(!policy.https_only && policy.insecure, "{policy:?}");
+        } else {
+            assert!(policy.https_only && !policy.insecure, "{policy:?}");
+        }
     }
 
     /// Serves one TLS handshake after the other with a fresh self-signed certificate and answers

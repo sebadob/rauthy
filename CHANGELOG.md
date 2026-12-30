@@ -65,6 +65,9 @@ from a URL, this always requires HTTPS with a valid certificate, regardless of
 `http_client.danger_unencrypted` and `http_client.danger_insecure`. Auth providers keep using the
 global HTTP client.
 
+In addition, the global HTTP client does not send a `Referer` header on redirects anymore, because
+a URL may contain a secret in its query.
+
 [#2176](https://github.com/sebadob/rauthy/pull/2176)
 
 ### Breaking
