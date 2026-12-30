@@ -301,16 +301,19 @@ LIMIT 1"
 impl MagicLink {
     /// Atomically claims the magic link by marking it as used and expired.
     pub async fn claim(&self) -> Result<(), ErrorResponse> {
-        // The `WHERE used = false` guard makes the check-and-set a single statement, so two
-        // concurrent requests cannot both claim the same link.
-        let sql =
-            sql!("UPDATE magic_links SET used = true, exp = $2 WHERE id = $1 AND used = false");
+        // The `used` guard makes the check-and-set a single statement, so two concurrent
+        // requests cannot both claim the same link. Parameters must appear in numerical order
+        // in the SQL: hiqlite binds `$N` parameters by position, and SQLite assigns positions
+        // by order of appearance, not by the number in the name.
+        let sql = sql!("UPDATE magic_links SET used = $1, exp = $2 WHERE id = $3 AND used = $4");
         // pre-date the exp as additional defense in-depth
         let exp = Timestamp::now().as_second() - 2;
         let rows_affected = if is_hiqlite() {
-            DB::hql().execute(sql, params!(&self.id, exp)).await?
+            DB::hql()
+                .execute(sql, params!(true, exp, &self.id, false))
+                .await?
         } else {
-            DB::pg_execute(sql, &[&self.id, &exp]).await?
+            DB::pg_execute(sql, &[&true, &exp, &self.id, &false]).await?
         };
 
         if rows_affected == 0 {
