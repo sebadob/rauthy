@@ -58,7 +58,7 @@ fn tls_config(vars: &Vars) -> (tls::Version, Vec<Certificate>) {
 }
 
 /// How far the global HTTP client is weakened by the config.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TlsPolicy {
     /// Only HTTPS requests are allowed.
     https_only: bool,
@@ -67,6 +67,12 @@ struct TlsPolicy {
 }
 
 impl TlsPolicy {
+    /// TLS only, invalid certificates are never accepted.
+    const STRICT: TlsPolicy = TlsPolicy {
+        https_only: true,
+        insecure: false,
+    };
+
     fn from_vars(vars: &Vars) -> Self {
         // the dev mode weakens the client in debug builds only
         let dev_mode = cfg!(debug_assertions) && vars.dev.dev_mode;
@@ -82,12 +88,11 @@ impl TlsPolicy {
 /// is parsed on each call, so nothing is kept around once the clients are built.
 pub fn http_client_builder() -> reqwest::ClientBuilder {
     let vars = &RauthyConfig::get().vars;
-    let policy = TlsPolicy::from_vars(vars);
-    client_builder(vars, policy.https_only, policy.insecure)
+    client_builder(vars, TlsPolicy::from_vars(vars))
 }
 
 /// No redirect sends a `Referer`, because the URL it would carry may hold a secret in its query.
-fn client_builder(vars: &Vars, https_only: bool, insecure: bool) -> reqwest::ClientBuilder {
+fn client_builder(vars: &Vars, policy: TlsPolicy) -> reqwest::ClientBuilder {
     let (tls_version, certs) = tls_config(vars);
 
     let mut builder = reqwest::Client::builder()
@@ -97,8 +102,8 @@ fn client_builder(vars: &Vars, https_only: bool, insecure: bool) -> reqwest::Cli
         .min_tls_version(tls_version)
         .user_agent(format!("Rauthy Client v{RAUTHY_VERSION}"))
         .referer(false)
-        .https_only(https_only)
-        .danger_accept_invalid_certs(insecure)
+        .https_only(policy.https_only)
+        .danger_accept_invalid_certs(policy.insecure)
         .use_rustls_tls();
 
     for cert in certs {
@@ -115,13 +120,15 @@ fn client_builder(vars: &Vars, https_only: bool, insecure: bool) -> reqwest::Cli
 ///
 /// If `http_client.min_tls` is invalid or `http_client.root_ca_bundle` is not parseable PEM.
 fn build_tls_only_client(vars: &Vars) -> Result<reqwest::Client, ErrorResponse> {
-    client_builder(vars, true, false).build().map_err(|err| {
-        error!(?err, "building the TLS only HTTP client");
-        ErrorResponse::new(
-            ErrorResponseType::Connection,
-            "Cannot build the TLS only HTTP client",
-        )
-    })
+    client_builder(vars, TlsPolicy::STRICT)
+        .build()
+        .map_err(|err| {
+            error!(?err, "building the TLS only HTTP client");
+            ErrorResponse::new(
+                ErrorResponseType::Connection,
+                "Cannot build the TLS only HTTP client",
+            )
+        })
 }
 
 /// An HTTP client that is always TLS only and never accepts invalid certificates. For requests
@@ -142,8 +149,7 @@ pub fn tls_only_http_client() -> Result<&'static reqwest::Client, ErrorResponse>
     static CLIENT: LazyLock<Result<reqwest::Client, ErrorResponse>> =
         LazyLock::new(|| build_tls_only_client(&RauthyConfig::get().vars));
 
-    let policy = TlsPolicy::from_vars(&RauthyConfig::get().vars);
-    if policy.https_only && !policy.insecure {
+    if TlsPolicy::from_vars(&RauthyConfig::get().vars) == TlsPolicy::STRICT {
         return Ok(rauthy_common::http_client());
     }
     CLIENT.as_ref().map_err(Clone::clone)
@@ -217,12 +223,13 @@ pub fn init_ephemeral_fetcher() {
     LazyLock::force(&FORBIDDEN);
 }
 
-/// Initializes the TLS only HTTP client, so a bad TLS config fails the boot instead of the first
-/// request. Not called at startup yet: there is no trusted issuer config to call it for.
+/// Initializes the TLS only HTTP client, which is the global one unless the config weakens that,
+/// so a bad TLS config fails the boot instead of the first request. Not called at startup yet:
+/// there is no trusted issuer config to call it for.
 ///
 /// # Panics
 ///
-/// If the client cannot be built.
+/// If the client cannot be built, or if the global client is the one used and not initialized yet.
 pub fn init_tls_only_http_client() {
     tls_only_http_client().expect("Cannot build the TLS only HTTP client");
 }
@@ -1403,27 +1410,39 @@ mod tests {
 
     #[test]
     fn test_tls_policy() {
-        let policy = TlsPolicy::from_vars(&Vars::default());
-        assert!(policy.https_only && !policy.insecure, "{policy:?}");
+        assert_eq!(TlsPolicy::from_vars(&Vars::default()), TlsPolicy::STRICT);
 
         let mut vars = Vars::default();
         vars.http_client.danger_unencrypted = true;
-        let policy = TlsPolicy::from_vars(&vars);
-        assert!(!policy.https_only && !policy.insecure, "{policy:?}");
+        assert_eq!(
+            TlsPolicy::from_vars(&vars),
+            TlsPolicy {
+                https_only: false,
+                insecure: false,
+            }
+        );
 
         let mut vars = Vars::default();
         vars.http_client.danger_insecure = true;
-        let policy = TlsPolicy::from_vars(&vars);
-        assert!(policy.https_only && policy.insecure, "{policy:?}");
+        assert_eq!(
+            TlsPolicy::from_vars(&vars),
+            TlsPolicy {
+                https_only: true,
+                insecure: true,
+            }
+        );
 
         let mut vars = Vars::default();
         vars.dev.dev_mode = true;
-        let policy = TlsPolicy::from_vars(&vars);
-        if cfg!(debug_assertions) {
-            assert!(!policy.https_only && policy.insecure, "{policy:?}");
+        let expected = if cfg!(debug_assertions) {
+            TlsPolicy {
+                https_only: false,
+                insecure: true,
+            }
         } else {
-            assert!(policy.https_only && !policy.insecure, "{policy:?}");
-        }
+            TlsPolicy::STRICT
+        };
+        assert_eq!(TlsPolicy::from_vars(&vars), expected);
     }
 
     /// Serves one TLS handshake after the other with a fresh self-signed certificate and answers
@@ -1504,13 +1523,19 @@ mod tests {
         let url = format!("http://127.0.0.1:{port}/jwks");
 
         // the same settings without `https_only` do reach the server
-        let res = client_builder(&danger_vars(), false, false)
-            .build()
-            .unwrap()
-            .get(&url)
-            .send()
-            .await
-            .unwrap();
+        let res = client_builder(
+            &danger_vars(),
+            TlsPolicy {
+                https_only: false,
+                insecure: false,
+            },
+        )
+        .build()
+        .unwrap()
+        .get(&url)
+        .send()
+        .await
+        .unwrap();
         assert!(res.status().is_success());
         assert_eq!(hits.lock().unwrap().len(), 1);
 
@@ -1521,11 +1546,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_tls_only_client_sends_no_referer() {
+    async fn test_client_sends_no_referer() {
         let (port, pem) = spawn_tls_server();
         let mut vars = danger_vars();
         vars.http_client.root_ca_bundle = Some(pem);
-        let client = build_tls_only_client(&vars).unwrap();
+        let client = client_builder(&vars, TlsPolicy::from_vars(&vars))
+            .build()
+            .unwrap();
 
         let res = client
             .get(format!("https://localhost:{port}/redirect?token=secret"))
