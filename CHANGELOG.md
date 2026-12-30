@@ -33,6 +33,8 @@ from a URL, this always requires HTTPS with a valid certificate, regardless of
 `http_client.danger_unencrypted` and `http_client.danger_insecure`. Auth providers keep using the
 global HTTP client.
 
+[#2176](https://github.com/sebadob/rauthy/pull/2176)
+
 ### Breaking
 
 #### `acr` for sessions and tokens
