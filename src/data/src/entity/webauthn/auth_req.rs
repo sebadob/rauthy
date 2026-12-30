@@ -77,11 +77,6 @@ impl TryFrom<WebauthnCode> for WebauthnServiceReq {
 
 // CRUD
 impl WebauthnLoginReq {
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql().delete(Cache::Webauthn, self.code.clone()).await?;
-        Ok(())
-    }
-
     /// Removes the whole login. If `optional_select_mfa` is enabled, this also removes the
     /// `OtpLoginReq` offered with the same `code`.
     pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
