@@ -2442,7 +2442,7 @@ impl User {
         user_id: String,
         confirm_id: String,
     ) -> Result<String, ErrorResponse> {
-        let mut ml = MagicLink::find(&confirm_id).await?;
+        let ml = MagicLink::find(&confirm_id).await?;
         ml.validate(&user_id, &req, false)?;
 
         let usage = MagicLinkUsage::try_from(&ml.usage)?;
@@ -2478,12 +2478,15 @@ impl User {
             ));
         }
 
+        // Atomically claim the link before changing the email address, so two concurrent
+        // requests cannot both confirm the same link.
+        ml.claim().await?;
+
         // save data
         let old_email = user.email;
         user.email = new_email;
         user.email_verified = true;
         user.save(Some(old_email.clone())).await?;
-        ml.invalidate().await?;
 
         // finally, invalidate all existing sessions with the old email
         Session::invalidate_for_user(&user.id).await?;

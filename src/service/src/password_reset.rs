@@ -105,8 +105,12 @@ pub async fn handle_put_user_passkey_finish(
 ) -> Result<HttpResponse, ErrorResponse> {
     // unwrap is safe -> checked in API endpoint already
     let ml_id = req_data.magic_link_id.as_ref().unwrap();
-    let mut ml = MagicLink::find(ml_id).await?;
+    let ml = MagicLink::find(ml_id).await?;
     ml.validate(&user_id, &req, true)?;
+
+    // Atomically claim the link before doing any work, so two concurrent requests
+    // cannot both register a passkey with the same link.
+    ml.claim().await?;
 
     // finish webauthn request -> always force UV for passkey only accounts
     debug!("ml is valid - finishing webauthn request");
@@ -137,9 +141,6 @@ pub async fn handle_put_user_passkey_finish(
         }
     }
 
-    debug!("invalidating magic link pwd");
-    // all good
-    ml.invalidate().await?;
     User::set_email_verified(user_id, true).await?;
 
     // delete the cookie
@@ -194,13 +195,14 @@ pub async fn handle_put_user_password_reset<'a>(
         }
     }
 
-    let mut ml = MagicLink::find(&req_data.magic_link_id).await?;
+    let ml = MagicLink::find(&req_data.magic_link_id).await?;
     ml.validate(&user.id, &req, true)?;
 
     user.apply_password_rules(&req_data.password).await?;
 
-    // all good
-    ml.invalidate().await?;
+    // Atomically claim the link before saving the new password, so two concurrent
+    // requests cannot both reset the password with the same link.
+    ml.claim().await?;
     user.save_password_reset().await?;
 
     let ip = match real_ip_from_req(&req).ok() {

@@ -282,13 +282,16 @@ LIMIT 1"
     }
 
     pub async fn save(&self) -> Result<(), ErrorResponse> {
-        let sql = sql!("UPDATE magic_links SET cookie = $1, exp = $2, used = $3 WHERE id = $4");
+        // `used` is intentionally not updated here. It is only ever set by `claim`, which
+        // guards the update with `WHERE used = false` to stay atomic against concurrent claims.
+        // Writing a stale `used` value from this struct could resurrect an already claimed link.
+        let sql = sql!("UPDATE magic_links SET cookie = $1, exp = $2 WHERE id = $3");
         if is_hiqlite() {
             DB::hql()
-                .execute(sql, params!(&self.cookie, self.exp, self.used, &self.id))
+                .execute(sql, params!(&self.cookie, self.exp, &self.id))
                 .await?;
         } else {
-            DB::pg_execute(sql, &[&self.cookie, &self.exp, &self.used, &self.id]).await?;
+            DB::pg_execute(sql, &[&self.cookie, &self.exp, &self.id]).await?;
         }
 
         Ok(())
@@ -296,11 +299,28 @@ LIMIT 1"
 }
 
 impl MagicLink {
-    /// Sets the magic link as being expired and used.
-    pub async fn invalidate(&mut self) -> Result<(), ErrorResponse> {
-        self.exp = Timestamp::now().as_second() - 10;
-        self.used = true;
-        self.save().await
+    /// Atomically claims the magic link by marking it as used and expired.
+    pub async fn claim(&self) -> Result<(), ErrorResponse> {
+        // The `WHERE used = false` guard makes the check-and-set a single statement, so two
+        // concurrent requests cannot both claim the same link.
+        let sql =
+            sql!("UPDATE magic_links SET used = true, exp = $2 WHERE id = $1 AND used = false");
+        // pre-date the exp as additional defense in-depth
+        let exp = Timestamp::now().as_second() - 2;
+        let rows_affected = if is_hiqlite() {
+            DB::hql().execute(sql, params!(&self.id, exp)).await?
+        } else {
+            DB::pg_execute(sql, &[&self.id, &exp]).await?
+        };
+
+        if rows_affected == 0 {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "The requested link has been used already",
+            ));
+        }
+
+        Ok(())
     }
 
     pub fn validate(
