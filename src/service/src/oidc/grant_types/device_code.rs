@@ -11,7 +11,7 @@ use rauthy_data::entity::devices::{DeviceAuthCode, DeviceEntity};
 use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::borrow::Cow;
 use std::net::IpAddr;
@@ -27,6 +27,30 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
             error: OAuth2ErrorTypeResponse::InvalidRequest,
             error_description: Some(Cow::from("`device_code` is missing")),
         });
+    };
+
+    // Acquire the distributed lock to serialize the read-modify-write cycle against the
+    // user accept/decline path, so a stale read from this poll can never overwrite a
+    // concurrent approval.
+    let lock = match DeviceAuthCode::acquire_lock(device_code).await {
+        Ok(lock) => lock,
+        Err(err) => {
+            error!(?err, "acquiring device code lock");
+            return match err.error {
+                ErrorResponseType::BadRequest => {
+                    HttpResponse::BadRequest().json(OAuth2ErrorResponse {
+                        error: OAuth2ErrorTypeResponse::ExpiredToken,
+                        error_description: Some(Cow::from(
+                            "invalid `device_code` or request has expired",
+                        )),
+                    })
+                }
+                _ => HttpResponse::InternalServerError().json(OAuth2ErrorResponse {
+                    error: OAuth2ErrorTypeResponse::InvalidRequest,
+                    error_description: Some(Cow::from("internal error")),
+                }),
+            };
+        }
     };
 
     let Ok(Some(mut code)) = DeviceAuthCode::find_by_device_code(device_code).await else {
@@ -189,6 +213,11 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
                 });
             }
         };
+
+        // The entry has been atomically claimed via `get_remove`. No concurrent operation
+        // can modify it anymore, so the lock can be released before the expensive
+        // token generation.
+        drop(lock);
 
         let id = new_store_id();
         let device = DeviceEntity {
