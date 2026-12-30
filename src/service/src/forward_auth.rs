@@ -1,3 +1,4 @@
+use crate::oidc::consent_grant::exists_consent_grant;
 use actix_web::http::StatusCode;
 use actix_web::http::header::{HeaderName, HeaderValue, LOCATION};
 use actix_web::{HttpRequest, HttpResponse};
@@ -65,6 +66,20 @@ pub async fn get_forward_auth_client(
                 }
             } else {
                 None
+            }
+        }
+    };
+
+    // The forwarded app has no session of its own that a consent revoke could end. Without a grant,
+    // the user is sent to the login page, which asks for it.
+    let session = match session {
+        None => None,
+        Some(s) => {
+            let user_id = s.inner.user_id.as_deref().unwrap_or_default();
+            match exists_consent_grant(user_id, &client.id, None).await {
+                Ok(()) => Some(s),
+                Err(err) if err.error == ErrorResponseType::ConsentRequired => None,
+                Err(err) => return Err(err),
             }
         }
     };

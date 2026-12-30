@@ -1,11 +1,12 @@
 use crate::common::{
-    CLIENT_ID, CLIENT_SECRET, PASSWORD, REFRESH_TOKEN_NOT_FOUND, STALE_HASH, TestUser,
-    USER_PASSWORD, USERNAME, accept_all, assert_refresh_invalid_grant,
+    CLIENT_ID, CLIENT_SECRET, LoginTarget, PASSWORD, REFRESH_TOKEN_NOT_FOUND, STALE_HASH,
+    TestClientSetup, TestUser, USER_PASSWORD, USERNAME, accept_all, assert_refresh_invalid_grant,
     authorization_response_params, code_state_from_headers, consent_required, consent_template,
-    cookie_csrf_headers_from_res, create_client, decode_claims, delete_client, get_auth_headers,
-    get_backend_url, get_solved_pow, get_token_set, get_token_set_init_client,
-    login_session_init_client, password_grant, password_token_set, prepare_login, put_client,
-    refresh, session_headers_with, session_status, update_request,
+    cookie_csrf_headers_from_res, create_client, create_test_client, decode_claims, delete_client,
+    delete_test_client, get_auth_headers, get_backend_url, get_solved_pow, get_token_set,
+    get_token_set_init_client, init_client_bcl_uri, login_session, login_session_init_client,
+    password_grant, password_token_set, prepare_login, put_client, refresh, send_login,
+    session_headers_with, session_status, update_request,
 };
 use crate::{expect_status, expect_status_json};
 use futures::{StreamExt, stream};
@@ -30,8 +31,11 @@ use rauthy_data::entity::groups::Group;
 use rauthy_data::entity::roles::Role;
 use rauthy_service::oidc::bcl_logout_token::LogoutToken;
 use rauthy_service::token_set::TokenSet;
-use reqwest::header::{ACCEPT_LANGUAGE, AUTHORIZATION, HeaderMap, LOCATION, USER_AGENT};
+use reqwest::header::{
+    ACCEPT_LANGUAGE, AUTHORIZATION, COOKIE, HeaderMap, LOCATION, SET_COOKIE, USER_AGENT,
+};
 use reqwest::multipart::{Form, Part};
+use reqwest::redirect::Policy;
 use reqwest::{Body, Client, StatusCode};
 use serde_json::{Value, json};
 use std::error::Error;
@@ -2142,9 +2146,9 @@ async fn test_user_consent_resource() -> Result<(), Box<dyn Error>> {
     user.delete().await
 }
 
-/// A consent revoke deletes all sessions of the user, with a backchannel logout, by the user
-/// itself and by an admin, also when there was no consent to revoke, and the sessions of the admin
-/// and of other users stay.
+/// A revoke of the consent for Rauthy itself deletes all sessions of the user, with a backchannel
+/// logout, by the user itself and by an admin, and the sessions of the admin and of other users
+/// stay.
 #[tokio::test]
 async fn test_user_consent_revoke_deletes_sessions() -> Result<(), Box<dyn Error>> {
     let admin = get_auth_headers().await?;
@@ -2199,7 +2203,7 @@ async fn test_user_consent_revoke_deletes_sessions() -> Result<(), Box<dyn Error
         );
     }
 
-    // --- a revoke without a consent to revoke deletes the sessions as well, without an event
+    // --- a revoke without a consent to revoke changes nothing
     let session = session_headers_with(email, USER_PASSWORD).await;
     let events_from = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
     let res = client
@@ -2212,8 +2216,7 @@ async fn test_user_consent_revoke_deletes_sessions() -> Result<(), Box<dyn Error
         .await?;
     let deleted = expect_status_json!(res, 200, UserConsentDeleteResponse);
     assert!(!deleted.consent_deleted);
-    assert_eq!(session_status(&session).await, StatusCode::UNAUTHORIZED);
-    assert_eq!(session_status(&admin).await, StatusCode::OK);
+    assert_eq!(session_status(&session).await, StatusCode::OK);
     let events = consent_events(&client, &admin, "ConsentRevoked", events_from, email).await;
     assert!(
         events.iter().all(|text| !text.contains("never_consented")),
@@ -2224,6 +2227,200 @@ async fn test_user_consent_revoke_deletes_sessions() -> Result<(), Box<dyn Error
         user.delete().await?;
     }
     Ok(())
+}
+
+/// A revoke of the consent for an app logs the user out of that app only: it gets a backchannel
+/// logout and its refresh tokens are gone, while all sessions and the other app stay.
+#[tokio::test]
+async fn test_user_consent_revoke_single_client() -> Result<(), Box<dyn Error>> {
+    let admin = get_auth_headers().await?;
+    let backend = get_backend_url();
+    let client = Client::new();
+    let user = TestUser::new("Consent Single", USER_PASSWORD).await?;
+    let email = user.user.email.as_str();
+    let url = format!("{backend}/users/{}/consents", user.user.id);
+
+    let app = create_test_client(&TestClientSetup {
+        name: "Consent Single".to_string(),
+        flows: vec![GrantType::AuthorizationCode, GrantType::RefreshToken],
+        redirect_uri: "http://localhost:3000/oidc/callback".to_string(),
+        post_logout_redirect_uris: Vec::new(),
+        backchannel_logout_uri: Some(init_client_bcl_uri()),
+    })
+    .await?;
+
+    let session = session_headers_with(email, USER_PASSWORD).await;
+    let (other_session, other_ts) = login_session_init_client(email, USER_PASSWORD).await;
+    let (app_session, app_ts) = login_session(&LoginTarget {
+        email: email.to_string(),
+        password: USER_PASSWORD.to_string(),
+        client_id: app.id.clone(),
+        client_secret: Some(app.secret.clone()),
+        redirect_uri: "http://localhost:3000/oidc/callback".to_string(),
+    })
+    .await;
+
+    let res = client
+        .delete(format!("{url}?client_id={}", app.id))
+        .headers(session.clone())
+        .send()
+        .await?;
+    let deleted = expect_status_json!(res, 200, UserConsentDeleteResponse);
+    assert!(deleted.consent_deleted);
+    assert_eq!(deleted.refresh_tokens_deleted, 1);
+    assert_eq!(
+        logout_token_aud_sub().await,
+        (app.id.clone(), Some(user.user.id.clone()))
+    );
+
+    for headers in [&session, &other_session, &app_session] {
+        assert_eq!(session_status(headers).await, StatusCode::OK);
+    }
+    let res = client
+        .post(format!("{backend}/oidc/token"))
+        .form(&TokenRequest {
+            grant_type: GrantType::RefreshToken,
+            client_id: Some(app.id.clone()),
+            client_secret: Some(app.secret.clone()),
+            refresh_token: app_ts.refresh_token,
+            ..Default::default()
+        })
+        .send()
+        .await?;
+    assert_refresh_invalid_grant(res, Some(&[REFRESH_TOKEN_NOT_FOUND])).await;
+    let res = refresh(&client, other_ts.refresh_token.unwrap()).await;
+    expect_status!(res, 200);
+    let res = client.get(&url).headers(admin).send().await?;
+    let consents = expect_status_json!(res, 200, Vec<UserConsentResponse>);
+    let mut left = consents
+        .iter()
+        .map(|c| c.client_id.as_str())
+        .collect::<Vec<_>>();
+    left.sort_unstable();
+    assert_eq!(left, [CLIENT_ID, "rauthy"]);
+
+    delete_test_client(&app.id).await?;
+    user.delete().await
+}
+
+/// An app behind forward auth has no session of its own: after a revoke of its consent, its next
+/// request is sent to the login page, while the user stays logged in to Rauthy.
+#[tokio::test]
+async fn test_user_consent_revoke_forward_auth() -> Result<(), Box<dyn Error>> {
+    let admin = get_auth_headers().await?;
+    let backend = get_backend_url();
+    let client = Client::builder().redirect(Policy::none()).build()?;
+    let user = TestUser::new("Consent Forward Auth", USER_PASSWORD).await?;
+    let email = user.user.email.as_str();
+
+    let origin = "http://localhost:3000";
+    let redirect_uri = "http://localhost:3000/callback";
+    let id = format!("consent-fwd-{}", new_store_id().to_lowercase());
+    let created = create_client(
+        &client,
+        &admin,
+        &NewClientRequest {
+            id: id.clone(),
+            secret: None,
+            name: Some("Consent Forward Auth".to_string()),
+            confidential: true,
+            redirect_uris: vec![redirect_uri.to_string()],
+            post_logout_redirect_uris: None,
+            consent: None,
+        },
+    )
+    .await?;
+    let mut upd = update_request(created);
+    upd.allowed_origins = Some(vec![origin.to_string()]);
+    upd.challenges = None;
+    put_client(&client, &admin, &id, &upd).await?;
+
+    let proxied = |url: String| {
+        client
+            .get(url)
+            .header("X-Forwarded-For", "127.0.0.1")
+            .header("X-Forwarded-Proto", "http")
+            .header("X-Forwarded-Host", "localhost:3000")
+            .header("X-Forwarded-Method", "GET")
+            .header("X-Forwarded-URI", "/app")
+    };
+    let url_fwd = format!(
+        "{backend}/clients/{id}/forward_auth?danger_cookie_insecure=true&redirect_state=302"
+    );
+
+    // --- the first request ends on the login page
+    let res = expect_status!(proxied(url_fwd.clone()).send().await?, 302);
+    let login_page = res.headers()[LOCATION].to_str()?.to_string();
+    let state = reqwest::Url::parse(&login_page)?
+        .query_pairs()
+        .find_map(|(k, v)| (k == "state").then(|| v.to_string()));
+    let res = client.get(&login_page).send().await?;
+    let session = cookie_csrf_headers_from_res(expect_status!(res, 200)).await?;
+    let res = send_login(
+        &client,
+        &format!("{backend}/oidc/authorize"),
+        &session,
+        LoginRequest {
+            pow_solve_dur_ms: None,
+            email: Some(email.to_string()),
+            password: Some(USER_PASSWORD.to_string()),
+            pow: get_solved_pow().await,
+            client_id: id.clone(),
+            redirect_uri: redirect_uri.to_string(),
+            scopes: None,
+            state,
+            nonce: None,
+            code_challenge: None,
+            code_challenge_method: None,
+            resource: None,
+            resident_key_token: None,
+            fwda: Some(true),
+            consent: None,
+        },
+    )
+    .await;
+    let res = expect_status!(res, 202);
+    let callback = res.headers()[LOCATION].to_str()?.to_string();
+    let (_, query) = callback.split_once('?').unwrap();
+    let res = proxied(format!(
+        "{backend}/clients/{id}/forward_auth/callback?{query}"
+    ))
+    .send()
+    .await?;
+    let res = expect_status!(res, 302);
+    let cookies = res
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .map(|c| c.to_str().unwrap().split_once(';').unwrap().0)
+        .collect::<Vec<_>>()
+        .join("; ");
+    let request = async || {
+        proxied(url_fwd.clone())
+            .header(COOKIE, &cookies)
+            .send()
+            .await
+            .unwrap()
+            .status()
+    };
+    assert_eq!(request().await, StatusCode::OK);
+
+    // --- revoked by the user itself
+    let res = client
+        .delete(format!(
+            "{backend}/users/{}/consents?client_id={id}",
+            user.user.id
+        ))
+        .headers(session.clone())
+        .send()
+        .await?;
+    let deleted = expect_status_json!(res, 200, UserConsentDeleteResponse);
+    assert!(deleted.consent_deleted);
+    assert_eq!(request().await, StatusCode::FOUND);
+    assert_eq!(session_status(&session).await, StatusCode::OK);
+
+    delete_client(&admin, &id).await?;
+    user.delete().await
 }
 
 /// The consents of a user are listed for the user itself and for an admin, with their client,
@@ -2975,10 +3172,15 @@ async fn consent_events(
 
 /// The `sub` of the logout token the dev backchannel logout endpoint received last.
 async fn logout_token_sub() -> Option<String> {
+    logout_token_aud_sub().await.1
+}
+
+/// The `aud` and `sub` of the logout token the dev backchannel logout endpoint received last.
+async fn logout_token_aud_sub() -> (String, Option<String>) {
     let token = fs::read_to_string("tests/test_data/logout_token")
         .await
         .unwrap();
     let mut buf = Vec::with_capacity(256);
     let (_, token) = LogoutToken::build_from_str(&token, &mut buf).unwrap();
-    token.sub.map(String::from)
+    (token.aud.to_string(), token.sub.map(String::from))
 }

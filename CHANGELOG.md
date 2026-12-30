@@ -149,6 +149,21 @@ a client secret.
 
 [#2128](https://github.com/sebadob/rauthy/issues/2128)
 
+#### Consent Revoke For A Single App
+
+When a user (or an admin) revoked the consent for a single app, Rauthy deleted all sessions of the
+user and logged them out of every app. Now, only the revoked app is affected:
+
+- its refresh tokens are deleted, like before
+- it receives a backchannel logout, if it has one configured
+- if it is behind forward auth, its next request asks for consent again. Forward auth did not check
+  the consent before, which means it was only the deleted session that ended the access.
+
+Revoking the consent for Rauthy itself, or all consents at once, still deletes all sessions of the
+user. A revoke via the API when there is no consent does not log out the user anymore.
+
+[#2175](https://github.com/sebadob/rauthy/pull/2175)
+
 ### Bugfix
 
 - The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm
