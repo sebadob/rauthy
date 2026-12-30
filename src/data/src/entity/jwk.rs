@@ -576,47 +576,13 @@ impl<'a> RemoteJwks<'a> {
     }
 
     async fn fetch(&self) -> Result<JWKS, ErrorResponse> {
-        use crate::http_client::ReqwestResponseExt;
-
         let url = self.url;
         let body = match self.source {
-            JwksSource::Http | JwksSource::HttpsOnly => {
-                let cannot_fetch = || {
-                    ErrorResponse::new(ErrorResponseType::Connection, "Error fetching remote JWKS")
-                };
-
-                // The global HTTP client accepts plain HTTP and invalid certificates if
-                // `http_client.danger_unencrypted` and `http_client.danger_insecure` say so. The
-                // keys of a trusted issuer must not depend on them.
-                let client = match self.source {
-                    JwksSource::HttpsOnly => tls_only_http_client(),
-                    _ => http_client(),
-                };
-                let res = match client
-                    .get(url)
-                    .header(CONTENT_TYPE, APPLICATION_JSON)
-                    .send()
-                    .await
-                {
-                    Ok(res) if res.status().is_success() => res,
-                    Ok(res) => {
-                        error!(
-                            status = ?res.status(),
-                            url = res.url().as_str(),
-                            "fetching remote JWKS"
-                        );
-                        return Err(cannot_fetch());
-                    }
-                    Err(err) => {
-                        error!(?err, "fetching remote JWKS");
-                        return Err(cannot_fetch());
-                    }
-                };
-
-                res.body_collect(url, REMOTE_JWKS_MAX_BYTES, "remote JWKS")
-                    .await
-                    .map_err(|err| ErrorResponse::new(ErrorResponseType::Connection, err.message))?
-            }
+            JwksSource::Http => fetch_url(http_client(), url).await?,
+            // The global HTTP client accepts plain HTTP and invalid certificates if
+            // `http_client.danger_unencrypted` and `http_client.danger_insecure` say so. The
+            // keys of a trusted issuer must not depend on them.
+            JwksSource::HttpsOnly => fetch_url(tls_only_http_client()?, url).await?,
             JwksSource::File(path) => {
                 let cannot_read = |err: io::Error| {
                     error!(?err, ?path, "reading JWKS file");
@@ -640,6 +606,38 @@ impl<'a> RemoteJwks<'a> {
         };
         JWKS::from_remote(&body, url)
     }
+}
+
+async fn fetch_url(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, ErrorResponse> {
+    use crate::http_client::ReqwestResponseExt;
+
+    let cannot_fetch =
+        || ErrorResponse::new(ErrorResponseType::Connection, "Error fetching remote JWKS");
+
+    let res = match client
+        .get(url)
+        .header(CONTENT_TYPE, APPLICATION_JSON)
+        .send()
+        .await
+    {
+        Ok(res) if res.status().is_success() => res,
+        Ok(res) => {
+            error!(
+                status = ?res.status(),
+                url = res.url().as_str(),
+                "fetching remote JWKS"
+            );
+            return Err(cannot_fetch());
+        }
+        Err(err) => {
+            error!(?err, "fetching remote JWKS");
+            return Err(cannot_fetch());
+        }
+    };
+
+    res.body_collect(url, REMOTE_JWKS_MAX_BYTES, "remote JWKS")
+        .await
+        .map_err(|err| ErrorResponse::new(ErrorResponseType::Connection, err.message))
 }
 
 // Note: do not add `serde(skip_serializing_if = "Option::is_none")` here.

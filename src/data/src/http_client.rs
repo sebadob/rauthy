@@ -13,7 +13,7 @@ use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::Duration;
 use tokio::sync::Semaphore;
-use tracing::{debug, warn};
+use tracing::{debug, error, warn};
 
 /// Parses the configured minimum TLS version and the custom Root CA bundle.
 fn tls_config(vars: &Vars) -> (tls::Version, Vec<Certificate>) {
@@ -95,23 +95,41 @@ fn client_builder(vars: &Vars, https_only: bool, insecure: bool) -> reqwest::Cli
     builder
 }
 
-/// Same as [`http_client_builder`], but always HTTPS only with certificate validation,
-/// regardless of `http_client.danger_unencrypted`, `http_client.danger_insecure` and the dev mode.
-fn tls_only_client_builder(vars: &Vars) -> reqwest::ClientBuilder {
+/// Builds the TLS only client from `vars`, regardless of `http_client.danger_unencrypted`,
+/// `http_client.danger_insecure` and the dev mode. No redirect sends a `Referer`, because the
+/// URL it would carry may hold a secret in its query.
+///
+/// # Panics
+///
+/// If `http_client.min_tls` is invalid or `http_client.root_ca_bundle` is not parseable PEM.
+fn build_tls_only_client(vars: &Vars) -> Result<reqwest::Client, ErrorResponse> {
     client_builder(vars, true, false)
+        .referer(false)
+        .build()
+        .map_err(|err| {
+            error!(?err, "building the TLS only HTTP client");
+            ErrorResponse::new(
+                ErrorResponseType::Connection,
+                "Cannot build the TLS only HTTP client",
+            )
+        })
 }
 
 /// A global HTTP client that is always TLS only and never accepts invalid certificates, built on
 /// first use. For requests where a weakened global client would hand out access, like the JWKS
 /// of trusted issuers.
-#[must_use]
-pub fn tls_only_http_client() -> &'static reqwest::Client {
-    static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-        tls_only_client_builder(&RauthyConfig::get().vars)
-            .build()
-            .expect("Cannot build the TLS only HTTP client")
-    });
-    &CLIENT
+///
+/// # Errors
+///
+/// If the client cannot be built, for example with an unusable root CA certificate.
+///
+/// # Panics
+///
+/// If `http_client.min_tls` is invalid or `http_client.root_ca_bundle` is not parseable PEM.
+pub fn tls_only_http_client() -> Result<&'static reqwest::Client, ErrorResponse> {
+    static CLIENT: LazyLock<Result<reqwest::Client, ErrorResponse>> =
+        LazyLock::new(|| build_tls_only_client(&RauthyConfig::get().vars));
+    CLIENT.as_ref().map_err(Clone::clone)
 }
 
 /// Fetcher for documents from external URLs (ephemeral / CIMD clients, consent sources):
@@ -180,6 +198,16 @@ static CONSENT_FETCHER: LazyLock<GuardedFetcher> = LazyLock::new(|| {
 pub fn init_ephemeral_fetcher() {
     LazyLock::force(&EPHEMERAL_FETCHER);
     LazyLock::force(&FORBIDDEN);
+}
+
+/// Initializes the TLS only HTTP client, so a bad TLS config fails the boot instead of the first
+/// request. Not called at startup yet: there is no trusted issuer config to call it for.
+///
+/// # Panics
+///
+/// If the client cannot be built.
+pub fn init_tls_only_http_client() {
+    tls_only_http_client().expect("Cannot build the TLS only HTTP client");
 }
 
 /// Initializes the global consent source fetcher. Called at startup when consent is
@@ -1357,8 +1385,8 @@ mod tests {
     }
 
     /// Serves one TLS handshake after the other with a fresh self-signed certificate and answers
-    /// with an empty `200`. Returns the port.
-    fn spawn_tls_server() -> u16 {
+    /// with an empty `200`. Returns the port and the certificate as PEM.
+    fn spawn_tls_server() -> (u16, String) {
         use rustls::crypto::aws_lc_rs::default_provider;
         use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
@@ -1371,6 +1399,7 @@ mod tests {
             .with_single_cert(vec![cert.cert.der().clone()], key)
             .unwrap();
         let config = Arc::new(config);
+        let pem = cert.cert.pem();
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1390,7 +1419,17 @@ mod tests {
                 }
             }
         });
-        port
+        (port, pem)
+    }
+
+    #[test]
+    fn test_tls_only_client_build_error_is_not_a_panic() {
+        let mut vars = danger_vars();
+        // valid PEM framing around bytes that are not a certificate
+        vars.http_client.root_ca_bundle =
+            Some("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----".to_string());
+        let err = build_tls_only_client(&vars).unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::Connection);
     }
 
     #[tokio::test]
@@ -1402,7 +1441,7 @@ mod tests {
         .await;
         let url = format!("http://127.0.0.1:{port}/jwks");
 
-        // the same settings with the danger options honored do reach the server
+        // the same settings without `https_only` do reach the server
         let res = client_builder(&danger_vars(), false, false)
             .build()
             .unwrap()
@@ -1413,7 +1452,7 @@ mod tests {
         assert!(res.status().is_success());
         assert_eq!(hits.lock().unwrap().len(), 1);
 
-        let client = tls_only_client_builder(&danger_vars()).build().unwrap();
+        let client = build_tls_only_client(&danger_vars()).unwrap();
         let err = client.get(&url).send().await.unwrap_err();
         assert!(err.is_builder(), "{err:?}");
         assert_eq!(hits.lock().unwrap().values().sum::<usize>(), 1);
@@ -1421,7 +1460,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_tls_only_client_rejects_untrusted_certificate() {
-        let port = spawn_tls_server();
+        let (port, pem) = spawn_tls_server();
         let url = format!("https://localhost:{port}/jwks");
 
         // the server works for a client that accepts any certificate
@@ -1436,8 +1475,15 @@ mod tests {
             .unwrap();
         assert!(res.status().is_success());
 
-        let client = tls_only_client_builder(&danger_vars()).build().unwrap();
+        let client = build_tls_only_client(&danger_vars()).unwrap();
         let err = client.get(&url).send().await.unwrap_err();
         assert!(err.is_connect(), "{err:?}");
+
+        // the same server is trusted with its certificate as custom root CA
+        let mut vars = danger_vars();
+        vars.http_client.root_ca_bundle = Some(pem);
+        let client = build_tls_only_client(&vars).unwrap();
+        let res = client.get(&url).send().await.unwrap();
+        assert!(res.status().is_success());
     }
 }

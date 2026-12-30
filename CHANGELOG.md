@@ -26,6 +26,12 @@ The upload limit for SVGs was 10MiB, inherited from other pictures and logos. Ho
 never even come close to that, and are now limited to max 16 KiB. This prevents a WAL writer stall
 that was possible if you had an SVG that was bigger than the max size of a single WAL file.
 
+#### TLS Only JWKS Fetching
+
+The keys of trusted issuers are always fetched over HTTPS with certificate validation, regardless
+of `http_client.danger_unencrypted` and `http_client.danger_insecure`. Auth providers keep using
+the global HTTP client.
+
 ### Breaking
 
 #### `acr` for sessions and tokens
