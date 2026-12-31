@@ -18,6 +18,7 @@ use rauthy_api_types::oidc::{JWKSCerts, JWKSPublicKeyCerts};
 use rauthy_common::compression::ContentEncoding;
 use rauthy_common::constants::{
     APPLICATION_JSON, CACHE_TTL_APP, IDX_JWK_KID, IDX_JWK_LATEST, IDX_JWKS, IDX_JWKS_CERTS,
+    TOKEN_BEARER,
 };
 use rauthy_common::utils::{
     base64_url_encode, base64_url_no_pad_decode, base64_url_no_pad_decode_buf, get_rand,
@@ -519,7 +520,8 @@ impl<'a> RemoteJwks<'a> {
     /// The JWKS of a trusted issuer, either `https://...` or `file:` with an absolute path. The
     /// path is taken literally, and `file:/path` is its only notation: in `file://path`, the first
     /// segment would be a host. In a cluster, the file must be the same on all nodes, because the
-    /// keys are cached for the whole cluster.
+    /// keys are cached for the whole cluster. They are cached by the `location`, so the
+    /// `credential` does not separate them.
     ///
     /// # Errors
     ///
@@ -653,7 +655,7 @@ impl JwksCredential {
     /// If the `scheme` is not a single word, or the `secret` is empty or not valid in an HTTP
     /// header. The message does not contain the `secret`.
     pub fn from_inline(secret: &str, scheme: Option<&str>) -> Result<Self, ErrorResponse> {
-        let value = authorization_value(credential_scheme(scheme)?, secret.as_bytes()).map_err(
+        let value = Self::header_value(Self::parse_scheme(scheme)?, secret.as_bytes()).map_err(
             |reason| {
                 ErrorResponse::new(
                     ErrorResponseType::BadRequest,
@@ -670,7 +672,7 @@ impl JwksCredential {
     ///
     /// If the `scheme` is not a single word.
     pub fn from_file(path: PathBuf, scheme: Option<&str>) -> Result<Self, ErrorResponse> {
-        let scheme = credential_scheme(scheme)?.to_string();
+        let scheme = Self::parse_scheme(scheme)?.to_string();
         Ok(Self(CredentialSource::File { path, scheme }))
     }
 
@@ -681,7 +683,7 @@ impl JwksCredential {
                 let secret =
                     read_file_bounded(path, JWKS_CREDENTIAL_MAX_BYTES, "JWKS credential file")
                         .await?;
-                authorization_value(scheme, &secret).map_err(|reason| {
+                Self::header_value(scheme, &secret).map_err(|reason| {
                     error!(?path, reason, "invalid JWKS credential file");
                     ErrorResponse::new(
                         ErrorResponseType::Connection,
@@ -690,6 +692,34 @@ impl JwksCredential {
                 })
             }
         }
+    }
+
+    /// Only the token characters of RFC 9110 are allowed in a scheme.
+    fn parse_scheme(scheme: Option<&str>) -> Result<&str, ErrorResponse> {
+        let scheme = scheme.unwrap_or(TOKEN_BEARER);
+        let is_token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+        if scheme.is_empty() || !scheme.bytes().all(is_token) {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "The scheme of a JWKS credential must be a single word like `Bearer`",
+            ));
+        }
+        Ok(scheme)
+    }
+
+    /// The sensitive `Authorization` value for `secret` without surrounding whitespace. The error
+    /// is the reason only and never contains the secret.
+    fn header_value(scheme: &str, secret: &[u8]) -> Result<header::HeaderValue, &'static str> {
+        let secret = secret.trim_ascii();
+        if secret.is_empty() {
+            return Err("is empty");
+        }
+        let mut value = str::from_utf8(secret)
+            .ok()
+            .and_then(|secret| header::HeaderValue::try_from(format!("{scheme} {secret}")).ok())
+            .ok_or("contains characters that are not allowed in an HTTP header")?;
+        value.set_sensitive(true);
+        Ok(value)
     }
 }
 
@@ -720,32 +750,6 @@ async fn read_file_bounded(
         )));
     }
     Ok(bytes)
-}
-
-fn credential_scheme(scheme: Option<&str>) -> Result<&str, ErrorResponse> {
-    let scheme = scheme.unwrap_or("Bearer");
-    if scheme.is_empty() || !scheme.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "The scheme of a JWKS credential must be a single word like `Bearer`",
-        ));
-    }
-    Ok(scheme)
-}
-
-/// The sensitive `Authorization` value for `secret` without surrounding whitespace. The error is
-/// the reason only and never contains the secret.
-fn authorization_value(scheme: &str, secret: &[u8]) -> Result<header::HeaderValue, &'static str> {
-    let secret = secret.trim_ascii();
-    if secret.is_empty() {
-        return Err("is empty");
-    }
-    let mut value = str::from_utf8(secret)
-        .ok()
-        .and_then(|secret| header::HeaderValue::from_str(&format!("{scheme} {secret}")).ok())
-        .ok_or("contains characters that are not allowed in an HTTP header")?;
-    value.set_sensitive(true);
-    Ok(value)
 }
 
 // Note: do not add `serde(skip_serializing_if = "Option::is_none")` here.
@@ -1910,6 +1914,15 @@ mod tests {
             assert!(!format!("{err:?}").contains(SECRET), "{err:?}");
         }
 
+        let mut invalid_utf8 = SECRET.as_bytes().to_vec();
+        invalid_utf8.push(0xff);
+        fs::write(&file.0, invalid_utf8).unwrap();
+        let err = credential.authorization().await.unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::Connection);
+        assert!(err.message.contains("not allowed"), "{err}");
+        assert!(!err.message.contains(path), "{err}");
+        assert!(!err.message.contains(SECRET), "{err}");
+
         fs::write(&file.0, SECRET.repeat(JWKS_CREDENTIAL_MAX_BYTES)).unwrap();
         let err = credential.authorization().await.unwrap_err();
         assert_eq!(err.message, "Cannot read the JWKS credential file");
@@ -1918,7 +1931,20 @@ mod tests {
         let err = credential.authorization().await.unwrap_err();
         assert_eq!(err.message, "Cannot read the JWKS credential file");
 
-        for scheme in ["", "Bearer ", "Be arer", "Bearer\n"] {
+        // the fetch fails with the credential error and does not send the request without it
+        HTTP_CLIENT.get_or_init(reqwest::Client::new);
+        let remote = RemoteJwks::from_location(REMOTE_URL, Some(&credential), TTL).unwrap();
+        let err = remote.fetch().await.unwrap_err();
+        assert_eq!(err.message, "Cannot read the JWKS credential file");
+
+        for scheme in [
+            "",
+            "Bearer ",
+            "Be arer",
+            "Bearer\n",
+            "Bearer:",
+            "\"Bearer\"",
+        ] {
             assert!(JwksCredential::from_inline(SECRET, Some(scheme)).is_err());
             assert!(JwksCredential::from_file(file.0.clone(), Some(scheme)).is_err());
         }
@@ -1947,7 +1973,11 @@ mod tests {
             socket.write_all(res.as_bytes()).await.unwrap();
             String::from_utf8(head).unwrap()
         };
-        let (head, res) = tokio::join!(serve, remote.fetch());
+        let (head, res) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(serve, remote.fetch())
+        })
+        .await
+        .expect("the fetch did not reach the server");
         (head, res.is_ok())
     }
 
