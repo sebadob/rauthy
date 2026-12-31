@@ -331,6 +331,7 @@ pub async fn execute_backchannel_logout_for_everything() -> Result<(), ErrorResp
     Ok(())
 }
 
+/// Executes a backchannel logout for every user on the given client.
 #[tracing::instrument(level = "debug")]
 pub async fn execute_backchannel_logout_by_client(client: &Client) -> Result<(), ErrorResponse> {
     let Some(uri) = &client.backchannel_logout_uri else {
@@ -348,15 +349,43 @@ pub async fn execute_backchannel_logout_by_client(client: &Client) -> Result<(),
     let states = UserLoginState::find_by_client_without_session(client.id.clone()).await?;
     debug!("{:?}", states);
 
+    logout_users_on_client(client, uri, states.into_iter().map(|s| s.user_id)).await?;
+    UserLoginState::delete_all_by_cid(client.id.clone()).await?;
+
+    Ok(())
+}
+
+/// Executes a backchannel logout for a single user on a single client.
+///
+/// Does NOT touch any local session or any other client.
+#[tracing::instrument(level = "debug")]
+pub async fn execute_backchannel_logout_by_client_user(
+    client_id: &str,
+    user_id: &str,
+) -> Result<(), ErrorResponse> {
+    if let Some(client) = Client::find_all_bcl(&[client_id]).await?.pop()
+        && let Some(uri) = &client.backchannel_logout_uri
+    {
+        info!("Executing backchannel logout for uid {user_id} on client '{client_id}' via '{uri}'");
+        logout_users_on_client(&client, uri, std::iter::once(user_id.to_string())).await?;
+    }
+    UserLoginState::delete_all_by_uid_cid(user_id, client_id).await
+}
+
+async fn logout_users_on_client(
+    client: &Client,
+    uri: &str,
+    user_ids: impl Iterator<Item = String>,
+) -> Result<(), ErrorResponse> {
     let alg = JwkKeyPairAlg::from_str(client.id_token_alg.as_str())?;
     let kp = JwkKeyPair::find_latest(alg).await?;
     let mut tasks = JoinSet::new();
 
-    for state in states {
+    for user_id in user_ids {
         if let Err(err) = send_backchannel_logout(
             client.id.clone(),
-            uri.clone(),
-            Some(state.user_id),
+            uri.to_string(),
+            Some(user_id),
             None,
             &kp,
             &mut tasks,
@@ -372,8 +401,6 @@ pub async fn execute_backchannel_logout_by_client(client: &Client) -> Result<(),
             error!(?err);
         }
     }
-
-    UserLoginState::delete_all_by_cid(client.id.clone()).await?;
 
     Ok(())
 }

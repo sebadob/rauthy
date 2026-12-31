@@ -129,6 +129,8 @@ port_https = 8444
 pub_url = 'localhost:8081'
 scheme = 'http'
 http_workers = 1
+# lets the forward auth test act as the reverse proxy
+trusted_proxies = ['127.0.0.1/32', '::1/128']
 
 [tls]
 cert_path = 'tls/cert-chain.pem'

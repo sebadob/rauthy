@@ -9,7 +9,7 @@
 When you now remove the `rauthy_admin` or a `rauthy_admin:*` role from a user, Rauthy will
 automatically trigger a full invalidation chain for this user for all sessions and refresh tokens.
 
-#### MFA Code Confusiong
+#### MFA Code Confusion
 
 It was possible that MFA codes for login and service could be mixed up and confused in the wrong
 context. A service code was a bit shorter than a login one, and it was possible to deserialize a
@@ -25,6 +25,38 @@ there might be cache errors and a retry might be necessary because of the change
 The upload limit for SVGs was 10MiB, inherited from other pictures and logos. However, SVGs should
 never even come close to that, and are now limited to max 16 KiB. This prevents a WAL writer stall
 that was possible if you had an SVG that was bigger than the max size of a single WAL file.
+
+#### OTP Cache Race
+
+The email OTP ceremony and MFA service requests were retrieved and deleted from the cache in two
+separate steps. Concurrent requests could all pass the retrieval before any deletion landed and
+each be validated against the same code. These are now claimed atomically in a single cache
+operation, so only one concurrent request can ever consume a ceremony or service request.
+
+#### Magic Link Double-Spend via Database Race
+
+Two concurrent requests could both pass the validation before either update landed and both perform
+the action, for example resetting the password or registering a passkey twice with the same link.
+Links are now claimed with a single atomic statement, so only one concurrent request can ever
+consume a link.
+
+This was not a security issue. It's a hardening step. You could construct a test in the lab where an
+attacker had a victims inbox under control, and then races a password reset. However, in real life,
+the attacker would have many other, easier way to hijack everything when it controls the users email
+already.
+
+#### Device Code Approval Race
+
+The device authorization flow allowed a race between the polling device and the accepting user.
+The device updated its last poll timestamp by writing back the full cache entry, which could
+overwrite a concurrent approval from the user with a stale copy. Both sides now hold a
+distributed lock on the user code during their read-modify-write cycle, so the approval can
+never be reverted by a concurrent poll.
+
+The same as for magic links: this was not a security issue. It's a hardening step. All of that was
+already guarded by a valid session in the browser with all security fences in place. The distributed
+lock makes it easier to maintain in the future, and almost misues resistant, and it made it possible
+to remove a delayed cache cleanup workaround.
 
 ### Breaking
 
@@ -148,6 +180,21 @@ version. Before a downgrade, delete all Apple providers, because older versions 
 a client secret.
 
 [#2128](https://github.com/sebadob/rauthy/issues/2128)
+
+#### Consent Revoke For A Single App
+
+When a user (or an admin) revoked the consent for a single app, Rauthy deleted all sessions of the
+user and logged them out of every app. Now, only the revoked app is affected:
+
+- its refresh tokens are deleted, like before
+- it receives a backchannel logout, if it has one configured
+- if it is behind forward auth, its next request asks for consent again. Forward auth did not check
+  the consent before, which means it was only the deleted session that ended the access.
+
+Revoking the consent for Rauthy itself, or all consents at once, still deletes all sessions of the
+user. A revoke via the API when there is no consent does not log out the user anymore.
+
+[#2175](https://github.com/sebadob/rauthy/pull/2175)
 
 ### Bugfix
 
