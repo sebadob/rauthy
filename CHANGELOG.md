@@ -196,6 +196,13 @@ user. A revoke via the API when there is no consent does not log out the user an
 
 [#2175](https://github.com/sebadob/rauthy/pull/2175)
 
+#### JWKS Credential
+
+This is a preparation for trusted external issuers and cannot be configured yet. When Rauthy fetches
+a remote JWKS, it can now send a credential in the `Authorization` header, either inline or from a
+file. The scheme defaults to `Bearer`, and a file is read again for each fetch, so a rotated token is
+picked up without a restart. Upstream auth providers never use such a credential.
+
 ### Bugfix
 
 - The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm
