@@ -260,6 +260,7 @@ export interface I18n {
             active: string;
             appCode: string;
             code: string;
+            copyUri: string;
             empty: string;
             inactive: string;
             manualSecret: string;

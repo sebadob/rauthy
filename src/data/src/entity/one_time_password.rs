@@ -55,9 +55,9 @@ const TOTP_PERIOD: i64 = 30;
 /// Accepted time steps before and after the current one, to allow for clock drift.
 const TOTP_SKEW: i64 = 1;
 /// Up to `1 + 2 * TOTP_SKEW` codes are valid at once and they are only 6 digits long by default, so
-/// the attempts for each TOTP are limited to [`TOTP_MAX_ATTEMPTS`] per window of this many seconds.
-const TOTP_ATTEMPTS_WINDOW: i64 = 300;
-const TOTP_MAX_ATTEMPTS: i64 = 5;
+/// the attempts for each TOTP are limited to [`TOTP_MAX_ATTEMPTS`] within this many seconds.
+const TOTP_ATTEMPT_TTL: i64 = 300;
+const TOTP_MAX_ATTEMPTS: u8 = 5;
 /// Keeps the unreserved characters of RFC 3986 and encodes everything else.
 const URI_UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -207,14 +207,15 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)"
 
     /// Removes all TOTPs the user started to register, but never activated.
     pub async fn delete_inactive_totp(user_id: &str) -> Result<(), ErrorResponse> {
+        let kind = OtpKind::Time.as_str();
         let sql = sql!(
             r"
-DELETE FROM one_time_password WHERE user_id = $1 AND kind = 'time' AND is_active = false"
+DELETE FROM one_time_password WHERE user_id = $1 AND kind = $2 AND is_active = false"
         );
         if is_hiqlite() {
-            DB::hql().execute(sql, params!(user_id)).await?;
+            DB::hql().execute(sql, params!(user_id, kind)).await?;
         } else {
-            DB::pg_execute(sql, &[&user_id]).await?;
+            DB::pg_execute(sql, &[&user_id, &kind]).await?;
         }
 
         Ok(())
@@ -327,14 +328,15 @@ SELECT * FROM one_time_password WHERE user_id = $1 AND is_active = true"
     }
 
     pub async fn find_all_totp() -> Result<Vec<Self>, ErrorResponse> {
+        let kind = OtpKind::Time.as_str();
         let sql = sql_map!(
             OneTimePassword,
-            "SELECT * FROM one_time_password WHERE kind = 'time'"
+            "SELECT * FROM one_time_password WHERE kind = $1"
         );
         let res = if is_hiqlite() {
-            DB::hql().query_map(sql, params!()).await?
+            DB::hql().query_map(sql, params!(kind)).await?
         } else {
-            DB::pg_query(sql, &[], 0).await?
+            DB::pg_query(sql, &[&kind], 0).await?
         };
 
         Ok(res)
@@ -513,49 +515,37 @@ impl OneTimePassword {
 
     async fn validate_totp(&mut self, code: &str) -> Result<(), ErrorResponse> {
         let now = Timestamp::now().as_second();
-
-        // Every attempt is counted before the code is checked, so that parallel requests cannot
-        // exceed the limit.
-        let window = now / TOTP_ATTEMPTS_WINDOW;
-        let key_attempts = format!("totp_attempts_{}_{window}", self.id);
-        let attempts = DB::hql()
-            .counter_add(Cache::OneTimePassword, key_attempts.clone(), 1)
-            .await?;
-        if attempts == 1 {
-            let key_prev = format!("totp_attempts_{}_{}", self.id, window - 1);
-            DB::hql()
-                .counter_del(Cache::OneTimePassword, key_prev)
-                .await?;
-        }
-        if attempts > TOTP_MAX_ATTEMPTS {
-            warn!(
-                user.id = self.user_id,
-                otp.id = self.id,
-                "Too many TOTP attempts"
-            );
-            return Err(ErrorResponse::new(
-                ErrorResponseType::TooManyRequests((window + 1) * TOTP_ATTEMPTS_WINDOW),
-                "too many attempts, try again later",
-            ));
-        }
-
         let vars = &RauthyConfig::get().vars.otp;
-        let Some(step) = Self::matching_step(
+        // `last_used` is the start of the last accepted time step.
+        let last_used = Self::matching_step(
             &self.secret()?,
             now / TOTP_PERIOD,
             vars.digest_len_default,
             vars.length,
             code,
-        ) else {
+        )
+        .map(|step| step * TOTP_PERIOD);
+
+        if last_used.is_some_and(|ts| ts <= self.last_used) {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "code has been used already",
+            ));
+        }
+
+        // Must happen before the result is revealed, so that parallel requests cannot exceed the
+        // limit.
+        let attempt = self.claim_totp_attempt(now).await?;
+
+        let Some(last_used) = last_used else {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
                 "code is incorrect",
             ));
         };
 
-        // `last_used` is the start of the last accepted time step. It can only ever move forward,
-        // which means each code is accepted once, even with parallel requests.
-        let last_used = step * TOTP_PERIOD;
+        // It can only ever move forward, which means each code is accepted once, even with parallel
+        // requests.
         let sql =
             sql!("UPDATE one_time_password SET last_used = $1 WHERE id = $2 AND last_used < $1");
         let rows_affected = if is_hiqlite() {
@@ -571,11 +561,48 @@ impl OneTimePassword {
         }
         self.last_used = last_used;
 
-        DB::hql()
-            .counter_del(Cache::OneTimePassword, key_attempts)
-            .await?;
+        // only failed attempts count
+        DB::hql().delete(Cache::OneTimePassword, attempt).await?;
 
         Ok(())
+    }
+
+    /// Claims one of the [`TOTP_MAX_ATTEMPTS`] cache slots, each of which expires on its own, and
+    /// returns its key.
+    async fn claim_totp_attempt(&self, now: i64) -> Result<String, ErrorResponse> {
+        let expires = now + TOTP_ATTEMPT_TTL;
+        let mut retry_at = expires;
+
+        for slot in 0..TOTP_MAX_ATTEMPTS {
+            let key = format!("totp_attempt_{}_{slot}", self.id);
+            // The `get` is cheap and does not extend the lifetime of a slot that is in use. The
+            // `replace` is atomic: with parallel requests, only one of them sees an empty slot.
+            let mut used: Option<i64> = DB::hql().get(Cache::OneTimePassword, &key).await?;
+            if used.is_none() {
+                used = DB::hql()
+                    .replace(
+                        Cache::OneTimePassword,
+                        &key,
+                        &expires,
+                        Some(TOTP_ATTEMPT_TTL),
+                    )
+                    .await?;
+            }
+            match used {
+                Some(ts) => retry_at = retry_at.min(ts),
+                None => return Ok(key),
+            }
+        }
+
+        warn!(
+            user.id = self.user_id,
+            otp.id = self.id,
+            "Too many TOTP attempts"
+        );
+        Err(ErrorResponse::new(
+            ErrorResponseType::TooManyRequests(retry_at),
+            "too many attempts, try again later",
+        ))
     }
 
     /// The time step inside the accepted range around `current` which the `code` belongs to.

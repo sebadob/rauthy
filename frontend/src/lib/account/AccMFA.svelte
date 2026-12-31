@@ -21,7 +21,6 @@
     import Template from '#lib/Template.svelte';
     import {
         TPL_OTP_LENGTH,
-        TPL_IS_OTP_ENABLED,
         TPL_IS_OTP_EMAIL_ENABLED,
         TPL_IS_OTP_TIME_ENABLED,
     } from '#utils/constants.ts';
@@ -72,9 +71,9 @@
     let mfaModSecs: undefined | number = $state();
     let interval: undefined | number;
 
-    let isOtpEnabled = $state(false);
     let isOtpEmailEnabled = $state(false);
     let isOtpTimeEnabled = $state(false);
+    let isOtpEnabled = $derived(isOtpEmailEnabled || isOtpTimeEnabled);
     let otpSize = $state(6);
     let otps: OtpResponse[] = $state([]);
     let loadingOtps = $state(true);
@@ -82,6 +81,7 @@
     let otpName = $state('');
     let showTotpNameInput = $state(false);
     let totpSetup: undefined | TotpSetupResponse = $state();
+    let totpParams = $derived(totpSetup && new URL(totpSetup.uri).searchParams);
     let selectedOtp: undefined | OtpResponse = $state();
     let otpId: undefined | string = $state();
     let otpValueNew = $state('');
@@ -136,7 +136,7 @@
 
     $effect(() => {
         const code = otpValueNew.replaceAll(' ', '');
-        if (mfaModToken && code.length === otpSize && code !== submittedOtp) {
+        if (mfaModToken && !isInputError && code.length === otpSize && code !== submittedOtp) {
             submittedOtp = code;
             handleActivateOtp();
         }
@@ -507,7 +507,6 @@
     }
 </script>
 
-<Template id={TPL_IS_OTP_ENABLED} bind:value={isOtpEnabled} />
 <Template id={TPL_IS_OTP_EMAIL_ENABLED} bind:value={isOtpEmailEnabled} />
 <Template id={TPL_IS_OTP_TIME_ENABLED} bind:value={isOtpTimeEnabled} />
 <Template id={TPL_OTP_LENGTH} bind:value={otpSize} />
@@ -676,6 +675,20 @@
                                 <IconClipboard width="1.25rem" />
                             </Button>
                         </div>
+                        <p class="params">
+                            {totpParams?.get('algorithm')} · {totpParams?.get('digits')} · {totpParams?.get(
+                                'period',
+                            )}
+                            {t.common.seconds}
+                        </p>
+                        <div>
+                            <Button
+                                level={2}
+                                onclick={() => navigator.clipboard.writeText(totpSetup?.uri || '')}
+                            >
+                                {t.mfa.otp.copyUri}
+                            </Button>
+                        </div>
                     {:else}
                         <p>{t.mfa.otp.activationCode}</p>
                     {/if}
@@ -825,6 +838,10 @@
 
     .secret code {
         word-break: break-all;
+    }
+
+    .params {
+        color: var(--ui-muted);
     }
 
     .pwdInvalid {

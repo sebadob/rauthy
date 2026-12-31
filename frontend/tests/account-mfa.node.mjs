@@ -19,7 +19,6 @@ const PASSWORD = 'CurrentPassword1!';
 
 // The backend only fills the template loop when it serves a page, so the test injects the values.
 const PAGE_TEMPLATES = {
-    tpl_is_otp_enabled: 'true',
     tpl_is_otp_email_enabled: 'true',
     tpl_is_otp_time_enabled: 'false',
     tpl_otp_length: '6',
@@ -63,6 +62,7 @@ const CAN_MODIFY_FOR = 'MFA can be modified for:';
 const OTP_BUTTON = 'Register New OTP';
 const TOTP_BUTTON = 'Add Authenticator App';
 const TOTP_SECRET = 'ABCDEFGHIJKLMNOP';
+const TOTP_URI = `otpauth://totp/Rauthy:account?secret=${TOTP_SECRET}&algorithm=SHA512&digits=6&period=30`;
 
 const MFA_TOKEN = `POST /auth/v1/users/${USER_ID}/mfa_token`;
 const OTP_POST = `POST /auth/v1/users/${USER_ID}/otp`;
@@ -254,6 +254,13 @@ const SCENARIOS = [
             await qr.waitFor();
             assert.ok((await qr.boundingBox()).width > 100);
             await page.getByText(TOTP_SECRET, { exact: true }).waitFor();
+            await page.getByText('SHA512 · 6 · 30').waitFor();
+            await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+            const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+            await page.getByRole('button', { name: 'Copy value to clipboard' }).click();
+            assert.equal(await clipboard(), TOTP_SECRET);
+            await page.getByRole('button', { name: 'Copy setup link' }).click();
+            assert.equal(await clipboard(), TOTP_URI);
             assert.equal(await page.getByText(ACTIVATION_INPUT).count(), 0);
             await page.locator('input[name="otp"]').fill('123456');
             await page.getByText('Registered OTPs').waitFor();
@@ -415,7 +422,7 @@ async function handle(s, route, request, url) {
                     is_active: false,
                     totp: {
                         secret: TOTP_SECRET,
-                        uri: `otpauth://totp/Rauthy:account?secret=${TOTP_SECRET}`,
+                        uri: TOTP_URI,
                         qr_code_svg:
                             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" width="8" height="8"><path fill="#000" d="M0 0h4v4H0z"/></svg>',
                     },

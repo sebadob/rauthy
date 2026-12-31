@@ -3680,6 +3680,13 @@ impl Vars {
             self.otp.time.enable = v;
         }
 
+        if !self.otp.enable {
+            self.otp.email.enable = false;
+            self.otp.time.enable = false;
+        } else if !self.otp.email.enable && !self.otp.time.enable {
+            panic!("otp.enable requires at least one of: otp.email.enable, otp.time.enable");
+        }
+
         check_table_empty(&table, "otp");
         check_table_empty(&table_email, "otp.email");
         check_table_empty(&table_time, "otp.time");

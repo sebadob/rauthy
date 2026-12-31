@@ -2885,6 +2885,9 @@ admin_force_mfa = true
 # CAUTION: Passkeys are much safer than OTP. Only enable
 # OTP if you really need / want to.
 #
+# If this is `true`, at least one of `otp.email.enable` and
+# `otp.time.enable` must be `true` as well.
+#
 # default: 'false'
 # overwritten by: OTP_ENABLE
 enable = false

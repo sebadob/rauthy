@@ -102,10 +102,6 @@ impl HtmlTemplate {
             )),
             "tpl_email_old" => Ok((Self::EmailOld("OLD@EMAIL.LOCAL".to_string()), None)),
             "tpl_email_new" => Ok((Self::EmailOld("NEW@EMAIL.LOCAL".to_string()), None)),
-            "tpl_is_otp_enabled" => Ok((
-                Self::IsOtpEnabled(RauthyConfig::get().vars.otp.enable),
-                None,
-            )),
             "tpl_is_otp_email_enabled" => Ok((
                 Self::IsOtpEmailEnabled(RauthyConfig::get().vars.otp.email.enable),
                 None,

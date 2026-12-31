@@ -70,7 +70,6 @@ export const TPL_EMAIL_NEW = 'tpl_email_new';
 // export const TPL_ERROR_DETAILS = 'tpl_error_details';
 export const TPL_ERROR_TEXT = 'tpl_error_text';
 export const TPL_DEVICE_USER_CODE_LENGTH = 'tpl_device_user_code_length';
-export const TPL_IS_OTP_ENABLED = 'tpl_is_otp_enabled';
 export const TPL_IS_OTP_EMAIL_ENABLED = 'tpl_is_otp_email_enabled';
 export const TPL_IS_OTP_TIME_ENABLED = 'tpl_is_otp_time_enabled';
 export const TPL_IS_REG_OPEN = 'tpl_is_reg_open';

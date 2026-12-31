@@ -8,6 +8,7 @@ use crate::otp_email_secret::{
     init_session, login, otp_finish, otp_rows, otp_start,
 };
 use crate::{expect_status, expect_status_json};
+use futures::future::join_all;
 use rauthy_api_types::users::{
     MfaModTokenRequest, MfaModTokenResponse, MfaPurpose, OtpActivateRequest, OtpAuthStartRequest,
     OtpCreateRequest, OtpCreateResponse, OtpKind,
@@ -202,6 +203,12 @@ async fn test_totp_login_accepts_each_code_once() -> Result<(), Box<dyn Error>> 
     let res = login_with_code(&email, &code_from_secret(&secret, step)).await?;
     expect_status!(res, 400);
 
+    // a used code is no failed attempt, no matter how often it is sent
+    for _ in 0..5 {
+        let res = login_with_code(&email, &code_from_secret(&secret, step)).await?;
+        expect_status!(res, 400);
+    }
+
     let code = code_from_secret(&secret, step + 1);
     let res = login_with_code(&email, &code).await?;
     expect_status!(res, 202);
@@ -222,15 +229,31 @@ async fn test_totp_limits_attempts() -> Result<(), Box<dyn Error>> {
     let email = format!("totp-attempts-{}@localhost", *SUFFIX);
     let (_, secret, _) = user_with_totp(&email).await?;
 
-    // The attempts are counted per 5 min window, so a new one could start in between.
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    if now % 300 > 270 {
-        tokio::time::sleep(Duration::from_secs(301 - now % 300)).await;
+    let mut ceremonies = Vec::with_capacity(8);
+    for _ in 0..8 {
+        let session = init_session().await?;
+        let res = login(&email, PASSWORD_ONLY, &session).await;
+        let [challenge] = expect_status_json!(res, 200, [OtpChallenge; 1]);
+        let start_code = otp_start(&session, &challenge).await?;
+        ceremonies.push((session, start_code));
     }
+    let results = join_all(
+        ceremonies
+            .iter()
+            .map(|(session, start_code)| otp_finish(session, start_code, "abcdef")),
+    )
+    .await;
+    let mut rejected = 0;
+    let mut limited = 0;
+    for res in results {
+        match res?.status().as_u16() {
+            400 => rejected += 1,
+            429 => limited += 1,
+            s => panic!("unexpected status: {s}"),
+        }
+    }
+    assert_eq!((rejected, limited), (5, 3));
 
-    for _ in 0..5 {
-        expect_status!(login_with_code(&email, "abcdef").await?, 400);
-    }
     // even a valid code is rejected now
     let code = code_from_secret(&secret, current_step().await + 1);
     expect_status!(login_with_code(&email, &code).await?, 429);

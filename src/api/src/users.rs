@@ -1790,8 +1790,8 @@ pub async fn post_user_otp(
         // The secret is only returned once, so an older registration can never be finished.
         OneTimePassword::delete_inactive_totp(&user_id).await?;
 
-        let user = User::find(user_id.clone()).await?;
-        let otp = OneTimePassword::create(user_id, payload.otp_name, OtpKind::Time).await?;
+        let user = User::find(user_id).await?;
+        let otp = OneTimePassword::create(user.id, payload.otp_name, OtpKind::Time).await?;
         let totp = otp.totp_setup(&user.email)?;
         return Ok(HttpResponse::Created().json(OtpCreateResponse {
             otp: otp.into(),

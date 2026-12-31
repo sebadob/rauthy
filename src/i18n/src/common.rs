@@ -332,6 +332,7 @@ pub struct MfaOtp<'a> {
     pub register_time: &'a str,
     pub scan_qr_code: &'a str,
     pub manual_secret: &'a str,
+    pub copy_uri: &'a str,
     pub app_code: &'a str,
     pub activation_code: &'a str,
     pub code: &'a str,

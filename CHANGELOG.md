@@ -140,13 +140,15 @@ enable = false
 - Only HMAC-SHA2 is supported, with the length from `otp.digest_len_default`. Apps that only support
   SHA-1 will not work. This is noticed during the registration, which must be confirmed with a code.
 - The secrets are encrypted in the database and included in the encryption key migration.
-- Each code is accepted only once, and the attempts for each TOTP are limited to 5 in 5 minutes.
+- Each code is accepted only once, and the failed attempts for each TOTP are limited to 5 in 5
+  minutes.
 
 `otp.digest_len_default` is used for TOTP now. If you change it or `otp.length` later on, all
 existing TOTPs become invalid and must be registered again.
 
 `otp.email.enable` had no effect before. If it is `false`, users cannot register new E-Mail OTPs
-anymore. Existing OTPs always stay valid, so that no account silently loses its 2nd factor.
+anymore. Existing OTPs always stay valid, so that no account silently loses its 2nd factor. Rauthy
+does not start if `otp.enable` is `true` while both kinds are disabled.
 
 [#2170](https://github.com/sebadob/rauthy/pull/2170)
 
