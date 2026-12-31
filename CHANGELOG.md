@@ -203,6 +203,8 @@ a remote JWKS, it can now send a credential in the `Authorization` header, eithe
 file. The scheme defaults to `Bearer`, and a file is read again for each fetch, so a rotated token is
 picked up without a restart. Upstream auth providers never use such a credential.
 
+[#2181](https://github.com/sebadob/rauthy/pull/2181)
+
 ### Bugfix
 
 - The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm
