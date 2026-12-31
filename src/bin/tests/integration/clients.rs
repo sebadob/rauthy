@@ -722,12 +722,19 @@ async fn test_themed_logos() -> Result<(), Box<dyn Error>> {
     let provider_id = provider["id"].as_str().unwrap().to_string();
 
     // what the login page uses for cache-busting
-    let client_updated = async || -> Result<String, Box<dyn Error>> {
+    let client_updated = async || -> Result<(i64, Option<i64>), Box<dyn Error>> {
         let res = http.get(&authorize_url).send().await?;
         let html = expect_status!(res, 200).text().await?;
-        Ok(template_value(&html, "tpl_client_logo_updated").to_string())
+        Ok((
+            template_value(&html, "tpl_client_logo_updated")
+                .parse()
+                .unwrap_or_default(),
+            template_value(&html, "tpl_client_logo_updated_dark")
+                .parse()
+                .ok(),
+        ))
     };
-    let provider_updated = async || -> Result<String, Box<dyn Error>> {
+    let provider_updated = async || -> Result<(i64, Option<i64>), Box<dyn Error>> {
         let res = http.get(&authorize_url).send().await?;
         let html = expect_status!(res, 200).text().await?;
         let providers: Vec<Value> =
@@ -736,7 +743,10 @@ async fn test_themed_logos() -> Result<(), Box<dyn Error>> {
             .iter()
             .find(|p| p["id"].as_str() == Some(&provider_id))
             .expect("the provider in the template");
-        Ok(provider["updated"].to_string())
+        Ok((
+            provider["updated"].as_i64().expect("the light timestamp"),
+            provider["updated_dark"].as_i64(),
+        ))
     };
 
     for url in [
@@ -780,7 +790,9 @@ async fn test_themed_logos() -> Result<(), Box<dyn Error>> {
         let light = get(&url).await?;
         assert_eq!(get(&url_dark).await?, light, "{url}");
         assert_eq!(get(&format!("{url}?theme=light")).await?, light, "{url}");
-        let updated_light = updated().await?;
+        let (updated_light, updated_dark) = updated().await?;
+        assert!(updated_light > 0, "{url}");
+        assert_eq!(updated_dark, None, "{url}");
 
         // must be another millisecond for a new timestamp
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -788,20 +800,31 @@ async fn test_themed_logos() -> Result<(), Box<dyn Error>> {
         let dark = get(&url_dark).await?;
         assert_ne!(dark, light, "{url}");
         assert_eq!(get(&url).await?, light, "{url}");
-        assert_ne!(updated().await?, updated_light, "{url}");
+        // each theme has its own timestamp
+        let (light_ts, dark_ts) = updated().await?;
+        assert_eq!(light_ts, updated_light, "{url}");
+        assert!(dark_ts.is_some_and(|ts| ts > updated_light), "{url}");
 
         // replacing or deleting one of them does not touch the other one
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         upload(&url, LOGO).await?;
         assert_eq!(get(&url_dark).await?, dark, "{url}");
+        let (updated_light, updated_dark) = updated().await?;
+        assert_eq!(updated_dark, dark_ts, "{url}");
+        assert!(Some(updated_light) > updated_dark, "{url}");
 
         let res = http.delete(&url_dark).send().await?;
         expect_status!(res, 401);
         delete(&url_dark).await?;
         assert_eq!(get(&url_dark).await?, light, "{url}");
+        assert_eq!(updated().await?, (updated_light, None), "{url}");
 
         upload(&url_dark, FAVICON).await?;
         delete(&url).await?;
         assert_eq!(get(&url_dark).await?, dark, "{url}");
+        let (light_ts, dark_ts) = updated().await?;
+        assert_eq!(light_ts, 0, "{url}");
+        assert!(dark_ts.is_some(), "{url}");
 
         let res = http.get(format!("{url}?theme=blue")).send().await?;
         expect_status!(res, 400);

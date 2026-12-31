@@ -79,7 +79,7 @@ pub struct Logo {
     pub id: String,
     #[column(from_string)]
     pub res: LogoRes,
-    #[column(from_string)]
+    #[column(from_i32)]
     pub theme: LogoTheme,
     pub content_type: String,
     pub data: Vec<u8>,
@@ -88,14 +88,14 @@ pub struct Logo {
 
 impl Logo {
     pub async fn delete(id: &str, typ: &LogoType, theme: LogoTheme) -> Result<(), ErrorResponse> {
-        let theme_str = theme.as_str();
+        let theme_i32 = theme as i32;
         match typ {
             LogoType::Client => {
                 let sql = sql!("DELETE FROM client_logos WHERE client_id = $1 AND theme = $2");
                 if is_hiqlite() {
-                    DB::hql().execute(sql, params!(id, theme_str)).await?;
+                    DB::hql().execute(sql, params!(id, theme_i32)).await?;
                 } else {
-                    DB::pg_execute(sql, &[&id, &theme_str]).await?;
+                    DB::pg_execute(sql, &[&id, &theme_i32]).await?;
                 }
             }
             LogoType::AuthProvider => {
@@ -103,16 +103,16 @@ impl Logo {
                     "DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND theme = $2"
                 );
                 if is_hiqlite() {
-                    DB::hql().execute(sql, params!(id, theme_str)).await?;
+                    DB::hql().execute(sql, params!(id, theme_i32)).await?;
                 } else {
-                    DB::pg_execute(sql, &[&id, &theme_str]).await?;
+                    DB::pg_execute(sql, &[&id, &theme_i32]).await?;
                 }
             }
         }
 
         let mut entries = vec![
             (Cache::App, Some(Self::cache_idx(typ, id, theme))),
-            (Cache::App, Some(Self::cache_idx_updated(typ, id))),
+            (Cache::App, Some(Self::cache_idx_updated(typ, id, theme))),
         ];
         if typ == &LogoType::Client {
             entries.push((Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned())));
@@ -123,15 +123,16 @@ impl Logo {
     }
 
     pub async fn delete_client_logo(id: &str, theme: LogoTheme) -> Result<(), ErrorResponse> {
-        let theme_str = theme.as_str();
-        let sql = sql!(
-            r"
-DELETE FROM client_logos WHERE client_id = $1 AND theme = $2 AND res != 'favicon'"
-        );
+        let theme_i32 = theme as i32;
+        let favicon = LogoRes::Favicon.as_str();
+        let sql =
+            sql!("DELETE FROM client_logos WHERE client_id = $1 AND theme = $2 AND res != $3");
         if is_hiqlite() {
-            DB::hql().execute(sql, params!(id, theme_str)).await?;
+            DB::hql()
+                .execute(sql, params!(id, theme_i32, favicon))
+                .await?;
         } else {
-            DB::pg_execute(sql, &[&id, &theme_str]).await?;
+            DB::pg_execute(sql, &[&id, &theme_i32, &favicon]).await?;
         }
 
         DB::cache_delete_delayed([
@@ -141,7 +142,7 @@ DELETE FROM client_logos WHERE client_id = $1 AND theme = $2 AND res != 'favicon
             ),
             (
                 Cache::App,
-                Some(Self::cache_idx_updated(&LogoType::Client, id)),
+                Some(Self::cache_idx_updated(&LogoType::Client, id, theme)),
             ),
             (Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned())),
         ])
@@ -152,11 +153,12 @@ DELETE FROM client_logos WHERE client_id = $1 AND theme = $2 AND res != 'favicon
 
     /// The favicon is independent of any theme.
     pub async fn delete_client_favicon(id: &str) -> Result<(), ErrorResponse> {
-        let sql = sql!("DELETE FROM client_logos WHERE client_id = $1 AND res = 'favicon'");
+        let res = LogoRes::Favicon.as_str();
+        let sql = sql!("DELETE FROM client_logos WHERE client_id = $1 AND res = $2");
         if is_hiqlite() {
-            DB::hql().execute(sql, params!(id)).await?;
+            DB::hql().execute(sql, params!(id, res)).await?;
         } else {
-            DB::pg_execute(sql, &[&id]).await?;
+            DB::pg_execute(sql, &[&id, &res]).await?;
         }
 
         Ok(())
@@ -379,7 +381,7 @@ DELETE FROM client_logos WHERE client_id = $1 AND theme = $2 AND res != 'favicon
 
     async fn upsert_self(&self, typ: &LogoType, with_cache: bool) -> Result<(), ErrorResponse> {
         let res = self.res.as_str();
-        let theme = self.theme.as_str();
+        let theme = self.theme as i32;
 
         let sql = match typ {
             LogoType::Client => {
@@ -447,7 +449,7 @@ SET content_type = $4, data = $5, updated = $6"
             DB::hql()
                 .put(
                     Cache::App,
-                    Self::cache_idx_updated(typ, &self.id),
+                    Self::cache_idx_updated(typ, &self.id, self.theme),
                     &Some(self.updated),
                     CACHE_TTL_APP,
                 )
@@ -467,13 +469,14 @@ SET content_type = $4, data = $5, updated = $6"
             r"
 SELECT client_id AS id, res, theme, content_type, data, updated
 FROM client_logos
-WHERE client_id = $1 AND res = 'favicon'"
+WHERE client_id = $1 AND res = $2"
         );
 
+        let res = LogoRes::Favicon.as_str();
         let slf = if is_hiqlite() {
-            DB::hql().query_map_one(sql, params!(id)).await?
+            DB::hql().query_map_one(sql, params!(id, res)).await?
         } else {
-            DB::pg_query_one(sql, &[&id]).await?
+            DB::pg_query_one(sql, &[&id, &res]).await?
         };
 
         Ok(slf)
@@ -487,22 +490,26 @@ WHERE client_id = $1 AND res = 'favicon'"
                 r"
 SELECT client_id AS id, res, theme, content_type, data, updated
 FROM client_logos
-WHERE client_id = $1 AND theme = $2 AND res IN ('small', 'svg')"
+WHERE client_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
             ),
             LogoType::AuthProvider => sql_map!(
                 Logo,
                 r"
 SELECT auth_provider_id AS id, res, theme, content_type, data, updated
 FROM auth_provider_logos
-WHERE auth_provider_id = $1 AND theme = $2 AND res IN ('small', 'svg')"
+WHERE auth_provider_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
             ),
         };
 
-        let theme = theme.as_str();
+        let theme = theme as i32;
+        let small = LogoRes::Small.as_str();
+        let svg = LogoRes::Svg.as_str();
         let slf = if is_hiqlite() {
-            DB::hql().query_map_one(sql, params!(id, theme)).await?
+            DB::hql()
+                .query_map_one(sql, params!(id, theme, small, svg))
+                .await?
         } else {
-            DB::pg_query_one(sql, &[&id, &theme]).await?
+            DB::pg_query_one(sql, &[&id, &theme, &small, &svg]).await?
         };
 
         Ok(slf)
@@ -541,11 +548,14 @@ WHERE auth_provider_id = $1 AND theme = $2 AND res IN ('small', 'svg')"
         Self::find_small_cached(id, typ, LogoTheme::Light).await
     }
 
-    /// The timestamp of the last upload for any theme. It is used for cache-busting, which means it
-    /// must change with each of them.
-    pub async fn find_updated(id: &str, typ: &LogoType) -> Result<Option<i64>, ErrorResponse> {
+    /// The timestamp of the logo for exactly this `theme`, used for cache-busting.
+    pub async fn find_updated(
+        id: &str,
+        typ: &LogoType,
+        theme: LogoTheme,
+    ) -> Result<Option<i64>, ErrorResponse> {
         let client = DB::hql();
-        let idx = Self::cache_idx_updated(typ, id);
+        let idx = Self::cache_idx_updated(typ, id, theme);
         if let Some(updated) = client.get(Cache::App, idx.clone()).await? {
             return Ok(updated);
         }
@@ -554,19 +564,30 @@ WHERE auth_provider_id = $1 AND theme = $2 AND res IN ('small', 'svg')"
             LogoType::Client => sql!(
                 r"
 SELECT updated FROM client_logos
-WHERE client_id = $1 AND res IN ('small', 'svg')
-ORDER BY updated DESC
-LIMIT 1"
+WHERE client_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
             ),
             LogoType::AuthProvider => sql!(
                 r"
 SELECT updated FROM auth_provider_logos
-WHERE auth_provider_id = $1 AND res IN ('small', 'svg')
-ORDER BY updated DESC
-LIMIT 1"
+WHERE auth_provider_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
             ),
         };
-        let updated = Self::query_updated(sql, id).await?;
+
+        let theme = theme as i32;
+        let small = LogoRes::Small.as_str();
+        let svg = LogoRes::Svg.as_str();
+        let updated = if is_hiqlite() {
+            DB::hql()
+                .query_raw(sql, params!(id, theme, small, svg))
+                .await?
+                .first_mut()
+                .map(|r| r.get::<i64>("updated"))
+        } else {
+            DB::pg_query_rows(sql, &[&id, &theme, &small, &svg], 1)
+                .await?
+                .first()
+                .map(|r| r.get::<_, i64>("updated"))
+        };
 
         client.put(Cache::App, idx, &updated, CACHE_TTL_APP).await?;
 
@@ -574,19 +595,16 @@ LIMIT 1"
     }
 
     pub async fn find_client_favicon_updated(id: &str) -> Result<Option<i64>, ErrorResponse> {
-        let sql = sql!("SELECT updated FROM client_logos WHERE client_id = $1 AND res = 'favicon'");
-        Self::query_updated(sql, id).await
-    }
-
-    async fn query_updated(sql: &'static str, id: &str) -> Result<Option<i64>, ErrorResponse> {
+        let sql = sql!("SELECT updated FROM client_logos WHERE client_id = $1 AND res = $2");
+        let res = LogoRes::Favicon.as_str();
         let updated = if is_hiqlite() {
             DB::hql()
-                .query_raw(sql, params!(id))
+                .query_raw(sql, params!(id, res))
                 .await?
                 .first_mut()
                 .map(|r| r.get::<i64>("updated"))
         } else {
-            DB::pg_query_rows(sql, &[&id], 1)
+            DB::pg_query_rows(sql, &[&id, &res], 1)
                 .await?
                 .first()
                 .map(|r| r.get::<_, i64>("updated"))
@@ -599,7 +617,7 @@ LIMIT 1"
 impl Logo {
     #[inline]
     fn cache_idx(typ: &LogoType, id: &str, theme: LogoTheme) -> String {
-        let theme = theme.as_str();
+        let theme = theme as i32;
         match typ {
             LogoType::Client => format!("{IDX_CLIENT_LOGO}_{theme}_{id}"),
             LogoType::AuthProvider => format!("{IDX_AUTH_PROVIDER_LOGO}_{theme}_{id}"),
@@ -607,10 +625,11 @@ impl Logo {
     }
 
     #[inline]
-    fn cache_idx_updated(typ: &LogoType, id: &str) -> String {
+    fn cache_idx_updated(typ: &LogoType, id: &str, theme: LogoTheme) -> String {
+        let theme = theme as i32;
         match typ {
-            LogoType::Client => format!("{IDX_CLIENT_LOGO}_{id}_updated"),
-            LogoType::AuthProvider => format!("{IDX_AUTH_PROVIDER_LOGO}_{id}_updated"),
+            LogoType::Client => format!("{IDX_CLIENT_LOGO}_{theme}_{id}_updated"),
+            LogoType::AuthProvider => format!("{IDX_AUTH_PROVIDER_LOGO}_{theme}_{id}_updated"),
         }
     }
 

@@ -6,9 +6,11 @@
     let {
         clientId,
         updated,
+        updatedDark,
     }: {
         clientId: string | undefined;
         updated: undefined | number;
+        updatedDark: undefined | number;
     } = $props();
 
     let theme = useTheme();
@@ -16,7 +18,12 @@
     let src = $derived.by(() => {
         if (!clientId) return undefined;
 
-        return themedLogoUrl(`/auth/v1/clients/${clientId}/logo`, theme.isDark(), updated);
+        return themedLogoUrl(
+            `/auth/v1/clients/${clientId}/logo`,
+            theme.isDark(),
+            updated,
+            updatedDark,
+        );
     });
     let showDefault = $derived(!src || failedSrc === src);
     // The theme is only known after hydration. Waiting for it avoids loading the wrong logo first.

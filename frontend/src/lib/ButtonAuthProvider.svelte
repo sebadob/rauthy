@@ -30,6 +30,7 @@
                     `/auth/v1/providers/${provider.id}/img`,
                     theme.isDark(),
                     provider.updated,
+                    provider.updated_dark,
                 )}
                 alt="Provider Logo"
                 width="20"

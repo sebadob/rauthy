@@ -77,7 +77,10 @@ test('password reset request: the logo follows the theme', async t => {
     await serveUi({
         context,
         documentPath,
-        html: injectTemplates(requestHtml, { tpl_client_logo_updated: '42' }),
+        html: injectTemplates(requestHtml, {
+            tpl_client_logo_updated: '42',
+            tpl_client_logo_updated_dark: '43',
+        }),
         requests: [],
         handle: (_, _request, url) => {
             if (url.pathname === '/auth/v1/clients/rauthy/logo') {
@@ -91,7 +94,7 @@ test('password reset request: the logo follows the theme', async t => {
     await page.goto(`http://localhost${documentPath}`);
     await expect(page.getByRole('img', { name: 'Client Logo' })).toBeVisible();
     // the light logo is never requested first
-    assert.deepEqual(logoRequests, ['?updated=42&theme=dark']);
+    assert.deepEqual(logoRequests, ['?updated=43&theme=dark']);
 
     await page.getByRole('button', { name: 'Change Theme' }).click();
     await expect(page.getByRole('img', { name: 'Client Logo' })).toHaveAttribute(

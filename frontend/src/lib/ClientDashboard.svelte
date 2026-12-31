@@ -62,11 +62,18 @@
         <SearchBar bind:value={searchValue} onFocus={captureDashboardHeight} />
     {/if}
     {#snippet tileContent(c: DashboardClientResponse)}
-        {#if c.logo_updated != null}
-            <img
-                src={themedLogoUrl(`/auth/v1/clients/${c.id}/logo`, theme.isDark(), c.logo_updated)}
-                alt=""
-            />
+        {#if c.logo_updated !== undefined || (theme.isDark() && c.logo_updated_dark !== undefined)}
+            {#if theme.isDark() !== undefined}
+                <img
+                    src={themedLogoUrl(
+                        `/auth/v1/clients/${c.id}/logo`,
+                        theme.isDark(),
+                        c.logo_updated,
+                        c.logo_updated_dark,
+                    )}
+                    alt=""
+                />
+            {/if}
         {:else}
             <RauthyLogo width="4.5rem" />
         {/if}

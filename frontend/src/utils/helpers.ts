@@ -352,13 +352,25 @@ export function promiseTimeout<T>(prom: Promise<T>, time: number): Promise<T | u
     ]).finally(() => clearTimeout(timer));
 }
 
-/** The URL of an uploaded logo, which may have an additional version for the dark theme. */
-export function themedLogoUrl(path: string, isDark: undefined | boolean, updated?: number): string {
+/**
+ * The URL of an uploaded logo, which may have an additional version for the dark theme. Each version
+ * has its own timestamp for cache-busting.
+ */
+export function themedLogoUrl(
+    path: string,
+    isDark: undefined | boolean,
+    updated?: number | null,
+    updatedDark?: number | null,
+): string {
+    // `!= null` instead of a check for `undefined`, because the template values may be `null`
+    const useDark = isDark && (updatedDark != null || updated == null);
+    const ts = useDark ? updatedDark : updated;
+
     const params = new URLSearchParams();
-    if (updated !== undefined) {
-        params.set('updated', updated.toString());
+    if (ts != null) {
+        params.set('updated', ts.toString());
     }
-    if (isDark) {
+    if (useDark) {
         params.set('theme', 'dark');
     }
     return params.size > 0 ? `${path}?${params}` : path;

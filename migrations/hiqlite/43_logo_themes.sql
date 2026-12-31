@@ -1,4 +1,5 @@
 -- The primary keys change, which SQLite can only do with a new table.
+-- theme: 0 = light, 1 = dark
 CREATE TABLE auth_provider_logos_new
 (
     auth_provider_id TEXT                 NOT NULL
@@ -6,7 +7,7 @@ CREATE TABLE auth_provider_logos_new
             REFERENCES auth_providers
             ON UPDATE CASCADE ON DELETE CASCADE,
     res              TEXT                 NOT NULL,
-    theme            TEXT DEFAULT 'light' NOT NULL,
+    theme            INTEGER DEFAULT 0    NOT NULL,
     content_type     TEXT                 NOT NULL,
     data             BLOB                 NOT NULL,
     updated          INTEGER DEFAULT 0    NOT NULL,
@@ -29,7 +30,7 @@ CREATE TABLE client_logos_new
             REFERENCES clients
             ON UPDATE CASCADE ON DELETE CASCADE,
     res          TEXT                 NOT NULL,
-    theme        TEXT DEFAULT 'light' NOT NULL,
+    theme        INTEGER DEFAULT 0    NOT NULL,
     content_type TEXT                 NOT NULL,
     data         BLOB                 NOT NULL,
     updated      INTEGER DEFAULT 0    NOT NULL,

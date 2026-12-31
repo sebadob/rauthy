@@ -111,7 +111,7 @@ SET content_type = $4, data = $5, updated = $6";
                     params!(
                         b.id,
                         b.res.as_str(),
-                        b.theme.as_str(),
+                        b.theme as i32,
                         b.content_type,
                         b.data,
                         b.updated
@@ -127,7 +127,7 @@ SET content_type = $4, data = $5, updated = $6";
                 &[
                     &b.id,
                     &b.res.as_str(),
-                    &b.theme.as_str(),
+                    &(b.theme as i32),
                     &b.content_type,
                     &b.data,
                     &b.updated,
@@ -236,7 +236,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
                     params!(
                         b.id,
                         b.res.as_str(),
-                        b.theme.as_str(),
+                        b.theme as i32,
                         b.content_type,
                         b.data,
                         b.updated
@@ -252,7 +252,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
                 &[
                     &b.id,
                     &b.res.as_str(),
-                    &b.theme.as_str(),
+                    &(b.theme as i32),
                     &b.content_type,
                     &b.data,
                     &b.updated,

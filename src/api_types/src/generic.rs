@@ -48,24 +48,14 @@ pub struct LogoParams {
 pub enum LogoTheme {
     /// Also the only logo for all themes, if no `dark` one exists
     #[default]
-    Light,
-    Dark,
+    Light = 0,
+    Dark = 1,
 }
 
-impl LogoTheme {
-    #[must_use]
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Light => "light",
-            Self::Dark => "dark",
-        }
-    }
-}
-
-impl From<String> for LogoTheme {
-    fn from(value: String) -> Self {
-        match value.as_str() {
-            "dark" => Self::Dark,
+impl From<i32> for LogoTheme {
+    fn from(value: i32) -> Self {
+        match value {
+            1 => Self::Dark,
             _ => Self::Light,
         }
     }

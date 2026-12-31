@@ -51,6 +51,10 @@ impl HtmlTemplate {
                 Self::ClientLogoUpdated(Some(Timestamp::now().as_millisecond())),
                 None,
             )),
+            "tpl_client_logo_updated_dark" => Ok((
+                Self::ClientLogoUpdatedDark(Some(Timestamp::now().as_millisecond())),
+                None,
+            )),
             "tpl_client_favicon_updated" => {
                 let updated = if let Some(client_id) = client_id {
                     Logo::find_client_favicon_updated(&client_id).await?

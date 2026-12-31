@@ -14,6 +14,7 @@ use crate::rauthy_config::RauthyConfig;
 use actix_web::body::BoxBody;
 use actix_web::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, VARY};
 use actix_web::{HttpRequest, HttpResponse};
+use rauthy_api_types::generic::LogoTheme;
 use rauthy_common::compression::{compress_br, compress_br_dyn, compress_gzip, compress_gzip_dyn};
 use rauthy_common::constants::{HEADER_HTML, VARY_LOCALE_ENCODING};
 use rauthy_common::language::Language;
@@ -190,8 +191,19 @@ impl HtmlCached {
             Self::Dashboard => DashboardHtml::build(&lang, theme_ts),
             Self::Logout(csrf_token) => LogoutHtml::build(csrf_token, &lang, theme_ts),
             Self::PasswordReset => {
-                let logo_updated = Logo::find_updated("rauthy", &LogoType::Client).await?;
-                UserPasswordResetHtml::build(&lang, theme_ts, logo_updated)
+                let typ = LogoType::Client;
+                UserPasswordResetHtml::build(
+                    &lang,
+                    theme_ts,
+                    &[
+                        HtmlTemplate::ClientLogoUpdated(
+                            Logo::find_updated("rauthy", &typ, LogoTheme::Light).await?,
+                        ),
+                        HtmlTemplate::ClientLogoUpdatedDark(
+                            Logo::find_updated("rauthy", &typ, LogoTheme::Dark).await?,
+                        ),
+                    ],
+                )
             }
             Self::UserRegistration => {
                 let providers = AuthProviderTemplate::get_all_json_template().await?;
