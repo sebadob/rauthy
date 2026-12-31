@@ -97,10 +97,10 @@ impl FailedScimTask {
     pub async fn upsert(action: &ScimAction, client_id: &str) -> Result<(), ErrorResponse> {
         let sql = sql!(
             r"
-INSERT INTO failed_scim_tasks (client_id, action, retry_count)
+INSERT INTO failed_scim_tasks AS f (client_id, action, retry_count)
 VALUES ($1, $2, 0)
 ON CONFLICT (client_id, action)
-DO UPDATE SET retry_count = retry_count + 1"
+DO UPDATE SET retry_count = f.retry_count + 1"
         );
 
         if is_hiqlite() {

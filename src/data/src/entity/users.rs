@@ -1107,7 +1107,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
         } else {
             let rows = DB::pg_query_rows(
                 SQL_FIND_FOR_SCIM_SYNC,
-                &[&last_created_ts, &last_user_id, &i32::from(limit)],
+                &[&last_created_ts, &last_user_id, &i64::from(limit)],
                 limit as usize,
             )
             .await?;
