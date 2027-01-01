@@ -161,6 +161,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
         authorize: Authorize {
             busy: "服务器当前繁忙，请稍后重试。",
             client_force_mfa: "本次登陆强制使用多因子认证以增强安全性。\n要完成登陆，请登入您的账户并添加一个登陆密钥。".into(),
+            client_stronger_login: "本次登录需要比您已使用或已注册的更强的登录密钥。\n要完成登录，请登入您的账户并添加一个符合要求的登录密钥。".into(),
             client_group_prefix_forbidden: "缺少此登录的组分配",
             consent: Consent {
                 agree: "我同意[传输我的数据]",

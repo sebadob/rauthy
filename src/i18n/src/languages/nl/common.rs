@@ -161,6 +161,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
         authorize: Authorize {
             busy: "De server is op dit moment bezet. Probeer het zo meteen opnieuw.",
             client_force_mfa: "Voor deze login is MFA vereist voor hogere veiligheid.\nOm toegang te krijgen, moet u inloggen op uw account en minimaal één extra Passkey toevoegen".into(),
+            client_stronger_login: "Voor deze login is een sterkere Passkey vereist dan degene die u hebt gebruikt of geregistreerd.\nOm toegang te krijgen, moet u inloggen op uw account en een Passkey toevoegen die aan de eisen voldoet".into(),
             client_group_prefix_forbidden: "Ontbrekende groepstoewijzing voor deze login",
             consent: Consent {
                 agree: "Ik stem in met de [overdracht van mijn gegevens]",

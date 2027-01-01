@@ -77,7 +77,12 @@ pub async fn get_forward_auth_client(
         Some(s) => {
             let user_id = s.inner.user_id.as_deref().unwrap_or_default();
             match exists_consent_grant(user_id, &client.id, None).await {
-                Ok(()) => Some(s),
+                // A session from a weaker login must step up, which the login page takes care of.
+                Ok(()) => s
+                    .inner
+                    .assurance()
+                    .is_some_and(|a| a.meets(client.required_assurance()))
+                    .then_some(s),
                 Err(err) if err.error == ErrorResponseType::ConsentRequired => None,
                 Err(err) => return Err(err),
             }
@@ -165,7 +170,6 @@ pub async fn get_forward_auth_client(
     user.check_enabled()?;
     user.check_expired()?;
     client.validate_user_groups(&user)?;
-    client.validate_mfa(&user, None).await?;
 
     let headers = &RauthyConfig::get().vars.auth_headers;
     if headers.enable {
@@ -300,7 +304,6 @@ pub async fn get_forward_auth_client_callback(
     user.check_enabled()?;
     user.check_expired()?;
     client.validate_user_groups(&user)?;
-    client.validate_mfa(&user, None).await?;
 
     let mut session = Session::find(sid).await?;
     if session.user_id.as_deref() != Some(user.id.as_str()) {
@@ -309,6 +312,7 @@ pub async fn get_forward_auth_client_callback(
             "The Session and the AuthCode belong to different users",
         ));
     }
+    client.required_assurance().validate(session.assurance())?;
 
     // all good
 

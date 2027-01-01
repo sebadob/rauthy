@@ -92,6 +92,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             err_confidential_pkce: "Der Client muss entweder vertraulich sein oder mindestens eine PKCE Challenge aktiviert haben.".into(),
             force_mfa: "MFA Erzwingen",
             group_login_prefix: "Login Gruppen Prefix",
+            min_acr: "Mindeststärke des Logins",
+            min_acr_levels: [
+                "Passwort + Einmalcode oder ein beliebiger Passkey",
+                "Beliebiger Passkey",
+                "Passkey mit PIN oder Biometrie oder attestierter Hardware-Passkey",
+                "Attestierter Hardware-Passkey",
+                "Attestierter Hardware-Passkey mit PIN oder Biometrie",
+            ],
+            min_cert_level: "Mindestlevel der Attestierung",
+            min_cert_level_desc: "Nur Passkeys, die bei der Registrierung eine Attestierung gesendet haben, erreichen die letzten beiden Stufen oder eine Zertifizierung. Alle anderen müssen neu registriert werden, nachdem die Attestierung in der Config aktiviert wurde.".into(),
+            min_cert_level_none: "Keine Zertifizierung nötig",
             name: "Client Name",
             password_flow_mfa_warn: "ACHTUNG: Es sind gleichzeitig 'MFA Erzwingen' und der 'password' Flow aktiviert. MFA kann NICHT erzwungen werden bei diesem Authentication Flow, weil es gegen das OIDC RFC verstoßen würde. Das bedeutet, dass bei genutztem 'password' Flow und notwendigem MFA auf der Client Seite überprüft werden muss. Hierzu eignet sich das 'amr' claim.".into(),
             scim: ClientsScim {

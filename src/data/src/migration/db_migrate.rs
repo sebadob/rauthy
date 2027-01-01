@@ -334,6 +334,7 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
                 roles: row.get("roles")?,
                 groups: row.get("groups")?,
                 acr: row.get("acr")?,
+                cert_level: row.get("cert_level")?,
                 state,
                 exp: row.get("exp")?,
                 last_seen: row.get("last_seen")?,

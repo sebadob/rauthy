@@ -161,6 +161,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
         authorize: Authorize {
             busy: "The server is busy right now. Please try again in a moment.",
             client_force_mfa: "This login forces MFA to achieve higher security.\nTo get access, you need to log in to your account and add at least one additional Passkey".into(),
+            client_stronger_login: "This login requires a stronger Passkey than the ones you have used or registered.\nTo get access, log in to your account and add a Passkey that meets the requirements.".into(),
             client_group_prefix_forbidden: "Missing group assignment for this login",
             consent: Consent {
                 agree: "I consent to the [transmission of my data]",

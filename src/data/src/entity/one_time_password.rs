@@ -6,7 +6,7 @@
 //! into a public function of the server time — see [`OtpSecret`]. Rows from before that are
 //! rotated at startup by [`crate::temp_migrations`]. A code is
 //! only ever sent out via email, the dev-only reveal endpoint is the single test-only exception.
-use crate::acr::Acr;
+use crate::acr::{Acr, Assurance};
 use crate::database::{Cache, DB};
 use crate::email::otp::send_email_otp;
 use crate::entity::auth_codes::AuthCodeToSAwait;
@@ -591,6 +591,10 @@ pub struct OtpLoginReq {
     /// The consent sent with the login request (`POST /authorize`, `/authorize/refresh` or a
     /// provider login), written as the user's grant once the ceremony verified the user.
     pub pending_consent: Option<PendingConsent>,
+    /// What the client requires from this login. Validated when the ceremony finishes, because the
+    /// level is only known then.
+    #[schema(value_type = Object)]
+    pub required: Assurance,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -808,7 +812,9 @@ pub async fn auth_finish(
                     ));
                 }
 
-                session.set_authenticated(&user, Acr::otp()).await?;
+                let assurance = Assurance::from(Acr::otp());
+                data.required.validate(Some(assurance))?;
+                session.set_authenticated(&user, assurance).await?;
                 user.save_login_success().await?;
                 if let Some(pending) = &data.pending_consent {
                     pending.upsert_for_unchanged_client(&user, req).await?;
@@ -1003,6 +1009,7 @@ mod tests {
             needs_user_update: false,
             session_id: "session-1".to_string(),
             pending_consent: None,
+            required: Acr::One.into(),
         };
         let service = OtpServiceReq {
             code: "service-code".to_string(),

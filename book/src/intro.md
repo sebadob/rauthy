@@ -199,7 +199,7 @@ more secure) and how many concurrent logins at the exact same time you need to s
   with support for configurable trusted auth headers
 - [x] Optional event notifications via: E-Mail, Matrix, Slack
 - [x] Optional Force MFA for the Admin UI
-- [x] Optional Force MFA for each client
+- [x] Optional Force MFA for each client, with a minimum login strength and attestation level
 - [x] Restrict logins to clients via group prefix
 - [x] Additional encryption inside the database for the most critical entries
 - [x] Automatic database backups with configurable retention and

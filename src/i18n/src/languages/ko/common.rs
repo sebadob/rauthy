@@ -161,6 +161,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
         authorize: Authorize {
             busy: "서버가 현재 사용 중입니다. 잠시 후 다시 시도해 주세요.",
             client_force_mfa: "이 로그인은 더 높은 수준의 보안을 위해서 MFA를 강제합니다.\n접근하려면, 계정에 로그인하고 최소 하나 이상의 패스키를 추가해야 합니다.".into(),
+            client_stronger_login: "이 로그인에는 사용했거나 등록한 것보다 더 강력한 패스키가 필요합니다.\n접근하려면, 계정에 로그인하고 요구 사항을 충족하는 패스키를 추가해야 합니다.".into(),
             client_group_prefix_forbidden: "Missing group assignment for this login",
             consent: Consent {
                 agree: "[내 데이터 전송]에 동의합니다",

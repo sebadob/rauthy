@@ -177,7 +177,7 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
             });
         }
 
-        // `force_mfa` is checked in `post_device_verify`, where the approving session is known.
+        // `min_acr` is checked in `post_device_verify`, where the approving session is known.
         let access: Result<(), ErrorResponse> = user
             .check_enabled()
             .and_then(|()| user.check_expired())

@@ -1,8 +1,9 @@
 //! The authentication assurance level of a session and its tokens, as the OIDC `acr` claim.
 
-use crate::fido_mds::masks::KeyProtection;
+use crate::fido_mds::masks::{KeyProtection, MdsCertLevel};
 use crate::fido_mds::mds_entry::MdsEntrySimple;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
+use serde::{Deserialize, Serialize};
 
 /// The authentication assurance level of a session, emitted as the OIDC `acr` claim.
 ///
@@ -10,7 +11,7 @@ use rauthy_error::{ErrorResponse, ErrorResponseType};
 /// that user verification and registration-attested hardware keys raise further. The integer forms
 /// exist only at the JWT claim boundary (`as_u8`) and the database boundary (`as_i32` / [`TryFrom`]
 /// for `i32`); business logic always carries this type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Acr {
     One = 1,
@@ -57,27 +58,6 @@ impl Acr {
         self as i32
     }
 
-    /// Builds the level from WebAuthn user verification and registration attestation.
-    pub(crate) async fn from_webauthn(
-        user_verified: bool,
-        aaguid: Option<&[u8]>,
-    ) -> Result<Self, ErrorResponse> {
-        let is_hardware = if let Some(aaguid) = aaguid {
-            MdsEntrySimple::find(aaguid)
-                .await?
-                .key_protection
-                .contains(KeyProtection::Hardware)
-        } else {
-            false
-        };
-        Ok(match (is_hardware, user_verified) {
-            (true, true) => Self::Six,
-            (true, false) => Self::Five,
-            (false, true) => Self::Four,
-            (false, false) => Self::Three,
-        })
-    }
-
     #[must_use]
     pub fn from_provider_amr(amr: &serde_json::Value) -> Self {
         let serde_json::Value::Array(arr) = amr else {
@@ -109,6 +89,77 @@ impl Acr {
     #[must_use]
     pub fn password() -> Self {
         Self::One
+    }
+}
+
+/// How strong an authentication was, or how strong it must be to log in to a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assurance {
+    pub acr: Acr,
+    /// The FIDO certification level of the attested passkey. `NotCertified` for everything else,
+    /// and as a requirement, it means that no certification is necessary.
+    pub cert_level: MdsCertLevel,
+}
+
+impl From<Acr> for Assurance {
+    fn from(acr: Acr) -> Self {
+        Self {
+            acr,
+            cert_level: MdsCertLevel::NotCertified,
+        }
+    }
+}
+
+impl Assurance {
+    /// Builds the assurance from WebAuthn user verification and registration attestation.
+    pub(crate) async fn from_webauthn(
+        user_verified: bool,
+        aaguid: Option<&[u8]>,
+    ) -> Result<Self, ErrorResponse> {
+        let (is_hardware, cert_level) = if let Some(aaguid) = aaguid {
+            let mds = MdsEntrySimple::find(aaguid).await?;
+            (
+                mds.key_protection.contains(KeyProtection::Hardware),
+                mds.cert_level,
+            )
+        } else {
+            (false, MdsCertLevel::NotCertified)
+        };
+        let acr = match (is_hardware, user_verified) {
+            (true, true) => Acr::Six,
+            (true, false) => Acr::Five,
+            (false, true) => Acr::Four,
+            (false, false) => Acr::Three,
+        };
+        Ok(Self { acr, cert_level })
+    }
+
+    #[must_use]
+    pub fn meets(self, required: Self) -> bool {
+        self.acr >= required.acr && self.cert_level >= required.cert_level
+    }
+
+    /// Whether only a passkey can meet this requirement.
+    #[must_use]
+    pub fn requires_passkey(self) -> bool {
+        self.acr >= Acr::Three || self.cert_level > MdsCertLevel::NotCertified
+    }
+
+    /// Returns an error if `actual` does not meet this requirement. `None` is a session without a
+    /// completed authentication, which never does.
+    pub fn validate(self, actual: Option<Self>) -> Result<(), ErrorResponse> {
+        if actual.is_some_and(|a| a.meets(self)) {
+            return Ok(());
+        }
+        // The UI does string matching after the 406 to select the correct message to show.
+        Err(ErrorResponse::new(
+            ErrorResponseType::MfaRequired,
+            if self.requires_passkey() {
+                "A stronger login is required for this client"
+            } else {
+                "MFA is required for this client"
+            },
+        ))
     }
 }
 
@@ -181,5 +232,51 @@ mod tests {
                 "value {value} is not a valid level"
             );
         }
+    }
+
+    #[test]
+    fn test_assurance_meets_needs_both_levels() {
+        let key = Assurance {
+            acr: Acr::Six,
+            cert_level: MdsCertLevel::L1,
+        };
+        assert!(key.meets(key));
+        assert!(key.meets(Acr::One.into()));
+        assert!(!key.meets(Assurance {
+            acr: Acr::Three,
+            cert_level: MdsCertLevel::L2
+        }));
+        assert!(!Assurance::from(Acr::Five).meets(Acr::Six.into()));
+        assert!(!Assurance::from(Acr::Six).meets(key));
+    }
+
+    #[test]
+    fn test_assurance_validate() {
+        let password = Some(Assurance::from(Acr::password()));
+        let otp = Some(Assurance::from(Acr::otp()));
+
+        assert!(Assurance::from(Acr::One).validate(password).is_ok());
+        assert!(Assurance::from(Acr::One).validate(None).is_err());
+        assert!(Assurance::from(Acr::Two).validate(otp).is_ok());
+
+        let err = Assurance::from(Acr::Two).validate(password).unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::MfaRequired);
+        assert_eq!(err.message, "MFA is required for this client");
+        let err = Assurance::from(Acr::Three).validate(otp).unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::MfaRequired);
+        assert_eq!(err.message, "A stronger login is required for this client");
+    }
+
+    #[test]
+    fn test_assurance_requires_passkey() {
+        assert!(!Assurance::from(Acr::Two).requires_passkey());
+        assert!(Assurance::from(Acr::Three).requires_passkey());
+        assert!(
+            Assurance {
+                acr: Acr::One,
+                cert_level: MdsCertLevel::Certified
+            }
+            .requires_passkey()
+        );
     }
 }

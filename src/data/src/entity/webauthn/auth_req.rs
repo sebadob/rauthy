@@ -1,3 +1,4 @@
+use crate::acr::Assurance;
 use crate::database::{Cache, DB};
 use crate::entity::user_consents::PendingConsent;
 use crate::rauthy_config::RauthyConfig;
@@ -18,6 +19,10 @@ pub struct WebauthnLoginReq {
     /// The consent sent with the login request (`POST /authorize`, `/authorize/refresh` or a
     /// provider login), written as the user's grant once the ceremony verified the user.
     pub pending_consent: Option<PendingConsent>,
+    /// What the client requires from this login. Validated when the ceremony finishes, because the
+    /// level is only known then.
+    #[schema(value_type = Object)]
+    pub required: Assurance,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

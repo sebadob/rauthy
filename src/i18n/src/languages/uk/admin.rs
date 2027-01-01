@@ -92,6 +92,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             err_confidential_pkce: "Клієнт повинен бути або конфіденційним, або мати активованим принаймні один метод PKCE.".into(),
             force_mfa: "Вимагати MFA",
             group_login_prefix: "Префікс групи для входу",
+            min_acr: "Мінімальна надійність входу",
+            min_acr_levels: [
+                "Пароль + одноразовий код або будь-який ключ доступу",
+                "Будь-який ключ доступу",
+                "Ключ доступу з PIN-кодом або біометрією або атестований апаратний ключ доступу",
+                "Атестований апаратний ключ доступу",
+                "Атестований апаратний ключ доступу з PIN-кодом або біометрією",
+            ],
+            min_cert_level: "Мінімальний рівень атестації",
+            min_cert_level_desc: "Останніх двох рівнів або будь-якої сертифікації досягають лише ключі доступу, які надіслали атестацію під час реєстрації. Решту потрібно зареєструвати знову після ввімкнення атестації в конфігурації.".into(),
+            min_cert_level_none: "Сертифікація не потрібна",
             name: "Назва клієнта",
             password_flow_mfa_warn: "CAUTION: 'Force MFA' and the 'password' flow are enabled at the same time. Rauthy can NOT enforce MFA via this authentication flow because it would violate the OIDC RFC. This means if you strictly require MFA, you need to validate it on the client side. You can use the 'amr' claim to do this.".into(),
             scim: ClientsScim {

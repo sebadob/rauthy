@@ -56,7 +56,9 @@ pub async fn update_client(
         scopes_before != client.scopes || default_scopes_before != client.default_scopes;
 
     client.challenge = client_req.challenges.map(|c| c.join(","));
-    client.force_mfa = client_req.force_mfa;
+    client.min_acr = client_req.min_acr;
+    client.min_cert_level = client_req.min_cert_level.unwrap_or_default();
+    Client::validate_min_assurance(client.min_acr, client.min_cert_level)?;
 
     client.contacts = client_req.contacts.map(|c| c.join(","));
     client.client_uri = client_req.client_uri;

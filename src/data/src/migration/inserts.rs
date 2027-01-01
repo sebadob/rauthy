@@ -242,12 +242,13 @@ pub async fn clients(data_before: Vec<Client>) -> Result<(), ErrorResponse> {
 INSERT INTO clients
 (id, name, enabled, confidential, secret, secret_kid, redirect_uris, post_logout_redirect_uris,
 allowed_origins, flows_enabled, access_token_alg, id_token_alg, auth_code_lifetime,
-access_token_lifetime, scopes, default_scopes, challenge, force_mfa, client_uri, contacts,
+access_token_lifetime, scopes, default_scopes, challenge, min_acr, min_cert_level, client_uri,
+contacts,
 backchannel_logout_uri, restrict_group_prefix, claims, claims_at_root, allowed_resources,
 default_aud, created_micros, consent, actor_same_client)
 VALUES
 ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
-$22, $23, $24, $25, $26, $27, $28, $29)";
+$22, $23, $24, $25, $26, $27, $28, $29, $30)";
 
     if is_hiqlite() {
         DB::hql().execute(sql_1, params!()).await?;
@@ -274,7 +275,8 @@ $22, $23, $24, $25, $26, $27, $28, $29)";
                         b.scopes,
                         b.default_scopes,
                         b.challenge,
-                        b.force_mfa,
+                        b.min_acr,
+                        b.min_cert_level,
                         b.client_uri,
                         b.contacts,
                         b.backchannel_logout_uri,
@@ -313,7 +315,8 @@ $22, $23, $24, $25, $26, $27, $28, $29)";
                     &b.scopes,
                     &b.default_scopes,
                     &b.challenge,
-                    &b.force_mfa,
+                    &b.min_acr,
+                    &b.min_cert_level,
                     &b.client_uri,
                     &b.contacts,
                     &b.backchannel_logout_uri,
@@ -1552,8 +1555,8 @@ pub async fn sessions(data_before: Vec<Session>) -> Result<(), ErrorResponse> {
     let sql_1 = "DELETE FROM sessions";
     let sql_2 = r"
 INSERT INTO
-sessions (id, csrf_token, user_id, roles, groups, acr, state, exp, last_seen)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
+sessions (id, csrf_token, user_id, roles, groups, acr, cert_level, state, exp, last_seen)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
 
     if is_hiqlite() {
         DB::hql().execute(sql_1, params!()).await?;
@@ -1568,6 +1571,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
                         b.roles,
                         b.groups,
                         b.acr,
+                        b.cert_level,
                         b.state.as_str(),
                         b.exp,
                         b.last_seen
@@ -1587,6 +1591,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
                     &b.roles,
                     &b.groups,
                     &b.acr,
+                    &b.cert_level,
                     &b.state.as_str(),
                     &b.exp,
                     &b.last_seen,

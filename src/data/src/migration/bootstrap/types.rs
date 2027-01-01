@@ -213,7 +213,20 @@ pub struct Client {
     /// Validation: `Vec<^(plain|S256)$>`
     #[validate(custom(function = "validate_vec_challenge"))]
     pub challenges: Option<Vec<String>>,
-    pub force_mfa: bool,
+    /// The minimum `acr` a login to this client must have, with the same levels as the `acr`
+    /// claim.
+    ///
+    /// Validation: `1 <= min_acr <= 6`
+    #[validate(range(min = 1, max = 6))]
+    pub min_acr: i32,
+    /// The minimum FIDO certification level of the passkey used for a login to this client. Unset
+    /// or 0 does not require any, 1 is `FIDO_CERTIFIED`, and 2 - 7 are `FIDO_CERTIFIED_L1`,
+    /// `L1plus`, `L2`, `L2plus`, `L3` and `L3plus`. Any other value than 0 needs a `min_acr` of at
+    /// least 3.
+    ///
+    /// Validation: `0 <= min_cert_level <= 7`
+    #[validate(range(min = 0, max = 7))]
+    pub min_cert_level: Option<i32>,
     /// Validation: `[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$`
     #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$"))]
     pub client_uri: Option<String>,
@@ -440,7 +453,7 @@ mod tests {
                 "access_token_lifetime": 900,
                 "scopes": ["openid", "profile"],
                 "default_scopes": ["openid"],
-                "force_mfa": false
+                "min_acr": 1
             }"#,
         )
         .unwrap();
@@ -462,7 +475,7 @@ mod tests {
                 "access_token_lifetime": 900,
                 "scopes": ["openid", "profile"],
                 "default_scopes": ["openid"],
-                "force_mfa": false
+                "min_acr": 1
             }"#,
         )
         .unwrap();
@@ -479,7 +492,7 @@ mod tests {
                 "access_token_lifetime": 900,
                 "scopes": ["openid", "profile"],
                 "default_scopes": ["openid"],
-                "force_mfa": false
+                "min_acr": 1
             }"#,
         )
         .unwrap();

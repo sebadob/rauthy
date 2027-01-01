@@ -161,6 +161,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
         authorize: Authorize {
             busy: "Serwer jest teraz zajęty. Spróbuj ponownie za chwilę.",
             client_force_mfa: "To logowanie wymusza MFA dla większego bezpieczeństwa.\nAby uzyskać dostęp, zaloguj się na swoje konto i dodaj co najmniej jeden dodatkowy klucz dostępu".into(),
+            client_stronger_login: "To logowanie wymaga silniejszego klucza dostępu niż użyty lub zarejestrowany.\nAby uzyskać dostęp, zaloguj się na swoje konto i dodaj klucz dostępu spełniający wymagania.".into(),
             client_group_prefix_forbidden: "Brak przypisania do grupy dla tego logowania",
             consent: Consent {
                 agree: "Wyrażam zgodę na [przekazanie moich danych]",

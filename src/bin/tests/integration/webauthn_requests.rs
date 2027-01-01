@@ -1,6 +1,7 @@
 use crate::common::{TestUser, USER_PASSWORD, get_backend_url, session_headers_with};
 use crate::expect_status;
 use rauthy_api_types::users::{MfaPurpose, WebauthnAuthStartRequest};
+use rauthy_data::acr::Acr;
 use rauthy_data::entity::webauthn::auth_req::{WebauthnCode, WebauthnLoginReq, WebauthnServiceReq};
 use rauthy_error::ErrorResponseType;
 use reqwest::Client;
@@ -17,6 +18,7 @@ fn test_webauthn_request_type_enforcement() -> Result<(), Box<dyn Error>> {
         needs_user_update: false,
         session_id: "session-1".to_string(),
         pending_consent: None,
+        required: Acr::One.into(),
     };
     let service = WebauthnServiceReq {
         code: "service-code".to_string(),

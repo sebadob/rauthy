@@ -37,7 +37,7 @@
         "challenges": [
             "S256"
         ],
-        "force_mfa": true,
+        "min_acr": 2,
         "client_uri": "https://localhost:8080",
         "contacts": [
             "alfred@batcave"
@@ -76,6 +76,6 @@
             "groups",
             "phone"
         ],
-        "force_mfa": false
+        "min_acr": 1
     }
 ]

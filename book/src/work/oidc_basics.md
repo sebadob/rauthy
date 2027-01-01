@@ -92,9 +92,49 @@ setups and Dynamic Client Registration, see [Ephemeral Clients](ephemeral_client
 ### General
 
 **Client Name**, **URI** and **Contact** provide information on the login page. Uncheck **Enabled**
-to disable the client. **Force MFA** requires multi-factor authentication for interactive login.
-**Login Group Prefix** (`restrict_group_prefix`) restricts login to users in at least one group
-whose name starts with the prefix. For example, `app:` matches both `app:users` and `app:admins`.
+to disable the client. **Force MFA** requires multi-factor authentication for interactive login, see
+[Minimum Login Strength](#minimum-login-strength) below. **Login Group Prefix**
+(`restrict_group_prefix`) restricts login to users in at least one group whose name starts with the
+prefix. For example, `app:` matches both `app:users` and `app:admins`.
+
+#### Minimum Login Strength
+
+With **Force MFA**, you choose the minimum `acr` a login must reach. In the API and in bootstrap
+files, this is `min_acr`, and `1` means that no MFA is required.
+
+| `min_acr` | Accepted logins |
+| --------- | --------------- |
+| 1 | Any |
+| 2 | Password + one-time code, or any passkey |
+| 3 | Any passkey |
+| 4 | Passkey with user verification (PIN or biometrics), or any attested hardware passkey |
+| 5 | Attested hardware passkey |
+| 6 | Attested hardware passkey with user verification |
+
+From level 3 on, you can require a **Minimum attestation level** in addition, which is the FIDO
+certification level of the passkey (`min_cert_level` in the API):
+
+| `min_cert_level` | FIDO certification |
+| ---------------- | ------------------ |
+| 0 | None required |
+| 1 | `FIDO_CERTIFIED` |
+| 2 | `FIDO_CERTIFIED_L1` |
+| 3 | `FIDO_CERTIFIED_L1plus` |
+| 4 | `FIDO_CERTIFIED_L2` |
+| 5 | `FIDO_CERTIFIED_L2plus` |
+| 6 | `FIDO_CERTIFIED_L3` |
+| 7 | `FIDO_CERTIFIED_L3plus` |
+
+If an existing session is too weak, the user must log in with a stronger factor. If the account has
+none, the login is rejected.
+
+> [!IMPORTANT]
+> Rauthy only knows the hardware protection and the certification of passkeys that sent an
+> attestation when they were registered. Enable it with `webauthn.optimistic_attestation` or one of
+> the `webauthn.force_passkey_*` options first. Passkeys registered before that must be added again.
+
+The `rauthy` client itself never requires more than a password here, because users must be able to
+reach their account to add a passkey. Use `mfa.admin_force_mfa` to protect the Admin UI.
 
 ### Login
 

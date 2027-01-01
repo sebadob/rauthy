@@ -92,6 +92,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             err_confidential_pkce: "Klient musí být buď důvěrný, nebo mít zapnutou aspoň jednu výzvu PKCE.".into(),
             force_mfa: "Vyžadovat MFA",
             group_login_prefix: "Předpona skupiny pro přihlášení",
+            min_acr: "Minimální síla přihlášení",
+            min_acr_levels: [
+                "Heslo + jednorázový kód, nebo libovolný přístupový klíč",
+                "Libovolný přístupový klíč",
+                "Přístupový klíč s PINem nebo biometrií, nebo hardwarový přístupový klíč s atestací",
+                "Hardwarový přístupový klíč s atestací",
+                "Hardwarový přístupový klíč s atestací a PINem nebo biometrií",
+            ],
+            min_cert_level: "Minimální úroveň atestace",
+            min_cert_level_desc: "Posledních dvou úrovní nebo jakékoli certifikace dosáhnou jen přístupové klíče, které při registraci odeslaly atestaci. Ostatní je nutné po zapnutí atestace v konfiguraci zaregistrovat znovu.".into(),
+            min_cert_level_none: "Certifikace není nutná",
             name: "Název klienta",
             password_flow_mfa_warn: "POZOR: Zároveň je zapnuté 'Vyžadovat MFA' a tok 'password'. Rauthy v tomto toku NEMŮŽE MFA vynutit, protože by porušil OIDC RFC. Pokud MFA striktně vyžadujete, musíte ho ověřit na straně klienta. Použít k tomu můžete claim 'amr'.".into(),
             scim: ClientsScim {

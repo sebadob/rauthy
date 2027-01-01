@@ -161,6 +161,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
         authorize: Authorize {
             busy: "O servidor está ocupado neste momento. Tente novamente dentro de momentos.",
             client_force_mfa: "Este início de sessão exige MFA para garantir uma segurança reforçada.\nPara obter acesso, tem de iniciar sessão na sua conta e adicionar pelo menos uma Passkey".into(),
+            client_stronger_login: "Este início de sessão exige uma Passkey mais segura do que as que utilizou ou registou.\nPara obter acesso, inicie sessão na sua conta e adicione uma Passkey que cumpra os requisitos.".into(),
             client_group_prefix_forbidden: "Falta a atribuição de grupo para este início de sessão",
             consent: Consent {
                 agree: "Concordo com a [transmissão dos meus dados]",

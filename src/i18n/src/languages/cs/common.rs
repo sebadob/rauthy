@@ -161,6 +161,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
         authorize: Authorize {
             busy: "Server je právě vytížený. Zkuste to prosím za chvíli znovu.",
             client_force_mfa: "Toto přihlášení vyžaduje kvůli vyšší bezpečnosti MFA.\nPro přístup se přihlaste ke svému účtu a přidejte aspoň jeden přístupový klíč.".into(),
+            client_stronger_login: "Toto přihlášení vyžaduje silnější přístupový klíč, než jaký jste použili nebo máte zaregistrovaný.\nPro přístup se přihlaste ke svému účtu a přidejte klíč, který požadavky splňuje.".into(),
             client_group_prefix_forbidden: "Pro toto přihlášení nejste zařazeni do potřebné skupiny",
             consent: Consent {
                 agree: "Souhlasím s [předáním svých údajů]",

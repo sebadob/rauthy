@@ -1,4 +1,4 @@
-use crate::acr::Acr;
+use crate::acr::{Acr, Assurance};
 use crate::database::{Cache, DB};
 use crate::entity::clients_dyn::ClientDyn;
 use crate::entity::clients_scim::ClientScim;
@@ -48,22 +48,22 @@ use zeroize::Zeroize;
 pub const SQL_INSERT: &str = r"
 INSERT INTO clients (id, name, enabled, confidential, secret, secret_kid, redirect_uris,
 post_logout_redirect_uris, allowed_origins, flows_enabled, access_token_alg, id_token_alg,
-auth_code_lifetime, access_token_lifetime, scopes, default_scopes, challenge, force_mfa,
-client_uri, contacts, backchannel_logout_uri, restrict_group_prefix, allowed_resources,
-default_aud, created_micros, consent)
+auth_code_lifetime, access_token_lifetime, scopes, default_scopes, challenge, min_acr,
+min_cert_level, client_uri, contacts, backchannel_logout_uri, restrict_group_prefix,
+allowed_resources, default_aud, created_micros, consent)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-$18, $19, $20, $21, $22, $23, $24, $25, $26)";
+$18, $19, $20, $21, $22, $23, $24, $25, $26, $27)";
 
 static SQL_SAVE: &str = r"
 UPDATE clients
 SET name = $1, enabled = $2, confidential = $3, secret = $4, secret_kid = $5, redirect_uris = $6,
     post_logout_redirect_uris = $7, allowed_origins = $8, flows_enabled = $9, access_token_alg = $10,
     id_token_alg = $11, auth_code_lifetime = $12, access_token_lifetime = $13, scopes = $14,
-    default_scopes = $15, challenge = $16, force_mfa= $17, client_uri = $18, contacts = $19,
-    backchannel_logout_uri = $20, restrict_group_prefix = $21, claims = $22,
-    claims_at_root = $23, allowed_resources = $24, default_aud = $25, consent = $26,
-    actor_same_client = $27
-WHERE id = $28";
+    default_scopes = $15, challenge = $16, min_acr = $17, min_cert_level = $18,
+    client_uri = $19, contacts = $20, backchannel_logout_uri = $21, restrict_group_prefix = $22,
+    claims = $23, claims_at_root = $24, allowed_resources = $25, default_aud = $26, consent = $27,
+    actor_same_client = $28
+WHERE id = $29";
 
 /// # OIDC Client
 ///
@@ -94,7 +94,11 @@ pub struct Client {
     pub scopes: String,
     pub default_scopes: String,
     pub challenge: Option<String>,
-    pub force_mfa: bool,
+    /// The minimum `acr` a login must have, 1 - 6. Read it via [`Client::required_assurance`].
+    pub min_acr: i32,
+    /// The minimum FIDO certification level of the passkey a login must use, 0 - 7. 0 does not
+    /// require any.
+    pub min_cert_level: i32,
     pub client_uri: Option<String>,
     pub contacts: Option<String>,
     pub backchannel_logout_uri: Option<String>,
@@ -133,8 +137,8 @@ impl Debug for Client {
             "Client {{ id: {}, name: {:?}, endabled: {}, confidential: {}, secret: <hidden>, \
         redirect_uris: {}, post_logout_redirect_uris: {:?}, allowed_origins: {:?}, \
         flows_enabled: {}, access_token_alg: {}, id_token_alg: {}, auth_code_lifetime: {}, \
-        access_token_lifetime: {}, scopes: {}, default_scopes: {}, challenge: {:?}, force_mfa: {}, \
-        client_uri: {:?}, contacts: {:?}, backchannel_logout_uri: {:?}, restrict_group_prefix: {:?}, \
+        access_token_lifetime: {}, scopes: {}, default_scopes: {}, challenge: {:?}, \
+        min_acr: {}, min_cert_level: {}, client_uri: {:?}, contacts: {:?}, backchannel_logout_uri: {:?}, restrict_group_prefix: {:?}, \
         claims: {:?}, claims_at_root: {}, allowed_resources: {:?}, default_aud: {:?}, \
         created_micros: {:?}, consent: {:?}, actor_same_client: {} }}",
             self.id,
@@ -152,7 +156,8 @@ impl Debug for Client {
             self.scopes,
             self.default_scopes,
             self.challenge,
-            self.force_mfa,
+            self.min_acr,
+            self.min_cert_level,
             self.client_uri,
             self.contacts,
             self.backchannel_logout_uri,
@@ -226,7 +231,8 @@ impl Client {
                         &client.scopes,
                         &client.default_scopes,
                         &client.challenge,
-                        client.force_mfa,
+                        client.min_acr,
+                        client.min_cert_level,
                         &client.client_uri,
                         &client.contacts,
                         &client.backchannel_logout_uri,
@@ -259,7 +265,8 @@ impl Client {
                     &client.scopes,
                     &client.default_scopes,
                     &client.challenge,
-                    &client.force_mfa,
+                    &client.min_acr,
+                    &client.min_cert_level,
                     &client.client_uri,
                     &client.contacts,
                     &client.backchannel_logout_uri,
@@ -322,7 +329,8 @@ VALUES ($1, $2, $3, $4)"
                             &client.scopes,
                             &client.default_scopes,
                             &client.challenge,
-                            client.force_mfa,
+                            client.min_acr,
+                            client.min_cert_level,
                             &client.client_uri,
                             &client.contacts,
                             &client.backchannel_logout_uri,
@@ -369,7 +377,8 @@ VALUES ($1, $2, $3, $4)"
                     &client.scopes,
                     &client.default_scopes,
                     &client.challenge,
-                    &client.force_mfa,
+                    &client.min_acr,
+                    &client.min_cert_level,
                     &client.client_uri,
                     &client.contacts,
                     &client.backchannel_logout_uri,
@@ -646,7 +655,8 @@ SELECT * FROM clients WHERE scopes LIKE $1 OR default_scopes LIKE $1"
                 &self.scopes,
                 &self.default_scopes,
                 &self.challenge,
-                self.force_mfa,
+                self.min_acr,
+                self.min_cert_level,
                 &self.client_uri,
                 contacts,
                 backchannel_logout_uri,
@@ -699,7 +709,8 @@ SELECT * FROM clients WHERE scopes LIKE $1 OR default_scopes LIKE $1"
                 &self.scopes,
                 &self.default_scopes,
                 &self.challenge,
-                &self.force_mfa,
+                &self.min_acr,
+                &self.min_cert_level,
                 &self.client_uri,
                 &contacts,
                 &backchannel_logout_uri,
@@ -753,7 +764,8 @@ SELECT * FROM clients WHERE scopes LIKE $1 OR default_scopes LIKE $1"
                         self.scopes.clone(),
                         self.default_scopes.clone(),
                         self.challenge.clone(),
-                        self.force_mfa,
+                        self.min_acr,
+                        self.min_cert_level,
                         self.client_uri.clone(),
                         contacts,
                         backchannel_logout_uri,
@@ -788,7 +800,8 @@ SELECT * FROM clients WHERE scopes LIKE $1 OR default_scopes LIKE $1"
                     &self.scopes,
                     &self.default_scopes,
                     &self.challenge,
-                    &self.force_mfa,
+                    &self.min_acr,
+                    &self.min_cert_level,
                     &self.client_uri,
                     &contacts,
                     &backchannel_logout_uri,
@@ -1479,28 +1492,31 @@ impl Client {
         }
     }
 
-    /// Validates the User's access to this client depending on the `force_mfa` setting.
-    /// Do this check after a possible password hash to not leak information to unauthenticated
-    /// users!
-    ///
-    /// The "rauthy" client is the exception for this check to makes logging into the account
-    /// possible without MFA. The force MFA for the Rauthy admin UI is done in
-    /// Principal::validate_admin_session() depending on the `ADMIN_FORCE_MFA` config variable.
-    #[inline]
-    pub async fn validate_mfa(&self, user: &User, acr: Option<Acr>) -> Result<(), ErrorResponse> {
-        let force_mfa = self.id != "rauthy" && self.force_mfa;
-        let has_mfa = user.has_webauthn_enabled()
-            || acr.is_some_and(Acr::is_mfa)
-            || user.has_otp_enabled().await;
+    /// Only a passkey can be certified, so a certification level needs a `min_acr` of at least 3.
+    pub fn validate_min_assurance(min_acr: i32, min_cert_level: i32) -> Result<(), ErrorResponse> {
+        if min_cert_level > 0 && min_acr < 3 {
+            return Err(ErrorResponse::new(
+                ErrorResponseType::BadRequest,
+                "`min_cert_level` requires a `min_acr` of at least 3",
+            ));
+        }
+        Ok(())
+    }
 
-        if force_mfa && !has_mfa {
-            trace!("MFA required for this client but the user has none");
-            Err(ErrorResponse::new(
-                ErrorResponseType::MfaRequired,
-                "MFA is required for this client",
-            ))
-        } else {
-            Ok(())
+    /// How strong a login to this client must be. Validate it after a possible password hash to not
+    /// leak information to unauthenticated users!
+    ///
+    /// The "rauthy" client is the exception and never requires anything, to make logging into the
+    /// account possible without MFA. The force MFA for the Rauthy admin UI is done in
+    /// Principal::validate_admin_session() depending on the `ADMIN_FORCE_MFA` config variable.
+    #[must_use]
+    pub fn required_assurance(&self) -> Assurance {
+        if self.id == "rauthy" {
+            return Acr::One.into();
+        }
+        Assurance {
+            acr: Acr::try_from(self.min_acr.clamp(1, 6)).expect("clamped to a valid level"),
+            cert_level: i64::from(self.min_cert_level).into(),
         }
     }
 
@@ -2173,7 +2189,8 @@ impl Client {
             scopes,
             default_scopes,
             challenges,
-            force_mfa: self.force_mfa,
+            min_acr: self.min_acr,
+            min_cert_level: self.min_cert_level,
             client_uri: self.client_uri,
             contacts,
             backchannel_logout_uri: self.backchannel_logout_uri,
@@ -2265,7 +2282,8 @@ impl Client {
             scopes,
             default_scopes,
             challenge: Some("S256".to_string()),
-            force_mfa: vars.force_mfa,
+            min_acr: if vars.force_mfa { 2 } else { 1 },
+            min_cert_level: 0,
             client_uri: value.client_uri,
             contacts: value.contacts.map(|c| c.join(",")),
             backchannel_logout_uri: None,
@@ -2312,7 +2330,8 @@ impl Default for Client {
             scopes: "openid,email,profile,groups".to_string(),
             default_scopes: "openid".to_string(),
             challenge: Some("S256".to_string()),
-            force_mfa: false,
+            min_acr: 1,
+            min_cert_level: 0,
             client_uri: None,
             contacts: None,
             backchannel_logout_uri: None,
@@ -2392,7 +2411,8 @@ impl Client {
         self.access_token_lifetime = current.access_token_lifetime;
         self.scopes = current.scopes;
         self.default_scopes = current.default_scopes;
-        self.force_mfa = current.force_mfa;
+        self.min_acr = current.min_acr;
+        self.min_cert_level = current.min_cert_level;
         self.restrict_group_prefix = current.restrict_group_prefix;
         self.claims = current.claims;
         self.claims_at_root = current.claims_at_root;
@@ -2544,7 +2564,8 @@ impl Client {
             scopes,
             default_scopes,
             challenge: (!confidential).then_some("S256".to_string()),
-            force_mfa: false,
+            min_acr: 1,
+            min_cert_level: 0,
             client_uri: req.client_uri,
             contacts: req.contacts.map(|c| c.join(",")).filter(|c| !c.is_empty()),
             ..Default::default()
@@ -3084,7 +3105,8 @@ VALUES ('j_c1', 'u1', 2), ('j_c2', 'u1', 2),
             scopes: "openid,email,profile,groups".to_string(),
             default_scopes: "openid,email,profile,groups".to_string(),
             challenge: Some("S256,plain".to_string()),
-            force_mfa: false,
+            min_acr: 1,
+            min_cert_level: 0,
             client_uri: Some("http://localhost:1337".to_string()),
             contacts: Some("batman@localhost.de,@alfred:matrix.org".to_string()),
             backchannel_logout_uri: None,
@@ -3616,7 +3638,8 @@ VALUES ('j_c1', 'u1', 2), ('j_c2', 'u1', 2),
             scopes: "openid".to_string(),
             default_scopes: "openid".to_string(),
             challenge: Some("S256".to_string()),
-            force_mfa: false,
+            min_acr: 1,
+            min_cert_level: 0,
             client_uri: None,
             contacts: None,
             backchannel_logout_uri: None,
@@ -3947,7 +3970,8 @@ VALUES ('j_c1', 'u1', 2), ('j_c2', 'u1', 2),
             scopes: "openid,custom".to_string(),
             default_scopes: "openid,custom".to_string(),
             challenge: Some("plain,S256".to_string()),
-            force_mfa: true,
+            min_acr: 5,
+            min_cert_level: 4,
             client_uri: None,
             contacts: None,
             backchannel_logout_uri: None,
@@ -4003,7 +4027,8 @@ VALUES ('j_c1', 'u1', 2), ('j_c2', 'u1', 2),
         );
         assert_eq!(new_client.scopes, current.scopes);
         assert_eq!(new_client.default_scopes, current.default_scopes);
-        assert_eq!(new_client.force_mfa, current.force_mfa);
+        assert_eq!(new_client.min_acr, current.min_acr);
+        assert_eq!(new_client.min_cert_level, current.min_cert_level);
         assert_eq!(
             new_client.restrict_group_prefix,
             current.restrict_group_prefix

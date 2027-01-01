@@ -797,7 +797,8 @@ async fn test_authorization_code_flow() -> Result<(), Box<dyn Error>> {
             "profile".to_string(), // needed for user picture tests later on
         ],
         challenges: None,
-        force_mfa: false,
+        min_acr: 1,
+        min_cert_level: None,
         client_uri: None,
         contacts: None,
         backchannel_logout_uri: Some(init_client_bcl_uri()),

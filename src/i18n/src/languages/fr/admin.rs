@@ -92,6 +92,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             err_confidential_pkce: "Le client doit être confidentiel ou avoir au moins un défi PKCE activé.".into(),
             force_mfa: "Forcer l'authentification multifacteur",
             group_login_prefix: "Préfixe du groupe de connexion",
+            min_acr: "Niveau minimal de connexion",
+            min_acr_levels: [
+                "Mot de passe + code à usage unique, ou toute clé d'accès",
+                "Toute clé d'accès",
+                "Clé d'accès avec code PIN ou biométrie, ou clé d'accès matérielle attestée",
+                "Clé d'accès matérielle attestée",
+                "Clé d'accès matérielle attestée avec code PIN ou biométrie",
+            ],
+            min_cert_level: "Niveau minimal d'attestation",
+            min_cert_level_desc: "Seules les clés d'accès ayant envoyé une attestation lors de leur enregistrement atteignent les deux derniers niveaux ou une certification. Les autres doivent être enregistrées à nouveau après l'activation de l'attestation dans la configuration.".into(),
+            min_cert_level_none: "Aucune certification requise",
             name: "Nom du client",
             password_flow_mfa_warn: "ATTENTION : « Forcer l'authentification multifacteur » et le flux « password » sont activés en même temps. Rauthy ne peut PAS imposer la MFA via ce flux d'authentification, car cela enfreindrait la RFC OIDC. Si la MFA est strictement requise, vous devez donc la valider côté client. Vous pouvez utiliser le claim « amr » pour cela.".into(),
             scim: ClientsScim {

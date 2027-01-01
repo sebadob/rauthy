@@ -92,6 +92,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             err_confidential_pkce: "El Client debe ser confidencial o tener al menos un PKCE challenge activado.".into(),
             force_mfa: "Forzar MFA",
             group_login_prefix: "Prefijo de grupo para el inicio de sesión",
+            min_acr: "Seguridad mínima del inicio de sesión",
+            min_acr_levels: [
+                "Contraseña + código de un solo uso, o cualquier Passkey",
+                "Cualquier Passkey",
+                "Passkey con PIN o biometría, o Passkey de hardware con atestación",
+                "Passkey de hardware con atestación",
+                "Passkey de hardware con atestación y PIN o biometría",
+            ],
+            min_cert_level: "Nivel mínimo de atestación",
+            min_cert_level_desc: "Solo las Passkeys que enviaron una atestación al registrarse alcanzan los dos últimos niveles o alguna certificación. Las demás deben registrarse de nuevo después de activar la atestación en la configuración.".into(),
+            min_cert_level_none: "No se requiere certificación",
             name: "Nombre del Client",
             password_flow_mfa_warn: "ATENCIÓN: 'Forzar MFA' y el flow 'password' están activados al mismo tiempo. Rauthy NO puede exigir MFA mediante este flow de autenticación, porque infringiría el RFC de OIDC. Esto significa que, si necesita MFA de forma estricta, debe validarla en el lado del Client. Para ello, puede usar la claim 'amr'.".into(),
             scim: ClientsScim {

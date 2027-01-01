@@ -136,8 +136,10 @@
                 consentLost = true;
             }
         } else if (res.status === 406) {
-            // 406 -> client forces MFA while the user has none
-            error = t.authorize.clientForceMfa;
+            // 406 -> client forces MFA while the user has none, or none that is strong enough
+            error = res.error?.message.includes('stronger login')
+                ? t.authorize.clientStrongerLogin
+                : t.authorize.clientForceMfa;
             clientMfaForce = true;
         } else {
             error = `HTTP ${res.status}: ${res.error?.message}`;
@@ -162,7 +164,7 @@
     }
 
     function onMfaError(err: string) {
-        error = err;
+        error = err.includes('stronger login') ? t.authorize.clientStrongerLogin : err;
         mfaPurpose = undefined;
         mfaKind = undefined;
     }

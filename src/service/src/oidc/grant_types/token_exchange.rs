@@ -304,7 +304,7 @@ pub async fn grant_type_token_exchange(
         user.check_enabled()?;
         user.check_expired()?;
         client.validate_user_groups(user)?;
-        // We do not validate any `force_mfa` setting here. This is
+        // We do not validate any `min_acr` setting here. This is
         // 1. impossible, since we just cannot verify it at this stage anyway
         // 2. not necessary at all, since the token exchange is guarded by admin-configured resource
         //    access and validation. If we would require MFA here (which we don't know anyway), it

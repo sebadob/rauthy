@@ -161,6 +161,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
         authorize: Authorize {
             busy: "Serveren er opptatt akkurat nå. Prøv igjen om et øyeblikk.",
             client_force_mfa: "Denne påloggingen krever MFA for økt sikkerhet. For å få tilgang, må du logge inn på kontoen din og legge til minst én passkey.".into(),
+            client_stronger_login: "Denne påloggingen krever en sterkere passkey enn de du har brukt eller registrert. For å få tilgang, må du logge inn på kontoen din og legge til en passkey som oppfyller kravene.".into(),
             client_group_prefix_forbidden: "Manglende gruppetilhørighet for denne påloggingen",
             consent: Consent {
                 agree: "Jeg samtykker til [overføring av mine data]",

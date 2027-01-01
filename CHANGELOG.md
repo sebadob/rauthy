@@ -153,6 +153,27 @@ Rauthy validates all formats now and does not start with an invalid one.
 
 [#2164](https://github.com/sebadob/rauthy/pull/2164)
 
+#### Minimum `acr` and Attestation Level for Clients
+
+The `force_mfa` flag of clients was replaced by `min_acr`, the minimum `acr` a login must reach. In
+addition, `min_cert_level` can require a FIDO certification level for the used passkey. The Admin UI
+keeps the **Force MFA** checkbox and shows a selector for both when it is enabled.
+
+Existing clients are migrated automatically. `force_mfa = true` becomes `min_acr = 2`, everything
+else `min_acr = 1`. You need to take action if you
+
+- use the API to modify clients: replace `force_mfa` in `PUT /clients/{id}` with `min_acr`,
+- bootstrap clients from a JSON file: replace `force_mfa` with `min_acr` as well. It is mandatory,
+  so that an old file is rejected instead of silently disabling MFA.
+
+`ephemeral_clients.force_mfa` still exists and maps to `min_acr = 2`.
+
+The requirement is now checked against the login itself. Before, it was enough if the account had
+any MFA method, even if the existing session was created without it. Such a session now needs to
+step up with a stronger factor, which includes the `forward_auth` endpoints.
+
+[#2184](https://github.com/sebadob/rauthy/pull/2184)
+
 ### Changes
 
 #### Scoped Device Entity API Keys
