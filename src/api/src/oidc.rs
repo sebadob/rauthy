@@ -1389,8 +1389,10 @@ pub async fn get_session_xsrf(principal: ReqPrincipal) -> Result<HttpResponse, E
 pub async fn post_token(
     req: HttpRequest,
     browser_id: BrowserId,
-    Form(payload): Form<TokenRequest>,
+    Form(mut payload): Form<TokenRequest>,
 ) -> Result<HttpResponse, ErrorResponse> {
+    // RFC 6749 section 3.2 treats parameters sent without a value as omitted.
+    payload.client_secret = payload.client_secret.filter(|secret| !secret.is_empty());
     payload.validate()?;
 
     let ip = real_ip_from_req(&req)?;
