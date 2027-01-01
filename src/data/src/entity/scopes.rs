@@ -8,7 +8,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::scopes::{ScopeRequest, ScopeResponse};
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_CLIENTS, IDX_SCOPES};
 use rauthy_common::is_hiqlite;
-use rauthy_common::utils::{csv_rename, new_store_id};
+use rauthy_common::utils::{csv_rename, new_store_id, non_empty};
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
@@ -53,7 +53,8 @@ impl Scope {
         Ok(())
     }
 
-    pub async fn create(scope_req: ScopeRequest) -> Result<Self, ErrorResponse> {
+    pub async fn create(mut scope_req: ScopeRequest) -> Result<Self, ErrorResponse> {
+        scope_req.scope = non_empty(&scope_req.scope)?.to_string();
         // check for already existing scope
         let mut scopes = Scope::find_all().await?;
         for s in &scopes {
@@ -251,7 +252,8 @@ VALUES ($1, $2, $3, $4, $5)"
             .collect::<Vec<_>>())
     }
 
-    pub async fn update(id: &str, scope_req: ScopeRequest) -> Result<Self, ErrorResponse> {
+    pub async fn update(id: &str, mut scope_req: ScopeRequest) -> Result<Self, ErrorResponse> {
+        scope_req.scope = non_empty(&scope_req.scope)?.to_string();
         let scope = Scope::find(id).await?;
         if scope.name == "openid" {
             return Err(ErrorResponse::new(

@@ -25,7 +25,7 @@ async fn test_groups() -> Result<(), Box<dyn Error>> {
 
     // add a group
     let new_group = GroupRequest {
-        group: name.clone(),
+        group: format!("  {name}  "),
         meta: None,
     };
     let res = reqwest::Client::new()
@@ -49,7 +49,7 @@ async fn test_groups() -> Result<(), Box<dyn Error>> {
             preferred_username: None,
             language: Language::En,
             roles: vec!["user".to_string()],
-            groups: Some(vec![name.clone()]),
+            groups: Some(vec![format!("  {name}  ")]),
             user_expires: None,
             tz: None,
         })
@@ -77,7 +77,7 @@ async fn test_groups() -> Result<(), Box<dyn Error>> {
 
     // modify the group
     let upd_group = GroupRequest {
-        group: name_upd.clone(),
+        group: format!("  {name_upd}  "),
         meta: None,
     };
     let url_name = format!("{}/{}", url, group.id);
@@ -88,7 +88,7 @@ async fn test_groups() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     let upd_grp = expect_status_json!(res, 200, Group);
-    assert_eq!(upd_group.group, upd_grp.name);
+    assert_eq!(name_upd, upd_grp.name);
 
     // the user must have the renamed group, not lose it
     let url_user = format!("{}/{}", url_users, user.id);
@@ -199,6 +199,22 @@ async fn test_groups() -> Result<(), Box<dyn Error>> {
         !ids.contains(&group.id.as_str()) && !ids.contains(&sub_group.id.as_str()),
         "a group this test created was not deleted"
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_group_name_cannot_be_blank() -> Result<(), Box<dyn Error>> {
+    let res = reqwest::Client::new()
+        .post(format!("{}/groups", get_backend_url()))
+        .headers(get_auth_headers().await?)
+        .json(&GroupRequest {
+            group: "  ".to_string(),
+            meta: None,
+        })
+        .send()
+        .await?;
+    expect_status!(res, 400);
 
     Ok(())
 }

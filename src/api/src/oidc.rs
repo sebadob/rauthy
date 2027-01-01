@@ -948,17 +948,11 @@ pub async fn post_device_auth(
     }
 
     let scopes = if let Some(scopes) = payload.scope {
-        let iter = scopes.split(' ').collect::<Vec<&str>>();
-        for scope in iter {
-            if !client.scopes.contains(scope) {
-                return HttpResponse::BadRequest().json(OAuth2ErrorResponse {
-                    error: OAuth2ErrorTypeResponse::InvalidScope,
-                    error_description: Some(Cow::from(format!(
-                        "Allowed scopes: {}",
-                        client.scopes
-                    ))),
-                });
-            }
+        if !client.is_scope_request_allowed(scopes.split(' ')) {
+            return HttpResponse::BadRequest().json(OAuth2ErrorResponse {
+                error: OAuth2ErrorTypeResponse::InvalidScope,
+                error_description: Some(Cow::from(format!("Allowed scopes: {}", client.scopes))),
+            });
         }
         Some(scopes)
     } else {
