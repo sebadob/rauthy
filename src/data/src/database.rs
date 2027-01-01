@@ -698,6 +698,27 @@ pub(crate) async fn pg_test_conn(pool: &deadpool_postgres::Pool, schema: &str) -
     cl
 }
 
+/// Sets the database type to Postgres and connects `DB::pg()` to a fresh schema from
+/// [`pg_test_pool`], for tests that call functions which take their connection from there. Only
+/// once per process. Drop the returned schema at the end of the test.
+#[cfg(test)]
+pub(crate) async fn init_test_postgres(prefix: &str) -> String {
+    use deadpool_postgres::{Config, Runtime};
+
+    let (_, schema) = pg_test_pool(prefix).await;
+    let cfg = Config {
+        url: env::var("RAUTHY_TEST_PG_URL").ok(),
+        options: Some(format!("-c search_path={schema}")),
+        ..Default::default()
+    };
+    let pool = cfg.create_pool(Some(Runtime::Tokio1), NoTls).unwrap();
+    assert!(PG_POOL.set(pool).is_ok(), "Postgres is already connected");
+    rauthy_common::DB_TYPE
+        .set(rauthy_common::DbType::Postgres)
+        .expect("the database type is already set");
+    schema
+}
+
 /// Starts a single hiqlite node with all migrations for the tests of this crate, once per test
 /// binary, and sets the database type to hiqlite. The node runs on a runtime of its own, so that
 /// it outlives the runtime of the test that started it.

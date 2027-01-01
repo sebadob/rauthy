@@ -39,6 +39,7 @@ mod pwd_reset;
 mod refresh_session_logout;
 mod resource_indicators;
 mod roles;
+mod scim;
 mod scopes;
 mod token_exchange;
 mod totp;

@@ -257,6 +257,10 @@ picked up without a restart. Upstream auth providers never use such a credential
 - When switching between light and dark mode, buttons, links and inputs briefly kept the old
   colors. They now change at the same time as the page background.
   [#2163](https://github.com/sebadob/rauthy/pull/2163)
+- With Postgres, saving the SCIM config of a client did not sync the existing users, and a failed SCIM
+  update was never saved for a retry, because both queries returned an error. Hiqlite was not
+  affected.
+  [#2182](https://github.com/sebadob/rauthy/pull/2182)
 
 #### Custom `/metrics` Endpoint
 
