@@ -14,7 +14,7 @@ use image::imageops::FilterType;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::new_store_id;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Cursor};
@@ -108,7 +108,7 @@ impl UserPicture {
         content_type: String,
         storage: PictureStorage,
         data: Option<Vec<u8>>,
-    ) -> Result<String, ErrorResponse> {
+    ) -> Result<String, Error> {
         let id = new_store_id();
         let sql = sql!(
             r"
@@ -128,7 +128,7 @@ VALUES ($1, $2, $3, $4)"
     }
 
     /// Deletes the UserPicture in the DB - does NOT delete the file on the storage.
-    async fn delete(id: String) -> Result<(), ErrorResponse> {
+    async fn delete(id: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM pictures WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
@@ -139,7 +139,7 @@ VALUES ($1, $2, $3, $4)"
         Ok(())
     }
 
-    async fn find(id: String) -> Result<Self, ErrorResponse> {
+    async fn find(id: String) -> Result<Self, Error> {
         let sql = sql_map!(UserPicture, "SELECT * FROM pictures WHERE id = $1");
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -178,17 +178,14 @@ impl UserPicture {
     pub async fn upload(
         user_id: String,
         mut payload: actix_multipart::Multipart,
-    ) -> Result<HttpResponse, ErrorResponse> {
+    ) -> Result<HttpResponse, Error> {
         let mut user = User::find(user_id).await?;
 
         // read image data into memory (actix web limits max body size)
         let mut field = match payload.next().await {
             Some(part) => part?,
             None => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "picture payload is missing",
-                ));
+                return Err(Error::bad_request("picture payload is missing"));
             }
         };
         let mut is_img = false;
@@ -204,8 +201,7 @@ impl UserPicture {
                         "image/webp"
                     }
                     _ => {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::BadRequest,
+                        return Err(Error::bad_request(
                             "invalid content_type, expected one of: image/svg+xml, \
                             image/jpeg, image/png, image/webp",
                         ));
@@ -213,10 +209,7 @@ impl UserPicture {
                 }
             }
             None => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "content_type is missing",
-                ));
+                return Err(Error::bad_request("content_type is missing"));
             }
         };
 
@@ -226,10 +219,7 @@ impl UserPicture {
             buf.extend(bytes);
         }
         if buf.is_empty() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "picture payload is empty",
-            ));
+            return Err(Error::bad_request("picture payload is empty"));
         }
 
         // make sure to parse, reduce in size, and convert image
@@ -244,7 +234,7 @@ impl UserPicture {
                 // most of these pictures end up somewhere between 25 and 35kB
                 let mut out = Cursor::new(Vec::with_capacity(32 * 1024));
                 img.write_to(&mut out, ImageFormat::WebP)?;
-                Ok::<_, ErrorResponse>(out.into_inner())
+                Ok::<_, Error>(out.into_inner())
             } else {
                 Logo::sanitize_svg(&mut buf)
             }
@@ -276,10 +266,7 @@ impl UserPicture {
                 id
             }
             PictureStorage::Disabled => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "user picture upload is disabled",
-                ));
+                return Err(Error::bad_request("user picture upload is disabled"));
             }
         };
 
@@ -295,14 +282,11 @@ impl UserPicture {
         Ok(HttpResponse::Ok().body(new_id))
     }
 
-    pub async fn remove(id: String, user_id: String) -> Result<(), ErrorResponse> {
+    pub async fn remove(id: String, user_id: String) -> Result<(), Error> {
         let mut user = User::find(user_id).await?;
         if let Some(picture_id) = user.picture_id.as_deref() {
             if id != picture_id {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "invalid picture_id for this user",
-                ));
+                return Err(Error::bad_request("invalid picture_id for this user"));
             }
             Self::delete_with_data(id).await?;
 
@@ -315,7 +299,7 @@ impl UserPicture {
     /// Deletes the picture `id` and its data in the storage, without touching the user it
     /// belongs to. A failure to remove the data from a file or S3, or an unknown storage, is only
     /// logged: the row is deleted either way.
-    pub(crate) async fn delete_with_data(id: String) -> Result<(), ErrorResponse> {
+    pub(crate) async fn delete_with_data(id: String) -> Result<(), Error> {
         let slf = Self::find(id).await?;
         Self::delete_with_data_by(slf, Self::delete).await
     }
@@ -323,8 +307,8 @@ impl UserPicture {
     /// `delete_with_data` for a found picture, with the delete of its row passed in.
     async fn delete_with_data_by(
         slf: Self,
-        delete_row: impl AsyncFnOnce(String) -> Result<(), ErrorResponse>,
-    ) -> Result<(), ErrorResponse> {
+        delete_row: impl AsyncFnOnce(String) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         match PictureStorage::from(slf.storage.as_str()) {
             PictureStorage::DB => {
                 // no additional data exists
@@ -364,7 +348,7 @@ impl UserPicture {
     pub async fn download(
         id: String,
         cors_origin: Option<(HeaderName, HeaderValue)>,
-    ) -> Result<HttpResponse, ErrorResponse> {
+    ) -> Result<HttpResponse, Error> {
         let slf = Self::find(id).await?;
 
         let mut resp = HttpResponseBuilder::new(StatusCode::OK);
@@ -384,10 +368,7 @@ impl UserPicture {
                     Ok(resp.body(data))
                 } else {
                     error!("PictureStorage::DB but `data` is NULL: {slf:?}");
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::Internal,
-                        "invalid storage type",
-                    ))
+                    Err(Error::internal("invalid storage type"))
                 }
             }
             PictureStorage::File => {
@@ -407,16 +388,13 @@ impl UserPicture {
                     storage = slf.storage,
                     "Unknown or disabled storage for user picture"
                 );
-                Err(ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    "invalid storage type",
-                ))
+                Err(Error::internal("invalid storage type"))
             }
         }
     }
 
     /// Tests the Picture configuration. Should be executed at application startup.
-    pub async fn test_config() -> Result<(), ErrorResponse> {
+    pub async fn test_config() -> Result<(), Error> {
         match *PICTURE_STORAGE_TYPE {
             PictureStorage::DB => {
                 info!("Using Database as User Picture Storage");
@@ -459,6 +437,7 @@ impl UserPicture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rauthy_error::ErrorResponseType;
     use std::cell::RefCell;
 
     fn picture(storage: &str) -> UserPicture {
@@ -490,7 +469,7 @@ mod tests {
     #[tokio::test]
     async fn test_delete_with_data_row_error() {
         let err = UserPicture::delete_with_data_by(picture("bogus"), async |_| {
-            Err(ErrorResponse::new(ErrorResponseType::Database, "down"))
+            Err(Error::database("down"))
         })
         .await
         .unwrap_err();

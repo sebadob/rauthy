@@ -1,4 +1,4 @@
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::str::FromStr;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -11,7 +11,7 @@ pub enum LogLevelAccess {
 }
 
 impl FromStr for LogLevelAccess {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
@@ -20,10 +20,7 @@ impl FromStr for LogLevelAccess {
             "basic" => Ok(Self::Basic),
             "modifying" => Ok(Self::Modifying),
             "off" => Ok(Self::Off),
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Cannot parse LogLevelAccess",
-            )),
+            _ => Err(Error::bad_request("Cannot parse LogLevelAccess")),
         }
     }
 }

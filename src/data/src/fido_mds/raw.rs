@@ -15,7 +15,7 @@ use crate::fido_mds::mds_entry::MdsEntry;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use rauthy_common::utils::{base64_decode, base64_url_no_pad_decode};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use webauthn_rs::prelude::Uuid;
@@ -69,29 +69,21 @@ fn is_terminal_bad(status: &str) -> bool {
 }
 
 /// The `nextUpdate` field is a plain `YYYY-MM-DD` date, taken at midnight UTC.
-fn next_update_ts(date: &str) -> Result<i64, ErrorResponse> {
+fn next_update_ts(date: &str) -> Result<i64, Error> {
     Date::strptime("%Y-%m-%d", date)
         .and_then(|d| d.to_zoned_datetime(TimeZone::UTC))
         .map(|dt| dt.timestamp().as_second())
-        .map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("Invalid FIDO MDS nextUpdate {date:?}: {err}"),
-            )
-        })
+        .map_err(|err| Error::bad_request(format!("Invalid FIDO MDS nextUpdate {date:?}: {err}")))
 }
 
-pub(super) fn transform(jwt: &str) -> Result<MdsDataset, ErrorResponse> {
-    let payload_b64 = jwt.split('.').nth(1).ok_or_else(|| {
-        ErrorResponse::new(ErrorResponseType::BadRequest, "FIDO MDS blob is not a JWT")
-    })?;
+pub(super) fn transform(jwt: &str) -> Result<MdsDataset, Error> {
+    let payload_b64 = jwt
+        .split('.')
+        .nth(1)
+        .ok_or_else(|| Error::bad_request("FIDO MDS blob is not a JWT"))?;
     let payload = base64_url_no_pad_decode(payload_b64)?;
-    let blob: RawBlob = serde_json::from_slice(&payload).map_err(|err| {
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Error parsing FIDO MDS payload: {err}"),
-        )
-    })?;
+    let blob: RawBlob = serde_json::from_slice(&payload)
+        .map_err(|err| Error::bad_request(format!("Error parsing FIDO MDS payload: {err}")))?;
 
     // deduplicate certs across all entries, keyed by their DER hash; BTreeMap keeps the output
     // deterministic so a regeneration from the same blob produces a byte-identical asset

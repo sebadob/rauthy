@@ -9,7 +9,7 @@ use rauthy_common::regex::{
     RE_RESOURCE_OR_EMPTY, RE_STREET, RE_URI, RE_USER_NAME,
 };
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::net::IpAddr;
@@ -259,16 +259,13 @@ pub enum UserAttrConfigTyp {
 }
 
 impl FromStr for UserAttrConfigTyp {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = match s {
             "email" => Self::Email,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "invalid value for UserAttrConfigTyp",
-                ));
+                return Err(Error::bad_request("invalid value for UserAttrConfigTyp"));
             }
         };
         Ok(slf)
@@ -485,16 +482,13 @@ impl Display for OtpKind {
 }
 
 impl FromStr for OtpKind {
-    type Err = ErrorResponse;
+    type Err = Error;
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "email" => Ok(Self::Email),
             "phone" => Ok(Self::Phone),
             "time" => Ok(Self::Time),
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Cannot parse OtpKind",
-            )),
+            _ => Err(Error::bad_request("Cannot parse OtpKind")),
         }
     }
 }

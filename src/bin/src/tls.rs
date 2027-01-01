@@ -1,7 +1,7 @@
 use rauthy_data::entity::ca_self_signed::SelfSignedCA;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_data::shutdown;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use rauthy_metrics::{TLS_CERT_LDAP_METADATA, TLS_CERT_METADATA};
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,7 +98,7 @@ async fn check_generate_tls() {
     });
 }
 
-async fn create_end_entity() -> Result<OffsetDateTime, ErrorResponse> {
+async fn create_end_entity() -> Result<OffsetDateTime, Error> {
     let ca = SelfSignedCA::find_or_generate_new().await?;
     let end_entity = ca.create_end_entity().await?;
 

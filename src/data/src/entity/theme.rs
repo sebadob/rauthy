@@ -6,7 +6,7 @@ use rauthy_common::compression::{compress_br, compress_gzip};
 use rauthy_common::constants::BUILD_TIME;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use tracing::error;
@@ -104,7 +104,7 @@ impl From<ThemeCssFull> for ThemeRequestResponse {
 // CRUD
 impl ThemeCssFull {
     /// Returns either the custom theme for a client, if it exists, and the default on any error.
-    pub async fn find_with_default(client_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_with_default(client_id: String) -> Result<Self, Error> {
         if let Some(slf) = DB::hql().get(Cache::ThemeTs, &client_id).await? {
             return Ok(slf);
         }
@@ -126,7 +126,7 @@ impl ThemeCssFull {
 
     /// Returns either the custom theme for a client, if it exists, or tries to find the `rauthy`
     /// theme as a fallback. If both values don't exist, returns default values.
-    pub async fn find_with_fallback(client_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_with_fallback(client_id: String) -> Result<Self, Error> {
         let is_rauthy = client_id == "rauthy";
 
         let sql = sql_map!(ThemeCssFull, "SELECT * FROM themes WHERE client_id = $1");
@@ -157,7 +157,7 @@ impl ThemeCssFull {
 
     /// Returns the CSS variables for the light theme to be inserted directly into
     /// an E-Mail `body { }` CSS.
-    pub async fn find_theme_variables_email() -> Result<String, ErrorResponse> {
+    pub async fn find_theme_variables_email() -> Result<String, Error> {
         if let Some(bytes) = DB::hql()
             .get_bytes(Cache::Html, CACHE_KEY_EMAIL_CSS)
             .await?
@@ -186,18 +186,18 @@ impl ThemeCssFull {
     /// Returns `last_update` for the given `client_id`s Theme CSS. If no custom theme exists,
     /// the latest TS for the `Rauthy` theme is returned.
     #[inline(always)]
-    pub async fn find_theme_ts(client_id: String) -> Result<i64, ErrorResponse> {
+    pub async fn find_theme_ts(client_id: String) -> Result<i64, Error> {
         Ok(Self::find_with_default(client_id).await?.last_update)
     }
 
     #[inline(always)]
-    pub async fn find_theme_ts_rauthy() -> Result<i64, ErrorResponse> {
+    pub async fn find_theme_ts_rauthy() -> Result<i64, Error> {
         Ok(Self::find_with_default("rauthy".to_string())
             .await?
             .last_update)
     }
 
-    pub async fn delete(client_id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(client_id: String) -> Result<(), Error> {
         let id = client_id.clone();
         let sql = sql!("DELETE FROM themes WHERE client_id = $1");
 
@@ -218,7 +218,7 @@ impl ThemeCssFull {
         light: ThemeCss,
         dark: ThemeCss,
         border_radius: String,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let id = client_id.clone();
         let now = Timestamp::now().as_second();
         let light = light.as_bytes();
@@ -273,13 +273,13 @@ impl ThemeCssFull {
         format!("{client_id}_theme_gzip")
     }
 
-    pub async fn plain(client_id: String) -> Result<String, ErrorResponse> {
+    pub async fn plain(client_id: String) -> Result<String, Error> {
         let slf = Self::find_with_fallback(client_id).await?;
         let res = slf.as_css()?;
         Ok(res)
     }
 
-    pub async fn br(client_id: &str) -> Result<Vec<u8>, ErrorResponse> {
+    pub async fn br(client_id: &str) -> Result<Vec<u8>, Error> {
         if let Some(bytes) = DB::hql()
             .get_bytes(Cache::Html, Self::cache_key_br(client_id))
             .await?
@@ -301,7 +301,7 @@ impl ThemeCssFull {
         Ok(compressed)
     }
 
-    pub async fn gzip(client_id: &str) -> Result<Vec<u8>, ErrorResponse> {
+    pub async fn gzip(client_id: &str) -> Result<Vec<u8>, Error> {
         if let Some(bytes) = DB::hql()
             .get_bytes(Cache::Html, Self::cache_key_gzip(client_id))
             .await?
@@ -323,7 +323,7 @@ impl ThemeCssFull {
         Ok(compressed)
     }
 
-    pub fn as_css(&self) -> Result<String, ErrorResponse> {
+    pub fn as_css(&self) -> Result<String, Error> {
         let mut s = String::with_capacity(1100);
 
         write!(s, "body{{")?;
@@ -349,7 +349,7 @@ impl ThemeCssFull {
     }
 
     #[inline]
-    pub fn as_css_light(&self) -> Result<String, ErrorResponse> {
+    pub fn as_css_light(&self) -> Result<String, Error> {
         let mut s = String::with_capacity(280);
 
         write!(s, "body{{")?;
@@ -422,7 +422,7 @@ impl ThemeCss {
     /// Saturation and lightness must be written with an explicit `%`. Unitless values
     /// are CSS Color 4 only, and browsers without it drop the whole declaration,
     /// leaving elements styled with `hsl(var(--action))` without a background.
-    pub fn append_css(&self, s: &mut String) -> Result<(), ErrorResponse> {
+    pub fn append_css(&self, s: &mut String) -> Result<(), Error> {
         write!(
             s,
             "--text:{} {}% {}%;",

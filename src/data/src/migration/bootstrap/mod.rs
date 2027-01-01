@@ -2,7 +2,7 @@ use crate::database::DB;
 use crate::entity::jwk::Jwk;
 use hiqlite::macros::params;
 use rauthy_common::is_hiqlite;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tracing::{debug, info};
 
 mod api_key;
@@ -59,7 +59,7 @@ macro_rules! bootstrap_data {
 
 pub(crate) use bootstrap_data;
 
-pub async fn purge_expired_generated_secrets() -> Result<(), ErrorResponse> {
+pub async fn purge_expired_generated_secrets() -> Result<(), Error> {
     let path = &crate::rauthy_config::RauthyConfig::get()
         .vars
         .bootstrap
@@ -69,7 +69,7 @@ pub async fn purge_expired_generated_secrets() -> Result<(), ErrorResponse> {
 }
 
 /// Initializes an empty production database for a new deployment
-pub async fn migrate_init_prod() -> Result<(), ErrorResponse> {
+pub async fn migrate_init_prod() -> Result<(), Error> {
     // check if the database is un-initialized by looking at the jwks table, which should be empty
     let sql = "SELECT * FROM JWKS";
     let jwks: Vec<Jwk> = if is_hiqlite() {
@@ -127,7 +127,7 @@ pub async fn migrate_init_prod() -> Result<(), ErrorResponse> {
 /// Re-applies the bootstrap groups, roles, scopes and clients against an already initialized
 /// database. Missing entries are created, changed ones updated. Entries listed in `managed.json`
 /// that are gone from their data file are deleted afterward.
-async fn reconcile() -> Result<(), ErrorResponse> {
+async fn reconcile() -> Result<(), Error> {
     info!("Reconciling bootstrap data");
 
     // Parse and validate all files before the first write. References between them (client ->
@@ -170,18 +170,18 @@ fn find_existing_entry<'a, T>(
 
 // We want to be able to call this during DEV as well to always be sure that it works.
 #[cold]
-pub async fn bootstrap_additional_data() -> Result<(), ErrorResponse> {
+pub async fn bootstrap_additional_data() -> Result<(), Error> {
     validate_additional_data().await?;
     bootstrap_additional_data_validated().await
 }
 
 /// Checks the bootstrap data that cannot be validated by `bootstrap_data!` alone, before
 /// anything is written.
-async fn validate_additional_data() -> Result<(), ErrorResponse> {
+async fn validate_additional_data() -> Result<(), Error> {
     clients::validate().await
 }
 
-async fn bootstrap_additional_data_validated() -> Result<(), ErrorResponse> {
+async fn bootstrap_additional_data_validated() -> Result<(), Error> {
     debug!("Bootstrapping additional data");
 
     api_key::bootstrap().await?;

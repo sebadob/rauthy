@@ -20,7 +20,7 @@ use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::entity::users::User;
 use rauthy_data::html::HtmlCached;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_jwt::claims::JwtIdClaims;
 use rauthy_jwt::token::JwtToken;
 use std::borrow::Cow;
@@ -34,10 +34,7 @@ use tracing::{debug, error, info};
 const LOGOUT_TOKEN_CLOCK_SKEW: Duration = Duration::from_mins(10);
 
 /// Returns the Logout HTML Page for [GET /oidc/logout](crate::handlers::get_logout)
-pub async fn get_logout_html(
-    req: HttpRequest,
-    session: Session,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_logout_html(req: HttpRequest, session: Session) -> Result<HttpResponse, Error> {
     let theme_ts = ThemeCssFull::find_theme_ts_rauthy().await?;
     HtmlCached::Logout(session.csrf_token)
         .handle(req, theme_ts, false)
@@ -49,7 +46,7 @@ pub async fn post_logout_handle(
     req: HttpRequest,
     params: LogoutRequest,
     session: Option<Session>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let is_backchannel = params.logout_token.is_some()
         // should always exist in even barely modern browsers
         || req.headers().get("sec-fetch-site").is_none();
@@ -86,8 +83,7 @@ pub async fn post_logout_handle(
                     .await?;
             (session, user, None, None)
         } else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "need at least one of `id_token_hint`, `logout_token`, or a valid session",
             ));
         };
@@ -166,7 +162,7 @@ pub async fn post_logout_handle(
 async fn find_session_with_user_fallback(
     sid: Option<String>,
     uid: Option<String>,
-) -> Result<(Option<Session>, Option<User>), ErrorResponse> {
+) -> Result<(Option<Session>, Option<User>), Error> {
     if let Some(sid) = sid {
         match Session::find(sid).await {
             Ok(s) => Ok((Some(s), None)),
@@ -175,20 +171,14 @@ async fn find_session_with_user_fallback(
                 if let Some(uid) = uid {
                     Ok((None, Some(User::find(uid).await?)))
                 } else {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        "invalid `logout_token`",
-                    ))
+                    Err(Error::bad_request("invalid `logout_token`"))
                 }
             }
         }
     } else if let Some(uid) = uid {
         Ok((None, Some(User::find(uid).await?)))
     } else {
-        Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "neither Session nor User found",
-        ))
+        Err(Error::bad_request("neither Session nor User found"))
     }
 }
 
@@ -203,7 +193,7 @@ async fn find_session_with_user_fallback(
 pub async fn execute_backchannel_logout(
     sid: Option<String>,
     uid: Option<String>,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     debug_assert!(sid.is_some() || uid.is_some());
     info!("Executing backchannel logout for uid {uid:?} / sid {sid:?}");
 
@@ -280,9 +270,7 @@ pub async fn execute_backchannel_logout(
         }
 
         while let Some(res) = tasks.join_next().await {
-            if let Err(err) =
-                res.map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))?
-            {
+            if let Err(err) = res.map_err(|err| Error::internal(err.to_string()))? {
                 error!("{err}");
             }
         }
@@ -302,7 +290,7 @@ pub async fn execute_backchannel_logout(
 
 /// Executes a backchannel logout for every user on every client in the background.
 #[tracing::instrument(level = "debug")]
-pub async fn execute_backchannel_logout_for_everything() -> Result<(), ErrorResponse> {
+pub async fn execute_backchannel_logout_for_everything() -> Result<(), Error> {
     let clients = Client::find_all()
         .await?
         .into_iter()
@@ -318,7 +306,7 @@ pub async fn execute_backchannel_logout_for_everything() -> Result<(), ErrorResp
 
 /// Executes a backchannel logout for every user on the given client.
 #[tracing::instrument(level = "debug")]
-pub async fn execute_backchannel_logout_by_client(client: &Client) -> Result<(), ErrorResponse> {
+pub async fn execute_backchannel_logout_by_client(client: &Client) -> Result<(), Error> {
     let Some(uri) = &client.backchannel_logout_uri else {
         UserLoginState::delete_all_by_cid(client.id.clone()).await?;
         return Ok(());
@@ -347,7 +335,7 @@ pub async fn execute_backchannel_logout_by_client(client: &Client) -> Result<(),
 pub async fn execute_backchannel_logout_by_client_user(
     client_id: &str,
     user_id: &str,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     if let Some(client) = Client::find_all_bcl(&[client_id]).await?.pop()
         && let Some(uri) = &client.backchannel_logout_uri
     {
@@ -361,7 +349,7 @@ async fn logout_users_on_client(
     client: &Client,
     uri: &str,
     user_ids: impl Iterator<Item = String>,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     let alg = JwkKeyPairAlg::from_str(client.id_token_alg.as_str())?;
     let kp = JwkKeyPair::find_latest(alg).await?;
     let mut tasks = JoinSet::new();
@@ -380,9 +368,7 @@ async fn logout_users_on_client(
     }
 
     while let Some(res) = tasks.join_next().await {
-        if let Err(err) =
-            res.map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))?
-        {
+        if let Err(err) = res.map_err(|err| Error::internal(err.to_string()))? {
             error!(?err);
         }
     }
@@ -399,8 +385,8 @@ pub fn send_backchannel_logout(
     sub: Option<String>,
     sid: Option<String>,
     kp: &JwkKeyPair,
-    tasks: &mut JoinSet<Result<(), ErrorResponse>>,
-) -> Result<(), ErrorResponse> {
+    tasks: &mut JoinSet<Result<(), Error>>,
+) -> Result<(), Error> {
     debug_assert!(sub.is_some() || sid.is_some());
 
     let logout_token = LogoutToken::new(
@@ -439,13 +425,13 @@ pub fn send_backchannel_logout(
                     status.as_u16()
                 );
                 FailedBackchannelLogout::upsert(client_id, sub, sid).await?;
-                Err(ErrorResponse::new(ErrorResponseType::BadRequest, err))
+                Err(Error::bad_request(err))
             }
             Err(err) => {
                 let err =
                     format!("Error during Backchannel Logout for client '{client_id}': {err}");
                 FailedBackchannelLogout::upsert(client_id, sub, sid).await?;
-                Err(ErrorResponse::new(ErrorResponseType::BadRequest, err))
+                Err(Error::bad_request(err))
             }
         }
     });

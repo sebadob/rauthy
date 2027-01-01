@@ -20,7 +20,7 @@ use rauthy_data::entity::webauthn::auth_req::WebauthnServiceReq;
 use rauthy_data::events::event::Event;
 use rauthy_data::html::templates::{PwdResetHtml, TplPasswordReset};
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use tracing::{debug, error};
 
 /// Returns `(response body, set-cookie)`
@@ -29,7 +29,7 @@ pub async fn handle_get_pwd_reset<'a>(
     user_id: String,
     reset_id: String,
     no_html: bool,
-) -> Result<(String, cookie::Cookie<'a>), ErrorResponse> {
+) -> Result<(String, cookie::Cookie<'a>), Error> {
     let mut ml = MagicLink::find(&reset_id).await?;
     ml.validate(&user_id, &req, false)?;
 
@@ -70,7 +70,7 @@ pub async fn handle_put_user_passkey_start(
     req: HttpRequest,
     user_id: String,
     req_data: WebauthnRegStartRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     // validate user_id / given email address
     debug!("getting user");
     let user = User::find(user_id).await?;
@@ -85,8 +85,7 @@ pub async fn handle_put_user_passkey_start(
     match MagicLinkUsage::try_from(&ml.usage)? {
         MagicLinkUsage::NewUser(_) => {}
         _ => {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
+            return Err(Error::forbidden(
                 "You cannot register a new passkey here for an existing user",
             ));
         }
@@ -102,7 +101,7 @@ pub async fn handle_put_user_passkey_finish(
     req: HttpRequest,
     user_id: String,
     req_data: WebauthnRegFinishRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     // unwrap is safe -> checked in API endpoint already
     let ml_id = req_data.magic_link_id.as_ref().unwrap();
     let ml = MagicLink::find(ml_id).await?;
@@ -123,20 +122,14 @@ pub async fn handle_put_user_passkey_finish(
     // validate csrf token
     match req.headers().get(PWD_CSRF_HEADER) {
         None => {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "CSRF Token is missing",
-            ));
+            return Err(Error::unauthorized("CSRF Token is missing"));
         }
         Some(token) => {
             if !constant_time_eq::constant_time_eq(
                 ml.csrf_token.as_bytes(),
                 token.to_str().unwrap_or("").as_bytes(),
             ) {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
-                    "Invalid CSRF Token",
-                ));
+                return Err(Error::unauthorized("Invalid CSRF Token"));
             }
         }
     }
@@ -170,7 +163,7 @@ pub async fn handle_put_user_password_reset<'a>(
     req: HttpRequest,
     user_id: String,
     req_data: PasswordResetRequest,
-) -> Result<(cookie::Cookie<'a>, Option<String>), ErrorResponse> {
+) -> Result<(cookie::Cookie<'a>, Option<String>), Error> {
     // validate user_id
     let mut user = User::find(user_id).await?;
 
@@ -178,18 +171,12 @@ pub async fn handle_put_user_password_reset<'a>(
     if user.has_webauthn_enabled() {
         match req_data.mfa_code {
             None => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "MFA code is missing",
-                ));
+                return Err(Error::bad_request("MFA code is missing"));
             }
             Some(code) => {
                 let svc_req = WebauthnServiceReq::find_remove(code).await?;
                 if svc_req.user_id != user.id {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Forbidden,
-                        "User ID does not match",
-                    ));
+                    return Err(Error::forbidden("User ID does not match"));
                 }
             }
         }

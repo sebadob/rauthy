@@ -7,14 +7,14 @@ use hiqlite::macros::params;
 use rauthy_api_types::scopes::ScopeRequest;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::new_store_id;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tracing::{info, warn};
 
-pub async fn load() -> Result<Vec<Scope>, ErrorResponse> {
+pub async fn load() -> Result<Vec<Scope>, Error> {
     Ok(bootstrap_data!(Scope, "scopes"))
 }
 
-pub async fn bootstrap() -> Result<(), ErrorResponse> {
+pub async fn bootstrap() -> Result<(), Error> {
     let scopes = load().await?;
     let len = scopes.len();
     let attr_names = attr_names().await?;
@@ -29,7 +29,7 @@ pub async fn bootstrap() -> Result<(), ErrorResponse> {
 }
 
 /// Creates missing and updates changed scopes. Never deletes anything.
-pub async fn reconcile(scopes: Vec<Scope>) -> Result<(), ErrorResponse> {
+pub async fn reconcile(scopes: Vec<Scope>) -> Result<(), Error> {
     let existing = ScopeEntity::find_all().await?;
     let attr_names = attr_names().await?;
     let mut created = 0;
@@ -82,7 +82,7 @@ pub async fn reconcile(scopes: Vec<Scope>) -> Result<(), ErrorResponse> {
     Ok(())
 }
 
-async fn attr_names() -> Result<Vec<String>, ErrorResponse> {
+async fn attr_names() -> Result<Vec<String>, Error> {
     Ok(UserAttrConfigEntity::find_all()
         .await?
         .into_iter()
@@ -124,7 +124,7 @@ fn build_values(attr_names: &[String], scope: &Scope) -> (Option<String>, Option
     (attr_include_access, attr_include_id, claims_at_root)
 }
 
-async fn insert(attr_names: &[String], scope: Scope) -> Result<(), ErrorResponse> {
+async fn insert(attr_names: &[String], scope: Scope) -> Result<(), Error> {
     let sql = r"
 INSERT INTO scopes (id, name, attr_include_access, attr_include_id, claims_at_root)
 VALUES ($1, $2, $3, $4, $5)";

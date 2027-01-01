@@ -8,7 +8,7 @@ use rauthy_data::entity::clients_dyn::ClientDyn;
 use rauthy_data::entity::dpop_proof::DPoPProof;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
@@ -17,26 +17,20 @@ use std::sync::atomic::Ordering;
 pub async fn grant_type_credentials(
     req: HttpRequest,
     req_data: TokenRequest,
-) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), ErrorResponse> {
+) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), Error> {
     if req_data.client_secret.is_none() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "'client_secret' is missing",
-        ));
+        return Err(Error::bad_request("'client_secret' is missing"));
     }
 
     let (client_id, client_secret) = req_data.try_get_client_id_secret(&req)?;
     let client = Client::find(client_id).await?;
     client.validate_enabled()?;
     if !client.confidential {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "'client_credentials' flow is allowed for confidential clients only",
         ));
     }
-    let secret = client_secret.ok_or_else(|| {
-        ErrorResponse::new(ErrorResponseType::BadRequest, "'client_secret' is missing")
-    })?;
+    let secret = client_secret.ok_or_else(|| Error::bad_request("'client_secret' is missing"))?;
     client.validate_secret(secret, &req).await?;
     client.validate_flow(GrantType::ClientCredentials)?;
     let header_origin = client.get_validated_origin_header(&req)?;

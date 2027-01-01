@@ -7,7 +7,7 @@ use rauthy_api_types::email_jobs::{
 };
 use rauthy_common::sanitize_html::sanitize_html;
 use rauthy_data::entity::email_jobs::{EmailJob, EmailJobFilter, EmailJobStatus};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use validator::Validate;
 
 /// A delegated group admin may only see / cancel / send email jobs that target a
@@ -37,7 +37,7 @@ fn group_admin_email_scope(principal: &ReqPrincipal, filter: &EmailJobFilter) ->
     ),
 )]
 #[get("/email")]
-pub async fn get_email_jobs(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_email_jobs(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     // a full admin sees all jobs; a delegated group admin only sees jobs scoped to a group
     // it manages
     let full_admin = principal.is_admin();
@@ -79,7 +79,7 @@ pub async fn get_email_jobs(principal: ReqPrincipal) -> Result<HttpResponse, Err
 pub async fn post_send_email(
     principal: ReqPrincipal,
     Json(mut payload): Json<EmailJobRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     // a delegated group admin may only send to a single group it manages
     if principal.is_admin() {
         principal.validate_admin_session()?;
@@ -91,8 +91,7 @@ pub async fn post_send_email(
                 .as_deref()
                 .is_some_and(|g| principal.group_admin_manages_any([g]));
         if !allowed {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
+            return Err(Error::forbidden(
                 "Group admins may only send emails to a single group they manage",
             ));
         }
@@ -133,7 +132,7 @@ pub async fn post_send_email(
 pub async fn post_email_job_cancel(
     principal: ReqPrincipal,
     id: Path<i64>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let full_admin = principal.is_admin();
     if full_admin {
         principal.validate_admin_session()?;
@@ -144,16 +143,12 @@ pub async fn post_email_job_cancel(
     let mut job = EmailJob::find(id.into_inner()).await?;
     // a group admin may only cancel a job scoped to a group it manages
     if !full_admin && !group_admin_email_scope(&principal, &job.filter) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
+        return Err(Error::forbidden(
             "Group admins may only cancel jobs scoped to a group they manage",
         ));
     }
     if job.status != EmailJobStatus::Open {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Cannot cancel a non-open job",
-        ));
+        return Err(Error::bad_request("Cannot cancel a non-open job"));
     }
     job.cancel().await?;
 

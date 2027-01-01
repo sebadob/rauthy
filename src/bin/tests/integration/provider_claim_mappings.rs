@@ -6,9 +6,9 @@ use rauthy_api_types::auth_providers::{ClaimMapping, ClaimMappingTyp};
 use rauthy_api_types::users::{NewUserRequest, UpdateUserRequest};
 use rauthy_common::language::Language;
 use rauthy_common::utils::new_store_id;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use reqwest::header::HeaderMap;
-use std::error::Error;
+use std::error::Error as StdError;
 use std::sync::LazyLock;
 
 /// Every name this file's tests create carries this suffix, so two runs on one backend never share
@@ -46,7 +46,7 @@ async fn create_provider(
     headers: &HeaderMap,
     mappings: serde_json::Value,
     spec: &ProviderSpec<'_>,
-) -> Result<String, Box<dyn Error>> {
+) -> Result<String, Box<dyn StdError>> {
     let res = http
         .post(format!("{url}/providers/create"))
         .headers(headers.clone())
@@ -85,7 +85,7 @@ async fn delete_by_name(
     headers: &HeaderMap,
     endpoint: &str,
     name: &str,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn StdError>> {
     let res = http
         .get(format!("{url}/{endpoint}"))
         .headers(headers.clone())
@@ -112,7 +112,7 @@ async fn delete_user_by_email(
     url: &str,
     headers: &HeaderMap,
     email: &str,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn StdError>> {
     let res = http
         .get(format!("{url}/users"))
         .headers(headers.clone())
@@ -145,7 +145,7 @@ async fn delete_leftovers(
     role: &str,
     group: &str,
     user_email: &str,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn StdError>> {
     let res = http
         .post(format!("{url}/providers"))
         .headers(headers.clone())
@@ -178,7 +178,7 @@ async fn get_claim_mappings(
     url: &str,
     headers: &HeaderMap,
     id: &str,
-) -> Result<serde_json::Value, Box<dyn Error>> {
+) -> Result<serde_json::Value, Box<dyn StdError>> {
     let res = http
         .post(format!("{url}/providers"))
         .headers(headers.clone())
@@ -199,7 +199,7 @@ async fn put(
     id: &str,
     mappings: serde_json::Value,
     spec: &ProviderSpec<'_>,
-) -> Result<u16, Box<dyn Error>> {
+) -> Result<u16, Box<dyn StdError>> {
     let res = http
         .put(format!("{url}/providers/{id}"))
         .headers(headers.clone())
@@ -236,7 +236,7 @@ fn rule(typ: ClaimMappingTyp, path: &str, value: &str, target: &str) -> ClaimMap
 }
 
 #[tokio::test]
-async fn test_provider_claim_mappings() -> Result<(), Box<dyn Error>> {
+async fn test_provider_claim_mappings() -> Result<(), Box<dyn StdError>> {
     let auth_headers = get_auth_headers().await?;
     let backend_url = get_backend_url();
     let http = reqwest::Client::new();
@@ -630,7 +630,7 @@ async fn federated_login(
     http: &reqwest::Client,
     provider_id: &str,
     code: &str,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn StdError>> {
     let login = UpstreamLogin::start(http, provider_id).await?;
     let res = login.callback(http, code).await?;
     // A completed login is 202 with the auth code, or 205 when the new account needs a password.
@@ -648,7 +648,7 @@ async fn get_federated_user(
     http: &reqwest::Client,
     url: &str,
     headers: &HeaderMap,
-) -> Result<serde_json::Value, Box<dyn Error>> {
+) -> Result<serde_json::Value, Box<dyn StdError>> {
     let res = http
         .get(format!("{url}/users"))
         .headers(headers.clone())
@@ -685,7 +685,7 @@ async fn grant_local_role(
     http: &reqwest::Client,
     url: &str,
     headers: &HeaderMap,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn StdError>> {
     let user = get_federated_user(http, url, headers).await?;
     let id = user["id"].as_str().expect("the user id").to_string();
 
@@ -715,7 +715,7 @@ async fn grant_local_role(
 /// The login path itself: rules are compiled once per provider, applied on every login, and the
 /// reconcile only ever removes the names the provider's own rules manage.
 #[tokio::test]
-async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Error>> {
+async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn StdError>> {
     let auth_headers = get_auth_headers().await?;
     let backend_url = get_backend_url();
     let http = reqwest::Client::new();
@@ -962,7 +962,7 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn Er
 
     let login = UpstreamLogin::start(&http, &id).await?;
     let res = login.callback(&http, "email-conflict").await?;
-    let err = expect_status_json!(res, 400, ErrorResponse);
+    let err = expect_status_json!(res, 400, Error);
     assert_eq!(err.error, ErrorResponseType::BadRequest);
     assert_eq!(
         err.message, "Cannot sync email from auth provider because another account already uses it",

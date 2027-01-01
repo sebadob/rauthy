@@ -19,7 +19,7 @@ This document should help you to contribute to Rauthy and setting up your local 
   does if you just read its name.
 - Simple and readable code is way better than making everything generic without a good reason just
   because you can.
-- Any function that returns a `Result<_>` should return Rauthys custom `ErrorResponse` from
+- Any function that returns a `Result<_>` should return Rauthys custom `Error` from
   `rauthy-common` as the error type. This decision was made instead of just simple `anyhow` error
   Strings for instance to actually make errors understandable by external code by using the `error`
   field and by humans by using the `message` field.

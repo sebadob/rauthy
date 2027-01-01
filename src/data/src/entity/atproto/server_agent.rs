@@ -2,7 +2,7 @@
 
 use crate::entity::atproto::dpop;
 use rauthy_api_types::atproto::{OAuthAuthorizationServerMetadata, OAuthTokenResponse};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::header::{CONTENT_TYPE, HeaderValue};
 
 /// The scopes requested for every ATProto login, including the email transition scope that
@@ -41,16 +41,11 @@ pub async fn pushed_authorization_request(
     metadata: &OAuthAuthorizationServerMetadata,
     dpop_key: &[u8],
     req: ParRequest<'_>,
-) -> Result<String, ErrorResponse> {
+) -> Result<String, Error> {
     let endpoint = metadata
         .pushed_authorization_request_endpoint
         .as_ref()
-        .ok_or_else(|| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "the server requires PAR but provides no endpoint",
-            )
-        })?;
+        .ok_or_else(|| Error::internal("the server requires PAR but provides no endpoint"))?;
     validate_public_auth(metadata)?;
 
     let mut form = form_urlencoded::Serializer::new(String::with_capacity(FORM_CAPACITY));
@@ -73,14 +68,11 @@ pub async fn pushed_authorization_request(
     )
     .await?;
     if response.status != 201 {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!(
-                "PAR failed with status {}: {}",
-                response.status,
-                String::from_utf8_lossy(&response.body),
-            ),
-        ));
+        return Err(Error::internal(format!(
+            "PAR failed with status {}: {}",
+            response.status,
+            String::from_utf8_lossy(&response.body),
+        )));
     }
 
     let parsed: ParResponse = serde_json::from_slice(&response.body)?;
@@ -97,7 +89,7 @@ pub async fn exchange_code(
     dpop_key: &[u8],
     nonce_key: &str,
     req: TokenRequest<'_>,
-) -> Result<OAuthTokenResponse, ErrorResponse> {
+) -> Result<OAuthTokenResponse, Error> {
     validate_public_auth(metadata)?;
 
     let mut form = form_urlencoded::Serializer::new(String::with_capacity(FORM_CAPACITY));
@@ -115,35 +107,29 @@ pub async fn exchange_code(
     )
     .await?;
     if response.status != 200 {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!(
-                "token exchange failed with status {}: {}",
-                response.status,
-                String::from_utf8_lossy(&response.body),
-            ),
-        ));
+        return Err(Error::internal(format!(
+            "token exchange failed with status {}: {}",
+            response.status,
+            String::from_utf8_lossy(&response.body),
+        )));
     }
 
     Ok(serde_json::from_slice(&response.body)?)
 }
 
 /// Rauthy is a public client and authenticates with `none`, which the server must support.
-fn validate_public_auth(metadata: &OAuthAuthorizationServerMetadata) -> Result<(), ErrorResponse> {
+fn validate_public_auth(metadata: &OAuthAuthorizationServerMetadata) -> Result<(), Error> {
     let supported = metadata
         .token_endpoint_auth_methods_supported
         .as_ref()
         .is_some_and(|methods| methods.iter().any(|method| method == "none"));
     if !supported {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
-            "unsupported token endpoint auth method",
-        ));
+        return Err(Error::internal("unsupported token endpoint auth method"));
     }
     Ok(())
 }
 
-fn post_form(url: &str, body: String) -> Result<reqwest::Request, ErrorResponse> {
+fn post_form(url: &str, body: String) -> Result<reqwest::Request, Error> {
     rauthy_common::http_client()
         .post(url)
         .header(
@@ -152,12 +138,7 @@ fn post_form(url: &str, body: String) -> Result<reqwest::Request, ErrorResponse>
         )
         .body(body)
         .build()
-        .map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("failed to build request: {err}"),
-            )
-        })
+        .map_err(|err| Error::internal(format!("failed to build request: {err}")))
 }
 
 #[derive(serde::Deserialize)]

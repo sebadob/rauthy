@@ -33,7 +33,7 @@ use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::ipgeo;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_metrics::{POW_SERVED, SUSPICIOUS_REQUESTS};
 use rauthy_service::{encryption, suspicious_request_block};
 use semver::Version;
@@ -95,7 +95,7 @@ pub static TIMEZONES_BR: OnceLock<Vec<u8>> = OnceLock::new();
     ),
 )]
 #[get("/auth_check")]
-pub async fn get_auth_check(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_auth_check(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
     Ok(HttpResponse::Ok().finish())
 }
@@ -112,7 +112,7 @@ pub async fn get_auth_check(principal: ReqPrincipal) -> Result<HttpResponse, Err
     ),
 )]
 #[get("/auth_check_admin")]
-pub async fn get_auth_check_admin(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_auth_check_admin(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     if principal.is_admin() {
         // full admin: validate the session and enforce admin-MFA (-> 406)
         principal.validate_admin_session()?;
@@ -137,11 +137,11 @@ pub async fn get_auth_check_admin(principal: ReqPrincipal) -> Result<HttpRespons
     tag = "generic",
     responses(
         (status = 200, description = "Ok", body = KeepAliveResponse),
-        (status = 401, description = "Session expired", body = ErrorResponse),
+        (status = 401, description = "Session expired", body = Error),
     ),
 )]
 #[get("/keep_alive")]
-pub async fn get_keep_alive(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_keep_alive(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_session_auth_or_init()?;
     let session = principal.get_session()?;
     let timeout = OffsetDateTime::from_unix_timestamp(session.last_seen)
@@ -168,7 +168,7 @@ pub async fn get_keep_alive(principal: ReqPrincipal) -> Result<HttpResponse, Err
     ),
 )]
 #[get("/encryption/keys")]
-pub async fn get_enc_keys(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_enc_keys(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Secrets, AccessRights::Read)?;
 
     let enc_keys = EncKeys::get_static();
@@ -203,7 +203,7 @@ pub async fn post_migrate_enc_key(
     req: HttpRequest,
     principal: ReqPrincipal,
     Json(payload): Json<EncKeyMigrateRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Secrets, AccessRights::Update)?;
     payload.validate()?;
 
@@ -229,7 +229,7 @@ pub async fn post_migrate_enc_key(
     ),
 )]
 #[get("/i18n_config")]
-pub async fn get_i18n_config() -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_i18n_config() -> Result<HttpResponse, Error> {
     Ok(HttpResponse::Ok()
         .insert_header((CONTENT_TYPE, APPLICATION_JSON))
         .insert_header((CACHE_CONTROL, "max-age=300, stale-while-revalidate=2592000"))
@@ -248,12 +248,12 @@ pub async fn get_i18n_config() -> Result<HttpResponse, ErrorResponse> {
     tag = "generic",
     responses(
         (status = 200, description = "Ok", body = LoginTimeResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/login_time")]
-pub async fn get_login_time(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_login_time(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Generic, AccessRights::Read)?;
 
     let login_time: i64 = DB::hql()
@@ -297,7 +297,7 @@ pub async fn get_login_time(principal: ReqPrincipal) -> Result<HttpResponse, Err
 pub async fn post_password_hash_times(
     principal: ReqPrincipal,
     Json(payload): Json<PasswordHashTimesRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Generic, AccessRights::Create)?;
     payload.validate()?;
 
@@ -320,7 +320,7 @@ pub async fn post_password_hash_times(
     ),
 )]
 #[get("/password_policy")]
-pub async fn get_password_policy(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_password_policy(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
     let rules = PasswordPolicy::find().await?;
     Ok(HttpResponse::Ok().json(PasswordPolicyResponse::from(rules)))
@@ -346,7 +346,7 @@ pub async fn get_password_policy(principal: ReqPrincipal) -> Result<HttpResponse
 pub async fn put_password_policy(
     principal: ReqPrincipal,
     Json(payload): Json<PasswordPolicyRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Secrets, AccessRights::Update)?;
     payload.validate()?;
 
@@ -389,7 +389,7 @@ pub async fn ping() -> impl Responder {
     ),
 )]
 #[post("/pow")]
-pub async fn post_pow() -> Result<HttpResponse, ErrorResponse> {
+pub async fn post_pow() -> Result<HttpResponse, Error> {
     // TODO can we limit the creation of new pows in a way that makes sense?
     //  By IP could be problematic if lots of users have the same public IP.
     //  If it were just Rauthy, we could key by browser ID, but this endpoint is used by external
@@ -417,7 +417,7 @@ pub async fn post_pow() -> Result<HttpResponse, ErrorResponse> {
 pub async fn get_search(
     Query(params): Query<SearchParams>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     params.validate()?;
     if principal.validate_admin_session().is_err() {
         principal.validate_group_admin_session()?;
@@ -495,7 +495,7 @@ pub async fn get_timezones(accept_encoding: web::Header<header::AcceptEncoding>)
 pub async fn post_update_language(
     principal: ReqPrincipal,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
 
     let user_id = principal.user_id()?;
@@ -573,7 +573,7 @@ pub async fn get_ready() -> impl Responder {
 pub async fn catch_all(
     req: HttpRequest,
     principal: Option<ReqPrincipal>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let path = req.path();
     let ip = real_ip_from_req(&req)?;
 
@@ -611,8 +611,7 @@ pub async fn catch_all(
         .send()
         .await?;
 
-        return Err(ErrorResponse::new(
-            ErrorResponseType::NotFound,
+        return Err(Error::not_found(
             "You have been blocked because of API scanning. This incident has been reported.",
         ));
     }
@@ -656,7 +655,7 @@ pub async fn redirect_v1() -> HttpResponse {
     ),
 )]
 #[get("/version")]
-pub async fn get_version() -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_version() -> Result<HttpResponse, Error> {
     // TODO maybe require an auth session here and only show to admins?
 
     let resp = match LatestAppVersion::find().await {
@@ -697,7 +696,7 @@ pub async fn get_version() -> Result<HttpResponse, ErrorResponse> {
     ),
 )]
 #[get("/instance_label")]
-pub async fn get_instance_label() -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_instance_label() -> Result<HttpResponse, Error> {
     let label = RauthyConfig::get().vars.server.instance_label.as_deref();
     Ok(HttpResponse::Ok().json(InstanceLabelResponse { label }))
 }

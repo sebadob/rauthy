@@ -26,7 +26,7 @@ use rauthy_common::utils::{
 use rauthy_common::validation::validate_https_url;
 use rauthy_common::{http_client, is_hiqlite};
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::header::{self, AUTHORIZATION, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -95,7 +95,7 @@ impl Debug for Jwk {
 
 // CRUD
 impl Jwk {
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let sig_str = self.signature.as_str();
         let sql = sql!(
             r"
@@ -161,7 +161,7 @@ pub struct JWKS {
 
 // CRUD
 impl JWKS {
-    pub async fn find_pk() -> Result<JWKS, ErrorResponse> {
+    pub async fn find_pk() -> Result<JWKS, Error> {
         let client = DB::hql();
 
         if let Some(slf) = client.get(Cache::App, IDX_JWKS).await? {
@@ -202,7 +202,7 @@ impl JWKS {
     pub async fn find_certs_cached(
         encoding: ContentEncoding,
         shape: CertsShape,
-    ) -> Result<JWKSCached, ErrorResponse> {
+    ) -> Result<JWKSCached, Error> {
         let idx = Self::certs_cache_key(encoding, shape);
         let client = DB::hql();
 
@@ -260,7 +260,7 @@ impl JWKS {
     /// The `ETag` is the SHA-256 of the body: a rotation always creates new random `kid`s, and
     /// every shape has its own serialization, so anything that would change what a client
     /// receives changes the tag.
-    async fn find_certs_body(shape: CertsShape) -> Result<(String, String), ErrorResponse> {
+    async fn find_certs_body(shape: CertsShape) -> Result<(String, String), Error> {
         let mut slf = Self::find_pk().await?;
 
         if shape.skip_okp {
@@ -270,12 +270,8 @@ impl JWKS {
             slf.keys.retain(|k| k.kty != JwkKeyPairType::AKP);
         }
 
-        let body = serde_json::to_string(&slf.into_certs(shape.rfc_9864)).map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("Cannot serialize JWKS: {err}"),
-            )
-        })?;
+        let body = serde_json::to_string(&slf.into_certs(shape.rfc_9864))
+            .map_err(|err| Error::internal(format!("Cannot serialize JWKS: {err}")))?;
         let etag = base64_url_encode(hmac_sha256::Hash::hash(body.as_bytes()).as_slice());
 
         Ok((etag, body))
@@ -307,19 +303,16 @@ impl JWKS {
     /// # Errors
     ///
     /// If `body` is not a key set at all, or does not contain a single usable key.
-    fn from_remote(body: &[u8], url: &str) -> Result<Self, ErrorResponse> {
+    fn from_remote(body: &[u8], url: &str) -> Result<Self, Error> {
         let mut jwks = serde_json::from_slice::<serde_json::Value>(body).map_err(|err| {
             error!(?err, url, "decoding remote JWKS");
-            ErrorResponse::new(ErrorResponseType::Connection, "Error decoding remote JWKS")
+            Error::connection("Error decoding remote JWKS")
         })?;
         let Some(serde_json::Value::Array(raw_keys)) =
             jwks.get_mut("keys").map(serde_json::Value::take)
         else {
             error!(url, "No `keys` array in remote JWKS");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Connection,
-                "Error decoding remote JWKS",
-            ));
+            return Err(Error::connection("Error decoding remote JWKS"));
         };
 
         // clamped, the number of keys is controlled by the remote server
@@ -341,22 +334,19 @@ impl JWKS {
 
         if keys.is_empty() {
             error!(url, "No usable key in remote JWKS");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Connection,
-                "No usable key in remote JWKS",
-            ));
+            return Err(Error::connection("No usable key in remote JWKS"));
         }
         Ok(Self { keys })
     }
 
-    pub fn add_jwk(&mut self, key_pair: &JwkKeyPair) -> Result<(), ErrorResponse> {
+    pub fn add_jwk(&mut self, key_pair: &JwkKeyPair) -> Result<(), Error> {
         let pub_key = JWKSPublicKey::from_key_pair(key_pair)?;
         self.keys.push(pub_key);
         Ok(())
     }
 
     /// Rotates and generates a whole new Set of JWKs for signing JWT Tokens
-    pub async fn rotate() -> Result<(), ErrorResponse> {
+    pub async fn rotate() -> Result<(), Error> {
         info!("Starting JWKS rotation - this might take some time");
 
         // let key = data.enc_keys.get(&data.enc_key_active).unwrap();
@@ -498,12 +488,11 @@ enum JwksSource<'a> {
 }
 
 impl<'a> TryFrom<&'a AuthProvider> for RemoteJwks<'a> {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(provider: &'a AuthProvider) -> Result<Self, Self::Error> {
         let Some(url) = &provider.jwks_endpoint else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
+            return Err(Error::internal(
                 "this provider has no configured `jwks_endpoint` for token validation",
             ));
         };
@@ -532,37 +521,33 @@ impl<'a> RemoteJwks<'a> {
         location: &'a str,
         credential: Option<&'a JwksCredential>,
         key_ttl: Duration,
-    ) -> Result<Self, ErrorResponse> {
-        let invalid = |msg: &'static str| ErrorResponse::new(ErrorResponseType::BadRequest, msg);
-
+    ) -> Result<Self, Error> {
         let source = if let Some(path) = location.strip_prefix("file:") {
             if !path.starts_with('/') || path.starts_with("//") {
-                return Err(invalid(
+                return Err(Error::bad_request(
                     "A JWKS file must be given with its absolute path: `file:/path/to/jwks.json`",
                 ));
             }
             if credential.is_some() {
-                return Err(invalid("A JWKS file cannot have a credential"));
+                return Err(Error::bad_request("A JWKS file cannot have a credential"));
             }
             JwksSource::File(Path::new(path))
         } else if let Some(rest) = location.strip_prefix("https://") {
             // the URL parser drops these characters
             if rest.contains(['\t', '\n', '\r']) {
-                return Err(invalid("The JWKS URL must not contain tabs or line breaks"));
+                return Err(Error::bad_request(
+                    "The JWKS URL must not contain tabs or line breaks",
+                ));
             }
             // the URL parser skips additional slashes and takes the first path segment as the host
             if rest.starts_with(['/', '\\']) {
-                return Err(invalid("The JWKS URL has no host"));
+                return Err(Error::bad_request("The JWKS URL has no host"));
             }
-            validate_https_url(location).map_err(|err| {
-                ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("Invalid JWKS URL: {err}"),
-                )
-            })?;
+            validate_https_url(location)
+                .map_err(|err| Error::bad_request(format!("Invalid JWKS URL: {err}")))?;
             JwksSource::Http(credential)
         } else {
-            return Err(invalid(
+            return Err(Error::bad_request(
                 "The JWKS location must start with `https://` or `file:`",
             ));
         };
@@ -586,16 +571,12 @@ impl<'a> RemoteJwks<'a> {
         }
     }
 
-    async fn fetch(&self) -> Result<JWKS, ErrorResponse> {
+    async fn fetch(&self) -> Result<JWKS, Error> {
         use crate::http_client::ReqwestResponseExt;
 
         let url = self.url;
         let body = match self.source {
             JwksSource::Http(credential) => {
-                let cannot_fetch = || {
-                    ErrorResponse::new(ErrorResponseType::Connection, "Error fetching remote JWKS")
-                };
-
                 // With the global HTTP client, plain HTTP and invalid certificates are accepted if
                 // `http_client.danger_unencrypted` and `http_client.danger_insecure` say so. It
                 // follows redirects. `reqwest` 0.13.5 drops the credential on the hop to another
@@ -615,17 +596,17 @@ impl<'a> RemoteJwks<'a> {
                             url = res.url().as_str(),
                             "fetching remote JWKS"
                         );
-                        return Err(cannot_fetch());
+                        return Err(Error::connection("Error fetching remote JWKS"));
                     }
                     Err(err) => {
                         error!(?err, "fetching remote JWKS");
-                        return Err(cannot_fetch());
+                        return Err(Error::connection("Error fetching remote JWKS"));
                     }
                 };
 
                 res.body_collect(url, REMOTE_JWKS_MAX_BYTES, "remote JWKS")
                     .await
-                    .map_err(|err| ErrorResponse::new(ErrorResponseType::Connection, err.message))?
+                    .map_err(|err| Error::connection(err.message))?
             }
             JwksSource::File(path) => {
                 read_file_bounded(path, REMOTE_JWKS_MAX_BYTES, "JWKS file").await?
@@ -654,15 +635,9 @@ impl JwksCredential {
     ///
     /// If the `scheme` is not a single word, or the `secret` is empty or not valid in an HTTP
     /// header. The message does not contain the `secret`.
-    pub fn from_inline(secret: &str, scheme: Option<&str>) -> Result<Self, ErrorResponse> {
-        let value = Self::header_value(Self::parse_scheme(scheme)?, secret.as_bytes()).map_err(
-            |reason| {
-                ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("The inline JWKS credential {reason}"),
-                )
-            },
-        )?;
+    pub fn from_inline(secret: &str, scheme: Option<&str>) -> Result<Self, Error> {
+        let value = Self::header_value(Self::parse_scheme(scheme)?, secret.as_bytes())
+            .map_err(|reason| Error::bad_request(format!("The inline JWKS credential {reason}")))?;
         Ok(Self(CredentialSource::Inline(value)))
     }
 
@@ -671,12 +646,12 @@ impl JwksCredential {
     /// # Errors
     ///
     /// If the `scheme` is not a single word.
-    pub fn from_file(path: PathBuf, scheme: Option<&str>) -> Result<Self, ErrorResponse> {
+    pub fn from_file(path: PathBuf, scheme: Option<&str>) -> Result<Self, Error> {
         let scheme = Self::parse_scheme(scheme)?.to_string();
         Ok(Self(CredentialSource::File { path, scheme }))
     }
 
-    async fn authorization(&self) -> Result<header::HeaderValue, ErrorResponse> {
+    async fn authorization(&self) -> Result<header::HeaderValue, Error> {
         match &self.0 {
             CredentialSource::Inline(value) => Ok(value.clone()),
             CredentialSource::File { path, scheme } => {
@@ -685,22 +660,18 @@ impl JwksCredential {
                         .await?;
                 Self::header_value(scheme, &secret).map_err(|reason| {
                     error!(?path, reason, "invalid JWKS credential file");
-                    ErrorResponse::new(
-                        ErrorResponseType::Connection,
-                        format!("The JWKS credential file {reason}"),
-                    )
+                    Error::connection(format!("The JWKS credential file {reason}"))
                 })
             }
         }
     }
 
     /// Only the token characters of RFC 9110 are allowed in a scheme.
-    fn parse_scheme(scheme: Option<&str>) -> Result<&str, ErrorResponse> {
+    fn parse_scheme(scheme: Option<&str>) -> Result<&str, Error> {
         let scheme = scheme.unwrap_or(TOKEN_BEARER);
         let is_token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
         if scheme.is_empty() || !scheme.bytes().all(is_token) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "The scheme of a JWKS credential must be a single word like `Bearer`",
             ));
         }
@@ -724,17 +695,10 @@ impl JwksCredential {
 }
 
 /// Reads a file of at most `max_bytes`. The path is only logged and not part of an error.
-async fn read_file_bounded(
-    path: &Path,
-    max_bytes: usize,
-    what: &str,
-) -> Result<Vec<u8>, ErrorResponse> {
+async fn read_file_bounded(path: &Path, max_bytes: usize, what: &str) -> Result<Vec<u8>, Error> {
     let cannot_read = |err: io::Error| {
         error!(?err, ?path, what, "reading file");
-        ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Cannot read the {what}"),
-        )
+        Error::connection(format!("Cannot read the {what}"))
     };
 
     let file = fs::File::open(path).await.map_err(cannot_read)?;
@@ -768,72 +732,57 @@ pub struct JWKSPublicKey {
 
 impl JWKSPublicKey {
     #[inline]
-    pub fn alg(&self) -> Result<&JwkKeyPairAlg, ErrorResponse> {
+    pub fn alg(&self) -> Result<&JwkKeyPairAlg, Error> {
         if let Some(alg) = &self.alg {
             Ok(alg)
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "No 'alg' in JwkKeyPublicKey",
-            ))
+            Err(Error::internal("No 'alg' in JwkKeyPublicKey"))
         }
     }
 
     #[inline]
-    pub fn n(&self) -> Result<Vec<u8>, ErrorResponse> {
+    pub fn n(&self) -> Result<Vec<u8>, Error> {
         if let Some(n) = &self.n {
             let mut decoded = base64_url_no_pad_decode(n)?;
             strip_leading_zeros(&mut decoded);
             Ok(decoded)
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "No 'n' in JwkKeyPublicKey",
-            ))
+            Err(Error::internal("No 'n' in JwkKeyPublicKey"))
         }
     }
 
     #[inline]
-    pub fn e(&self) -> Result<Vec<u8>, ErrorResponse> {
+    pub fn e(&self) -> Result<Vec<u8>, Error> {
         if let Some(e) = &self.e {
             let mut decoded = base64_url_no_pad_decode(e)?;
             strip_leading_zeros(&mut decoded);
             Ok(decoded)
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "No 'e' in JwkKeyPublicKey",
-            ))
+            Err(Error::internal("No 'e' in JwkKeyPublicKey"))
         }
     }
 
     #[inline]
-    pub fn x(&self) -> Result<Vec<u8>, ErrorResponse> {
+    pub fn x(&self) -> Result<Vec<u8>, Error> {
         if let Some(x) = &self.x {
             Ok(base64_url_no_pad_decode(x)?)
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "No 'x' in JwkKeyPublicKey",
-            ))
+            Err(Error::internal("No 'x' in JwkKeyPublicKey"))
         }
     }
 
     /// The decoded RFC 9964 `pub` member of an `AKP` key - the raw FIPS 204 `pkEncode`.
     #[inline]
-    pub fn pub_key(&self) -> Result<Vec<u8>, ErrorResponse> {
+    pub fn pub_key(&self) -> Result<Vec<u8>, Error> {
         if let Some(pk) = &self.pub_key {
             Ok(base64_url_no_pad_decode(pk)?)
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "No 'pub' in JwkKeyPublicKey",
-            ))
+            Err(Error::internal("No 'pub' in JwkKeyPublicKey"))
         }
     }
 
     #[inline]
-    pub fn from_key_pair(key_pair: &JwkKeyPair) -> Result<Self, ErrorResponse> {
+    pub fn from_key_pair(key_pair: &JwkKeyPair) -> Result<Self, Error> {
         let slf = match key_pair.typ {
             JwkKeyPairAlg::RS256 | JwkKeyPairAlg::RS384 | JwkKeyPairAlg::RS512 => {
                 let key = RsaKeyPair::from_pkcs8(&key_pair.bytes)?;
@@ -885,7 +834,7 @@ impl JWKSPublicKey {
     /// a fetched set per kid. Concurrent requests that miss the kid cache wait on an inflight
     /// claim instead of fetching again and time out with a Connection error if the kid never
     /// appears. Failures are never cached, gating an outage to one retry per claim TTL.
-    pub async fn fetch_remote(remote: &RemoteJwks<'_>, kid: &str) -> Result<Self, ErrorResponse> {
+    pub async fn fetch_remote(remote: &RemoteJwks<'_>, kid: &str) -> Result<Self, Error> {
         let client = DB::hql();
 
         let kid_key = remote.cache_key(Some(kid));
@@ -935,14 +884,11 @@ impl JWKSPublicKey {
 
         match key_resp {
             Some(k) => Ok(k),
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "cannot find given `kid` in JWKS",
-            )),
+            None => Err(Error::not_found("cannot find given `kid` in JWKS")),
         }
     }
 
-    async fn wait_for_kid(kid_key: String) -> Result<JWKSPublicKey, ErrorResponse> {
+    async fn wait_for_kid(kid_key: String) -> Result<JWKSPublicKey, Error> {
         for _ in 0..10 {
             tokio::time::sleep(Duration::from_millis(100)).await;
             if let Some(key) = DB::hql()
@@ -953,19 +899,17 @@ impl JWKSPublicKey {
             }
         }
 
-        Err(ErrorResponse::new(
-            ErrorResponseType::Connection,
+        Err(Error::connection(
             "timeout while waiting for the remote JWKS fetch",
         ))
     }
 
     /// Creates a JWK thumbprint by https://datatracker.ietf.org/doc/html/rfc7638
-    pub fn fingerprint(&self) -> Result<String, ErrorResponse> {
+    pub fn fingerprint(&self) -> Result<String, Error> {
         let s = match self.kty {
             JwkKeyPairType::RSA => {
                 if self.e.is_none() || self.n.is_none() {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Internal,
+                    return Err(Error::internal(
                         "Incorrect format for RSA JWK: e / n missing",
                     ));
                 }
@@ -981,8 +925,7 @@ impl JWKSPublicKey {
 
             JwkKeyPairType::OKP => {
                 if self.crv.is_none() || self.x.is_none() {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Internal,
+                    return Err(Error::internal(
                         "Incorrect format for OKP JWK: crv / x missing",
                     ));
                 }
@@ -998,8 +941,7 @@ impl JWKSPublicKey {
 
             JwkKeyPairType::AKP => {
                 let (Some(alg), Some(pub_key)) = (&self.alg, &self.pub_key) else {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Internal,
+                    return Err(Error::internal(
                         "Incorrect format for AKP JWK: alg / pub missing",
                     ));
                 };
@@ -1018,12 +960,9 @@ impl JWKSPublicKey {
     }
 
     /// Validates a reconstructed key from a remote location against Rauthy's supported values.
-    pub fn validate(&self) -> Result<(), ErrorResponse> {
+    pub fn validate(&self) -> Result<(), Error> {
         match &self.alg {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "No 'alg' for JWK",
-            )),
+            None => Err(Error::bad_request("No 'alg' for JWK")),
             Some(alg) => {
                 match self.kty {
                     JwkKeyPairType::RSA => {
@@ -1031,22 +970,17 @@ impl JWKSPublicKey {
                             alg,
                             JwkKeyPairAlg::RS256 | JwkKeyPairAlg::RS384 | JwkKeyPairAlg::RS512
                         ) {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
+                            return Err(Error::bad_request(
                                 "RSA kty must have an RS256 / RS384 / RS512 alg",
                             ));
                         }
 
                         if self.n.is_none() || self.e.is_none() {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
-                                "No public key components for RSA key",
-                            ));
+                            return Err(Error::bad_request("No public key components for RSA key"));
                         }
 
                         if self.x.is_some() {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
+                            return Err(Error::bad_request(
                                 "RSA key cannot have 'x' public key component",
                             ));
                         }
@@ -1054,37 +988,28 @@ impl JWKSPublicKey {
 
                     JwkKeyPairType::OKP => {
                         if alg != &JwkKeyPairAlg::EdDSA {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
-                                "OKP kty must have EdDSA alg",
-                            ));
+                            return Err(Error::bad_request("OKP kty must have EdDSA alg"));
                         }
 
                         if self.crv.is_none() {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
-                                "OKP kty must have 'crv'",
-                            ));
+                            return Err(Error::bad_request("OKP kty must have 'crv'"));
                         }
                         if let Some(crv) = &self.crv
                             && crv != "Ed25519"
                         {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
+                            return Err(Error::bad_request(
                                 "Only 'Ed25519' for 'crv' is supported",
                             ));
                         }
 
                         if self.n.is_some() || self.e.is_some() {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
+                            return Err(Error::bad_request(
                                 "EdDSA key cannot have 'n' or 'e' public key components",
                             ));
                         }
 
                         if self.x.is_none() {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
+                            return Err(Error::bad_request(
                                 "OKP key must have 'x' public key component",
                             ));
                         }
@@ -1092,15 +1017,11 @@ impl JWKSPublicKey {
 
                     JwkKeyPairType::AKP => {
                         let Some(pub_len) = alg.mldsa_pub_len() else {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
-                                "AKP kty must have an ML-DSA alg",
-                            ));
+                            return Err(Error::bad_request("AKP kty must have an ML-DSA alg"));
                         };
 
                         if self.n.is_some() || self.e.is_some() || self.x.is_some() {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
+                            return Err(Error::bad_request(
                                 "AKP key cannot have 'n', 'e' or 'x' public key components",
                             ));
                         }
@@ -1109,10 +1030,9 @@ impl JWKSPublicKey {
                         // set that `alg` claims.
                         let pub_key = self.pub_key()?;
                         if pub_key.len() != pub_len {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
-                                format!("Invalid 'pub' length for {alg}: expected {pub_len} bytes"),
-                            ));
+                            return Err(Error::bad_request(format!(
+                                "Invalid 'pub' length for {alg}: expected {pub_len} bytes"
+                            )));
                         }
                     }
                 }
@@ -1178,7 +1098,7 @@ impl Debug for JwkKeyPair {
 
 impl JwkKeyPair {
     // Decrypts a Json Web Key which is in an encrypted format from inside the database
-    pub fn decrypt(jwk_entity: &Jwk, key_pair_type: JwkKeyPairAlg) -> Result<Self, ErrorResponse> {
+    pub fn decrypt(jwk_entity: &Jwk, key_pair_type: JwkKeyPairAlg) -> Result<Self, Error> {
         let jwk_decrypted = EncValue::try_from(jwk_entity.jwk.clone())?
             .decrypt()?
             .to_vec();
@@ -1191,7 +1111,7 @@ impl JwkKeyPair {
     }
 
     // Returns a JWK by a given Key Identifier (kid)
-    pub async fn find(kid: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(kid: String) -> Result<Self, Error> {
         let idx = format!("{IDX_JWK_KID}{kid}");
         let client = DB::hql();
 
@@ -1215,7 +1135,7 @@ impl JwkKeyPair {
     // TODO add an index (signature, created_at) with the next round of DB migrations
     // Returns the latest JWK (especially important after a [JWK Rotation](crate::api::rotate_jwk)
     // by a given algorithm.
-    pub async fn find_latest(key_pair_alg: JwkKeyPairAlg) -> Result<Self, ErrorResponse> {
+    pub async fn find_latest(key_pair_alg: JwkKeyPairAlg) -> Result<Self, Error> {
         let idx = format!("{}{}", IDX_JWK_LATEST, key_pair_alg.as_str());
         let client = DB::hql();
 
@@ -1255,7 +1175,7 @@ LIMIT 1"
 }
 
 impl JwkKeyPair {
-    pub fn sign(&self, input: &[u8]) -> Result<Vec<u8>, ErrorResponse> {
+    pub fn sign(&self, input: &[u8]) -> Result<Vec<u8>, Error> {
         match self.typ {
             JwkKeyPairAlg::RS256 => rsa_sign(&self.bytes, &RSA_PKCS1_SHA256, input),
             JwkKeyPairAlg::RS384 => rsa_sign(&self.bytes, &RSA_PKCS1_SHA384, input),
@@ -1282,16 +1202,12 @@ impl JwkKeyPair {
     /// duplicate is that the `JWKSPublicKey` contains the public key components b64 encoded
     /// and the conversion each time would be an unnecessary overhead. `JWKSPublicKey` should
     /// only be used for validation from remote JWKs.
-    pub fn verify_token<'a>(
-        &self,
-        token: &'a str,
-        buf: &mut Vec<u8>,
-    ) -> Result<&'a str, ErrorResponse> {
+    pub fn verify_token<'a>(&self, token: &'a str, buf: &mut Vec<u8>) -> Result<&'a str, Error> {
         debug_assert!(buf.is_empty());
 
         let (message, sig) = token
             .rsplit_once('.')
-            .ok_or_else(|| ErrorResponse::new(ErrorResponseType::BadRequest, "Malformed token"))?;
+            .ok_or_else(|| Error::bad_request("Malformed token"))?;
 
         base64_url_no_pad_decode_buf(sig, buf)?;
 
@@ -1324,10 +1240,7 @@ impl JwkKeyPair {
         }
 
         warn!("JWT Token validation error");
-        Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "Invalid JWT Token signature",
-        ))
+        Err(Error::unauthorized("Invalid JWT Token signature"))
     }
 }
 
@@ -1458,7 +1371,7 @@ impl Display for JwkKeyPairAlg {
 }
 
 impl FromStr for JwkKeyPairAlg {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     #[inline]
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -1471,10 +1384,7 @@ impl FromStr for JwkKeyPairAlg {
             "ML-DSA-44" => Ok(JwkKeyPairAlg::MlDsa44),
             "ML-DSA-65" => Ok(JwkKeyPairAlg::MlDsa65),
             "ML-DSA-87" => Ok(JwkKeyPairAlg::MlDsa87),
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid JWT Token algorithm",
-            )),
+            _ => Err(Error::bad_request("Invalid JWT Token algorithm")),
         }
     }
 }
@@ -1496,7 +1406,7 @@ impl From<JwkKeyPairAlg> for rauthy_api_types::oidc::JwkKeyPairAlg {
 }
 
 /// Generates a new RSA private key, PKCS#8 DER encoded.
-pub(crate) fn generate_rsa_pkcs8(size: KeySize) -> Result<Vec<u8>, ErrorResponse> {
+pub(crate) fn generate_rsa_pkcs8(size: KeySize) -> Result<Vec<u8>, Error> {
     let key = RsaKeyPair::generate(size)?;
     Ok(key.as_der()?.as_ref().to_vec())
 }
@@ -1506,17 +1416,14 @@ pub(crate) fn generate_rsa_pkcs8(size: KeySize) -> Result<Vec<u8>, ErrorResponse
 /// # Errors
 ///
 /// Returns an error if `alg` is not one of the ML-DSA parameter sets.
-pub(crate) fn generate_mldsa_seed(alg: JwkKeyPairAlg) -> Result<Vec<u8>, ErrorResponse> {
+pub(crate) fn generate_mldsa_seed(alg: JwkKeyPairAlg) -> Result<Vec<u8>, Error> {
     use ml_dsa::Generate;
 
     let seed = match alg {
         JwkKeyPairAlg::MlDsa44 => ml_dsa::SigningKey::<ml_dsa::MlDsa44>::generate().to_seed(),
         JwkKeyPairAlg::MlDsa65 => ml_dsa::SigningKey::<ml_dsa::MlDsa65>::generate().to_seed(),
         _ => {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("ML-DSA cannot sign with {alg}"),
-            ));
+            return Err(Error::bad_request(format!("ML-DSA cannot sign with {alg}")));
         }
     };
     Ok(seed.to_vec())
@@ -1526,7 +1433,7 @@ fn rsa_sign(
     pkcs8: &[u8],
     encoding: &'static RsaSignatureEncoding,
     input: &[u8],
-) -> Result<Vec<u8>, ErrorResponse> {
+) -> Result<Vec<u8>, Error> {
     let key = RsaKeyPair::from_pkcs8(pkcs8)?;
     let mut sig = vec![0; key.public_modulus_len()];
     key.sign(encoding, &SystemRandom::new(), input, &mut sig)?;
@@ -1551,45 +1458,34 @@ fn strip_leading_zeros(bytes: &mut Vec<u8>) {
 
 /// RFC 9964 § 4: an ML-DSA private key is the 32-byte seed, never the expanded key, and the seed
 /// has the same length for all three parameter sets.
-fn mldsa_seed(bytes: &[u8]) -> Result<ml_dsa::Seed, ErrorResponse> {
-    ml_dsa::Seed::try_from(bytes).map_err(|_| {
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "ML-DSA private key must be a 32 byte seed",
-        )
-    })
+fn mldsa_seed(bytes: &[u8]) -> Result<ml_dsa::Seed, Error> {
+    ml_dsa::Seed::try_from(bytes)
+        .map_err(|_| Error::bad_request("ML-DSA private key must be a 32 byte seed"))
 }
 
-fn mldsa_sign(seed: &[u8], alg: JwkKeyPairAlg, input: &[u8]) -> Result<Vec<u8>, ErrorResponse> {
+fn mldsa_sign(seed: &[u8], alg: JwkKeyPairAlg, input: &[u8]) -> Result<Vec<u8>, Error> {
     let seed = mldsa_seed(seed)?;
     match alg {
         JwkKeyPairAlg::MlDsa44 => mldsa_sign_set::<ml_dsa::MlDsa44>(&seed, input),
         JwkKeyPairAlg::MlDsa65 => mldsa_sign_set::<ml_dsa::MlDsa65>(&seed, input),
         // Rauthy validates `ML-DSA-87` keys of other issuers, it never generates a key set for it,
         // and no token is ever signed with one.
-        JwkKeyPairAlg::MlDsa87 => Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
+        JwkKeyPairAlg::MlDsa87 => Err(Error::internal(
             "ML-DSA-87 is validated only - Rauthy never signs with it".to_string(),
         )),
-        _ => Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Not an ML-DSA algorithm",
-        )),
+        _ => Err(Error::bad_request("Not an ML-DSA algorithm")),
     }
 }
 
 /// RFC 9964 § 3: the `pub` member of an `AKP` key is the raw FIPS 204 `pkEncode` of the public key
 /// that the stored seed expands to.
-fn mldsa_pub_key(seed: &[u8], alg: JwkKeyPairAlg) -> Result<Vec<u8>, ErrorResponse> {
+fn mldsa_pub_key(seed: &[u8], alg: JwkKeyPairAlg) -> Result<Vec<u8>, Error> {
     let seed = mldsa_seed(seed)?;
     match alg {
         JwkKeyPairAlg::MlDsa44 => Ok(mldsa_pub_key_set::<ml_dsa::MlDsa44>(&seed)),
         JwkKeyPairAlg::MlDsa65 => Ok(mldsa_pub_key_set::<ml_dsa::MlDsa65>(&seed)),
         JwkKeyPairAlg::MlDsa87 => Ok(mldsa_pub_key_set::<ml_dsa::MlDsa87>(&seed)),
-        _ => Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Not an ML-DSA algorithm",
-        )),
+        _ => Err(Error::bad_request("Not an ML-DSA algorithm")),
     }
 }
 
@@ -1604,17 +1500,13 @@ pub(crate) fn mldsa_verify(pub_key: &[u8], alg: JwkKeyPairAlg, message: &str, si
 
 /// Signing expands the seed into the key on every call, the same way the RSA path re-parses its
 /// PKCS#8 on every call. KeyGen is ~0.2 ms, which keeps `JwkKeyPair` a plain serializable struct.
-fn mldsa_sign_set<P>(seed: &ml_dsa::Seed, input: &[u8]) -> Result<Vec<u8>, ErrorResponse>
+fn mldsa_sign_set<P>(seed: &ml_dsa::Seed, input: &[u8]) -> Result<Vec<u8>, Error>
 where
     P: ml_dsa::MlDsaParams,
 {
     let key = ml_dsa::SigningKey::<P>::from_seed(seed);
-    let sig = ml_dsa::Signer::try_sign(&key, input).map_err(|err| {
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("ML-DSA signing: {err}"),
-        )
-    })?;
+    let sig = ml_dsa::Signer::try_sign(&key, input)
+        .map_err(|err| Error::internal(format!("ML-DSA signing: {err}")))?;
     Ok(sig.encode().to_vec())
 }
 
@@ -1668,7 +1560,7 @@ mod tests {
     const REMOTE_OKP: &str = r#"{"kty":"OKP","use":"sig","alg":"EdDSA","crv":"Ed25519","kid":"okp","x":"suwfa9fyMHqS0yOh9T-Bsdkji0naFVRRGZFBNrGX_RQ"}"#;
 
     /// The `kid`s that are left of a remote key set of `keys`.
-    fn remote_kids(keys: &[&str]) -> Result<Vec<String>, rauthy_error::ErrorResponse> {
+    fn remote_kids(keys: &[&str]) -> Result<Vec<String>, rauthy_error::Error> {
         let body = format!(r#"{{"keys":[{}]}}"#, keys.join(","));
         let jwks = JWKS::from_remote(body.as_bytes(), REMOTE_URL)?;
         Ok(jwks.keys.into_iter().map(|k| k.kid.unwrap()).collect())

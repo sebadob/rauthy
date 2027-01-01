@@ -23,7 +23,7 @@ use rauthy_api_types::auth_providers::{ProviderAppleRequest, ProviderCallbackReq
 use rauthy_common::constants::{APPLICATION_JSON, CACHE_TTL_AUTH_PROVIDER_CALLBACK};
 use rauthy_common::http_client;
 use rauthy_common::utils::{base64_url_no_pad_decode, base64_url_no_pad_encode};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::header::ACCEPT;
 use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::pki_types::pem::PemObject;
@@ -53,7 +53,7 @@ pub struct AppleFormPost {
 
 impl AppleFormPost {
     /// Lets the login with this callback id accept exactly one `form_post`.
-    pub async fn expect(callback_id: &str, nonce: &str) -> Result<(), ErrorResponse> {
+    pub async fn expect(callback_id: &str, nonce: &str) -> Result<(), Error> {
         DB::hql()
             .put(
                 Cache::AuthProviderCallback,
@@ -66,7 +66,7 @@ impl AppleFormPost {
     }
 
     /// Returns the nonce only for the first response of a login that is waiting for one.
-    pub async fn accept(callback_id: &str) -> Result<Option<String>, ErrorResponse> {
+    pub async fn accept(callback_id: &str) -> Result<Option<String>, Error> {
         let nonce = DB::hql()
             .get_remove(
                 Cache::AuthProviderCallback,
@@ -76,7 +76,7 @@ impl AppleFormPost {
         Ok(nonce)
     }
 
-    pub async fn save(&self, callback_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn save(&self, callback_id: &str) -> Result<(), Error> {
         DB::hql()
             .put(
                 Cache::AuthProviderCallback,
@@ -88,7 +88,7 @@ impl AppleFormPost {
         Ok(())
     }
 
-    async fn find_remove(callback_id: &str) -> Result<Option<Self>, ErrorResponse> {
+    async fn find_remove(callback_id: &str) -> Result<Option<Self>, Error> {
         let slf = DB::hql()
             .get_remove(
                 Cache::AuthProviderCallback,
@@ -134,7 +134,7 @@ struct IdTokenClaims {
 
 impl AuthProvider {
     /// `None` for any other type of provider.
-    pub(super) fn apple_data(&self) -> Result<Option<AppleCustomData>, ErrorResponse> {
+    pub(super) fn apple_data(&self) -> Result<Option<AppleCustomData>, Error> {
         self.custom_data
             .as_deref()
             .map(|bytes| {
@@ -151,7 +151,7 @@ impl AuthProvider {
         &mut self,
         apple: ProviderAppleRequest,
         current: Option<&Self>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         self.secret = if let Some(pem) = apple.private_key {
             apple_signing_key(&pem)?;
             Self::secret_encrypted(Some(pem.as_str()))?
@@ -165,8 +165,7 @@ impl AuthProvider {
             None
         };
         if self.secret.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "A new Apple Key ID needs its private key",
             ));
         }
@@ -193,11 +192,10 @@ impl AuthProvider {
     }
 
     /// Sets the endpoints that Apple currently publishes in its OpenID configuration.
-    pub async fn load_apple_endpoints(&mut self) -> Result<(), ErrorResponse> {
+    pub async fn load_apple_endpoints(&mut self) -> Result<(), Error> {
         let config = Self::find_well_known(&self.issuer).await?;
         if config.issuer != self.issuer {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Connection,
+            return Err(Error::connection(
                 "The OpenID configuration of Apple has another issuer",
             ));
         }
@@ -214,12 +212,11 @@ impl AuthProvider {
         format!("{}form_post", callback_uri.trim_end_matches("callback"))
     }
 
-    fn apple_client_secret(&self) -> Result<String, ErrorResponse> {
+    fn apple_client_secret(&self) -> Result<String, Error> {
         let pem = Self::secret_cleartext(&self.secret)?.unwrap_or_default();
         let key = apple_signing_key(&pem)?;
         let Some(data) = self.apple_data()? else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
+            return Err(Error::internal(
                 "The Apple provider has no Team ID and Key ID",
             ));
         };
@@ -241,12 +238,7 @@ impl AuthProvider {
         let input = format!("{header}.{claims}");
         let signature = key
             .sign(&SystemRandom::new(), input.as_bytes())
-            .map_err(|_| {
-                ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    "Signing the Apple client secret failed",
-                )
-            })?;
+            .map_err(|_| Error::internal("Signing the Apple client secret failed"))?;
 
         let signature = base64_url_no_pad_encode(signature.as_ref());
 
@@ -257,13 +249,9 @@ impl AuthProvider {
         &self,
         id_token: &str,
         nonce: &str,
-    ) -> Result<(IdTokenClaims, Vec<u8>), ErrorResponse> {
-        let invalid = |reason: &str| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("Invalid Apple id_token: {reason}"),
-            )
-        };
+    ) -> Result<(IdTokenClaims, Vec<u8>), Error> {
+        let invalid =
+            |reason: &str| Error::bad_request(format!("Invalid Apple id_token: {reason}"));
 
         let mut parts = id_token.split('.');
         let header = base64_url_no_pad_decode(parts.next().unwrap_or_default())?;
@@ -298,15 +286,13 @@ impl AuthProvider {
 }
 
 /// Parses a `.p8` key. The error never contains any part of it.
-fn apple_signing_key(pem: &str) -> Result<EcdsaKeyPair, ErrorResponse> {
+fn apple_signing_key(pem: &str) -> Result<EcdsaKeyPair, Error> {
     PrivatePkcs8KeyDer::from_pem_slice(pem.as_bytes())
         .ok()
         .and_then(|der| {
             EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, der.secret_pkcs8_der()).ok()
         })
-        .ok_or_else(|| {
-            ErrorResponse::new(ErrorResponseType::BadRequest, "Invalid Apple private key")
-        })
+        .ok_or_else(|| Error::bad_request("Invalid Apple private key"))
 }
 
 impl AuthProviderCallback {
@@ -314,18 +300,13 @@ impl AuthProviderCallback {
         &self,
         provider: &AuthProvider,
         payload: &ProviderCallbackRequest,
-    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), ErrorResponse> {
+    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), Error> {
         let post = AppleFormPost::find_remove(&self.callback_id)
             .await?
             .filter(|post| {
                 constant_time_eq::constant_time_eq(post.ticket.as_bytes(), payload.code.as_bytes())
             })
-            .ok_or_else(|| {
-                ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
-                    "No Apple response for this login",
-                )
-            })?;
+            .ok_or_else(|| Error::unauthorized("No Apple response for this login"))?;
 
         let res = http_client()
             .post(&provider.token_endpoint)
@@ -346,7 +327,7 @@ impl AuthProviderCallback {
             let error = tokens.error.unwrap_or_default();
             let err = format!("Apple token request failed with HTTP {status}: {error}");
             error!("{err}");
-            return Err(ErrorResponse::new(ErrorResponseType::Internal, err));
+            return Err(Error::internal(err));
         };
 
         let (claims, claims_bytes) = provider

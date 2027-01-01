@@ -2,7 +2,7 @@ use crate::database::DB;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
@@ -21,7 +21,7 @@ pub enum ScimAction {
 }
 
 impl FromStr for ScimAction {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = if s.starts_with("uc_") {
@@ -74,7 +74,7 @@ pub struct FailedScimTask {
 }
 
 impl FailedScimTask {
-    pub async fn find_count_grouped_by_client() -> Result<Vec<(String, i64)>, ErrorResponse> {
+    pub async fn find_count_grouped_by_client() -> Result<Vec<(String, i64)>, Error> {
         let sql =
             sql!("SELECT client_id, COUNT(*) AS count FROM failed_scim_tasks GROUP BY client_id");
         let counts = if is_hiqlite() {
@@ -94,7 +94,7 @@ impl FailedScimTask {
         Ok(counts)
     }
 
-    pub async fn upsert(action: &ScimAction, client_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn upsert(action: &ScimAction, client_id: &str) -> Result<(), Error> {
         let sql = sql!(
             r"
 INSERT INTO failed_scim_tasks AS f (client_id, action, retry_count)
@@ -114,7 +114,7 @@ DO UPDATE SET retry_count = f.retry_count + 1"
         Ok(())
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(FailedScimTask, "SELECT * FROM failed_scim_tasks");
 
         let res = if is_hiqlite() {
@@ -126,7 +126,7 @@ DO UPDATE SET retry_count = f.retry_count + 1"
         Ok(res)
     }
 
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
+    pub async fn delete(&self) -> Result<(), Error> {
         let sql = sql!("DELETE FROM failed_scim_tasks WHERE client_id = $1 AND action = $2");
         let action = self.action.to_string();
 
@@ -174,7 +174,7 @@ VALUES ('u1', 'u1@example.com', 'U', '', true, true, 100, 'en')",
             FailedScimTask::upsert(&action, "rauthy").await?;
             FailedScimTask::upsert(&action, "rauthy").await?;
             let tasks = FailedScimTask::find_all().await?;
-            Ok::<_, ErrorResponse>(tasks.iter().map(|t| t.retry_count).collect::<Vec<_>>())
+            Ok::<_, Error>(tasks.iter().map(|t| t.retry_count).collect::<Vec<_>>())
         }
         .await;
 

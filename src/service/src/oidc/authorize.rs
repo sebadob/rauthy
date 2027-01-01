@@ -28,7 +28,7 @@ use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_data::{
     AuthStep, AuthStepAwaitMfa, AuthStepLoggedIn, AwaitToSAccept, MfaMethod, MfaMethods,
 };
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::ops::Add;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,7 +57,7 @@ pub async fn post_authorize(
     user_needs_mfa: &mut bool,
     user_failed_logins: &mut Option<i64>,
     browser_id: BrowserId,
-) -> Result<AuthStep, ErrorResponse> {
+) -> Result<AuthStep, Error> {
     debug_assert!(*add_login_delay);
     debug_assert!(!*has_password_been_hashed);
     debug_assert!(!*user_needs_mfa);
@@ -89,8 +89,7 @@ pub async fn post_authorize(
     } else if let Some(email) = req_data.email.clone() {
         (User::find_by_email(email).await, false)
     } else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "One of `resident_key_token` or `email` must be provided",
         ));
     };
@@ -167,19 +166,13 @@ pub async fn post_authorize(
         *add_login_delay = false;
         update_time_taken_fp(inst_user_found);
 
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "User needs to provide a password",
-        ));
+        return Err(Error::unauthorized("User needs to provide a password"));
     }
     update_time_taken_fp(inst_user_found);
 
     if account_type == AccountType::New {
         // the user has created an account, but no password has been set so far
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "The account has not been set up yet",
-        ));
+        return Err(Error::unauthorized("The account has not been set up yet"));
     }
 
     if let Some(mut pwd) = req_data.password {
@@ -279,13 +272,11 @@ pub async fn post_authorize_refresh(
     client: Client,
     header_origin: Option<(HeaderName, HeaderValue)>,
     req_data: LoginRefreshRequest,
-) -> Result<AuthStep, ErrorResponse> {
-    let user_id = session.user_id.as_ref().ok_or_else(|| {
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            "No linked user_id for already validated session",
-        )
-    })?;
+) -> Result<AuthStep, Error> {
+    let user_id = session
+        .user_id
+        .as_ref()
+        .ok_or_else(|| Error::internal("No linked user_id for already validated session"))?;
     let user = User::find(user_id.clone()).await?;
     user.check_enabled()?;
     user.check_expired()?;
@@ -367,7 +358,7 @@ pub(crate) async fn finish_authorize(
     data: AuthorizeData,
     user_needs_mfa: Option<&mut bool>,
     acr: Option<Acr>,
-) -> Result<AuthStep, ErrorResponse> {
+) -> Result<AuthStep, Error> {
     // The assurance level this login proves, computed before `provider_level` is consumed by the
     // client validation below.
     let acr = if let Some(acr) = acr {
@@ -408,10 +399,7 @@ pub(crate) async fn finish_authorize(
         .consent
         .missing_required_resource(&client, resource)
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "a `resource` is required",
-        ));
+        return Err(Error::bad_request("a `resource` is required"));
     }
     let user_id = match data.first_factor {
         FirstFactor::Proven => Some(user.id.as_str()),
@@ -428,10 +416,7 @@ pub(crate) async fn finish_authorize(
             if let Some(content) =
                 consent_to_ask(&consent_req, user_id, ConsentAsk::IfNotCovered).await?
             {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::ConsentRequired,
-                    content.to_json_escaped(),
-                ));
+                return Err(Error::consent_required(content.to_json_escaped()));
             }
             None
         }
@@ -504,8 +489,7 @@ pub(crate) async fn finish_authorize(
         let state = state.unwrap_or_default();
         let cb = ForwardAuthCallbackState::from_str(state)?;
         if client.id != cb.client_id {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Mismatch in client_id for forward auth state",
             ));
         }
@@ -517,8 +501,7 @@ pub(crate) async fn finish_authorize(
                     "Mismatch in forward auth peer_ip for forward auth state. peer IP: {} / Session IP: {}",
                     peer_ip, session_ip
                 );
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "Mismatch in peer_ip for forward auth state",
                 ));
             }

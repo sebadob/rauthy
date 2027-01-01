@@ -32,7 +32,7 @@ use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{csv_remove, get_rand, non_empty, real_ip_from_req};
 use rauthy_common::validation::validate_redirect_uri;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -171,7 +171,7 @@ impl Debug for Client {
 
 // CRUD
 impl Client {
-    pub async fn count() -> Result<i64, ErrorResponse> {
+    pub async fn count() -> Result<i64, Error> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM clients");
         let count: i64 = if is_hiqlite() {
@@ -193,7 +193,7 @@ impl Client {
     }
 
     // have less cloning
-    pub async fn create(mut client_req: NewClientRequest) -> Result<Self, ErrorResponse> {
+    pub async fn create(mut client_req: NewClientRequest) -> Result<Self, Error> {
         let kid = if client_req.confidential {
             let (_cleartext, enc) = Self::generate_new_secret()?;
             client_req.secret = Some(enc);
@@ -281,7 +281,7 @@ impl Client {
     pub async fn create_dynamic(
         client_req: DynamicClientRequest,
         origin_header: Option<String>,
-    ) -> Result<DynamicClientResponse, ErrorResponse> {
+    ) -> Result<DynamicClientResponse, Error> {
         let token_endpoint_auth_method = client_req
             .token_endpoint_auth_method
             .clone()
@@ -411,7 +411,7 @@ VALUES ($1, $2, $3, $4)"
 
     /// Deletes the client with its refresh tokens and user consents, and revokes the access tokens
     /// of the deleted refresh tokens.
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
+    pub async fn delete(&self) -> Result<(), Error> {
         self.delete_cache().await?;
 
         if is_hiqlite() {
@@ -458,7 +458,7 @@ VALUES ($1, $2, $3, $4)"
         Ok(())
     }
 
-    pub async fn delete_cache(&self) -> Result<(), ErrorResponse> {
+    pub async fn delete_cache(&self) -> Result<(), Error> {
         // The dashboard list is derived from client rows, so every per-client eviction drops it.
         DB::cache_delete_delayed([
             (Cache::App, Some(Self::cache_idx(&self.id))),
@@ -468,7 +468,7 @@ VALUES ($1, $2, $3, $4)"
         Ok(())
     }
 
-    pub async fn delete_cache_for(id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete_cache_for(id: &str) -> Result<(), Error> {
         DB::cache_delete_delayed([
             (Cache::App, Some(Self::cache_idx(id))),
             (Cache::App, Some(IDX_CLIENT_DASHBOARD.to_string())),
@@ -478,7 +478,7 @@ VALUES ($1, $2, $3, $4)"
     }
 
     // Returns a client by id without its secret.
-    pub async fn find(id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: String) -> Result<Self, Error> {
         if let Some(slf) = DB::hql().get(Cache::App, Self::cache_idx(&id)).await? {
             return Ok(slf);
         }
@@ -497,7 +497,7 @@ VALUES ($1, $2, $3, $4)"
         Ok(slf)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(Client, "SELECT * FROM clients");
         let clients = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -510,7 +510,7 @@ VALUES ($1, $2, $3, $4)"
 
     /// Finds all clients that match an entry in `ids` and have a configured
     /// `backchannel_logout_uri`.
-    pub async fn find_all_bcl(ids: &[&str]) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all_bcl(ids: &[&str]) -> Result<Vec<Self>, Error> {
         // Unfortunately, we cannot build the `IN` value upfront and use prepared statements,
         // which is why we will filter on the client side for now.
         // The
@@ -536,7 +536,7 @@ VALUES ($1, $2, $3, $4)"
     }
 
     /// Returns all registered `client_uri`s to be used during `USER_REG_OPEN_REDIRECT` checks.
-    pub async fn find_all_client_uris() -> Result<Vec<String>, ErrorResponse> {
+    pub async fn find_all_client_uris() -> Result<Vec<String>, Error> {
         let sql = sql!("SELECT client_uri FROM clients WHERE client_uri IS NOT NULL");
         let uris = if is_hiqlite() {
             DB::hql()
@@ -560,7 +560,7 @@ VALUES ($1, $2, $3, $4)"
     /// If allowed, it will dynamically build an ephemeral client and cache it, it the client_id
     /// is a URL. Otherwise, it will do a classic fetch from the database.
     /// This function should be used in places where we would possibly accept an ephemeral client.
-    pub async fn find_maybe_ephemeral(id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_maybe_ephemeral(id: String) -> Result<Self, Error> {
         if !RauthyConfig::get().vars.ephemeral_clients.enable || Url::from_str(&id).is_err() {
             return Self::find(id).await;
         }
@@ -590,7 +590,7 @@ VALUES ($1, $2, $3, $4)"
     }
 
     /// This is an expensive query using `LIKE`, only use when necessary.
-    pub async fn find_with_scope(scope_name: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_with_scope(scope_name: &str) -> Result<Vec<Self>, Error> {
         let like = format!("%{scope_name}%");
         let sql = sql_map!(
             Client,
@@ -663,10 +663,7 @@ SELECT * FROM clients WHERE scopes LIKE $1 OR default_scopes LIKE $1"
         ));
     }
 
-    pub async fn save_txn(
-        &self,
-        txn: &deadpool_postgres::Transaction<'_>,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn save_txn(&self, txn: &deadpool_postgres::Transaction<'_>) -> Result<(), Error> {
         let allowed_origins = self.allowed_origins.clone().filter(|o| !o.is_empty());
         let contacts = self.contacts.clone().filter(|c| !c.is_empty());
         let post_logout_redirect_uris = self
@@ -719,7 +716,7 @@ SELECT * FROM clients WHERE scopes LIKE $1 OR default_scopes LIKE $1"
         Ok(())
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let allowed_origins = self.allowed_origins.clone().filter(|o| !o.is_empty());
         let contacts = self.contacts.clone().filter(|c| !c.is_empty());
         let post_logout_redirect_uris = self
@@ -820,7 +817,7 @@ SELECT * FROM clients WHERE scopes LIKE $1 OR default_scopes LIKE $1"
         secret: Vec<u8>,
         new_kid: String,
         old_kid: &str,
-    ) -> Result<bool, ErrorResponse> {
+    ) -> Result<bool, Error> {
         let sql = sql!(
             r"
 UPDATE clients
@@ -842,7 +839,7 @@ WHERE id = $3 AND (secret_kid = $4 OR secret_kid IS NULL)"
     pub async fn update_dynamic(
         client_req: DynamicClientRequest,
         mut client_dyn: ClientDyn,
-    ) -> Result<DynamicClientResponse, ErrorResponse> {
+    ) -> Result<DynamicClientResponse, Error> {
         let token_endpoint_auth_method = client_req
             .token_endpoint_auth_method
             .clone()
@@ -850,19 +847,13 @@ WHERE id = $3 AND (secret_kid = $4 OR secret_kid IS NULL)"
 
         let current = Self::find(client_dyn.id.clone()).await?;
         if !current.is_dynamic() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Invalid request for non-dynamic client",
-            ));
+            return Err(Error::forbidden("Invalid request for non-dynamic client"));
         }
 
         // RFC 7592 §2.2: a client without permission to update its record gets a 403.
         // An admin disabled this client, so its registration must not be modified anymore.
         if !current.enabled {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Client is disabled",
-            ));
+            return Err(Error::forbidden("Client is disabled"));
         }
 
         current.ensure_dyn_grant_types_allowed(&client_req.grant_types)?;
@@ -941,10 +932,7 @@ WHERE id = $4"
         )
     }
 
-    pub async fn cache_current_secret(
-        &self,
-        cache_current_hours: Option<u8>,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn cache_current_secret(&self, cache_current_hours: Option<u8>) -> Result<(), Error> {
         if let Some(hours) = cache_current_hours
             && let Some(plain) = self.get_secret_cleartext()?
         {
@@ -979,7 +967,7 @@ WHERE id = $4"
     }
 
     /// Deletes all secrets cached for this client by `cache_current_secret()`.
-    async fn delete_cached_secrets(&self) -> Result<(), ErrorResponse> {
+    async fn delete_cached_secrets(&self) -> Result<(), Error> {
         let idx = Self::cached_secrets_idx(&self.id);
         if let Some((_, secrets)) = DB::hql()
             .get::<_, _, (i64, Vec<String>)>(Cache::ClientSecret, idx.clone())
@@ -999,15 +987,11 @@ WHERE id = $4"
         format!("client:{id}")
     }
 
-    pub async fn validate_cached_secret(
-        client_id: &str,
-        secret: &str,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn validate_cached_secret(client_id: &str, secret: &str) -> Result<(), Error> {
         match DB::hql().get_bytes(Cache::ClientSecret, secret).await? {
             None => {
                 debug!("No cached secret found for client {client_id}");
-                Err(ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
+                Err(Error::unauthorized(
                     "client_secret does not exist or is invalid",
                 ))
             }
@@ -1017,8 +1001,7 @@ WHERE id = $4"
                     Ok(())
                 } else {
                     debug!("Found cached client_secret, but for a different client.");
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::Unauthorized,
+                    Err(Error::unauthorized(
                         "client_secret does not exist or is invalid",
                     ))
                 }
@@ -1043,7 +1026,7 @@ impl Client {
     /// # Panics
     /// The decryption depends on correctly set up `ENC_KEYS` and `ENC_KEY_ACTIVE` environment
     /// variables and panics, if this is not the case.
-    pub fn generate_new_secret() -> Result<(String, Vec<u8>), ErrorResponse> {
+    pub fn generate_new_secret() -> Result<(String, Vec<u8>), Error> {
         // CAUTION: DO NOT change the length of the `client_secret` here.
         // If you need to at some point, make sure to update `Self::validate_secret()` as well,
         // because it expects exactly 64 chars long secrets.
@@ -1054,7 +1037,7 @@ impl Client {
     }
 
     #[inline(always)]
-    pub fn get_access_token_alg(&self) -> Result<JwkKeyPairAlg, ErrorResponse> {
+    pub fn get_access_token_alg(&self) -> Result<JwkKeyPairAlg, Error> {
         JwkKeyPairAlg::from_str(self.access_token_alg.as_str())
     }
 
@@ -1115,12 +1098,9 @@ impl Client {
     /// never stored with the client; ephemeral clients are otherwise only permitted when
     /// `ephemeral_clients.danger_allow_unvalidated_resource` is enabled. On any failure
     /// an `invalid_target` error (RFC 8707 §2) is returned.
-    pub fn validate_resource_request(&self, resource: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_resource_request(&self, resource: &str) -> Result<(), Error> {
         if resource.is_empty() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::InvalidTarget,
-                "`resource` must not be empty",
-            ));
+            return Err(Error::invalid_target("`resource` must not be empty"));
         }
 
         // A dynamic client is never allowed to set `allowed_resources` in the first place, so
@@ -1131,15 +1111,13 @@ impl Client {
         if self.is_dynamic() {
             let allowed = &RauthyConfig::get().vars.dynamic_clients.allowed_resources;
             return if allowed.is_empty() {
-                Err(ErrorResponse::new(
-                    ErrorResponseType::InvalidTarget,
+                Err(Error::invalid_target(
                     "dynamic clients must not request a `resource`",
                 ))
             } else if allowed.iter().any(|r| r == resource) {
                 Ok(())
             } else {
-                Err(ErrorResponse::new(
-                    ErrorResponseType::InvalidTarget,
+                Err(Error::invalid_target(
                     "the requested `resource` is not allowed for this client",
                 ))
             };
@@ -1150,8 +1128,7 @@ impl Client {
             if allowed.any(|r| r == resource) {
                 Ok(())
             } else {
-                Err(ErrorResponse::new(
-                    ErrorResponseType::InvalidTarget,
+                Err(Error::invalid_target(
                     "the requested `resource` is not allowed for this client",
                 ))
             }
@@ -1173,8 +1150,7 @@ impl Client {
         {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::InvalidTarget,
+            Err(Error::invalid_target(
                 "this client has no `allowed_resources` configured for the requested `resource`",
             ))
         }
@@ -1183,42 +1159,34 @@ impl Client {
     /// ML-DSA keys are only generated when `access.pqc_signatures_enabled` is set. A client
     /// configured with a disabled algorithm would fail its key lookup with a `Not found`, so the
     /// combination is rejected where it is entered.
-    pub fn validate_token_alg(
-        alg: &rauthy_api_types::oidc::JwkKeyPairAlg,
-    ) -> Result<(), ErrorResponse> {
+    pub fn validate_token_alg(alg: &rauthy_api_types::oidc::JwkKeyPairAlg) -> Result<(), Error> {
         use rauthy_api_types::oidc::JwkKeyPairAlg;
 
         // Rauthy never generates an `ML-DSA-87` key set - it is accepted for the validation of
         // remote keys only - and no key set for it exists to sign with.
         if matches!(alg, JwkKeyPairAlg::MlDsa87) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("{alg} is validated only - Rauthy never signs with it"),
-            ));
+            return Err(Error::bad_request(format!(
+                "{alg} is validated only - Rauthy never signs with it"
+            )));
         }
 
         if matches!(alg, JwkKeyPairAlg::MlDsa44 | JwkKeyPairAlg::MlDsa65)
             && !RauthyConfig::get().vars.access.pqc_signatures_enabled
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("{alg} signing is disabled - enable `access.pqc_signatures_enabled` first"),
-            ));
+            return Err(Error::bad_request(format!(
+                "{alg} signing is disabled - enable `access.pqc_signatures_enabled` first"
+            )));
         }
         Ok(())
     }
 
     /// Validates a client `consent` value from the API. `None` means unset.
-    pub fn validate_consent(consent: Option<String>) -> Result<Option<String>, ErrorResponse> {
+    pub fn validate_consent(consent: Option<String>) -> Result<Option<String>, Error> {
         let Some(consent) = consent else {
             return Ok(None);
         };
-        ConsentSource::parse(&consent).map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("invalid `consent`: {err}"),
-            )
-        })?;
+        ConsentSource::parse(&consent)
+            .map_err(|err| Error::bad_request(format!("invalid `consent`: {err}")))?;
         Ok(Some(consent))
     }
 
@@ -1287,7 +1255,7 @@ impl Client {
 
     /// Decrypts the client secret (if it exists) and then returns it as clear text.
     #[inline]
-    pub fn get_secret_cleartext(&self) -> Result<Option<String>, ErrorResponse> {
+    pub fn get_secret_cleartext(&self) -> Result<Option<String>, Error> {
         if let Some(secret) = self.secret.as_ref() {
             let bytes = EncValue::try_from(secret.clone())?.decrypt()?;
             let cleartext = String::from_utf8_lossy(bytes.as_ref()).to_string();
@@ -1315,7 +1283,7 @@ impl Client {
     }
 
     #[inline]
-    pub fn get_id_token_alg(&self) -> Result<JwkKeyPairAlg, ErrorResponse> {
+    pub fn get_id_token_alg(&self) -> Result<JwkKeyPairAlg, Error> {
         JwkKeyPairAlg::from_str(self.id_token_alg.as_str())
     }
 
@@ -1401,7 +1369,7 @@ impl Client {
 
     /// Sanitizes the current scopes and deletes everything, which does not exist in the `scopes`
     /// table in the database
-    pub async fn sanitize_scopes(scps: Vec<String>) -> Result<String, ErrorResponse> {
+    pub async fn sanitize_scopes(scps: Vec<String>) -> Result<String, Error> {
         let requested = scps
             .iter()
             .filter_map(|scope| non_empty(scope).ok())
@@ -1505,14 +1473,11 @@ impl Client {
 
     /// Returns an error if the client is not enabled.
     #[inline]
-    pub fn validate_enabled(&self) -> Result<(), ErrorResponse> {
+    pub fn validate_enabled(&self) -> Result<(), Error> {
         if self.enabled {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "client is disabled",
-            ))
+            Err(Error::bad_request("client is disabled"))
         }
     }
 
@@ -1524,7 +1489,7 @@ impl Client {
     /// possible without MFA. The force MFA for the Rauthy admin UI is done in
     /// Principal::validate_admin_session() depending on the `ADMIN_FORCE_MFA` config variable.
     #[inline]
-    pub async fn validate_mfa(&self, user: &User, acr: Option<Acr>) -> Result<(), ErrorResponse> {
+    pub async fn validate_mfa(&self, user: &User, acr: Option<Acr>) -> Result<(), Error> {
         let force_mfa = self.id != "rauthy" && self.force_mfa;
         let has_mfa = user.has_webauthn_enabled()
             || acr.is_some_and(Acr::is_mfa)
@@ -1532,10 +1497,7 @@ impl Client {
 
         if force_mfa && !has_mfa {
             trace!("MFA required for this client but the user has none");
-            Err(ErrorResponse::new(
-                ErrorResponseType::MfaRequired,
-                "MFA is required for this client",
-            ))
+            Err(Error::mfa_required("MFA is required for this client"))
         } else {
             Ok(())
         }
@@ -1549,7 +1511,7 @@ impl Client {
     pub fn get_validated_origin_header(
         &self,
         req: &HttpRequest,
-    ) -> Result<Option<(HeaderName, HeaderValue)>, ErrorResponse> {
+    ) -> Result<Option<(HeaderName, HeaderValue)>, Error> {
         let pub_url_with_scheme = RauthyConfig::get().pub_url_with_scheme.as_str();
         let additional_allowed_origin_schemes = &*RauthyConfig::get()
             .vars
@@ -1567,7 +1529,7 @@ impl Client {
         req: &HttpRequest,
         pub_url_with_scheme: &str,
         additional_allowed_origin_schemes: &[String],
-    ) -> Result<Option<(HeaderName, HeaderValue)>, ErrorResponse> {
+    ) -> Result<Option<(HeaderName, HeaderValue)>, Error> {
         let Some(origin) =
             extract_external_origin(req, pub_url_with_scheme, additional_allowed_origin_schemes)?
         else {
@@ -1576,10 +1538,9 @@ impl Client {
 
         let err_msg = || {
             debug!("Client request from invalid origin: {}", origin);
-            Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("Coming from an external Origin '{origin}' which is not allowed"),
-            ))
+            Err(Error::bad_request(format!(
+                "Coming from an external Origin '{origin}' which is not allowed"
+            )))
         };
 
         if self.allowed_origins.is_none() {
@@ -1608,7 +1569,7 @@ impl Client {
     }
 
     #[inline]
-    pub fn validate_redirect_uri(&self, redirect_uri: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_redirect_uri(&self, redirect_uri: &str) -> Result<(), Error> {
         self.validate_redirect_uri_with(
             redirect_uri,
             RauthyConfig::get().vars.access.rfc_8252_enable,
@@ -1621,7 +1582,7 @@ impl Client {
         &self,
         redirect_uri: &str,
         rfc_8252_enable: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let req_url = validate_redirect_uri(redirect_uri, true, true)?;
         let req_host = req_url.host_str();
         let req_path_query = if let Some(q) = req_url.query() {
@@ -1681,17 +1642,14 @@ impl Client {
             "Invalid `redirect_uri`: {} / expected one of: {}",
             redirect_uri, self.redirect_uris
         );
-        Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Invalid redirect uri",
-        ))
+        Err(Error::bad_request("Invalid redirect uri"))
     }
 
     #[inline]
     pub fn validate_post_logout_redirect_uri(
         &self,
         post_logout_redirect_uri: &str,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let req_url = validate_redirect_uri(post_logout_redirect_uri, true, true)?;
         let req_host = req_url.host_str();
 
@@ -1728,10 +1686,7 @@ impl Client {
             "Invalid `post_logout_redirect_uri`: {} / expected one of: {:?}",
             post_logout_redirect_uri, self.post_logout_redirect_uris
         );
-        Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Invalid post_logout_redirect_uri",
-        ))
+        Err(Error::bad_request("Invalid post_logout_redirect_uri"))
     }
 
     #[inline]
@@ -1739,32 +1694,25 @@ impl Client {
         &self,
         code_challenge: &Option<String>,
         code_challenge_method: &Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if let Some(methods_allowed) = &self.challenge {
             if code_challenge.is_none() {
                 trace!("'code_challenge' is missing");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "'code_challenge' is missing",
-                ));
+                return Err(Error::bad_request("'code_challenge' is missing"));
             }
 
             let Some(method) = code_challenge_method else {
                 trace!("'code_challenge_method' is missing");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "'code_challenge_method' is missing",
-                ));
+                return Err(Error::bad_request("'code_challenge_method' is missing"));
             };
 
             if methods_allowed.contains(method) {
                 Ok(())
             } else {
                 trace!("given code_challenge_method is not allowed");
-                Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("code_challenge_method '{method}' is not allowed"),
-                ))
+                Err(Error::bad_request(format!(
+                    "code_challenge_method '{method}' is not allowed"
+                )))
             }
         } else if code_challenge.is_some() || code_challenge_method.is_some() {
             // A dynamic client cannot say at registration time whether it is going to use
@@ -1782,8 +1730,7 @@ impl Client {
             }
 
             trace!("'code_challenge' not enabled for this client");
-            Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            Err(Error::bad_request(
                 "'code_challenge' not enabled for this client",
             ))
         } else {
@@ -1792,15 +1739,9 @@ impl Client {
     }
 
     #[inline]
-    pub fn validate_challenge_method(
-        &self,
-        code_challenge_method: &str,
-    ) -> Result<(), ErrorResponse> {
+    pub fn validate_challenge_method(&self, code_challenge_method: &str) -> Result<(), Error> {
         if self.challenge.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'code_challenge' not allowed",
-            ));
+            return Err(Error::bad_request("'code_challenge' not allowed"));
         }
         if code_challenge_method.is_empty()
             || !self
@@ -1809,10 +1750,9 @@ impl Client {
                 .unwrap()
                 .contains(code_challenge_method)
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("code_challenge_method '{code_challenge_method}' is not allowed"),
-            ));
+            return Err(Error::bad_request(format!(
+                "code_challenge_method '{code_challenge_method}' is not allowed"
+            )));
         }
         Ok(())
     }
@@ -1828,22 +1768,17 @@ impl Client {
     }
 
     #[inline]
-    pub fn validate_flow(&self, flow: GrantType) -> Result<(), ErrorResponse> {
+    pub fn validate_flow(&self, flow: GrantType) -> Result<(), Error> {
         if !self.is_flow_enabled(flow) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("'{flow}' flow is not allowed for this client"),
-            ));
+            return Err(Error::bad_request(format!(
+                "'{flow}' flow is not allowed for this client"
+            )));
         }
         Ok(())
     }
 
     #[inline]
-    pub async fn validate_secret(
-        &self,
-        secret: String,
-        req: &HttpRequest,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn validate_secret(&self, secret: String, req: &HttpRequest) -> Result<(), Error> {
         let res = self.check_secret(secret).await;
         if res.is_err() {
             warn!(
@@ -1856,27 +1791,23 @@ impl Client {
     }
 
     /// Validates the `client_secret` without logging, for callers without an `HttpRequest`.
-    pub async fn check_secret(&self, mut secret: String) -> Result<(), ErrorResponse> {
+    pub async fn check_secret(&self, mut secret: String) -> Result<(), Error> {
         if !self.confidential {
             error!("Cannot validate 'client_secret' for public client");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
+            return Err(Error::unauthorized(
                 "Cannot validate 'client_secret' for public client",
             ));
         }
         if secret.len() != SECRET_LEN_CLIENTS {
             error!("Invalid / too short secret given as `client_secret`");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid 'client_secret'",
-            ));
+            return Err(Error::unauthorized("Invalid 'client_secret'"));
         }
 
         let secret_enc = self.secret.as_ref().ok_or_else(|| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("'{}' has no secret while being confidential", self.id),
-            )
+            Error::internal(format!(
+                "'{}' has no secret while being confidential",
+                self.id
+            ))
         })?;
         let cleartext = EncValue::try_from(secret_enc.clone())?.decrypt()?;
 
@@ -1894,20 +1825,16 @@ impl Client {
             return Ok(());
         }
 
-        Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "Invalid 'client_secret'",
-        ))
+        Err(Error::unauthorized("Invalid 'client_secret'"))
     }
 
     #[inline]
-    pub fn validate_user_groups(&self, user: &User) -> Result<(), ErrorResponse> {
+    pub fn validate_user_groups(&self, user: &User) -> Result<(), Error> {
         if let Some(prefix) = &self.restrict_group_prefix {
             if user.get_groups().iter().any(|g| g.starts_with(prefix)) {
                 Ok(())
             } else {
-                Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
+                Err(Error::forbidden(
                     "You don't have access to this client, please contact your Administrator",
                 ))
             }
@@ -1933,7 +1860,7 @@ pub struct DashboardClient {
 
 impl DashboardClient {
     /// Returns the cached dashboard client rows after dynamic client filtering.
-    pub async fn find_all() -> Result<Vec<DashboardClient>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<DashboardClient>, Error> {
         if let Some(clients) = DB::hql()
             .get::<_, _, Vec<DashboardClient>>(Cache::App, IDX_CLIENT_DASHBOARD)
             .await?
@@ -2065,24 +1992,22 @@ WHERE jti IN (SELECT access_token_jti FROM refresh_tokens WHERE client_id = $1)"
 
 /// Validates a dynamic-client redirect URI.
 /// Rejects backchannel callbacks for dynamic clients.
-fn validate_no_backchannel_logout_uri(opt: Option<&str>) -> Result<(), ErrorResponse> {
+fn validate_no_backchannel_logout_uri(opt: Option<&str>) -> Result<(), Error> {
     if opt.is_some() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "`backchannel_logout_uri` is not supported for dynamic clients",
         ));
     }
     Ok(())
 }
 
-pub fn validate_dyn_client_redirect_uri(url: &str) -> Result<(), ErrorResponse> {
+pub fn validate_dyn_client_redirect_uri(url: &str) -> Result<(), Error> {
     let uri = validate_redirect_uri(url, false, true)?;
     let loopback = uri.host_str().is_some_and(|h| {
         h.eq_ignore_ascii_case("localhost") || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
     });
     if uri.scheme() != "https" && !(uri.scheme() == "http" && loopback) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "`redirect_uris` must be https (http loopback allowed)",
         ));
     }
@@ -2112,13 +2037,10 @@ pub fn is_wildcard_prefix_match(registered: &str, requested: &str) -> bool {
 }
 
 impl Client {
-    async fn ephemeral_from_url(value: &str) -> Result<Self, ErrorResponse> {
+    async fn ephemeral_from_url(value: &str) -> Result<Self, Error> {
         let url = Url::parse(value).map_err(|err| {
             warn!("Invalid ephemeral client URL {value}: {err}");
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "invalid ephemeral client URL",
-            )
+            Error::bad_request("invalid ephemeral client URL")
         })?;
         let max_size = RauthyConfig::get()
             .vars
@@ -2133,10 +2055,7 @@ impl Client {
             Ok(b) => b,
             Err(err) => {
                 warn!("Cannot deserialize into EphemeralClientRequest from {value}: {err:?}");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "invalid ephemeral client document",
-                ));
+                return Err(Error::bad_request("invalid ephemeral client document"));
             }
         };
 
@@ -2164,16 +2083,13 @@ impl Client {
                 err.message
             );
             error!("{msg}");
-            ErrorResponse::new(err.error, msg)
+            err.with_message(msg)
         })?;
         if slf.id != value {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!(
-                    "Client id from remote document {} does not match the given URL {value}",
-                    slf.id,
-                ),
-            ));
+            return Err(Error::bad_request(format!(
+                "Client id from remote document {} does not match the given URL {value}",
+                slf.id,
+            )));
         }
 
         Ok(slf)
@@ -2243,7 +2159,7 @@ impl Client {
 }
 
 impl TryFrom<EphemeralClientRequest> for Client {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(value: EphemeralClientRequest) -> Result<Self, Self::Error> {
         Self::try_from_ephemeral(value, &RauthyConfig::get().vars.ephemeral_clients)
@@ -2256,7 +2172,7 @@ impl Client {
     pub(crate) fn try_from_ephemeral(
         value: EphemeralClientRequest,
         vars: &VarsEphemeralClients,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         // Both algorithms come from the fetched client document and decide which key signs this
         // client's tokens, so they run through the same gate as a stored client's.
         let access_token_alg = value.access_token_signed_response_alg.unwrap_or_default();
@@ -2266,18 +2182,14 @@ impl Client {
 
         for uri in &value.redirect_uris {
             validate_redirect_uri(uri, false, true).map_err(|err| {
-                ErrorResponse::new(
-                    err.error,
-                    format!("Invalid redirect_uri '{uri}': {}", err.message),
-                )
+                let msg = format!("Invalid redirect_uri '{uri}': {}", err.message);
+                err.with_message(msg)
             })?;
         }
         for uri in value.post_logout_redirect_uris.iter().flatten() {
             validate_redirect_uri(uri, false, true).map_err(|err| {
-                ErrorResponse::new(
-                    err.error,
-                    format!("Invalid post_logout_redirect_uri '{uri}': {}", err.message),
-                )
+                let msg = format!("Invalid post_logout_redirect_uri '{uri}': {}", err.message);
+                err.with_message(msg)
             })?;
         }
 
@@ -2376,7 +2288,7 @@ impl Default for Client {
 }
 
 impl TryFrom<NewClientRequest> for Client {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(client: NewClientRequest) -> Result<Self, Self::Error> {
         let mut redirect_uris = String::with_capacity(24);
@@ -2454,7 +2366,7 @@ impl Client {
     /// it does not have yet. The admin-set values (`default_aud`, `allowed_resources`, `claims`,
     /// ...) are kept on a self-update, so adding e.g. `client_credentials` would let the client
     /// mint tokens carrying them with a grant the admin never enabled for it.
-    fn ensure_dyn_grant_types_allowed(&self, requested: &[GrantType]) -> Result<(), ErrorResponse> {
+    fn ensure_dyn_grant_types_allowed(&self, requested: &[GrantType]) -> Result<(), Error> {
         let current = self.get_flows();
         let added = requested
             .iter()
@@ -2464,13 +2376,10 @@ impl Client {
         if added.is_empty() {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::InvalidClientMetadata,
-                format!(
-                    "`grant_types` must not add a grant type the client does not have: {}",
-                    added.join(", ")
-                ),
-            ))
+            Err(Error::invalid_client_metadata(format!(
+                "`grant_types` must not add a grant type the client does not have: {}",
+                added.join(", ")
+            )))
         }
     }
 
@@ -2486,7 +2395,7 @@ impl Client {
     fn try_from_dyn_reg(
         req: DynamicClientRequest,
         origin_header: Option<String>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let id = format!("dyn${}", get_rand(16));
 
         // The same gate as the admin API: an algorithm Rauthy does not generate would only fail at
@@ -2556,10 +2465,7 @@ impl Client {
             redirect_uris.push(uri);
         }
         if redirect_uris.is_empty() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'redirect_uris' must not be empty",
-            ));
+            return Err(Error::bad_request("'redirect_uris' must not be empty"));
         }
 
         let post_logout_redirect_uri = req.post_logout_redirect_uri.filter(|uri| !uri.is_empty());
@@ -2602,7 +2508,7 @@ impl Client {
         self,
         client_dyn: ClientDyn,
         map_registration_client_uri: bool,
-    ) -> Result<DynamicClientResponse, ErrorResponse> {
+    ) -> Result<DynamicClientResponse, Error> {
         let contacts = self.get_contacts();
 
         let redirect_uris = self.get_redirect_uris();
@@ -2646,7 +2552,7 @@ fn extract_external_origin<'a>(
     req: &'a HttpRequest,
     pub_url_with_scheme: &'a str,
     additional_allowed_origin_schemes: &'a [String],
-) -> Result<Option<&'a str>, ErrorResponse> {
+) -> Result<Option<&'a str>, Error> {
     let opt = req.headers().get(header::ORIGIN);
     if opt.is_none() {
         return Ok(None);
@@ -2665,10 +2571,7 @@ fn extract_external_origin<'a>(
             .iter()
             .any(|allowed| allowed == scheme);
         if !has_any_match {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "invalid scheme for `Origin`",
-            ));
+            return Err(Error::bad_request("invalid scheme for `Origin`"));
         }
     }
 
@@ -2691,6 +2594,7 @@ pub(crate) mod tests {
     use crate::rauthy_config::VarsConsentSource;
     use actix_web::http::header;
     use actix_web::test::TestRequest;
+    use rauthy_error::ErrorResponseType;
 
     #[test]
     fn test_validate_token_alg_rejects_mldsa87() {

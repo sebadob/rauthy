@@ -4,7 +4,7 @@ use rauthy_data::fido_mds::authenticator::MdsAuthenticator;
 use rauthy_data::fido_mds::dataset::MdsDataset;
 use rauthy_data::fido_mds::metadata::MdsMetadata;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::tls;
 use std::time::Duration;
 use tokio::time;
@@ -52,11 +52,10 @@ pub async fn fido_mds_updater() {
     }
 }
 
-async fn exec() -> Result<(), ErrorResponse> {
+async fn exec() -> Result<(), Error> {
     let meta = MdsMetadata::find().await?;
     if meta.next_update > Timestamp::now().as_second() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
+        return Err(Error::internal(
             "broken next_update logic in fido_mds_updater exec() trigger",
         ));
     }
@@ -122,5 +121,5 @@ async fn exec() -> Result<(), ErrorResponse> {
         );
     }
 
-    Err(ErrorResponse::new(ErrorResponseType::Connection, last_err))
+    Err(Error::connection(last_err))
 }

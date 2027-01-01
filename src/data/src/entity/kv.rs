@@ -8,7 +8,7 @@ use rauthy_api_types::kv::{
 };
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use tracing::error;
 
 #[derive(Debug, FromRow, FromPgRow)]
@@ -18,7 +18,7 @@ pub struct KVNamespace {
 }
 
 impl KVNamespace {
-    pub async fn insert(name: String, public: Option<bool>) -> Result<(), ErrorResponse> {
+    pub async fn insert(name: String, public: Option<bool>) -> Result<(), Error> {
         let sql = sql!("INSERT INTO kv_ns (ns, public) VALUES ($1, $2)");
 
         if is_hiqlite() {
@@ -30,7 +30,7 @@ impl KVNamespace {
         Ok(())
     }
 
-    pub async fn find(ns: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(ns: String) -> Result<Self, Error> {
         let sql = sql_map!(KVNamespace, "SELECT * FROM kv_ns WHERE ns = $1");
 
         let slf = if is_hiqlite() {
@@ -42,7 +42,7 @@ impl KVNamespace {
         Ok(slf)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(KVNamespace, "SELECT * FROM kv_ns");
 
         let res = if is_hiqlite() {
@@ -58,7 +58,7 @@ impl KVNamespace {
         name_old: String,
         name_new: String,
         public: Option<bool>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let sql = sql!("UPDATE kv_ns SET ns = $1, public = $2 WHERE ns = $3");
 
         if is_hiqlite() {
@@ -72,7 +72,7 @@ impl KVNamespace {
         Ok(())
     }
 
-    pub async fn delete(name: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(name: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM kv_ns WHERE ns = $1");
 
         if is_hiqlite() {
@@ -87,20 +87,17 @@ impl KVNamespace {
 
 impl KVNamespace {
     #[inline]
-    pub fn validate_pub_access(&self) -> Result<(), ErrorResponse> {
+    pub fn validate_pub_access(&self) -> Result<(), Error> {
         if self.public == Some(true) {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Missing Credentials",
-            ))
+            Err(Error::unauthorized("Missing Credentials"))
         }
     }
 }
 
 /// Decrypts `value` and encrypts it again with `new_kid`. Used for secrets migration.
-fn re_encrypt(value: Vec<u8>, new_kid: &str) -> Result<Vec<u8>, ErrorResponse> {
+fn re_encrypt(value: Vec<u8>, new_kid: &str) -> Result<Vec<u8>, Error> {
     let dec = EncValue::try_from(value)?.decrypt()?;
     Ok(
         EncValue::encrypt_with_key_id(dec.as_ref(), new_kid.to_string())?
@@ -123,7 +120,7 @@ impl KVValue {
         key: String,
         encrypted: Option<bool>,
         value: serde_json::Value,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let value = value.to_string();
         let value = if encrypted == Some(true) {
             EncValue::encrypt(value.as_bytes())?.into_bytes().to_vec()
@@ -149,7 +146,7 @@ impl KVValue {
         key: String,
         encrypted: Option<bool>,
         value: serde_json::Value,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let value = value.to_string();
         let value = if encrypted == Some(true) {
             EncValue::encrypt(value.as_bytes())?.into_bytes().to_vec()
@@ -173,7 +170,7 @@ UPDATE kv_values SET encrypted = $1, value = $2 WHERE ns = $3 AND key = $4"
         Ok(())
     }
 
-    pub async fn upsert(ns: String, payload: KVValueRequest) -> Result<(), ErrorResponse> {
+    pub async fn upsert(ns: String, payload: KVValueRequest) -> Result<(), Error> {
         let value = payload.value.to_string();
         let value = if payload.encrypted == Some(true) {
             EncValue::encrypt(value.as_bytes())?.into_bytes().to_vec()
@@ -200,7 +197,7 @@ ON CONFLICT (ns, key) DO UPDATE SET encrypted = $3, value = $4
         Ok(())
     }
 
-    pub async fn delete(ns: String, key: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(ns: String, key: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM kv_values WHERE ns = $1 AND key = $2");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(ns, key)).await?;
@@ -210,7 +207,7 @@ ON CONFLICT (ns, key) DO UPDATE SET encrypted = $3, value = $4
         Ok(())
     }
 
-    pub async fn find(ns: String, key: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(ns: String, key: String) -> Result<Self, Error> {
         let sql = sql_map!(
             KVValue,
             "SELECT * FROM kv_values WHERE ns = $1 AND key = $2"
@@ -225,7 +222,7 @@ ON CONFLICT (ns, key) DO UPDATE SET encrypted = $3, value = $4
         Ok(slf)
     }
 
-    pub async fn find_all(ns: String, params: KVParams) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all(ns: String, params: KVParams) -> Result<Vec<Self>, Error> {
         let limit = params.limit.unwrap_or(u32::MAX);
 
         let res = if let Some(search) = params.search {
@@ -260,7 +257,7 @@ SELECT * FROM kv_values WHERE ns = $1 ORDER BY key LIMIT $2"
         Ok(res)
     }
 
-    pub async fn find_all_encrypted() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all_encrypted() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(KVValue, "SELECT * FROM kv_values WHERE encrypted = true");
 
         let res = if is_hiqlite() {
@@ -272,7 +269,7 @@ SELECT * FROM kv_values WHERE ns = $1 ORDER BY key LIMIT $2"
         Ok(res)
     }
 
-    pub async fn find_all_keys(ns: String, params: KVParams) -> Result<Vec<String>, ErrorResponse> {
+    pub async fn find_all_keys(ns: String, params: KVParams) -> Result<Vec<String>, Error> {
         let limit = params.limit.unwrap_or(u32::MAX);
 
         let res = if let Some(search) = params.search {
@@ -329,7 +326,7 @@ LIMIT $2
     }
 
     /// Re-encrypts the value with `new_kid` and updates the DB. Used for secret migration.
-    pub async fn save_re_encrypted(self, new_kid: &str) -> Result<(), ErrorResponse> {
+    pub async fn save_re_encrypted(self, new_kid: &str) -> Result<(), Error> {
         if self.encrypted != Some(true) {
             return Ok(());
         }
@@ -351,7 +348,7 @@ LIMIT $2
 
 impl KVValue {
     #[inline]
-    pub fn value(&self) -> Result<serde_json::Value, ErrorResponse> {
+    pub fn value(&self) -> Result<serde_json::Value, Error> {
         let v = if self.encrypted == Some(true) {
             let bytes = EncValue::try_from(self.value.clone()).unwrap().decrypt()?;
             serde_json::from_slice(bytes.as_ref())?
@@ -362,7 +359,7 @@ impl KVValue {
     }
 
     #[inline]
-    pub fn value_response(self) -> Result<HttpResponse, ErrorResponse> {
+    pub fn value_response(self) -> Result<HttpResponse, Error> {
         let v = self.value()?;
         match v {
             serde_json::Value::Object(v) => Ok(HttpResponse::Ok().json(v)),
@@ -381,7 +378,7 @@ impl KVValue {
     }
 
     #[inline]
-    pub fn try_into_response(self) -> Result<KVValueResponse, ErrorResponse> {
+    pub fn try_into_response(self) -> Result<KVValueResponse, Error> {
         let value = self.value()?;
         Ok(KVValueResponse {
             key: self.key,
@@ -405,7 +402,7 @@ impl KVAccess {
         ns: String,
         enabled: bool,
         name: Option<String>,
-    ) -> Result<KVAccessResponse, ErrorResponse> {
+    ) -> Result<KVAccessResponse, Error> {
         let id = secure_random_alnum(16);
         // 48 characters is enough for the secret. The `id` is a secure random as well,
         // and you need to know both.
@@ -436,11 +433,7 @@ INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5
         })
     }
 
-    pub async fn update(
-        id: String,
-        enabled: bool,
-        name: Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn update(id: String, enabled: bool, name: Option<String>) -> Result<(), Error> {
         let sql = sql!("UPDATE kv_access SET enabled = $1, name = $2 WHERE id = $3");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(enabled, name, id)).await?;
@@ -450,7 +443,7 @@ INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5
         Ok(())
     }
 
-    pub async fn delete(id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(id: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM kv_access WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
@@ -460,7 +453,7 @@ INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5
         Ok(())
     }
 
-    pub async fn generate_new_secret(self) -> Result<KVAccessResponse, ErrorResponse> {
+    pub async fn generate_new_secret(self) -> Result<KVAccessResponse, Error> {
         let secret_pain = secure_random_alnum(48);
         let secret = EncValue::encrypt(secret_pain.as_bytes())?
             .into_bytes()
@@ -483,7 +476,7 @@ INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5
     }
 
     /// Re-encrypts the secret with `new_kid` and saves it into the DB. Used for secret migration.
-    pub async fn save_re_encrypt_secret(self, new_kid: &str) -> Result<(), ErrorResponse> {
+    pub async fn save_re_encrypt_secret(self, new_kid: &str) -> Result<(), Error> {
         let secret = re_encrypt(self.secret, new_kid)?;
 
         let sql = sql!("UPDATE kv_access SET secret = $1 WHERE id = $2");
@@ -496,7 +489,7 @@ INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5
         Ok(())
     }
 
-    pub async fn find(id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: String) -> Result<Self, Error> {
         let sql = sql_map!(KVAccess, "SELECT * FROM kv_access WHERE id = $1");
 
         let slf = if is_hiqlite() {
@@ -509,20 +502,17 @@ INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5
     }
 
     /// Finds the KV Access Key from the given `Bearer` and validates it.
-    pub async fn find_validated(bearer: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find_validated(bearer: &str) -> Result<Self, Error> {
         Self::parse_find_validated(bearer).await.map_err(|err| {
             error!("API Key find_validate error: {err:?}");
-            ErrorResponse::new(ErrorResponseType::Unauthorized, "Invalid API Key")
+            Error::unauthorized("Invalid API Key")
         })
     }
 
     #[inline(always)]
-    async fn parse_find_validated(bearer: &str) -> Result<Self, ErrorResponse> {
+    async fn parse_find_validated(bearer: &str) -> Result<Self, Error> {
         let Some((id, secret)) = bearer.split_once('$') else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid Access Key",
-            ));
+            return Err(Error::unauthorized("Invalid Access Key"));
         };
 
         let sql = sql_map!(KVAccess, "SELECT * FROM kv_access WHERE id = $1");
@@ -533,10 +523,7 @@ INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5
         };
 
         if !slf.enabled {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Disabled Access Key",
-            ));
+            return Err(Error::unauthorized("Disabled Access Key"));
         }
 
         slf.validate_secret(secret)?;
@@ -544,7 +531,7 @@ INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5
         Ok(slf)
     }
 
-    pub async fn find_all(ns: String) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all(ns: String) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(KVAccess, "SELECT * FROM kv_access WHERE ns = $1");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!(ns)).await?
@@ -555,7 +542,7 @@ INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5
     }
 
     /// Returns all existing access keys for all Namespaces.
-    pub async fn find_all_no_ns() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all_no_ns() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(KVAccess, "SELECT * FROM kv_access");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -567,7 +554,7 @@ INSERT INTO kv_access (id, ns, secret, enabled, name) VALUES ($1, $2, $3, $4, $5
 }
 
 impl KVAccess {
-    pub fn into_response(self) -> Result<KVAccessResponse, ErrorResponse> {
+    pub fn into_response(self) -> Result<KVAccessResponse, Error> {
         let dec = EncValue::try_from(self.secret)?.decrypt()?;
 
         Ok(KVAccessResponse {
@@ -580,15 +567,12 @@ impl KVAccess {
     }
 
     #[inline]
-    pub fn validate_secret(&self, secret: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_secret(&self, secret: &str) -> Result<(), Error> {
         let plain = EncValue::try_from(self.secret.clone()).unwrap().decrypt()?;
         if constant_time_eq::constant_time_eq(secret.as_bytes(), plain.as_ref()) {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid Credentials",
-            ))
+            Err(Error::unauthorized("Invalid Credentials"))
         }
     }
 }

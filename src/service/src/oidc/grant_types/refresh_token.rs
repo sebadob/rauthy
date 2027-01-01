@@ -7,19 +7,16 @@ use actix_web::http::header::{
 use rauthy_api_types::oidc::{GrantType, TokenRequest};
 use rauthy_common::constants::HEADER_DPOP_NONCE;
 use rauthy_data::entity::clients::Client;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::str::FromStr;
 
 #[tracing::instrument(skip_all, fields(client_id = req_data.client_id, username = req_data.username))]
 pub async fn grant_type_refresh(
     req: HttpRequest,
     req_data: TokenRequest,
-) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), ErrorResponse> {
+) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), Error> {
     if req_data.refresh_token.is_none() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "'refresh_token' is missing",
-        ));
+        return Err(Error::bad_request("'refresh_token' is missing"));
     }
     let (client_id, client_secret) = req_data.try_get_client_id_secret(&req)?;
     let client = Client::find_maybe_ephemeral(client_id).await?;
@@ -28,9 +25,8 @@ pub async fn grant_type_refresh(
     let header_origin = client.get_validated_origin_header(&req)?;
 
     if client.confidential {
-        let secret = client_secret.ok_or_else(|| {
-            ErrorResponse::new(ErrorResponseType::BadRequest, "'client_secret' is missing")
-        })?;
+        let secret =
+            client_secret.ok_or_else(|| Error::bad_request("'client_secret' is missing"))?;
         client.validate_secret(secret, &req).await?;
     }
 

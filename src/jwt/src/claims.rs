@@ -1,7 +1,7 @@
 use rauthy_api_types::oidc::{ActClaim, Audience, JktClaim};
 use rauthy_data::entity::users::User;
 use rauthy_data::entity::users_values::UserValues;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -292,7 +292,7 @@ pub const RESERVED_ROOT_CLAIMS: &[&str] = &[
 /// issued with a shadowed claim.
 pub fn validate_no_reserved_collision<S: ::std::hash::BuildHasher>(
     flattened: &HashMap<String, serde_json::Value, S>,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     // Hot path: this runs on every token issuance, so avoid any allocation in the
     // overwhelmingly common no-collision case. `.any()` short-circuits and collects
     // nothing.
@@ -311,15 +311,12 @@ pub fn validate_no_reserved_collision<S: ::std::hash::BuildHasher>(
         .map(String::as_str)
         .collect::<Vec<_>>();
     collisions.sort_unstable();
-    Err(ErrorResponse::new(
-        ErrorResponseType::Internal,
-        format!(
-            "Custom attribute(s) {collisions:?} are configured for root emission \
+    Err(Error::internal(format!(
+        "Custom attribute(s) {collisions:?} are configured for root emission \
              (scope `claims_at_root`) but collide with reserved JWT claims. The \
              token was not issued to avoid shadowing a registered claim. Disable \
              `claims_at_root` for the affected scope or rename the attribute(s)."
-        ),
-    ))
+    )))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -395,7 +392,7 @@ pub enum JwtAmrValue {
 }
 
 impl FromStr for JwtAmrValue {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = match s {
@@ -406,10 +403,7 @@ impl FromStr for JwtAmrValue {
             "uv" => Self::Uv,
             "hwk" => Self::Hwk,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "Unknown value for 'amr' claim",
-                ));
+                return Err(Error::bad_request("Unknown value for 'amr' claim"));
             }
         };
         Ok(slf)

@@ -16,7 +16,7 @@ use rauthy_common::constants::SECRET_LEN_CLIENTS;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::base64_decode;
 use rauthy_common::validation::validate_redirect_uri;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::collections::HashMap;
 use tracing::info;
 use zeroize::Zeroize;
@@ -24,7 +24,7 @@ use zeroize::Zeroize;
 /// Validates the `redirect_uris` and `post_logout_redirect_uris` of all bootstrap clients. This
 /// must run before anything is written during bootstrap, so that an invalid config fails cleanly
 /// and can be fixed.
-pub async fn validate() -> Result<(), ErrorResponse> {
+pub async fn validate() -> Result<(), Error> {
     load().await.map(|_| ())
 }
 
@@ -51,7 +51,7 @@ fn validate_client_uris(clients: &[Client]) -> Result<(), String> {
 }
 
 /// Loads `clients.json` and validates its URIs.
-pub async fn load() -> Result<Vec<Client>, ErrorResponse> {
+pub async fn load() -> Result<Vec<Client>, Error> {
     let clients = bootstrap_data!(Client, "clients");
     if let Err(err) = validate_client_uris(&clients) {
         panic!("Validation error when bootstrapping clients: {err}");
@@ -59,7 +59,7 @@ pub async fn load() -> Result<Vec<Client>, ErrorResponse> {
     Ok(clients)
 }
 
-pub async fn bootstrap() -> Result<(), ErrorResponse> {
+pub async fn bootstrap() -> Result<(), Error> {
     let clients = load().await?;
     let scopes = scope_names().await?;
 
@@ -76,7 +76,7 @@ pub async fn bootstrap() -> Result<(), ErrorResponse> {
 }
 
 /// Creates missing and updates changed clients. Never deletes anything.
-pub async fn reconcile(clients: Vec<Client>) -> Result<(), ErrorResponse> {
+pub async fn reconcile(clients: Vec<Client>) -> Result<(), Error> {
     let existing = ClientEntity::find_all().await?;
     let existing: HashMap<&str, &ClientEntity> =
         existing.iter().map(|e| (e.id.as_str(), e)).collect();
@@ -104,7 +104,7 @@ pub async fn reconcile(clients: Vec<Client>) -> Result<(), ErrorResponse> {
     Ok(())
 }
 
-async fn scope_names() -> Result<Vec<String>, ErrorResponse> {
+async fn scope_names() -> Result<Vec<String>, Error> {
     Ok(Scope::find_all()
         .await?
         .into_iter()
@@ -112,7 +112,7 @@ async fn scope_names() -> Result<Vec<String>, ErrorResponse> {
         .collect())
 }
 
-async fn upsert_scim(client: Client) -> Result<(), ErrorResponse> {
+async fn upsert_scim(client: Client) -> Result<(), Error> {
     let Some(scim) = client.scim else {
         return Ok(());
     };
@@ -144,7 +144,7 @@ async fn to_entity(
     client: &Client,
     scopes: &[String],
     existing: Option<&ClientEntity>,
-) -> Result<ClientEntity, ErrorResponse> {
+) -> Result<ClientEntity, Error> {
     let existing_secret = existing.filter(|e| e.secret.is_some());
 
     let (kid, secret) = match &client.secret {
@@ -223,13 +223,10 @@ async fn to_entity(
 
     for uri in &client.redirect_uris {
         if let Err(err) = validate_redirect_uri(uri, true, true) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!(
-                    "Bootstrap client '{}' has an invalid redirect_uri '{uri}': {}",
-                    client.id, err.message
-                ),
-            ));
+            return Err(Error::bad_request(format!(
+                "Bootstrap client '{}' has an invalid redirect_uri '{uri}': {}",
+                client.id, err.message
+            )));
         }
     }
     let redirect_uris = opt_vec_to_csv(Some(client.redirect_uris.as_slice())).unwrap();
@@ -312,7 +309,7 @@ async fn to_entity(
     })
 }
 
-async fn insert(c: &ClientEntity) -> Result<(), ErrorResponse> {
+async fn insert(c: &ClientEntity) -> Result<(), Error> {
     if is_hiqlite() {
         DB::hql()
             .execute(

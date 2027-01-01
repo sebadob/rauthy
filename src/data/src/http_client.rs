@@ -3,7 +3,7 @@
 use crate::rauthy_config::{RauthyConfig, Vars};
 use cidr::{Ipv4Cidr, Ipv6Cidr};
 use rauthy_common::constants::{APPLICATION_JSON, RAUTHY_VERSION};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::ACCEPT;
 use reqwest::{Certificate, Url, tls};
@@ -277,19 +277,15 @@ impl GuardedFetcher {
     /// Fetches a document from a user-provided URL, at most `max_size` bytes.
     /// Upstream 5xx maps to `Connection`; upstream 4xx, transport and policy failures (DNS,
     /// timeout, refused address or redirect) map to `BadRequest`.
-    pub(crate) async fn fetch_bounded(
-        &self,
-        url: Url,
-        max_size: usize,
-    ) -> Result<Vec<u8>, ErrorResponse> {
+    pub(crate) async fn fetch_bounded(&self, url: Url, max_size: usize) -> Result<Vec<u8>, Error> {
         let guarded = self.client_for(&url).await;
         let label = guarded.policy.label;
         guarded.policy.check_literal_host(&url)?;
 
         let too_many = || {
             warn!("Too many concurrent {label} lookups, rejecting {url}");
-            ErrorResponse::new(
-                ErrorResponseType::ServiceUnavailable(jiff::Timestamp::now().as_second() + 1),
+            Error::service_unavailable(
+                jiff::Timestamp::now().as_second() + 1,
                 format!("too many concurrent {label} lookups"),
             )
         };
@@ -307,10 +303,7 @@ impl GuardedFetcher {
             .await
             .map_err(|err| {
                 warn!("Cannot fetch {label} document: {err:?}");
-                ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("cannot fetch {label} document"),
-                )
+                Error::bad_request(format!("cannot fetch {label} document"))
             })?;
 
         // the final URL after redirects, used for logging only
@@ -321,24 +314,15 @@ impl GuardedFetcher {
                 "{label} URL {url} answered with a redirect ({}) that was not followed",
                 res.status()
             );
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("cannot fetch {label} document"),
-            ));
+            return Err(Error::bad_request(format!("cannot fetch {label} document")));
         }
         let status = res.status();
         if !status.is_success() {
             warn!("Cannot fetch {label} document from {url}: status {status}");
             return Err(if status.is_client_error() {
-                ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("{label} document not available"),
-                )
+                Error::bad_request(format!("{label} document not available"))
             } else {
-                ErrorResponse::new(
-                    ErrorResponseType::Connection,
-                    format!("cannot fetch {label} document"),
-                )
+                Error::connection(format!("cannot fetch {label} document"))
             });
         }
 
@@ -386,7 +370,7 @@ fn host_literal(url: &Url) -> Option<IpAddr> {
 }
 
 /// Fetches a document from a user-provided URL via the global [`GuardedFetcher`].
-pub(crate) async fn fetch_bounded(url: Url, max_size: usize) -> Result<Vec<u8>, ErrorResponse> {
+pub(crate) async fn fetch_bounded(url: Url, max_size: usize) -> Result<Vec<u8>, Error> {
     EPHEMERAL_FETCHER.fetch_bounded(url, max_size).await
 }
 
@@ -398,12 +382,8 @@ pub(crate) trait ReqwestResponseExt {
     /// # Errors
     ///
     /// `BadRequest` if the body is larger than `max_bytes` or cannot be read.
-    async fn body_collect(
-        self,
-        url: &str,
-        max_bytes: usize,
-        label: &str,
-    ) -> Result<Vec<u8>, ErrorResponse>;
+    async fn body_collect(self, url: &str, max_bytes: usize, label: &str)
+    -> Result<Vec<u8>, Error>;
 }
 
 impl ReqwestResponseExt for reqwest::Response {
@@ -412,13 +392,10 @@ impl ReqwestResponseExt for reqwest::Response {
         url: &str,
         max_bytes: usize,
         label: &str,
-    ) -> Result<Vec<u8>, ErrorResponse> {
+    ) -> Result<Vec<u8>, Error> {
         let too_large = || {
             warn!("{label} document from {url} exceeds {max_bytes} bytes");
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("{label} document exceeds {max_bytes} bytes"),
-            )
+            Error::bad_request(format!("{label} document exceeds {max_bytes} bytes"))
         };
         if self
             .content_length()
@@ -434,10 +411,7 @@ impl ReqwestResponseExt for reqwest::Response {
         ));
         while let Some(chunk) = self.chunk().await.map_err(|err| {
             warn!("Cannot read {label} document from {url}: {err:?}");
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("cannot read {label} document"),
-            )
+            Error::bad_request(format!("cannot read {label} document"))
         })? {
             if bytes.len() + chunk.len() > max_bytes {
                 return Err(too_large());
@@ -635,25 +609,21 @@ impl AddrPolicy {
 
     /// Rejects IP-literal hosts pointing to a non-public address; names are checked by the
     /// resolver.
-    fn check_literal_host(self, url: &Url) -> Result<(), ErrorResponse> {
+    fn check_literal_host(self, url: &Url) -> Result<(), Error> {
         let label = self.label;
         let literal = match host_literal(url) {
             Some(addr) => addr,
             None if url.domain().is_some() => return Ok(()),
             None => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("{label} URL has no host"),
-                ));
+                return Err(Error::bad_request(format!("{label} URL has no host")));
             }
         };
 
         if !self.allow_private && is_forbidden_addr(literal) {
             warn!("Refusing {label} lookup from {url}: non-public address");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("{label} URL points to a non-public address"),
-            ));
+            return Err(Error::bad_request(format!(
+                "{label} URL points to a non-public address"
+            )));
         }
         Ok(())
     }
@@ -665,6 +635,7 @@ mod tests {
     use crate::rauthy_config::{Vars, validate_max_document_bytes};
     use actix_web::ResponseError;
     use actix_web::http::StatusCode;
+    use rauthy_error::ErrorResponseType;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -781,10 +752,7 @@ mod tests {
         assert!(validate_max_document_bytes(65536).is_ok());
     }
 
-    fn assert_err(
-        res: Result<Vec<u8>, ErrorResponse>,
-        expected: &ErrorResponseType,
-    ) -> ErrorResponse {
+    fn assert_err(res: Result<Vec<u8>, Error>, expected: &ErrorResponseType) -> Error {
         match res {
             Err(err) => {
                 assert_eq!(&err.error, expected, "{err:?}");
@@ -794,7 +762,7 @@ mod tests {
         }
     }
 
-    fn assert_bad_request(res: Result<Vec<u8>, ErrorResponse>) -> ErrorResponse {
+    fn assert_bad_request(res: Result<Vec<u8>, Error>) -> Error {
         assert_err(res, &ErrorResponseType::BadRequest)
     }
 

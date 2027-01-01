@@ -3,7 +3,7 @@ use rauthy_common::time_zones::find_time_zone;
 use rauthy_data::entity::users::User;
 use rauthy_data::entity::users_values::UserValues;
 use rauthy_data::rauthy_config::{RauthyConfig, UserValueConfigValue, VarsUserValuesConfig};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::borrow::Cow;
 use tracing::debug;
 
@@ -30,14 +30,14 @@ impl<'a> UserValuesValidator<'a> {
         }
     }
 
-    pub fn validate(&self) -> Result<(), ErrorResponse> {
+    pub fn validate(&self) -> Result<(), Error> {
         self.validate_with(&RauthyConfig::get().vars.user_values)
     }
 
     /// Rejects an update that clears a required value which is set in the stored values. Values
     /// that are already missing are not enforced, so an incomplete user can still be edited,
     /// `revalidate_during_login` is the way to make them complete it.
-    pub fn validate_update(&self, stored: &Self) -> Result<(), ErrorResponse> {
+    pub fn validate_update(&self, stored: &Self) -> Result<(), Error> {
         self.validate_update_with(stored, &RauthyConfig::get().vars.user_values)
     }
 
@@ -45,7 +45,7 @@ impl<'a> UserValuesValidator<'a> {
         &self,
         stored: &Self,
         config: &VarsUserValuesConfig,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         fn uv(
             values: Option<&UserValuesRequest>,
             field: fn(&UserValuesRequest) -> &Option<String>,
@@ -108,41 +108,29 @@ impl<'a> UserValuesValidator<'a> {
         let missing = |v: Option<&str>| v.is_none_or(str::is_empty);
         for (name, required, before, after) in fields {
             if *required == UserValueConfigValue::Required && !missing(before) && missing(after) {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("'{name}' is required"),
-                ));
+                return Err(Error::bad_request(format!("'{name}' is required")));
             }
         }
 
         self.validate_tz()
     }
 
-    fn validate_with(&self, config: &VarsUserValuesConfig) -> Result<(), ErrorResponse> {
+    fn validate_with(&self, config: &VarsUserValuesConfig) -> Result<(), Error> {
         if config.given_name == UserValueConfigValue::Required
             && (self.given_name.is_none() || self.given_name == Some(""))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'given_name' is required",
-            ));
+            return Err(Error::bad_request("'given_name' is required"));
         }
         if config.family_name == UserValueConfigValue::Required
             && (self.family_name.is_none() || self.family_name == Some(""))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'family_name' is required",
-            ));
+            return Err(Error::bad_request("'family_name' is required"));
         }
 
         if config.preferred_username.preferred_username == UserValueConfigValue::Required
             && (self.preferred_username.is_none() || self.preferred_username == Some(""))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'preferred_username' is required",
-            ));
+            return Err(Error::bad_request("'preferred_username' is required"));
         }
 
         if let Some(username) = self.preferred_username
@@ -151,10 +139,9 @@ impl<'a> UserValuesValidator<'a> {
                 .blacklist
                 .contains(&Cow::from(username.to_lowercase()))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::NotAccepted,
-                format!("username '{username}' is not available"),
-            ));
+            return Err(Error::not_accepted(format!(
+                "username '{username}' is not available"
+            )));
         }
 
         // Run the required checks even when `user_values` is omitted entirely.
@@ -163,81 +150,54 @@ impl<'a> UserValuesValidator<'a> {
         if config.birthdate == UserValueConfigValue::Required
             && (uv.birthdate.is_none() || uv.birthdate.as_deref() == Some(""))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'birthdate' is required",
-            ));
+            return Err(Error::bad_request("'birthdate' is required"));
         }
         if config.street == UserValueConfigValue::Required
             && (uv.street.is_none() || uv.street.as_deref() == Some(""))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'street' is required",
-            ));
+            return Err(Error::bad_request("'street' is required"));
         }
         if config.zip == UserValueConfigValue::Required
             && (uv.zip.is_none() || uv.zip.as_deref() == Some(""))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'zip' is required",
-            ));
+            return Err(Error::bad_request("'zip' is required"));
         }
         if config.city == UserValueConfigValue::Required
             && (uv.city.is_none() || uv.city.as_deref() == Some(""))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'city' is required",
-            ));
+            return Err(Error::bad_request("'city' is required"));
         }
         if config.country == UserValueConfigValue::Required
             && (uv.country.is_none() || uv.country.as_deref() == Some(""))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'country' is required",
-            ));
+            return Err(Error::bad_request("'country' is required"));
         }
         if config.phone == UserValueConfigValue::Required
             && (uv.phone.is_none() || uv.phone.as_deref() == Some(""))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'phone' is required",
-            ));
+            return Err(Error::bad_request("'phone' is required"));
         }
 
         if config.tz == UserValueConfigValue::Required
             && (uv.tz.is_none() || uv.tz.as_deref() == Some(""))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'tz' is required",
-            ));
+            return Err(Error::bad_request("'tz' is required"));
         }
 
         self.validate_tz()
     }
 
-    fn validate_tz(&self) -> Result<(), ErrorResponse> {
+    fn validate_tz(&self) -> Result<(), Error> {
         if let Some(tz) = self.user_values.and_then(|uv| uv.tz.as_deref())
             && find_time_zone(tz).is_none()
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'tz' cannot be parsed",
-            ));
+            return Err(Error::bad_request("'tz' cannot be parsed"));
         }
         Ok(())
     }
 
     #[inline(always)]
-    pub async fn does_user_need_update(
-        user: &User,
-        client_id: &str,
-    ) -> Result<bool, ErrorResponse> {
+    pub async fn does_user_need_update(user: &User, client_id: &str) -> Result<bool, Error> {
         if client_id == "rauthy" {
             return Ok(false);
         }

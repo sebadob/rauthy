@@ -27,7 +27,7 @@
 //! * Shorthand names may start with an uppercase letter (`$.UserGroups`), which RFC 9535 allows and
 //!   `serde_json_path` 0.7 rejected.
 
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use regex::Regex;
 use serde_json::Value;
 use std::fmt::Write;
@@ -76,7 +76,7 @@ pub struct ClaimNodes<'a> {
 
 impl JsonPath {
     /// Parses Rauthy's reduced JSONPath subset. Everything outside the module grammar is an `Err`.
-    pub fn parse(path: &str) -> Result<Self, ErrorResponse> {
+    pub fn parse(path: &str) -> Result<Self, Error> {
         let mut it = path.char_indices().peekable();
         if it.next().map(|(_, c)| c) != Some('$') {
             return Err(path_err(path, "must start with `$`"));
@@ -188,15 +188,12 @@ impl Selector {
 impl Matcher {
     /// Compiles the matcher of a configured claim value. An invalid regex is an `Err`, which makes
     /// a broken pattern a config save error naming the rule instead of a silently inert match.
-    pub fn from_claim_value(value: &str) -> Result<Self, ErrorResponse> {
+    pub fn from_claim_value(value: &str) -> Result<Self, Error> {
         // `~` is checked first so `^~x` is a literal `~x`, and `^^` before `^` so a literal
         // leading `^` can be typed by doubling it.
         if let Some(pattern) = value.strip_prefix('~') {
             let regex = Regex::new(pattern).map_err(|err| {
-                ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("Invalid claim value regex `{pattern}`: {err}"),
-                )
+                Error::bad_request(format!("Invalid claim value regex `{pattern}`: {err}"))
             })?;
             Ok(Self::Regex(Arc::new(regex)))
         } else if let Some(rest) = value.strip_prefix("^^") {
@@ -265,7 +262,7 @@ pub fn has_match(
     buf: &mut String,
     path: &str,
     value_expected: &str,
-) -> Result<bool, ErrorResponse> {
+) -> Result<bool, Error> {
     let path = JsonPath::parse(path)?;
     let matcher = Matcher::from_claim_value(value_expected)?;
 
@@ -311,14 +308,11 @@ fn walk_descendants<'a>(node: &'a Value, selector: &Selector, out: &mut Vec<&'a 
     }
 }
 
-fn path_err(path: &str, msg: &str) -> ErrorResponse {
-    ErrorResponse::new(
-        ErrorResponseType::BadRequest,
-        format!("Invalid JSONPath `{path}`: {msg}"),
-    )
+fn path_err(path: &str, msg: &str) -> Error {
+    Error::bad_request(format!("Invalid JSONPath `{path}`: {msg}"))
 }
 
-fn child_selector(it: &mut Chars<'_>, path: &str) -> Result<Selector, ErrorResponse> {
+fn child_selector(it: &mut Chars<'_>, path: &str) -> Result<Selector, Error> {
     if it.peek().copied().map(|(_, c)| c) == Some('*') {
         it.next();
         return Ok(Selector::Wildcard);
@@ -326,7 +320,7 @@ fn child_selector(it: &mut Chars<'_>, path: &str) -> Result<Selector, ErrorRespo
     Ok(Selector::Name(name(it, path)?))
 }
 
-fn descendant_selector(it: &mut Chars<'_>, path: &str) -> Result<Selector, ErrorResponse> {
+fn descendant_selector(it: &mut Chars<'_>, path: &str) -> Result<Selector, Error> {
     match it.peek().copied().map(|(_, c)| c) {
         Some('*') => {
             it.next();
@@ -341,7 +335,7 @@ fn descendant_selector(it: &mut Chars<'_>, path: &str) -> Result<Selector, Error
     }
 }
 
-fn bracket_selector(it: &mut Chars<'_>, path: &str) -> Result<Selector, ErrorResponse> {
+fn bracket_selector(it: &mut Chars<'_>, path: &str) -> Result<Selector, Error> {
     skip_ws(it);
     let selector = match it.peek().copied().map(|(_, c)| c) {
         Some('*') => {
@@ -362,7 +356,7 @@ fn bracket_selector(it: &mut Chars<'_>, path: &str) -> Result<Selector, ErrorRes
 }
 
 /// A shorthand name: RFC 9535's first char (ASCII alpha, `_`, non-ASCII) plus ASCII digits.
-fn name(it: &mut Chars<'_>, path: &str) -> Result<String, ErrorResponse> {
+fn name(it: &mut Chars<'_>, path: &str) -> Result<String, Error> {
     let mut name = String::with_capacity(16);
     while let Some((_, c)) = it.peek().copied() {
         let allowed = match name.len() {
@@ -385,7 +379,7 @@ fn name(it: &mut Chars<'_>, path: &str) -> Result<String, ErrorResponse> {
     Ok(name)
 }
 
-fn quoted_name(it: &mut Chars<'_>, path: &str) -> Result<String, ErrorResponse> {
+fn quoted_name(it: &mut Chars<'_>, path: &str) -> Result<String, Error> {
     let quote = it.next().map_or('"', |(_, c)| c);
     let mut name = String::with_capacity(16);
 
@@ -421,7 +415,7 @@ fn quoted_name(it: &mut Chars<'_>, path: &str) -> Result<String, ErrorResponse> 
     Err(path_err(path, "unterminated quoted name"))
 }
 
-fn unicode_escape(it: &mut Chars<'_>, path: &str) -> Result<char, ErrorResponse> {
+fn unicode_escape(it: &mut Chars<'_>, path: &str) -> Result<char, Error> {
     let code = hex4(it, path)?;
     if !(0xd800..=0xdbff).contains(&code) {
         return char::from_u32(code).ok_or_else(|| path_err(path, "invalid `\\u` escape"));
@@ -443,7 +437,7 @@ fn unicode_escape(it: &mut Chars<'_>, path: &str) -> Result<char, ErrorResponse>
     }
 }
 
-fn hex4(it: &mut Chars<'_>, path: &str) -> Result<u32, ErrorResponse> {
+fn hex4(it: &mut Chars<'_>, path: &str) -> Result<u32, Error> {
     let mut digits = String::with_capacity(4);
     for _ in 0..4 {
         match it.next() {
@@ -454,7 +448,7 @@ fn hex4(it: &mut Chars<'_>, path: &str) -> Result<u32, ErrorResponse> {
     u32::from_str_radix(&digits, 16).map_err(|_| path_err(path, "invalid `\\u` escape"))
 }
 
-fn index(it: &mut Chars<'_>, path: &str) -> Result<Selector, ErrorResponse> {
+fn index(it: &mut Chars<'_>, path: &str) -> Result<Selector, Error> {
     let mut digits = String::with_capacity(8);
     if it.peek().copied().map(|(_, c)| c) == Some('-') {
         it.next();

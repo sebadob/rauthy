@@ -6,7 +6,7 @@ use hiqlite::macros::FromRow;
 use hiqlite::params;
 use rauthy_common::constants::IDX_WEBAUTHN;
 use rauthy_common::is_hiqlite;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fmt::Display;
@@ -56,7 +56,7 @@ impl MdsEntrySimple {
         format!("{IDX_WEBAUTHN}_MDS_{aaguid}")
     }
 
-    pub async fn find(aaguid: &[u8]) -> Result<Self, ErrorResponse> {
+    pub async fn find(aaguid: &[u8]) -> Result<Self, Error> {
         let uuid = Uuid::from_slice(aaguid).unwrap_or_default();
         if let Some(slf) = DB::hql()
             .get(Cache::Webauthn, Self::cache_idx(&uuid))
@@ -79,7 +79,7 @@ impl MdsEntrySimple {
         Ok(slf)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = "SELECT * FROM fido_mds_entries";
 
         let res = if is_hiqlite() {

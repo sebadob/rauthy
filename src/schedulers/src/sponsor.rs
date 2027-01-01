@@ -7,7 +7,7 @@ use rauthy_data::entity::sponsor_reminder::SponsorReminder;
 use rauthy_data::entity::users::User;
 use rauthy_data::events::notifier::{NOTIFIER_MATRIX, NOTIFIER_SLACK};
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use rauthy_notify::{Notification, NotificationLevel, Notify};
 use std::collections::HashSet;
 use std::time::Duration;
@@ -91,7 +91,7 @@ fn utc_year(ts: Timestamp) -> i16 {
     ts.to_zoned_datetime(TimeZone::UTC).year()
 }
 
-async fn execute(now: Timestamp) -> Result<(), ErrorResponse> {
+async fn execute(now: Timestamp) -> Result<(), Error> {
     // one notification drives the themed e-mail as well as the slack and matrix notifications
     let notification = Notification {
         level: NotificationLevel::Info,
@@ -244,7 +244,7 @@ async fn send_channel_notifications(notification: &Notification) -> bool {
 /// Fallback recipients when neither e-mail recipients nor notification channels are configured:
 /// the 5 oldest accounts with the full `rauthy_admin` role. Group admins
 /// (`rauthy_admin:<group>`) are skipped, since they might be customer accounts.
-async fn find_fallback_recipients() -> Result<Vec<Recipient>, ErrorResponse> {
+async fn find_fallback_recipients() -> Result<Vec<Recipient>, Error> {
     // `find_all` already returns the users ordered by `created_at ASC`
     let users = User::find_all().await?;
 

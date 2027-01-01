@@ -6,7 +6,7 @@ use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::jwk::JWKS;
 use rauthy_data::entity::kv::{KVAccess, KVValue};
 use rauthy_data::entity::one_time_password::OneTimePassword;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use tracing::{error, info};
 
 /// Maximum retries for a concurrent per-row migration update.
@@ -14,7 +14,7 @@ const MIGRATION_ATTEMPTS: u8 = 5;
 
 /// Migrates encrypted data in the backend to a new key.
 /// JWKS's are just rotated and a new set will be created.
-pub async fn migrate_encryption_alg(new_kid: &str) -> Result<(), ErrorResponse> {
+pub async fn migrate_encryption_alg(new_kid: &str) -> Result<(), Error> {
     // check that the requested Key ID exists
     EncKeys::get_static_key(new_kid)?;
 
@@ -60,14 +60,11 @@ pub async fn migrate_encryption_alg(new_kid: &str) -> Result<(), ErrorResponse> 
             client = Client::find(client.id.clone()).await?;
         }
         if !migrated {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!(
-                    "Secret migration failed for client '{}': the secret changed \
+            return Err(Error::internal(format!(
+                "Secret migration failed for client '{}': the secret changed \
                      concurrently on every attempt. Please re-run the migration.",
-                    client.id
-                ),
-            ));
+                client.id
+            )));
         }
         modified += 1;
     }
@@ -108,14 +105,11 @@ pub async fn migrate_encryption_alg(new_kid: &str) -> Result<(), ErrorResponse> 
             api_key = ApiKeyEntity::find(&api_key.name).await?;
         }
         if !migrated {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!(
-                    "Secret migration failed for API key '{}': the key changed \
+            return Err(Error::internal(format!(
+                "Secret migration failed for API key '{}': the key changed \
                      concurrently on every attempt. Please re-run the migration.",
-                    api_key.name
-                ),
-            ));
+                api_key.name
+            )));
         }
         modified += 1;
     }

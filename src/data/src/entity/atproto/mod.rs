@@ -8,7 +8,7 @@ use rauthy_api_types::atproto::{CallbackParams, OAuthClientMetadata, TokenSet};
 use rauthy_api_types::auth_providers::ProviderRequest;
 use rauthy_common::constants::{CACHE_TTL_AUTH_PROVIDER_CALLBACK, PROVIDER_ATPROTO};
 use rauthy_common::utils::{base64_url_no_pad_encode, get_rand};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 pub use session::{find_session, get_session};
@@ -80,7 +80,7 @@ impl Client {
     }
 
     /// Creates, updates, or deletes the ATProto auth provider row to match the config.
-    pub async fn init_provider() -> Result<(), ErrorResponse> {
+    pub async fn init_provider() -> Result<(), Error> {
         info!("Initializing ATProto provider");
 
         let config = RauthyConfig::get();
@@ -144,13 +144,12 @@ impl Client {
     ///
     /// For an unresolvable identifier, a server that cannot do DPoP with ES256 or requires PAR
     /// without offering it, or a failed PAR request.
-    pub async fn authorize(input: &str, state: &str) -> Result<String, ErrorResponse> {
+    pub async fn authorize(input: &str, state: &str) -> Result<String, Error> {
         let (metadata, identity) = resolver::resolve(input).await?;
         if let Some(algs) = &metadata.dpop_signing_alg_values_supported
             && !algs.iter().any(|alg| alg == "ES256")
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "authorization server does not support ES256 for DPoP",
             ));
         }
@@ -191,13 +190,10 @@ impl Client {
             .await?;
 
         let mut url = Url::parse(&metadata.authorization_endpoint).map_err(|_| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!(
-                    "invalid authorization endpoint: {}",
-                    metadata.authorization_endpoint
-                ),
-            )
+            Error::internal(format!(
+                "invalid authorization endpoint: {}",
+                metadata.authorization_endpoint
+            ))
         })?;
         url.query_pairs_mut()
             .append_pair("client_id", &client_metadata.client_id)
@@ -215,15 +211,12 @@ impl Client {
     ///
     /// For a state that does not belong to the callback session, an unknown or replayed state,
     /// an issuer mismatch, a missing `sub`, or a failed token exchange.
-    pub async fn callback(params: CallbackParams, callback_id: &str) -> Result<Did, ErrorResponse> {
+    pub async fn callback(params: CallbackParams, callback_id: &str) -> Result<Did, Error> {
         // The state must belong to the session completing the callback, so a state from a
         // different login cannot be replayed here. Checked before the state is removed, so a
         // rejected cross-session attempt does not consume the legitimate session's state.
         if !constant_time_eq::constant_time_eq(params.state.as_bytes(), callback_id.as_bytes()) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "callback state mismatch for ATProto",
-            ));
+            return Err(Error::forbidden("callback state mismatch for ATProto"));
         }
 
         // Reading and removing in one atomic step prevents a replayed callback from reusing the
@@ -231,24 +224,19 @@ impl Client {
         let state: AuthorizeState = DB::hql()
             .get_remove(Cache::Atproto, params.state.as_str())
             .await?
-            .ok_or_else(|| {
-                ErrorResponse::new(ErrorResponseType::BadRequest, "unknown authorization state")
-            })?;
+            .ok_or_else(|| Error::bad_request("unknown authorization state"))?;
 
         let metadata = resolver::authorization_server_metadata(&state.iss).await?;
         // https://datatracker.ietf.org/doc/html/rfc9207#section-2.4
         if let Some(iss) = params.iss {
             if iss != metadata.issuer {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("issuer mismatch: expected {}, got {iss}", metadata.issuer),
-                ));
+                return Err(Error::bad_request(format!(
+                    "issuer mismatch: expected {}, got {iss}",
+                    metadata.issuer
+                )));
             }
         } else if metadata.authorization_response_iss_parameter_supported == Some(true) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "missing `iss` parameter",
-            ));
+            return Err(Error::bad_request("missing `iss` parameter"));
         }
 
         let token_response = server_agent::exchange_code(
@@ -264,22 +252,18 @@ impl Client {
         )
         .await?;
 
-        let sub = token_response.sub.ok_or_else(|| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "missing `sub` in token response",
-            )
-        })?;
+        let sub = token_response
+            .sub
+            .ok_or_else(|| Error::bad_request("missing `sub` in token response"))?;
         let did = Did::new(&sub)?;
         // When the flow started with an account identifier, the `sub` must be the DID that was
         // resolved and bound to the session, so a server cannot authenticate an arbitrary account.
         if let Some(expected) = &state.expected_did
             && expected.as_str() != did.as_ref()
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("token `sub` does not match the resolved DID: {sub} != {expected}"),
-            ));
+            return Err(Error::bad_request(format!(
+                "token `sub` does not match the resolved DID: {sub} != {expected}"
+            )));
         }
         // The token response must be verified before its `sub` can be trusted.
         let aud = resolver::verify_sub_issuer(&did, &metadata.issuer).await?;

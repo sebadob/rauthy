@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use rauthy_api_types::blacklist::{BlacklistResponse, BlacklistedIp, IpBlacklistRequest};
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::ip_blacklist::IpBlacklist;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::time::Duration;
 use validator::Validate;
 
@@ -19,12 +19,12 @@ use validator::Validate;
     tag = "blacklist",
     responses(
         (status = 200, description = "Ok", body = BlacklistResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/blacklist")]
-pub async fn get_blacklist(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_blacklist(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     // group admins get a read-only view of the blacklist for user debugging; adding /
     // removing entries stays full-admin only
     principal.validate_api_key_or_group_admin(AccessGroup::Blacklist, AccessRights::Read)?;
@@ -52,15 +52,15 @@ pub async fn get_blacklist(principal: ReqPrincipal) -> Result<HttpResponse, Erro
     request_body = IpBlacklistRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/blacklist")]
 pub async fn post_blacklist(
     principal: ReqPrincipal,
     Json(payload): Json<IpBlacklistRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Blacklist, AccessRights::Create)?;
     payload.validate()?;
 
@@ -85,15 +85,15 @@ pub async fn post_blacklist(
     tag = "blacklist",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/blacklist/{ip}")]
 pub async fn delete_blacklist(
     principal: ReqPrincipal,
     ip: web::Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Blacklist, AccessRights::Delete)?;
 
     IpBlacklist::delete(ip.into_inner()).await?;

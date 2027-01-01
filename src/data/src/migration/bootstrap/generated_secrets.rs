@@ -1,5 +1,5 @@
 use cryptr::EncValue;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 #[cfg(unix)]
@@ -147,7 +147,7 @@ pub async fn upsert_secret(
     path: impl AsRef<Path>,
     ttl: Duration,
     entry: GeneratedSecretEntry,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     let path = path.as_ref();
     let mut container = if tokio::fs::try_exists(path).await.unwrap_or(false) {
         match read_container(path).await {
@@ -170,12 +170,12 @@ pub async fn upsert_secret(
     Ok(())
 }
 
-pub async fn read_container(path: impl AsRef<Path>) -> Result<GeneratedSecrets, ErrorResponse> {
+pub async fn read_container(path: impl AsRef<Path>) -> Result<GeneratedSecrets, Error> {
     let path = path.as_ref();
     let bytes = match tokio::fs::read(path).await {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Err(ErrorResponse::internal(format!(
+            return Err(Error::internal(format!(
                 "no generated bootstrap secrets stored at {}",
                 path.display()
             )));
@@ -184,7 +184,7 @@ pub async fn read_container(path: impl AsRef<Path>) -> Result<GeneratedSecrets, 
     };
     let payload = decrypt_container(bytes, path)?;
     if is_expired(payload.deadline, now_utc()) {
-        return Err(ErrorResponse::internal(format!(
+        return Err(Error::internal(format!(
             "bootstrap generated-secret container {} expired at {}",
             path.display(),
             payload.deadline
@@ -199,10 +199,10 @@ pub async fn write_container(
     path: impl AsRef<Path>,
     deadline: i64,
     container: &GeneratedSecrets,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     let path = path.as_ref();
     let parent = path.parent().ok_or_else(|| {
-        ErrorResponse::internal(format!(
+        Error::internal(format!(
             "bootstrap generated-secret path '{}' has no parent directory",
             path.display()
         ))
@@ -240,7 +240,7 @@ pub async fn write_container(
     Ok(())
 }
 
-pub async fn purge_if_expired(path: impl AsRef<Path>) -> Result<bool, ErrorResponse> {
+pub async fn purge_if_expired(path: impl AsRef<Path>) -> Result<bool, Error> {
     let path = path.as_ref();
     let bytes = match tokio::fs::read(path).await {
         Ok(bytes) => bytes,
@@ -276,9 +276,9 @@ pub fn schedule_purge(path: PathBuf, ttl: Duration) {
     });
 }
 
-fn decrypt_container(bytes: Vec<u8>, path: &Path) -> Result<ContainerPayload, ErrorResponse> {
+fn decrypt_container(bytes: Vec<u8>, path: &Path) -> Result<ContainerPayload, Error> {
     if bytes.is_empty() {
-        return Err(ErrorResponse::internal(format!(
+        return Err(Error::internal(format!(
             "bootstrap generated-secret container {} is empty",
             path.display()
         )));
@@ -299,7 +299,7 @@ fn decrypt_container(bytes: Vec<u8>, path: &Path) -> Result<ContainerPayload, Er
         decrypted.as_mut().zeroize();
     }
     if payload.version > VERSION {
-        return Err(ErrorResponse::internal(format!(
+        return Err(Error::internal(format!(
             "unsupported bootstrap generated-secret container version {} in {}",
             payload.version,
             path.display()
@@ -338,9 +338,9 @@ pub fn sanitize_env_name(input: impl AsRef<str>) -> String {
     }
 }
 
-fn tmp_path(path: &Path) -> Result<PathBuf, ErrorResponse> {
+fn tmp_path(path: &Path) -> Result<PathBuf, Error> {
     let file_name = path.file_name().and_then(OsStr::to_str).ok_or_else(|| {
-        ErrorResponse::internal(format!(
+        Error::internal(format!(
             "invalid generated-secret path '{}'",
             path.display()
         ))

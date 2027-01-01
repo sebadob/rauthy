@@ -1,5 +1,5 @@
 use crate::entity::pwd_exp_mails::PasswordExpMail;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tracing::error;
 
 /// Used for callbacks after an E-Mail was sent successfully.
@@ -17,7 +17,7 @@ impl EMailCallback {
     }
 
     #[inline]
-    async fn call_inner(self) -> Result<(), ErrorResponse> {
+    async fn call_inner(self) -> Result<(), Error> {
         match self {
             EMailCallback::None => {}
             EMailCallback::PasswordExp { user_id } => {

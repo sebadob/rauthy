@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use rauthy_common::constants::RAUTHY_VERSION;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use reqwest::tls;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -82,5 +82,5 @@ impl Notification {
 
 #[async_trait]
 pub trait Notify {
-    async fn notify(&self, notification: &Notification) -> Result<(), ErrorResponse>;
+    async fn notify(&self, notification: &Notification) -> Result<(), Error>;
 }

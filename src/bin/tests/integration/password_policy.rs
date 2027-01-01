@@ -8,9 +8,9 @@ use rauthy_api_types::users::{UpdateUserRequest, UserResponse};
 use rauthy_common::constants::PASSWORD_MAX_LEN_I32;
 use rauthy_common::language::Language;
 use rauthy_common::utils::new_store_id;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use reqwest::header::HeaderMap;
-use std::error::Error;
+use std::error::Error as StdError;
 
 /// The policy every other suite builds its test passwords against, and the one this test re-applies
 /// at the end: the strict rules it sets while it runs must not leak into the suites after it.
@@ -47,7 +47,7 @@ const PWD_WINDOW_D: &str = "Zz1!Zz2@Zz3#Zz4$%Z";
 const PWD_WINDOW_E: &str = "Aa1!Aa2@Aa3#Aa4$%A";
 
 #[tokio::test]
-async fn test_password_policy() -> Result<(), Box<dyn Error>> {
+async fn test_password_policy() -> Result<(), Box<dyn StdError>> {
     let fx = Fixture::new().await?;
     let user = &fx.user;
 
@@ -202,7 +202,7 @@ async fn test_password_policy() -> Result<(), Box<dyn Error>> {
         })
         .send()
         .await?;
-    let err = expect_status_json!(res, 400, ErrorResponse);
+    let err = expect_status_json!(res, 400, Error);
     assert_eq!(err.error, ErrorResponseType::BadRequest);
     assert!(err.message.contains("Payload validation error"));
 
@@ -228,7 +228,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn new() -> Result<Self, Box<dyn Error>> {
+    async fn new() -> Result<Self, Box<dyn StdError>> {
         let http = reqwest::Client::new();
         let admin = get_auth_headers().await?;
         let email = format!("policy-{}@localhost", new_store_id().to_lowercase());
@@ -240,7 +240,7 @@ impl Fixture {
     async fn put_policy(
         &self,
         req: &PasswordPolicyRequest,
-    ) -> Result<PasswordPolicyResponse, Box<dyn Error>> {
+    ) -> Result<PasswordPolicyResponse, Box<dyn StdError>> {
         let res = self
             .http
             .put(format!("{}/password_policy", get_backend_url()))
@@ -252,7 +252,7 @@ impl Fixture {
     }
 
     /// GETs `/password_policy`.
-    async fn get_policy(&self) -> Result<PasswordPolicyResponse, Box<dyn Error>> {
+    async fn get_policy(&self) -> Result<PasswordPolicyResponse, Box<dyn StdError>> {
         let res = self
             .http
             .get(format!("{}/password_policy", get_backend_url()))
@@ -263,7 +263,7 @@ impl Fixture {
     }
 
     /// PUTs this fixture's user and returns the stored user.
-    async fn put_user(&self, req: &UpdateUserRequest) -> Result<UserResponse, Box<dyn Error>> {
+    async fn put_user(&self, req: &UpdateUserRequest) -> Result<UserResponse, Box<dyn StdError>> {
         let res = self
             .http
             .put(format!("{}/users/{}", get_backend_url(), self.user.id))
@@ -275,7 +275,7 @@ impl Fixture {
     }
 
     /// PUTs this fixture's user, expecting the 400 whose message contains `msg`.
-    async fn reject(&self, req: &UpdateUserRequest, msg: &str) -> Result<(), Box<dyn Error>> {
+    async fn reject(&self, req: &UpdateUserRequest, msg: &str) -> Result<(), Box<dyn StdError>> {
         let res = self
             .http
             .put(format!("{}/users/{}", get_backend_url(), self.user.id))
@@ -283,7 +283,7 @@ impl Fixture {
             .json(req)
             .send()
             .await?;
-        let err = expect_status_json!(res, 400, ErrorResponse);
+        let err = expect_status_json!(res, 400, Error);
         assert_eq!(err.error, ErrorResponseType::BadRequest);
         assert!(
             err.message.contains(msg),
@@ -294,7 +294,7 @@ impl Fixture {
     }
 
     /// Removes this fixture's user again.
-    async fn teardown(&self) -> Result<(), Box<dyn Error>> {
+    async fn teardown(&self) -> Result<(), Box<dyn StdError>> {
         delete_user(&self.admin, &self.user.email).await
     }
 }
