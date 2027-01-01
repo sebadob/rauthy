@@ -47,11 +47,6 @@
 
     let config: undefined | UserValuesConfig = $state();
     let providers: AuthProvidersTemplate = $state([]);
-    let authProvider = $derived.by(() => {
-        if (user.account_type?.startsWith('federated')) {
-            return providers.filter(p => p.id === user.auth_provider_id)[0];
-        }
-    });
 
     // a user holding any `rauthy_admin*` role (full or delegated group admin) gets a
     // link to the Admin UI from here. This is how a group admin self-manages: it cannot manage
@@ -169,7 +164,7 @@
         {#if selected === t.account.navMfa}
             <AccMFA bind:user />
         {:else if selected === t.common.password}
-            <AccPassword {user} {authProvider} />
+            <AccPassword {user} {providers} />
         {:else if selected === 'WebID' && webIdData}
             <AccWebId bind:webIdData />
         {:else if selected === t.account.privacy.privacy}
@@ -177,7 +172,7 @@
         {:else}
             <Section>
                 {#if selected === t.account.navInfo}
-                    <AccInfo bind:user {pamUser} {providers} {authProvider} {webIdData} />
+                    <AccInfo bind:user {pamUser} {providers} {webIdData} />
                 {:else if selected === t.account.navEdit}
                     <AccEdit {config} bind:user />
                 {:else if selected === t.account.devices}

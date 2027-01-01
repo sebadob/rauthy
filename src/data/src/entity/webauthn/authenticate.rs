@@ -66,7 +66,7 @@ pub async fn auth_start(
 
     let user = User::find(user_id).await?;
     let config = &RauthyConfig::get().vars.webauthn;
-    let force_uv = requires_uv(user.account_type(), config.force_uv);
+    let force_uv = requires_uv(user.account_type().await?, config.force_uv);
     let force_attestation = force_mds_attestation();
 
     let pks = {
@@ -152,7 +152,7 @@ pub async fn auth_finish(
 
     let mut user = User::find(user_id.clone()).await?;
     let force_uv = requires_uv(
-        user.account_type(),
+        user.account_type().await?,
         RauthyConfig::get().vars.webauthn.force_uv,
     );
 

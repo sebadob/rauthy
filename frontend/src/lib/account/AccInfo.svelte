@@ -1,6 +1,11 @@
 <script lang="ts">
     import CheckIcon from '#lib/CheckIcon.svelte';
-    import { buildWebIdUri, formatDateFromTs, saveProviderToken } from '#utils/helpers.ts';
+    import {
+        buildWebIdUri,
+        federationNames,
+        formatDateFromTs,
+        saveProviderToken,
+    } from '#utils/helpers.ts';
     import Button from '#lib/button/Button.svelte';
     import Modal from '#lib/Modal.svelte';
     import {
@@ -10,10 +15,7 @@
     } from '#utils/constants.ts';
     import { useI18n } from '#state/i18n.svelte.js';
     import type { UserResponse } from '#api/types/user.ts';
-    import type {
-        AuthProvidersTemplate,
-        AuthProviderTemplate,
-    } from '#api/templates/AuthProvider.ts';
+    import type { AuthProvidersTemplate } from '#api/templates/AuthProvider.ts';
     import type { WebIdResponse } from '#api/types/web_id.ts';
     import type { ProviderLoginRequest } from '#api/types/auth_provider.ts';
     import { fetchDelete, fetchGet, fetchPost } from '#api/fetch.ts';
@@ -28,13 +30,11 @@
         user = $bindable(),
         pamUser,
         providers,
-        authProvider,
         webIdData,
     }: {
         user: UserResponse;
         pamUser: undefined | PamUserResponse;
         providers: AuthProvidersTemplate;
-        authProvider: undefined | AuthProviderTemplate;
         webIdData: undefined | WebIdResponse;
     } = $props();
 
@@ -43,9 +43,9 @@
     let unlinkErr = $state(false);
     let showModal = $state(false);
 
-    let isFederated = $derived(user.account_type?.startsWith('federated'));
-    let accType = $derived(
-        isFederated ? `${user.account_type}: ${authProvider?.name || ''}` : user.account_type,
+    let linkedNames = $derived(federationNames(user, providers));
+    let unlinkedProviders = $derived(
+        providers.filter(p => !user.federations.some(f => f.auth_provider_id === p.id)),
     );
 
     let isLoading = $state(false);
@@ -110,8 +110,9 @@
         }
     }
 
-    async function unlinkProvider() {
-        let res = await fetchDelete<UserResponse>('/auth/v1/providers/link');
+    async function unlinkProvider(id: string) {
+        unlinkErr = false;
+        let res = await fetchDelete<UserResponse>(`/auth/v1/providers/${id}/link`);
         if (res.body) {
             user = res.body;
         } else {
@@ -159,19 +160,25 @@
     <div class="row">
         <div class="admin-field-label">{t.account.accType}</div>
         <div>
-            <div class="value">{accType || ''}</div>
-            {#if isFederated}
-                <div class="fed-btn">
-                    <Button ariaLabel={t.account.providerUnlink} level={3} onclick={unlinkProvider}>
+            <div class="value">{user.account_type || ''}</div>
+            {#each user.federations as federation, i (federation.auth_provider_id)}
+                <div class="federation">
+                    <span class="value">{linkedNames[i]}</span>
+                    <Button
+                        ariaLabel={`${t.account.providerUnlink}: ${linkedNames[i]}`}
+                        level={3}
+                        onclick={() => unlinkProvider(federation.auth_provider_id)}
+                    >
                         {t.account.providerUnlink}
                     </Button>
-                    {#if unlinkErr}
-                        <div class="link-err value">
-                            {t.account.providerUnlinkDesc}
-                        </div>
-                    {/if}
                 </div>
-            {:else if providers.length > 0}
+            {/each}
+            {#if unlinkErr}
+                <div class="link-err value" role="alert">
+                    {t.account.providerUnlinkDesc}
+                </div>
+            {/if}
+            {#if unlinkedProviders.length > 0}
                 <Button level={2} onclick={() => (showModal = true)}>
                     {t.account.providerLink}
                 </Button>
@@ -180,7 +187,7 @@
                     <p>{t.account.providerLinkDesc}</p>
 
                     <div class="providers">
-                        {#each providers as provider (provider.id)}
+                        {#each unlinkedProviders as provider (provider.id)}
                             <ButtonAuthProvider
                                 ariaLabel={`${t.account.providerLink}: ${provider.name}`}
                                 {provider}
@@ -270,12 +277,16 @@
         border-bottom: 1px solid var(--ui-outline);
     }
 
-    .fed-btn,
+    .federation,
     .providers {
         display: flex;
         flex-wrap: wrap;
         gap: 0.5rem;
         margin-top: 0.5rem;
+    }
+
+    .federation {
+        align-items: center;
     }
 
     .link-err {

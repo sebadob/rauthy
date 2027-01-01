@@ -60,6 +60,36 @@ to remove a delayed cache cleanup workaround.
 
 ### Breaking
 
+#### Full restart of all nodes
+
+Hiqlite was updated to v0.18, which does not support clusters with mixed versions. If you run a HA
+cluster, you **MUST** stop all nodes before you start the new version. Do **NOT** do a **ROLLING
+RELEASE**.
+
+[#2172](https://github.com/sebadob/rauthy/pull/2172)
+
+#### Multiple upstream providers for a user
+
+A user can be linked to multiple upstream auth providers now, once to each of them. Each link logs
+in to the same account. All existing links are migrated automatically.
+
+- The account dashboard shows all links, and new ones can be added even if there is one already.
+  The last link can only be removed if there is a password or a passkey.
+- The E-Mail, name, other profile data, and the claim mappings for roles and groups are synced with
+  each login from the provider that was used. The last login wins if the providers do not agree.
+- If a provider login changes the E-Mail of an account, a mail is sent to both the old and the new
+  address. This is also the case for accounts with a single link.
+- Links are still only created by the user from an active session, or via `auto_link` for accounts
+  that have no link at all.
+
+This changes the API:
+
+- In the `UserResponse`, `auth_provider_id` and `federation_uid` are replaced by the array
+  `federations`. Each entry contains `auth_provider_id`, `federation_uid` and `created_at`.
+- `DELETE /providers/link` is now `DELETE /providers/{id}/link`.
+
+[#2172](https://github.com/sebadob/rauthy/pull/2172)
+
 #### `acr` for sessions and tokens
 
 `Session`s did carry an `is_mfa` bool flag before. This was not sufficient anymore since the

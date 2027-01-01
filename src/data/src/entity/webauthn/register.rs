@@ -45,7 +45,7 @@ pub async fn reg_start(
     }
     // New-user magic links may remove an initialized password at finish.
     let require_uv =
-        requires_uv(user.account_type(), cfg.force_uv) || payload.magic_link_id.is_some();
+        requires_uv(user.account_type().await?, cfg.force_uv) || payload.magic_link_id.is_some();
 
     let attestation_ca_list = if cfg.optimistic_attestation || force_mds_attestation() {
         MdsAuthenticator::get_ca_list().await?
@@ -144,7 +144,7 @@ pub async fn reg_finish(
         Ok(pk) => {
             let cred = Credential::from(pk.clone());
 
-            if (requires_uv(user.account_type(), cfg.force_uv) || is_new_user)
+            if (requires_uv(user.account_type().await?, cfg.force_uv) || is_new_user)
                 && !cred.user_verified
             {
                 warn!(

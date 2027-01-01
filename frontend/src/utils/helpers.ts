@@ -14,6 +14,7 @@ import {
 import { encode } from 'base64-arraybuffer';
 import type { PasswordPolicyResponse } from '#api/types/password_policy.ts';
 import type { EventLevel } from '#api/types/events.ts';
+import type { UserResponse } from '#api/types/user.ts';
 import { generateNonce, generatePKCE } from '#utils/pkce.ts';
 import { fetchGet } from '#api/fetch.ts';
 
@@ -350,6 +351,16 @@ export function promiseTimeout<T>(prom: Promise<T>, time: number): Promise<T | u
             timer = setTimeout(rej, time, 'timeout');
         }),
     ]).finally(() => clearTimeout(timer));
+}
+
+/** The names of all linked providers. A disabled one is not in `providers`, it shows its ID. */
+export function federationNames(
+    user: UserResponse,
+    providers: { id: string; name: string | null }[],
+): string[] {
+    return user.federations.map(
+        f => providers.find(p => p.id === f.auth_provider_id)?.name ?? f.auth_provider_id,
+    );
 }
 
 /**

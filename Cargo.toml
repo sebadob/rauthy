@@ -76,7 +76,7 @@ ldap3_proto = "0.9"
 gethostname = "1"
 hex = { version = "0.4", features = ["serde"] }
 hickory-resolver = "0.26.1"
-hiqlite = { version = "0.17.0", features = [
+hiqlite = { version = "0.18.0-20270101", features = [
   "cache",
   "cast_ints",
   "counters",

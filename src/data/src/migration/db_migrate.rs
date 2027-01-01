@@ -35,6 +35,7 @@ use crate::entity::tos::ToS;
 use crate::entity::tos_user_accept::ToSUserAccept;
 use crate::entity::user_attr::{UserAttrConfigEntity, UserAttrValueEntity};
 use crate::entity::user_consents::UserConsent;
+use crate::entity::user_federations::UserFederation;
 use crate::entity::user_login_states::UserLoginState;
 use crate::entity::user_revoke::UserRevoke;
 use crate::entity::users::User;
@@ -125,7 +126,7 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), Error> {
     let before = query_sqlite::<ApiKeyEntity>(&conn, "SELECT * FROM api_keys")?;
     inserts::api_keys(before).await?;
 
-    // The users table has a FK to auth_providers - the order is important here!
+    // user_federations has a FK to auth_providers - the order is important here!
     // AUTH PROVIDERS
     debug!("Migrating table: auth_providers");
     let before = query_sqlite::<AuthProvider>(&conn, "SELECT * FROM auth_providers")?;
@@ -149,6 +150,11 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), Error> {
     debug!("Migrating table: users");
     let before = query_sqlite::<User>(&conn, "SELECT * FROM users")?;
     inserts::users(before).await?;
+
+    // USER FEDERATIONS
+    debug!("Migrating table: user_federations");
+    let before = query_sqlite::<UserFederation>(&conn, "SELECT * FROM user_federations")?;
+    inserts::user_federations(before).await?;
 
     // The FIDO MDS tables go before the passkeys: the target was already seeded with the
     // embedded dataset, and deleting its entries afterwards would null every migrated
@@ -702,7 +708,7 @@ pub async fn migrate_from_postgres() -> Result<(), Error> {
     let before = DB::pg_query_map_with(&cl, "SELECT * FROM api_keys", &[], 0).await?;
     inserts::api_keys(before).await?;
 
-    // The users table has a FK to auth_providers - the order is important here!
+    // user_federations has a FK to auth_providers - the order is important here!
     // AUTH PROVIDERS
     debug!("Migrating table: auth_providers");
     let before = DB::pg_query_map_with(&cl, "SELECT * FROM auth_providers", &[], 0).await?;
@@ -728,6 +734,11 @@ pub async fn migrate_from_postgres() -> Result<(), Error> {
     debug!("Migrating table: users");
     let before = DB::pg_query_map_with(&cl, "SELECT * FROM users", &[], 2).await?;
     inserts::users(before).await?;
+
+    // USER FEDERATIONS
+    debug!("Migrating table: user_federations");
+    let before = DB::pg_query_map_with(&cl, "SELECT * FROM user_federations", &[], 0).await?;
+    inserts::user_federations(before).await?;
 
     // The FIDO MDS tables go before the passkeys: the target was already seeded with the
     // embedded dataset, and deleting its entries afterwards would null every migrated

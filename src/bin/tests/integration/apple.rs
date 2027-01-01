@@ -221,7 +221,7 @@ async fn test_apple_auto_link() -> Result<(), Box<dyn Error>> {
     claims["email_verified"] = "true".into();
     expect_status!(apple.login(&claims).await?, 202);
     let user = apple.user(&email).await?.expect("the linked user");
-    assert_eq!(user["federation_uid"], claims["sub"]);
+    assert_eq!(user["federations"][0]["federation_uid"], claims["sub"]);
 
     delete_user(&apple.admin, &email).await?;
     apple.delete().await

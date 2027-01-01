@@ -28,7 +28,7 @@ async fn test_provider_link() -> Result<(), Box<dyn Error>> {
     let res = expect_status!(link.callback(http, &code).await?, 204);
     assert!(res.headers().get(header::LOCATION).is_none());
     let linked = upstream.user(email).await?.expect("the linked user");
-    assert_eq!(linked["federation_uid"], sub);
+    assert_eq!(linked["federations"][0]["federation_uid"], sub);
     expect_status!(link.callback(http, &code).await?, 404);
 
     let login = UpstreamLogin::start(http, &upstream.id).await?;
@@ -40,7 +40,7 @@ async fn test_provider_link() -> Result<(), Box<dyn Error>> {
     let code = upstream_code(&sub, &other.user.email);
     expect_status!(link.callback(http, &code).await?, 400);
     let user_other = upstream.user(&other.user.email).await?.expect("the user");
-    assert_eq!(user_other["federation_uid"], Value::Null);
+    assert_eq!(user_other["federations"], json!([]));
 
     user.delete().await?;
     other.delete().await?;
@@ -77,7 +77,7 @@ async fn test_provider_link_session_binding() -> Result<(), Box<dyn Error>> {
 
     for email in [email, &other.user.email] {
         let user = upstream.user(email).await?.expect("the user");
-        assert_eq!(user["federation_uid"], Value::Null);
+        assert_eq!(user["federations"], json!([]));
     }
 
     user.delete().await?;
@@ -100,6 +100,89 @@ async fn test_provider_link_other_email() -> Result<(), Box<dyn Error>> {
 
     user.delete().await?;
     upstream.delete().await
+}
+
+/// Each of several links logs in to the same account, and the last way to log in stays.
+#[tokio::test]
+async fn test_provider_link_multiple() -> Result<(), Box<dyn Error>> {
+    let first = Upstream::new().await?;
+    let second = Upstream::new().await?;
+    let http = &first.http;
+    let user = TestUser::new("Link", USER_PASSWORD).await?;
+    let email = &user.user.email;
+    let sub_first = new_store_id();
+    let sub_second = new_store_id();
+    let code_first = upstream_code(&sub_first, email);
+    let code_second = upstream_code(&sub_second, email);
+
+    let session = session_headers_with(email, USER_PASSWORD).await;
+    let link = first.start_link(session.clone()).await?;
+    expect_status!(link.callback(http, &code_first).await?, 204);
+    // `created_at` has a resolution of 1 second
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let link = second.start_link(session.clone()).await?;
+    expect_status!(link.callback(http, &code_second).await?, 204);
+
+    let linked = first.user(email).await?.expect("the linked user");
+    assert_eq!(linked["account_type"], "federated_password");
+    let links = linked["federations"].as_array().expect("the links");
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0]["auth_provider_id"], first.id);
+    assert_eq!(links[0]["federation_uid"], sub_first);
+    assert_eq!(links[1]["auth_provider_id"], second.id);
+    assert_eq!(links[1]["federation_uid"], sub_second);
+
+    // only one link for each provider
+    let res = second.post_link(session.clone()).await?;
+    expect_status!(res, 400);
+
+    for (upstream, code) in [(&first, &code_first), (&second, &code_second)] {
+        let login = UpstreamLogin::start(http, &upstream.id).await?;
+        expect_status!(login.callback(http, code).await?, 202);
+    }
+
+    // the address always follows the provider of the last login
+    let other_email = format!("link-{}@localhost", new_store_id().to_lowercase());
+    let code = upstream_code(&sub_second, &other_email);
+    let login = UpstreamLogin::start(http, &second.id).await?;
+    expect_status!(login.callback(http, &code).await?, 202);
+    assert!(first.user(email).await?.is_none());
+    let switched = first.user(&other_email).await?.expect("the user");
+    assert_eq!(switched["id"], linked["id"]);
+    assert_eq!(switched["federations"], linked["federations"]);
+
+    let login = UpstreamLogin::start(http, &first.id).await?;
+    expect_status!(login.callback(http, &code_first).await?, 202);
+    assert!(first.user(&other_email).await?.is_none());
+    assert!(first.user(email).await?.is_some());
+
+    // but never to the one of another account
+    let other = TestUser::new("Link Other", USER_PASSWORD).await?;
+    let code = upstream_code(&sub_second, &other.user.email);
+    let login = UpstreamLogin::start(http, &second.id).await?;
+    expect_status!(login.callback(http, &code).await?, 400);
+    let unchanged = first.user(email).await?.expect("the user");
+    assert_eq!(unchanged["id"], linked["id"]);
+    other.delete().await?;
+
+    expect_status!(second.unlink(session.clone()).await?, 200);
+    expect_status!(second.unlink(session.clone()).await?, 404);
+    let user_first = first.user(email).await?.expect("the user");
+    assert_eq!(user_first["federations"].as_array().unwrap().len(), 1);
+    // the provider onboards unknown accounts, but this address already belongs to a local one
+    let login = UpstreamLogin::start(http, &second.id).await?;
+    expect_status!(login.callback(http, &code_second).await?, 403);
+    let login = UpstreamLogin::start(http, &first.id).await?;
+    expect_status!(login.callback(http, &code_first).await?, 202);
+
+    // the links of a deleted provider are gone, the account stays
+    first.delete().await?;
+    let user_none = second.user(email).await?.expect("the user");
+    assert_eq!(user_none["federations"], json!([]));
+    assert_eq!(user_none["account_type"], "password");
+
+    user.delete().await?;
+    second.delete().await
 }
 
 /// A provider that points to the mock IdP
@@ -166,10 +249,25 @@ impl Upstream {
     }
 
     async fn start_link(&self, session: HeaderMap) -> Result<UpstreamLogin, Box<dyn Error>> {
+        let res = self.post_link(session.clone()).await?;
+        UpstreamLogin::from_response(session, res).await
+    }
+
+    async fn unlink(&self, session: HeaderMap) -> Result<reqwest::Response, Box<dyn Error>> {
+        let res = self
+            .http
+            .delete(format!("{}/providers/{}/link", self.url, self.id))
+            .headers(session)
+            .send()
+            .await?;
+        Ok(res)
+    }
+
+    async fn post_link(&self, session: HeaderMap) -> Result<reqwest::Response, Box<dyn Error>> {
         let res = self
             .http
             .post(format!("{}/providers/{}/link", self.url, self.id))
-            .headers(session.clone())
+            .headers(session)
             .json(&ProviderLoginRequest {
                 email: None,
                 client_id: "rauthy".to_string(),
@@ -190,7 +288,7 @@ impl Upstream {
             })
             .send()
             .await?;
-        UpstreamLogin::from_response(session, res).await
+        Ok(res)
     }
 
     async fn user(&self, email: &str) -> Result<Option<Value>, Box<dyn Error>> {

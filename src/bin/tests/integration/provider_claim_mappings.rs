@@ -976,8 +976,14 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn St
         .await?;
     let fed_after = expect_status_json!(res, 200, serde_json::Value);
     assert_eq!(fed_after["email"].as_str(), Some(FED_EMAIL.as_str()));
-    assert_eq!(fed_after["auth_provider_id"].as_str(), Some(id.as_str()));
-    assert_eq!(fed_after["federation_uid"].as_str(), Some("cm-fed-1"));
+    assert_eq!(
+        fed_after["federations"][0]["auth_provider_id"].as_str(),
+        Some(id.as_str())
+    );
+    assert_eq!(
+        fed_after["federations"][0]["federation_uid"].as_str(),
+        Some("cm-fed-1")
+    );
 
     let res = http
         .get(format!("{backend_url}/users/{conflict_user_id}"))
@@ -989,16 +995,21 @@ async fn test_provider_claim_mappings_federated_login() -> Result<(), Box<dyn St
         conflict_after["email"].as_str(),
         Some(CONFLICT_EMAIL.as_str())
     );
-    assert!(conflict_after["auth_provider_id"].is_null());
-    assert!(conflict_after["federation_uid"].is_null());
+    assert_eq!(conflict_after["federations"], serde_json::json!([]));
 
     // Restoring the original upstream email claim succeeds for the same linked local account.
     federated_login(&http, &id, "claims-granted").await?;
     let fed_restored = get_federated_user(&http, &backend_url, &auth_headers).await?;
     assert_eq!(fed_restored["id"].as_str(), Some(fed_user_id.as_str()));
     assert_eq!(fed_restored["email"].as_str(), Some(FED_EMAIL.as_str()));
-    assert_eq!(fed_restored["auth_provider_id"].as_str(), Some(id.as_str()));
-    assert_eq!(fed_restored["federation_uid"].as_str(), Some("cm-fed-1"));
+    assert_eq!(
+        fed_restored["federations"][0]["auth_provider_id"].as_str(),
+        Some(id.as_str())
+    );
+    assert_eq!(
+        fed_restored["federations"][0]["federation_uid"].as_str(),
+        Some("cm-fed-1")
+    );
 
     let res = http
         .delete(format!("{backend_url}/providers/{id}"))

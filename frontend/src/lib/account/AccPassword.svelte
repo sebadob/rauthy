@@ -7,7 +7,8 @@
     import CheckIcon from '#lib/CheckIcon.svelte';
     import { useI18n } from '#state/i18n.svelte.js';
     import type { UpdateUserSelfRequest, UserResponse } from '#api/types/user.ts';
-    import type { AuthProviderTemplate } from '#api/templates/AuthProvider.ts';
+    import type { AuthProvidersTemplate } from '#api/templates/AuthProvider.ts';
+    import { federationNames } from '#utils/helpers.ts';
     import IconCheck from '#icons/IconCheck.svelte';
     import type { PropsPassword } from './props.ts';
     import { fetchGet, fetchPost, fetchPut } from '#api/fetch.ts';
@@ -20,10 +21,10 @@
 
     let {
         user = $bindable(),
-        authProvider,
+        providers,
     }: {
         user: UserResponse;
-        authProvider: undefined | AuthProviderTemplate;
+        providers: AuthProvidersTemplate;
     } = $props();
 
     let t = useI18n();
@@ -188,7 +189,7 @@
     {#if accType === 'federated'}
         <Section title={t.account.passwordReset}>
             <p>{t.account.federatedConvertPassword1}</p>
-            <p><b>{authProvider?.name || 'UNKNOWN'}</b></p>
+            <p><b>{federationNames(user, providers).join(', ')}</b></p>
             <p>{t.account.federatedConvertPassword2}</p>
             {#if success}
                 <CheckIcon checked />

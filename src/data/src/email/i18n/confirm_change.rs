@@ -6,6 +6,8 @@ pub struct I18nEmailConfirmChange<'a> {
     pub subject: &'a str,
     pub msg: &'a str,
     pub msg_from_admin: &'a str,
+    /// followed by the name of the provider
+    pub msg_from_provider: &'a str,
 }
 
 impl I18nEmailConfirmChange<'_> {
@@ -37,6 +39,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "Změna e-mailu potvrzena",
             msg: "Vaše e-mailová adresa byla úspěšně změněna na:",
             msg_from_admin: "Změnu provedl správce.",
+            msg_from_provider: "Adresa byla převzata při přihlášení přes tohoto poskytovatele:",
         }
     }
 
@@ -45,6 +48,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "E-Mail Wechsel bestätigt für",
             msg: "Die E-Mail Adresse wurde erfolgreich geändert zu:",
             msg_from_admin: "Diese Änderung wurde durch einen Administrator durchgeführt.",
+            msg_from_provider: "Die Adresse wurde beim Login über diesen Provider übernommen:",
         }
     }
 
@@ -53,6 +57,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "E-Mail Change confirmed for",
             msg: "Your E-Mail address has been changed successfully to:",
             msg_from_admin: "This action was done by an Administrator.",
+            msg_from_provider: "The address was taken over during a login with this provider:",
         }
     }
 
@@ -61,6 +66,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "Cambio de correo electrónico confirmado para",
             msg: "Su dirección de correo electrónico se ha cambiado correctamente a:",
             msg_from_admin: "Esta acción la ha realizado un administrador.",
+            msg_from_provider: "La dirección se ha tomado al iniciar sesión con este proveedor:",
         }
     }
 
@@ -69,6 +75,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "Changement d'adresse e-mail confirmé pour",
             msg: "Votre adresse e-mail a été modifiée avec succès et est désormais :",
             msg_from_admin: "Cette action a été effectuée par un administrateur.",
+            msg_from_provider: "L'adresse a été reprise lors d'une connexion avec ce fournisseur :",
         }
     }
 
@@ -77,6 +84,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "Epostbytte bekreftet for",
             msg: "Din epostadresse har blitt endret til:",
             msg_from_admin: "Denne endringen ble gjort av en administrator.",
+            msg_from_provider: "Adressen ble hentet ved innlogging med denne leverandøren:",
         }
     }
 
@@ -85,6 +93,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "E-Mail wijziging bevestigd voor",
             msg: "Uw e-mailadres is succesvol gewijzigd naar:",
             msg_from_admin: "Deze actie is uitgevoerd door een beheerder.",
+            msg_from_provider: "Het adres is overgenomen bij het inloggen via deze provider:",
         }
     }
 
@@ -93,6 +102,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "Zmiana adresu e-mail została potwierdzona dla",
             msg: "Twój adres e-mail został pomyślnie zmieniony na:",
             msg_from_admin: "Ta czynność została wykonana przez administratora.",
+            msg_from_provider: "Adres został przejęty podczas logowania przez tego dostawcę:",
         }
     }
 
@@ -101,6 +111,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "Alteração de e-mail confirmada para",
             msg: "O seu endereço de e-mail foi alterado com sucesso para:",
             msg_from_admin: "Esta ação foi realizada por um administrador.",
+            msg_from_provider: "O endereço foi obtido durante um login com este fornecedor:",
         }
     }
 
@@ -109,6 +120,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "Cambio di indirizzo email confermato per",
             msg: "Il tuo indirizzo email è stato cambiato in:",
             msg_from_admin: "La modifica è stata effettuata da un amministratore.",
+            msg_from_provider: "L'indirizzo è stato acquisito durante un accesso con questo provider:",
         }
     }
 
@@ -117,6 +129,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "メールアドレスの変更完了のお知らせ",
             msg: "メールアドレスは次のとおり変更されました:",
             msg_from_admin: "この操作は管理者が行いました。",
+            msg_from_provider: "このアドレスは、次のプロバイダーでのログイン時に引き継がれました:",
         }
     }
 
@@ -125,6 +138,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "이메일 변경이 승인되었습니다:",
             msg: "이메일 주소가 다음 주소로 성공적으로 변경되었습니다:",
             msg_from_admin: "이 작업은 관리자가 수행했습니다.",
+            msg_from_provider: "이 주소는 다음 공급자로 로그인할 때 가져왔습니다:",
         }
     }
 
@@ -133,6 +147,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "Зміну E-mail підтверджено для",
             msg: "Вашу адресу E-mail було успішно змінено на:",
             msg_from_admin: "Цю дію було виконано адміністратором.",
+            msg_from_provider: "Адресу було отримано під час входу через цього провайдера:",
         }
     }
 
@@ -141,6 +156,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "Смена E-Mail подтверждена для",
             msg: "Ваш адрес E-Mail был успешно изменён на:",
             msg_from_admin: "Это действие было выполнено администратором.",
+            msg_from_provider: "Адрес был получен при входе через этого провайдера:",
         }
     }
 
@@ -149,6 +165,7 @@ impl I18nEmailConfirmChange<'_> {
             subject: "电子邮件地址已更新：",
             msg: "您的电子邮件地址已成功更新为：",
             msg_from_admin: "此操作由管理员完成。",
+            msg_from_provider: "该地址是在通过以下提供商登录时同步的：",
         }
     }
 }

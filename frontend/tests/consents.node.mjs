@@ -29,6 +29,7 @@ const USER = {
     email_verified: true,
     created_at: 1700000000,
     account_type: 'password',
+    federations: [],
     user_values: {},
 };
 

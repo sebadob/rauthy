@@ -144,7 +144,7 @@ pub async fn post_authorize(
         false
     };
 
-    let account_type = user.account_type();
+    let account_type = user.account_type().await?;
     let first_factor = if is_rk_authenticated || has_mfa_cookie || req_data.password.is_some() {
         FirstFactor::Proven
     } else {

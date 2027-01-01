@@ -5,8 +5,17 @@ use crate::entity::theme::ThemeCssFull;
 use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
 use askama::Template;
+use std::borrow::Cow;
 use std::time::Duration;
 use tracing::error;
+
+#[derive(Debug, Clone, Copy)]
+pub enum EmailChangeSource<'a> {
+    User,
+    Admin,
+    /// A login via the upstream auth provider with this name
+    Provider(&'a str),
+}
 
 #[derive(Default, Template)]
 #[template(path = "email/confirm_change.html")]
@@ -17,7 +26,7 @@ pub struct EMailConfirmChangeHtml<'a> {
     pub header: &'a str,
     pub msg: &'a str,
     pub email_changed_to: &'a str,
-    pub changed_by_admin: &'a str,
+    pub reason: &'a str,
 }
 
 #[derive(Default, Template)]
@@ -27,27 +36,30 @@ pub struct EMailConfirmChangeTxt<'a> {
     pub header: &'a str,
     pub msg: &'a str,
     pub email_changed_to: &'a str,
-    pub changed_by_admin: &'a str,
+    pub reason: &'a str,
 }
 
 pub async fn send_email_confirm_change(
     user: &User,
     email_addr: &str,
     email_changed_to: &str,
-    was_admin_action: bool,
+    source: EmailChangeSource<'_>,
 ) {
     let i18n = I18nEmailConfirmChange::build(&user.language);
     let email_sub_prefix = &RauthyConfig::get().vars.email.sub_prefix;
+    let reason = match source {
+        EmailChangeSource::User => Cow::default(),
+        EmailChangeSource::Admin => Cow::from(i18n.msg_from_admin),
+        EmailChangeSource::Provider(name) => {
+            Cow::from(format!("{} {name}", i18n.msg_from_provider))
+        }
+    };
     let text = EMailConfirmChangeTxt {
         email_sub_prefix,
         header: i18n.subject,
         msg: i18n.msg,
         email_changed_to,
-        changed_by_admin: if was_admin_action {
-            i18n.msg_from_admin
-        } else {
-            ""
-        },
+        reason: &reason,
     };
 
     let theme_vars = ThemeCssFull::find_theme_variables_email()
@@ -60,7 +72,7 @@ pub async fn send_email_confirm_change(
         header: i18n.subject,
         msg: i18n.msg,
         email_changed_to,
-        changed_by_admin: text.changed_by_admin,
+        reason: &reason,
     };
 
     let req = EMail {

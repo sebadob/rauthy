@@ -2540,8 +2540,8 @@ dependencies = [
 
 [[package]]
 name = "hiqlite"
-version = "0.17.0"
-source = "git+https://github.com/sebadob/hiqlite.git?branch=main#cb6d44de708fc8d8a693713ef7fc8e391d4df56f"
+version = "0.18.0-20270101"
+source = "git+https://github.com/sebadob/hiqlite.git?branch=main#ff83279abd8ae0aefce33c3fe0ac00b32296125d"
 dependencies = [
  "argon2",
  "axum",
@@ -2570,6 +2570,7 @@ dependencies = [
  "openraft",
  "phf 0.14.0",
  "rcgen",
+ "regex",
  "reqwest",
  "rusqlite",
  "rust-embed",
@@ -2598,8 +2599,8 @@ dependencies = [
 
 [[package]]
 name = "hiqlite-derive"
-version = "0.17.0"
-source = "git+https://github.com/sebadob/hiqlite.git?branch=main#cb6d44de708fc8d8a693713ef7fc8e391d4df56f"
+version = "0.18.0-20270101"
+source = "git+https://github.com/sebadob/hiqlite.git?branch=main#ff83279abd8ae0aefce33c3fe0ac00b32296125d"
 dependencies = [
  "hex",
  "phf_generator",
@@ -2612,8 +2613,8 @@ dependencies = [
 
 [[package]]
 name = "hiqlite-wal"
-version = "0.17.0"
-source = "git+https://github.com/sebadob/hiqlite.git?branch=main#cb6d44de708fc8d8a693713ef7fc8e391d4df56f"
+version = "0.18.0-20270101"
+source = "git+https://github.com/sebadob/hiqlite.git?branch=main#ff83279abd8ae0aefce33c3fe0ac00b32296125d"
 dependencies = [
  "bincode-next",
  "byteorder",

@@ -19,6 +19,7 @@ use rauthy_data::entity::auth_providers::{
 use rauthy_data::entity::logos::{Logo, LogoType};
 use rauthy_data::entity::pow::PowEntity;
 use rauthy_data::entity::theme::ThemeCssFull;
+use rauthy_data::entity::user_federations::UserFederation;
 use rauthy_data::entity::users::User;
 use rauthy_data::html::HtmlCached;
 use rauthy_error::{Error, ErrorResponseType};
@@ -275,25 +276,28 @@ pub async fn post_provider_callback_handle(
 
 /// DELETE a link between an existing user account and an upstream provider
 ///
-/// This will always unlink the currently logged-in user from its registered
-/// upstream auth provider. The user account must have been set up with at least
-/// a password or a passkey. Otherwise, this endpoint will return an error.
+/// This will unlink the currently logged-in user from the given upstream auth provider. The user
+/// must still be able to log in afterward, which means the account needs a password, a passkey, or
+/// a link to another provider. Otherwise, this endpoint will return an error.
 #[utoipa::path(
     delete,
-    path = "/providers/link",
+    path = "/providers/{id}/link",
     tag = "providers",
     responses(
         (status = 200, description = "OK", body = UserResponse),
         (status = 400, description = "BadRequest", body = Error),
     ),
 )]
-#[delete("/providers/link")]
-pub async fn delete_provider_link(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
+#[delete("/providers/{id}/link")]
+pub async fn delete_provider_link(
+    id: web::Path<String>,
+    principal: ReqPrincipal,
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
 
     let user_id = principal.user_id()?.to_string();
-    let user = User::provider_unlink(user_id).await?;
-    Ok(HttpResponse::Ok().json(user.into_response(None)))
+    let user = User::provider_unlink(user_id, &id).await?;
+    Ok(HttpResponse::Ok().json(user.into_response(None).await?))
 }
 
 /// GET all upstream auth providers as templated minimal JSON
@@ -556,8 +560,9 @@ pub async fn delete_provider_img(
 
 /// POST a link between an existing user account and an upstream provider
 ///
-/// This action will create a link between an already existing, non-linked account and a configured
-/// upstream auth provider. This can only be issued from within an authenticated, valid session.
+/// This action will create a link between an already existing account and a configured upstream
+/// auth provider. An account can be linked to multiple providers, but only once to each of them.
+/// This can only be issued from within an authenticated, valid session.
 #[utoipa::path(
     post,
     path = "/providers/{id}/link",
@@ -592,9 +597,14 @@ pub async fn post_provider_link(
     let user_id = principal.user_id()?.to_string();
     let user = User::find(user_id).await?;
 
-    // make sure the user is currently un-linked
-    if user.auth_provider_id.is_some() {
-        return Err(Error::bad_request("user is already federated"));
+    if UserFederation::find_for_user(&user.id)
+        .await?
+        .iter()
+        .any(|l| l.auth_provider_id == provider_id.as_str())
+    {
+        return Err(Error::bad_request(
+            "the account is already linked to this provider",
+        ));
     }
 
     // The link intent is bound to this user and session inside the single-use callback.
