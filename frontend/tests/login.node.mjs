@@ -119,6 +119,52 @@ test('login: PasswordRequired opens the password field and InvalidCredentials sh
     assert.equal(requests.filter(r => r === authorizeReq).length, 2);
 });
 
+test('login: a user with multiple OTPs selects one of them', async t => {
+    const context = await browser.newContext({ serviceWorkers: 'block', locale: 'en-US' });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    /** @type {string[]} */
+    const started = [];
+    await serveUi({
+        context,
+        documentPath,
+        html,
+        requests: [],
+        handle: (/** @type {any} */ _route, /** @type {any} */ request, /** @type {any} */ url) => {
+            if (url.pathname === documentPath && request.method() === 'POST') {
+                return {
+                    status: 200,
+                    json: [
+                        {
+                            code: 'login-code',
+                            active_otps: [
+                                { otp_id: 'email', otp_kind: 'email' },
+                                { otp_id: 'totp', otp_kind: 'time', otp_name: 'My Phone' },
+                            ],
+                        },
+                    ],
+                };
+            }
+            if (url.pathname === '/auth/v1/users/otp_start') {
+                const payload = request.postDataJSON();
+                assert.deepEqual(payload.purpose, { Login: 'login-code' });
+                started.push(payload.otp_id);
+                return { json: { code: 'start-code', exp: Math.floor(Date.now() / 1000) + 60 } };
+            }
+        },
+    });
+    await page.goto(
+        `http://localhost${documentPath}?client_id=test&redirect_uri=http%3A%2F%2Flocalhost%2Fcb`,
+    );
+    await page.locator('input[name=email]').fill('user@localhost');
+    await page.locator('form button[type=submit]').click();
+    await page.getByRole('button', { name: 'Use Email Code', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Use Passkey' }).count(), 0);
+    await page.getByRole('button', { name: 'My Phone', exact: true }).click();
+    await page.locator('input[name=otp]').waitFor();
+    assert.deepEqual(started, ['totp']);
+});
+
 test('login: clicking submit with an invalid email does not send it', async t => {
     const { context, page, submit } = await openLogin(passwordRequired);
     t.after(() => context.close());

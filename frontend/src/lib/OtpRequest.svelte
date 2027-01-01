@@ -19,13 +19,13 @@
     import Modal from './Modal.svelte';
 
     let {
-        activeOtps,
+        otp,
         purpose,
         onError,
         onSuccess,
         // onCancel,
     }: {
-        activeOtps: ActiveOtp[] | OtpResponse[];
+        otp: ActiveOtp | OtpResponse;
         purpose: MfaPurpose;
         onError: (error: string) => void;
         onSuccess: (res?: OtpAdditionalData) => void;
@@ -33,6 +33,7 @@
     } = $props();
 
     let t = useI18n();
+    let isTime = $derived(('otp_id' in otp ? otp.otp_kind : otp.kind) === 'time');
     let refInput: undefined | HTMLInputElement = $state();
     let isInputError = $state(false);
 
@@ -57,15 +58,8 @@
         onError(t.mfa.requestCanceled);
     };
 
-    // todo: The current implementation only allows one kind of OTP to be active, and the only kind is email.
-    // Since we could have multiple OTPs in the future, we should the allow users to select which OTP they want to use.
     onMount(async () => {
-        let otpId;
-        if ('otp_id' in activeOtps[0]) {
-            otpId = activeOtps[0].otp_id;
-        } else {
-            otpId = activeOtps[0].id.toString();
-        }
+        let otpId = 'otp_id' in otp ? otp.otp_id : otp.id;
         otpStartRes = await otpAuthStart(otpId, purpose);
         if (otpStartRes.data) {
             if (interval) {
@@ -166,6 +160,9 @@
             <h2>
                 {t.authorize.expectingOtp}
             </h2>
+            {#if isTime}
+                <p>{t.mfa.otp.appCode}</p>
+            {/if}
 
             <div>
                 {#if !otpStartRes}
@@ -189,9 +186,15 @@
                         </div>
                         <div class="btns">
                             <Button level={1} type="submit">Ok</Button>
-                            <Button level={2} onclick={onRequestNewOtp} isLoading={requestCoolDown}>
-                                {t.mfa.otp.resendOtp}
-                            </Button>
+                            {#if !isTime}
+                                <Button
+                                    level={2}
+                                    onclick={onRequestNewOtp}
+                                    isLoading={requestCoolDown}
+                                >
+                                    {t.mfa.otp.resendOtp}
+                                </Button>
+                            {/if}
                         </div>
                     </Form>
                 </div>

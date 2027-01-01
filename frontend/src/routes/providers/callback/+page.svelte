@@ -24,7 +24,9 @@
 
     let mfaPurpose: undefined | MfaPurpose = $state();
     let mfaKind: undefined | 'webauthn' | 'otp' | 'selection' = $state();
-    let activeOtps: undefined | ActiveOtp[] = $state();
+    let activeOtps: ActiveOtp[] = $state([]);
+    let selectedOtp: undefined | ActiveOtp = $state();
+    let hasPasskeyLogin = $state(false);
 
     let tos: undefined | ToSLatestResponse = $state();
     let tosAcceptCode = $state('');
@@ -94,7 +96,12 @@
                 let otp = body.find(r => 'active_otps' in r);
                 if (otp && 'active_otps' in otp) {
                     activeOtps = otp.active_otps;
-                    mfaKind = body.length > 1 ? 'selection' : 'otp';
+                    hasPasskeyLogin = body.length > 1;
+                    if (hasPasskeyLogin || activeOtps.length > 1) {
+                        mfaKind = 'selection';
+                    } else {
+                        onMfaSelect(activeOtps[0]);
+                    }
                 } else {
                     mfaKind = 'webauthn';
                 }
@@ -161,6 +168,11 @@
         }, 1000);
     }
 
+    function onMfaSelect(otp?: ActiveOtp) {
+        selectedOtp = otp;
+        mfaKind = otp ? 'otp' : 'webauthn';
+    }
+
     function onMfaError(err: string) {
         error = err;
         mfaPurpose = undefined;
@@ -189,12 +201,17 @@
 <PublicPage>
     {#if mfaPurpose}
         {#if mfaKind == 'selection'}
-            <MfaSelection {activeOtps} onSelect={kind => (mfaKind = kind)} onError={onMfaError} />
+            <MfaSelection
+                hasPasskey={hasPasskeyLogin}
+                {activeOtps}
+                onSelect={onMfaSelect}
+                onError={onMfaError}
+            />
         {:else if mfaKind == 'webauthn'}
             <WebauthnRequest purpose={mfaPurpose} onSuccess={onMfaSuccess} onError={onMfaError} />
-        {:else if mfaKind == 'otp' && activeOtps}
+        {:else if mfaKind == 'otp' && selectedOtp}
             <OtpRequest
-                {activeOtps}
+                otp={selectedOtp}
                 purpose={mfaPurpose}
                 onSuccess={onMfaSuccess}
                 onError={onMfaError}
