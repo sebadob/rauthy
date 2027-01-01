@@ -60,10 +60,26 @@ to remove a delayed cache cleanup workaround.
 
 #### CIDR Allowlists
 
-Added `access.admin.cidr_allowlist` and `suspicious_requests.cidr_allowlist`. The admin allowlist
-restricts admin sessions and API keys to allowed peer IPs. Admin self-service is checked as a user
-action first and is not restricted by that allowlist. The suspicious-request allowlist skips scan
-checks and preemptive blacklisting for allowed peers.
+New options to further restrict admin API access, and to prevent an admin from blacklisting because
+of an suspicious request flag by accident.
+
+```toml
+[access.admin]
+# CIDR ranges allowed to access the Admin API. If empty, no IP restriction is applied.
+# If non-empty, both admin sessions and API keys must use an allowed peer IP.
+#
+# default: []
+# overwritten by: ADMIN_CIDR_ALLOWLIST - single String, \n separated values
+cidr_allowlist = ['192.168.0.0/24']
+
+[suspicious_requests]
+# CIDR ranges exempt from suspicious request checks and preemptive blacklisting.
+# If empty, no peers are exempted.
+#
+# default: []
+# overwritten by: SUSPICIOUS_REQUESTS_CIDR_ALLOWLIST - single String, \n separated values
+cidr_allowlist = ['192.168.0.0/24']
+```
 
 [#2192](https://github.com/sebadob/rauthy/pull/2192)
 
