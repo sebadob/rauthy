@@ -172,7 +172,7 @@ The requirement is now checked against the login itself. Before, it was enough i
 any MFA method, even if the existing session was created without it. Such a session now needs to
 step up with a stronger factor, which includes the `forward_auth` endpoints.
 
-[#2183](https://github.com/sebadob/rauthy/pull/2183)
+[#2184](https://github.com/sebadob/rauthy/pull/2184)
 
 ### Changes
 
