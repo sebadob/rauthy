@@ -522,26 +522,43 @@ impl<'a> TryFrom<&'a AuthProvider> for RemoteJwks<'a> {
     }
 }
 
+/// The location of the JWKS of a trusted issuer, see [`RemoteJwks::from_location`].
+#[derive(Debug, Clone, Copy)]
+pub struct IssuerJwks<'a> {
+    /// The unique id of the trusted issuer.
+    pub issuer_id: &'a str,
+    /// Either `https://...`, `http://...` if `plain_http` allows it, or `file:` with an absolute
+    /// path.
+    pub location: &'a str,
+    /// Only for an HTTP location.
+    pub credential: Option<&'a JwksCredential>,
+    /// How long a fetched key is cached.
+    pub key_ttl: Duration,
+    pub plain_http: PlainHttp,
+}
+
 impl<'a> RemoteJwks<'a> {
-    /// The JWKS of the trusted issuer with the unique `issuer_id`, either `https://...` or `file:`
-    /// with an absolute path. The path is taken literally, and `file:/path` is its only notation:
-    /// in `file://path`, the first segment would be a host. In a cluster, the file must be the same
-    /// on all nodes, because the keys are cached for the whole cluster. They are cached by the
-    /// `issuer_id`, so issuers with the same `location` do not share keys, whatever their
-    /// `credential` is.
+    /// The JWKS of a trusted issuer. In a `file:` location, the path must be absolute and is taken
+    /// literally, and `file:/path` is its only notation: in `file://path`, the first segment would
+    /// be a host. In a cluster, the file must be the same on all nodes, because the keys are
+    /// cached for the whole cluster. They are cached by the issuer id and the location, so issuers
+    /// with the same location do not share keys, whatever their credential is, and keys from a
+    /// location that was replaced under the same id, for example because it was compromised, are
+    /// not trusted any longer.
     ///
     /// # Errors
     ///
-    /// If `location` is anything else, a URL with a username, a password or a fragment, or a file
-    /// with a `credential`. The message does not contain `location`, because it may contain a
-    /// password.
-    pub fn from_location(
-        issuer_id: &'a str,
-        location: &'a str,
-        credential: Option<&'a JwksCredential>,
-        key_ttl: Duration,
-        plain_http: PlainHttp,
-    ) -> Result<Self, Error> {
+    /// If the location is anything else, a URL with a username, a password or a fragment, or a
+    /// file with a credential; `http://` is an error as well with [`PlainHttp::Denied`]. The
+    /// message does not contain the location, because it may contain a password.
+    pub fn from_location(params: IssuerJwks<'a>) -> Result<Self, Error> {
+        let IssuerJwks {
+            issuer_id,
+            location,
+            credential,
+            key_ttl,
+            plain_http,
+        } = params;
         let source = if let Some(path) = location.strip_prefix("file:") {
             if !path.starts_with('/') || path.starts_with("//") {
                 return Err(Error::bad_request(
@@ -568,12 +585,7 @@ impl<'a> RemoteJwks<'a> {
                 return Err(Error::bad_request("The JWKS URL has no host"));
             }
             // an `http://` URL gets the very same checks as its https variant
-            let https = if location.starts_with("https://") {
-                Cow::Borrowed(location)
-            } else {
-                Cow::Owned(format!("https://{rest}"))
-            };
-            validate_https_url(&https)
+            validate_https_url(&format!("https://{rest}"))
                 .map_err(|err| Error::bad_request(format!("Invalid JWKS URL: {err}")))?;
             JwksSource::Http(credential)
         } else {
@@ -594,15 +606,17 @@ impl<'a> RemoteJwks<'a> {
 
     /// The key of the JWK with `kid`, or without one, of the claim on an inflight fetch.
     fn cache_key(&self, kid: Option<&str>) -> String {
-        let (owner, id) = match self.cache_owner {
-            CacheOwner::Provider(id) => ("provider", id),
-            CacheOwner::Issuer(id) => ("issuer", id),
+        // Every variable part comes with its length, so no other id, location or `kid` can lead
+        // to the same key.
+        let owner = match self.cache_owner {
+            CacheOwner::Provider(id) => format!("provider_{}_{id}", id.len()),
+            CacheOwner::Issuer(id) => {
+                format!("issuer_{}_{id}_{}_{}", id.len(), self.url.len(), self.url)
+            }
         };
-        // with its length, no other id can lead to the same key
-        let len = id.len();
         match kid {
-            Some(kid) => format!("{owner}_{len}_{id}_kid_{kid}"),
-            None => format!("{owner}_{len}_{id}_inflight"),
+            Some(kid) => format!("{owner}_kid_{kid}"),
+            None => format!("{owner}_inflight"),
         }
     }
 
@@ -1574,8 +1588,9 @@ where
 mod tests {
     use crate::entity::auth_providers::AuthProvider;
     use crate::entity::jwk::{
-        CacheOwner, JWKS, JWKS_CREDENTIAL_MAX_BYTES, JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg,
-        JwkKeyPairType, JwksCredential, JwksSource, PlainHttp, REMOTE_JWKS_MAX_BYTES, RemoteJwks,
+        CacheOwner, IssuerJwks, JWKS, JWKS_CREDENTIAL_MAX_BYTES, JWKSPublicKey, JwkKeyPair,
+        JwkKeyPairAlg, JwkKeyPairType, JwksCredential, JwksSource, PlainHttp,
+        REMOTE_JWKS_MAX_BYTES, RemoteJwks,
     };
     use aws_lc_rs::rsa::KeySize;
     use rauthy_common::HTTP_CLIENT;
@@ -1677,8 +1692,26 @@ mod tests {
         .unwrap()
     }
 
+    fn params(location: &str, plain_http: PlainHttp) -> IssuerJwks<'_> {
+        IssuerJwks {
+            issuer_id: ISSUER_ID,
+            location,
+            credential: None,
+            key_ttl: TTL,
+            plain_http,
+        }
+    }
+
+    fn at<'a>(issuer_id: &'a str, location: &'a str) -> RemoteJwks<'a> {
+        RemoteJwks::from_location(IssuerJwks {
+            issuer_id,
+            ..params(location, PlainHttp::Denied)
+        })
+        .unwrap()
+    }
+
     fn issuer(id: &str) -> RemoteJwks<'_> {
-        RemoteJwks::from_location(id, REMOTE_URL, None, TTL, PlainHttp::Denied).unwrap()
+        at(id, REMOTE_URL)
     }
 
     #[test]
@@ -1724,8 +1757,7 @@ mod tests {
     }
 
     async fn fetch_kid(location: &str) -> Result<String, String> {
-        let remote =
-            RemoteJwks::from_location(ISSUER_ID, location, None, TTL, PlainHttp::Denied).unwrap();
+        let remote = RemoteJwks::from_location(params(location, PlainHttp::Denied)).unwrap();
         match remote.fetch().await {
             Ok(jwks) => Ok(jwks.keys[0].kid.clone().unwrap()),
             Err(err) => Err(err.message.to_string()),
@@ -1733,11 +1765,10 @@ mod tests {
     }
 
     #[test]
-    fn test_remote_jwks_from_location() {
+    fn test_remote_jwks_from_location_accepts() {
         for url in [REMOTE_URL, "https://10.0.0.1:6443/openid/v1/jwks"] {
             for plain_http in [PlainHttp::Denied, PlainHttp::Allowed] {
-                let remote =
-                    RemoteJwks::from_location(ISSUER_ID, url, None, TTL, plain_http).unwrap();
+                let remote = RemoteJwks::from_location(params(url, plain_http)).unwrap();
                 assert_eq!(remote.url, url);
                 assert!(matches!(remote.cache_owner, CacheOwner::Issuer(ISSUER_ID)));
                 assert_eq!(remote.key_ttl, TTL);
@@ -1746,88 +1777,92 @@ mod tests {
         }
 
         let location = "file:/etc/my jwks%20.json";
-        let remote =
-            RemoteJwks::from_location(ISSUER_ID, location, None, TTL, PlainHttp::Denied).unwrap();
+        let remote = RemoteJwks::from_location(params(location, PlainHttp::Denied)).unwrap();
         assert_eq!(remote.url, location);
         assert!(matches!(remote.cache_owner, CacheOwner::Issuer(ISSUER_ID)));
-        assert_eq!(remote.key_ttl, TTL);
         let JwksSource::File(path) = remote.source else {
             panic!("expected a file: {remote:?}");
         };
         assert_eq!(path, Path::new("/etc/my jwks%20.json"));
+    }
 
-        // the scheme is matched case-sensitive
-        let bad_locations = [
+    #[test]
+    fn test_remote_jwks_from_location_rejects() {
+        // the scheme is matched case-sensitive; only the fixed messages may quote `file:`
+        let fixed = [
             "",
+            "file:",
+            "file:jwks.json",
+            "file://etc/jwks.json",
+            "file:///etc/jwks.json",
             "/etc/jwks.json",
             "issuer.example/jwks",
             " https://issuer.example/jwks",
             "HTTPS://issuer.example/jwks",
             "HTTP://issuer.example/jwks",
-            "file:",
-            "file:jwks.json",
-            "file://etc/jwks.json",
-            "file:///etc/jwks.json",
         ];
+        // the checks of the URL are the same for both schemes
         let bad_urls = ["https://", "http://"].into_iter().flat_map(|scheme| {
             BAD_URL_RESTS
                 .into_iter()
                 .map(move |rest| (format!("{scheme}{rest}"), rest))
         });
         for plain_http in [PlainHttp::Denied, PlainHttp::Allowed] {
-            let locations = bad_locations
-                .into_iter()
-                .map(|location| (location.to_string(), location))
-                .chain(bad_urls.clone());
-            for (location, unique) in locations {
-                let err = RemoteJwks::from_location(ISSUER_ID, &location, None, TTL, plain_http)
-                    .expect_err(&location);
+            for location in fixed {
+                let err = RemoteJwks::from_location(params(location, plain_http)).unwrap_err();
                 assert_eq!(err.error, ErrorResponseType::BadRequest, "{location:?}");
                 assert!(!err.message.contains(SECRET), "{err}");
-                // only the part that a fixed message could quote as well is not checked
-                if unique.len() > "file:".len() {
-                    assert!(!err.message.contains(unique), "{location:?}: {err}");
+                if location.len() > "file:".len() {
+                    assert!(!err.message.contains(location), "{location:?}: {err}");
+                }
+            }
+            for (location, rest) in bad_urls.clone() {
+                let err =
+                    RemoteJwks::from_location(params(&location, plain_http)).expect_err(&location);
+                assert_eq!(err.error, ErrorResponseType::BadRequest, "{location:?}");
+                assert!(!err.message.contains(SECRET), "{err}");
+                if !rest.is_empty() {
+                    assert!(!err.message.contains(rest), "{location:?}: {err}");
                 }
             }
         }
+    }
 
-        // the same checks for plain HTTP, which is only accepted if the caller says so
+    #[test]
+    fn test_remote_jwks_from_location_plain_http() {
         let url = "http://127.0.0.1:8080/jwks";
-        let err =
-            RemoteJwks::from_location(ISSUER_ID, url, None, TTL, PlainHttp::Denied).unwrap_err();
+        let err = RemoteJwks::from_location(params(url, PlainHttp::Denied)).unwrap_err();
         assert_eq!(err.error, ErrorResponseType::BadRequest);
         assert!(err.message.contains("`https://`"), "{err}");
         assert!(!err.message.contains("`http://`"), "{err}");
-        let remote =
-            RemoteJwks::from_location(ISSUER_ID, url, None, TTL, PlainHttp::Allowed).unwrap();
+
+        let remote = RemoteJwks::from_location(params(url, PlainHttp::Allowed)).unwrap();
         assert_eq!(remote.url, url);
         assert!(matches!(remote.source, JwksSource::Http(None)));
         let err =
-            RemoteJwks::from_location(ISSUER_ID, "ftp://h/jwks", None, TTL, PlainHttp::Allowed)
-                .unwrap_err();
+            RemoteJwks::from_location(params("ftp://h/jwks", PlainHttp::Allowed)).unwrap_err();
         assert!(err.message.contains("`http://`"), "{err}");
+    }
 
+    #[test]
+    fn test_remote_jwks_from_location_credential() {
         let credential = JwksCredential::from_inline(SECRET, None).unwrap();
-        let remote = RemoteJwks::from_location(
-            ISSUER_ID,
-            REMOTE_URL,
-            Some(&credential),
-            TTL,
-            PlainHttp::Denied,
-        )
-        .unwrap();
-        assert!(matches!(remote.source, JwksSource::Http(Some(_))));
-        let remote =
-            RemoteJwks::from_location(ISSUER_ID, url, Some(&credential), TTL, PlainHttp::Allowed)
-                .unwrap();
-        assert!(matches!(remote.source, JwksSource::Http(Some(_))));
-        let err = RemoteJwks::from_location(
-            ISSUER_ID,
-            "file:/jwks",
-            Some(&credential),
-            TTL,
-            PlainHttp::Allowed,
-        )
+        for (url, plain_http) in [
+            (REMOTE_URL, PlainHttp::Denied),
+            ("http://127.0.0.1:8080/jwks", PlainHttp::Allowed),
+        ] {
+            let remote = RemoteJwks::from_location(IssuerJwks {
+                credential: Some(&credential),
+                ..params(url, plain_http)
+            })
+            .unwrap();
+            assert!(matches!(remote.source, JwksSource::Http(Some(_))), "{url}");
+        }
+
+        let err = RemoteJwks::from_location(IssuerJwks {
+            credential: Some(&credential),
+            ..params("file:/jwks", PlainHttp::Allowed)
+        })
         .unwrap_err();
         assert_eq!(err.error, ErrorResponseType::BadRequest);
     }
@@ -1862,8 +1897,7 @@ mod tests {
         assert_eq!(err, "No usable key in remote JWKS");
 
         fs::remove_file(&file.0).unwrap();
-        let remote =
-            RemoteJwks::from_location(ISSUER_ID, &location, None, TTL, PlainHttp::Denied).unwrap();
+        let remote = RemoteJwks::from_location(params(&location, PlainHttp::Denied)).unwrap();
         let err = remote.fetch().await.unwrap_err();
         assert_eq!(err.error, ErrorResponseType::Connection);
         assert_eq!(err.message, "Cannot read the JWKS file");
@@ -1885,13 +1919,10 @@ mod tests {
                 let value = credential.authorization().await.unwrap();
                 assert_eq!(value, expected);
 
-                let remote = RemoteJwks::from_location(
-                    ISSUER_ID,
-                    REMOTE_URL,
-                    Some(&credential),
-                    TTL,
-                    PlainHttp::Denied,
-                );
+                let remote = RemoteJwks::from_location(IssuerJwks {
+                    credential: Some(&credential),
+                    ..params(REMOTE_URL, PlainHttp::Denied)
+                });
                 let debug = format!("{value:?} {credential:?} {remote:?}");
                 assert!(!debug.contains(SECRET), "{debug}");
             }
@@ -1941,13 +1972,10 @@ mod tests {
 
         // the fetch fails with the credential error and does not send the request without it
         HTTP_CLIENT.get_or_init(reqwest::Client::new);
-        let remote = RemoteJwks::from_location(
-            ISSUER_ID,
-            REMOTE_URL,
-            Some(&credential),
-            TTL,
-            PlainHttp::Denied,
-        )
+        let remote = RemoteJwks::from_location(IssuerJwks {
+            credential: Some(&credential),
+            ..params(REMOTE_URL, PlainHttp::Denied)
+        })
         .unwrap();
         let err = remote.fetch().await.unwrap_err();
         assert_eq!(err.message, "Cannot read the JWKS credential file");
@@ -2021,6 +2049,13 @@ mod tests {
         assert_ne!(a.cache_key(Some("b_kid_x")), b.cache_key(Some("x")));
         assert_ne!(a.cache_key(Some("b_inflight")), b.cache_key(None));
 
+        // an id that ends in the length and the start of another location
+        let (long, short) = ("https://h/p_11_https://h/1", "https://h/1");
+        let a = at("a", long);
+        let b = at("a_26_https://h/p", short);
+        assert_eq!(long.len(), 26);
+        assert_ne!(a.cache_key(None), b.cache_key(None));
+
         let p = provider("a");
         let p = RemoteJwks::try_from(&p).unwrap();
         let i = issuer("a");
@@ -2035,6 +2070,21 @@ mod tests {
         assert_ne!(a.cache_key(Some("kid")), b.cache_key(Some("kid")));
         assert_ne!(a.cache_key(None), b.cache_key(None));
         assert_eq!(a.cache_key(Some("kid")), issuer("a").cache_key(Some("kid")));
+    }
+
+    #[test]
+    fn test_remote_jwks_cache_key_is_per_location() {
+        let old = at("a", "https://old.example/jwks");
+        let new = at("a", "https://new.example/jwks");
+        assert_ne!(old.cache_key(Some("kid")), new.cache_key(Some("kid")));
+        assert_ne!(old.cache_key(None), new.cache_key(None));
+        let same = at("a", "https://old.example/jwks");
+        assert_eq!(old.cache_key(Some("kid")), same.cache_key(Some("kid")));
+        assert_eq!(old.cache_key(None), same.cache_key(None));
+
+        // the location and the `kid` cannot be moved into each other
+        let (a, b) = (at("a", "https://h/a"), at("a", "https://h/a_kid_b"));
+        assert_ne!(a.cache_key(Some("b_inflight")), b.cache_key(None));
     }
 
     #[test]
