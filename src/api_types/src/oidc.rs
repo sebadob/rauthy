@@ -10,7 +10,7 @@ use rauthy_common::regex::{
 };
 use rauthy_common::utils::base64_decode;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
@@ -473,7 +473,10 @@ pub struct TokenRequest {
         code = "^[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]{2,128}$"
     ))]
     pub client_id: Option<String>,
+    /// An empty value is treated as if it was not sent.
+    ///
     /// Validation: `[a-zA-Z0-9]`
+    #[serde(default, deserialize_with = "empty_as_none")]
     #[validate(regex(path = "*RE_ALNUM", code = "[a-zA-Z0-9]"))]
     pub client_secret: Option<String>,
     /// Validation: `[a-zA-Z0-9-\\._~+/=]+`
@@ -546,6 +549,15 @@ pub struct TokenRequest {
     /// Validation: `[a-zA-Z0-9-_/:\s*]{0,512}`
     #[validate(regex(path = "*RE_SCOPE_SPACE", code = "[a-zA-Z0-9-_/:\\s*]{0,512}"))]
     pub scope: Option<String>,
+}
+
+/// RFC 6749 section 3.2: "Parameters sent without a value MUST be treated as if they were omitted
+/// from the request."
+fn empty_as_none<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.filter(|s| !s.is_empty()))
 }
 
 impl TokenRequest {
@@ -844,6 +856,7 @@ pub struct TokenInfo<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use actix_web::web::Query;
     use validator::Validate;
 
     /// The consent of a login is validated with the login, for both login requests.
@@ -874,6 +887,22 @@ mod tests {
                 .validate()
                 .is_err_and(|err| err.errors().contains_key("consent"));
             assert_eq!(has_err, !is_valid, "{login}");
+        }
+    }
+
+    /// Some public clients always send a `client_secret`, which is empty then.
+    #[test]
+    fn token_request_treats_an_empty_client_secret_as_omitted() {
+        for (param, secret, is_valid) in [
+            ("", None, true),
+            ("&client_secret=", None, true),
+            ("&client_secret=abc123", Some("abc123"), true),
+            ("&client_secret=%20", Some(" "), false),
+        ] {
+            let body = format!("grant_type=authorization_code&client_id=my-client{param}");
+            let req = Query::<TokenRequest>::from_query(&body).unwrap();
+            assert_eq!(req.client_secret.as_deref(), secret, "{body}");
+            assert_eq!(req.validate().is_ok(), is_valid, "{body}");
         }
     }
 

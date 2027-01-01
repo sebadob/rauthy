@@ -264,6 +264,9 @@ picked up without a restart. Upstream auth providers never use such a credential
   update was never saved for a retry, because both queries returned an error. Hiqlite was not
   affected.
   [#2182](https://github.com/sebadob/rauthy/pull/2182)
+- The token endpoint rejected an empty `client_secret` from a public client. As the RFC demands, an
+  empty value is now treated as if the parameter was not sent.
+  [#2191](https://github.com/sebadob/rauthy/pull/2191)
 
 #### Custom `/metrics` Endpoint
 
