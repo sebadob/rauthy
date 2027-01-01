@@ -606,8 +606,8 @@ impl<'a> RemoteJwks<'a> {
 
     /// The key of the JWK with `kid`, or without one, of the claim on an inflight fetch.
     fn cache_key(&self, kid: Option<&str>) -> String {
-        // Every variable part comes with its length, so no other id, location or `kid` can lead
-        // to the same key.
+        // The id and the location come with their length, so no other id, location or `kid` can
+        // lead to the same key.
         let owner = match self.cache_owner {
             CacheOwner::Provider(id) => format!("provider_{}_{id}", id.len()),
             CacheOwner::Issuer(id) => {
