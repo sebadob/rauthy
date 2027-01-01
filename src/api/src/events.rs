@@ -1,9 +1,9 @@
 use crate::ReqPrincipal;
 use actix_web::web::{Json, Query};
-use actix_web::{HttpRequest, HttpResponse, Responder, get, post};
+use actix_web::{HttpResponse, Responder, get, post};
 use jiff::Timestamp;
 use rauthy_api_types::events::{EventResponse, EventsListenParams, EventsRequest};
-use rauthy_common::utils::{get_rand, real_ip_from_req};
+use rauthy_common::utils::get_rand;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::events::event::Event;
 use rauthy_data::events::listener::EventRouterMsg;
@@ -69,13 +69,12 @@ pub async fn post_events(
 pub async fn sse_events(
     principal: ReqPrincipal,
     params: Query<EventsListenParams>,
-    req: HttpRequest,
 ) -> Result<impl Responder, Error> {
     // group admins get a read-only event stream for user debugging
     principal.validate_api_key_or_group_admin(AccessGroup::Events, AccessRights::Read)?;
     params.validate()?;
 
-    let ip = real_ip_from_req(&req)?.to_string();
+    let ip = principal.real_ip()?.to_string();
     // each SSE connection gets a random id as its routing key, since multiple connections can
     // share the same remote IP (e.g. multiple browser tabs) and must not replace each other
     let client_id = get_rand(16);
@@ -121,13 +120,10 @@ pub async fn sse_events(
     ),
 )]
 #[post("/events/test")]
-pub async fn post_event_test(
-    principal: ReqPrincipal,
-    req: HttpRequest,
-) -> Result<HttpResponse, Error> {
+pub async fn post_event_test(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Events, AccessRights::Create)?;
 
-    Event::test(real_ip_from_req(&req)?).send().await?;
+    Event::test(principal.real_ip()?).send().await?;
 
     #[cfg(debug_assertions)]
     if RauthyConfig::get().vars.dev.dev_mode {

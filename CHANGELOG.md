@@ -58,6 +58,15 @@ already guarded by a valid session in the browser with all security fences in pl
 lock makes it easier to maintain in the future, and almost misues resistant, and it made it possible
 to remove a delayed cache cleanup workaround.
 
+#### CIDR Allowlists
+
+Added `access.admin.cidr_allowlist` and `suspicious_requests.cidr_allowlist`. The admin allowlist
+restricts admin sessions and API keys to allowed peer IPs. Admin self-service is checked as a user
+action first and is not restricted by that allowlist. The suspicious-request allowlist skips scan
+checks and preemptive blacklisting for allowed peers.
+
+[#2192](https://github.com/sebadob/rauthy/pull/2192)
+
 ### Breaking
 
 #### `acr` for sessions and tokens

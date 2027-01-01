@@ -1,10 +1,11 @@
-use actix_web::Error as ActixError;
 use actix_web::dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready};
 use actix_web::http::Method;
 use actix_web::http::header::HeaderValue;
+use actix_web::{Error as ActixError, HttpMessage};
 use futures::future::LocalBoxFuture;
 use rauthy_common::logging::LogLevelAccess;
 use rauthy_common::utils::real_ip_from_req;
+use rauthy_data::entity::principal::Principal;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::Error;
 use std::future::{Ready, ready};
@@ -81,7 +82,10 @@ fn emit_log(log: Option<String>, inst: Instant) {
 #[inline(always)]
 fn build_log(req: &ServiceRequest) -> Result<Option<String>, Error> {
     let path = req.uri().path();
-    let ip = real_ip_from_req(req)?;
+    let ip = match req.extensions().get::<Principal>() {
+        Some(principal) => principal.real_ip()?,
+        None => real_ip_from_req(req)?,
+    };
 
     let log = match RauthyConfig::get().log_level_access {
         LogLevelAccess::Debug => {

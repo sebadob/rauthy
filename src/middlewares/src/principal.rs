@@ -11,6 +11,7 @@ use rauthy_data::entity::sessions::Session;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::Error;
 use std::future::{Ready, ready};
+use std::net::IpAddr;
 use std::rc::Rc;
 use tracing::{debug, trace};
 
@@ -61,13 +62,15 @@ where
                 return service.call(req).await;
             }
 
+            let real_ip = real_ip_from_req(&req).ok();
             let mut principal = Principal {
                 session: None,
                 api_key: get_api_key_from_headers(&req).await?,
                 roles: vec![],
+                real_ip,
             };
 
-            if let Some(s) = get_session_from_cookie(&req).await? {
+            if let Some(s) = get_session_from_cookie(&req, real_ip).await? {
                 principal.roles = s.roles_as_vec().unwrap_or_default();
                 principal.session = Some(s);
             }
@@ -104,7 +107,10 @@ async fn get_api_key_from_headers(req: &ServiceRequest) -> Result<Option<ApiKey>
 }
 
 #[inline(always)]
-async fn get_session_from_cookie(req: &ServiceRequest) -> Result<Option<Session>, Error> {
+async fn get_session_from_cookie(
+    req: &ServiceRequest,
+    real_ip: Option<IpAddr>,
+) -> Result<Option<Session>, Error> {
     let Some(session_id) = ApiCookie::from_svc_req(req, COOKIE_SESSION) else {
         return Ok(None);
     };
@@ -112,7 +118,7 @@ async fn get_session_from_cookie(req: &ServiceRequest) -> Result<Option<Session>
     match Session::find(session_id).await {
         Ok(mut session) => {
             let remote_ip = if RauthyConfig::get().vars.access.session_validate_ip {
-                real_ip_from_req(req).ok()
+                real_ip
             } else {
                 None
             };

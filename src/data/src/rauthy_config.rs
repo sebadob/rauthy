@@ -17,6 +17,7 @@ use cryptr::EncKeys;
 use hiqlite::NodeConfig;
 use jiff::fmt::strtime;
 use jiff::{Timestamp, ZonedDateTime};
+use rauthy_common::cidr::{Cidr, CidrLookup};
 use rauthy_common::constants::{CookieMode, DEFAULT_CONFIG_PATH};
 use rauthy_common::language::Language;
 use rauthy_common::logging::LogLevelAccess;
@@ -408,6 +409,9 @@ impl Default for Vars {
                 admin_button_hide: false,
                 password_reset_link_always: false,
                 redirect_root_to_account: false,
+                admin: VarsAccessAdmin {
+                    cidr_allowlist: CidrLookup::default(),
+                },
             },
             clients_dashboard: VarsClientsDashboard {
                 disable: false,
@@ -810,6 +814,7 @@ impl Default for Vars {
             suspicious_requests: VarsSuspiciousRequests {
                 blacklist: Duration::from_hours(24),
                 log: false,
+                cidr_allowlist: CidrLookup::default(),
             },
             templates: VarsTemplates {
                 password_new: VarsTemplatesLanguages {
@@ -1998,6 +2003,22 @@ impl Vars {
         ) {
             self.access.redirect_root_to_account = v;
         }
+
+        // [access.admin]
+        let mut admin = t_table(&mut table, "admin");
+        if let Some(ranges) = t_str_vec(
+            &mut admin,
+            "access.admin",
+            "cidr_allowlist",
+            "ADMIN_CIDR_ALLOWLIST",
+        ) {
+            self.access.admin.cidr_allowlist = CidrLookup::from_cidrs(ranges.iter().map(|range| {
+                Cidr::from_str(range.trim()).unwrap_or_else(|err| {
+                    panic!("Cannot parse access.admin.cidr_allowlist entry '{range}': {err}")
+                })
+            }));
+        }
+        check_table_empty(&admin, "access.admin");
 
         check_table_empty(&table, "access");
     }
@@ -4369,6 +4390,21 @@ impl Vars {
         ) {
             self.suspicious_requests.log = v;
         }
+        if let Some(ranges) = t_str_vec(
+            &mut table,
+            "suspicious_requests",
+            "cidr_allowlist",
+            "SUSPICIOUS_REQUESTS_CIDR_ALLOWLIST",
+        ) {
+            self.suspicious_requests.cidr_allowlist =
+                CidrLookup::from_cidrs(ranges.iter().map(|range| {
+                    Cidr::from_str(range.trim()).unwrap_or_else(|err| {
+                        panic!(
+                            "Cannot parse suspicious_requests.cidr_allowlist entry '{range}': {err}"
+                        )
+                    })
+                }));
+        }
 
         check_table_empty(&table, "suspicious_requests");
     }
@@ -5449,6 +5485,12 @@ pub struct VarsAccess {
     pub admin_button_hide: bool,
     pub password_reset_link_always: bool,
     pub redirect_root_to_account: bool,
+    pub admin: VarsAccessAdmin,
+}
+
+#[derive(Debug)]
+pub struct VarsAccessAdmin {
+    pub cidr_allowlist: CidrLookup,
 }
 
 #[derive(Debug)]
@@ -6179,6 +6221,7 @@ pub struct VarsSponsor {
 pub struct VarsSuspiciousRequests {
     pub blacklist: Duration,
     pub log: bool,
+    pub cidr_allowlist: CidrLookup,
 }
 
 #[derive(Debug)]
@@ -6840,6 +6883,59 @@ mod tests {
         let mut table: toml::Table = toml::from_str("[consent]\nenable = true").unwrap();
         vars.parse_consent(&mut table);
         assert!(vars.consent.enable);
+    }
+
+    #[test]
+    fn access_admin_cidr_allowlist() {
+        let mut vars = Vars::default();
+        let mut table: toml::Table =
+            toml::from_str("[access.admin]\ncidr_allowlist = ['192.168.1.0/24', '2001:db8::/32']")
+                .unwrap();
+        vars.parse_access(&mut table);
+
+        assert!(
+            vars.access
+                .admin
+                .cidr_allowlist
+                .contains("192.168.1.1".parse().unwrap()),
+            "{:?}",
+            vars.access.admin.cidr_allowlist
+        );
+        assert!(
+            vars.access
+                .admin
+                .cidr_allowlist
+                .contains("2001:db8::1".parse().unwrap())
+        );
+        assert!(
+            !vars
+                .access
+                .admin
+                .cidr_allowlist
+                .contains("192.168.2.1".parse().unwrap())
+        );
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn suspicious_requests_cidr_allowlist() {
+        let mut vars = Vars::default();
+        let mut table: toml::Table =
+            toml::from_str("[suspicious_requests]\ncidr_allowlist = ['192.168.1.0/24']").unwrap();
+        vars.parse_suspicious_requests(&mut table);
+
+        assert!(
+            vars.suspicious_requests
+                .cidr_allowlist
+                .contains("192.168.1.1".parse().unwrap())
+        );
+        assert!(
+            !vars
+                .suspicious_requests
+                .cidr_allowlist
+                .contains("192.168.2.1".parse().unwrap())
+        );
+        assert!(table.is_empty());
     }
 
     fn parse_consent(toml_src: &str) -> Vars {
