@@ -7,7 +7,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::groups::{GroupRequest, GroupResponse};
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_GROUPS};
 use rauthy_common::is_hiqlite;
-use rauthy_common::utils::new_store_id;
+use rauthy_common::utils::{new_store_id, non_empty};
 use rauthy_derive::FromPgRow;
 use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
@@ -40,7 +40,8 @@ impl Group {
     }
 
     // Inserts a new group into the database
-    pub async fn create(group_req: GroupRequest) -> Result<Self, Error> {
+    pub async fn create(mut group_req: GroupRequest) -> Result<Self, Error> {
+        group_req.group = non_empty(&group_req.group)?.to_string();
         for group in Group::find_all().await? {
             if group.name == group_req.group {
                 return Err(Error::bad_request("Group already exists"));
@@ -156,6 +157,7 @@ impl Group {
         new_name: String,
         meta: Option<serde_json::Value>,
     ) -> Result<Self, Error> {
+        let new_name = non_empty(&new_name)?.to_string();
         let client = DB::hql();
         let group = Group::find(id).await?;
 
@@ -238,14 +240,16 @@ impl Group {
     // Sanitizes any bad data from an API request for adding / modifying groups and silently
     // dismissed all bad data.
     pub async fn sanitize(groups_opt: Option<Vec<String>>) -> Result<Option<String>, Error> {
-        if groups_opt.is_none() {
+        let Some(groups) = groups_opt else {
             return Ok(None);
-        }
-
-        let groups = groups_opt.unwrap();
+        };
+        let requested = groups
+            .iter()
+            .filter_map(|group| non_empty(group).ok())
+            .collect::<ahash::HashSet<_>>();
         let mut res = String::with_capacity(groups.len() * 8);
         Group::find_all().await?.into_iter().for_each(|g| {
-            if groups.contains(&g.name) {
+            if requested.contains(g.name.as_str()) {
                 res.push_str(g.name.as_str());
                 res.push(',');
             }

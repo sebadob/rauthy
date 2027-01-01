@@ -883,6 +883,10 @@ async fn test_client_credentials_flow() -> Result<(), Box<dyn StdError>> {
     // should be 401 because of missing client secret
     expect_status!(res, 400);
 
+    body.client_secret = Some(String::new());
+    let res = client.post(&url).form(&body).send().await?;
+    expect_status!(res, 400);
+
     body.client_secret = Some(CLIENT_SECRET.to_string());
     let res = client.post(&url).form(&body).send().await?;
     let ts = expect_status_json!(res, 200, TokenSet);

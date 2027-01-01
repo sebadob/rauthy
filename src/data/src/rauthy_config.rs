@@ -2532,7 +2532,7 @@ impl Vars {
             "allowed_scopes",
             "DYN_CLIENT_ALLOWED_SCOPES",
         ) {
-            self.dynamic_clients.allowed_scopes = v.into_iter().map(Cow::from).collect::<Vec<_>>();
+            self.dynamic_clients.allowed_scopes = trimmed_scopes(v);
         }
         if let Some(v) = t_str_vec(
             &mut table,
@@ -2540,7 +2540,7 @@ impl Vars {
             "default_scopes",
             "DYN_CLIENT_DEFAULT_SCOPES",
         ) {
-            self.dynamic_clients.default_scopes = v.into_iter().map(Cow::from).collect::<Vec<_>>();
+            self.dynamic_clients.default_scopes = trimmed_scopes(v);
         }
         if let Some(v) = t_str(
             &mut table,

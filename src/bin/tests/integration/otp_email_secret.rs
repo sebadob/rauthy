@@ -56,7 +56,7 @@ static FIXTURE_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::On
 
 /// The headers of the API key all fixture work runs on. An `ApiKey` is not a session, so it is not
 /// affected by any of the session checks, and `Users / Read` covers the `last_used` disclosure.
-fn fixture_headers() -> Result<HeaderMap, Box<dyn StdError>> {
+pub(super) fn fixture_headers() -> Result<HeaderMap, Box<dyn StdError>> {
     let secret = std::env::var("BOOTSTRAP_API_KEY_SECRET").map_err(
         |_| "BOOTSTRAP_API_KEY_SECRET must be set for both the test backend and these tests",
     )?;
@@ -222,7 +222,7 @@ pub(super) async fn create_test_user(email: &str) -> Result<String, Box<dyn StdE
 
 /// The OTP code the backend has emailed to the user right now. This is the dev-only endpoint that
 /// is compiled out of release builds and gated behind `dev_mode`.
-async fn dev_otp_code(user_id: &str) -> Result<String, Box<dyn StdError>> {
+pub(super) async fn dev_otp_code(user_id: &str) -> Result<String, Box<dyn StdError>> {
     let res = Client::new()
         .post(format!("{}/dev/otp_code", get_backend_url()))
         .json(&serde_json::json!({ "user_id": user_id }))
@@ -245,7 +245,7 @@ pub(super) async fn otp_rows(user_id: &str) -> Result<Vec<OtpGetResponse>, Box<d
 }
 
 /// Makes sure the user has an active email OTP, enrolling one over its own login if needed.
-async fn ensure_otp(user_id: &str, email: &str) -> Result<(), Box<dyn StdError>> {
+pub(super) async fn ensure_otp(user_id: &str, email: &str) -> Result<(), Box<dyn StdError>> {
     let _fixture = FIXTURE_LOCK.get_or_init(Default::default).lock().await;
     let backend = get_backend_url();
     let session = init_session().await?;

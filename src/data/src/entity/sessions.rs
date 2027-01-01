@@ -540,6 +540,7 @@ WHERE sessions.exp > $11"
         if self.state == SessionState::LoggedOut {
             return Err(Error::session_expired("Session has been logged out"));
         }
+        user.check_enabled()?;
         self.last_seen = now;
         self.state = SessionState::Auth;
         self.validate_user_expiry(user)?;
@@ -553,11 +554,17 @@ WHERE sessions.exp > $11"
 
         // This function MUST NOT use `self.upsert()`, because it might insert
         // a new session during a race-condition.
+        // The database check is authoritative if the user changed after being loaded.
         let sql = sql!(
             r"
 UPDATE sessions
 SET last_seen = $1, state = $2, user_id = $3, roles = $4, groups = $5, acr = $6
-WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
+WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)
+AND EXISTS (
+    SELECT 1 FROM users
+    WHERE id = $3 AND enabled = TRUE
+    AND (user_expires IS NULL OR user_expires >= $8)
+)"
         );
 
         let rows_affected = if is_hiqlite() {
@@ -598,9 +605,7 @@ WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
         };
 
         if rows_affected == 0 {
-            return Err(Error::forbidden(
-                "Session has expired, was logged-out, or removed",
-            ));
+            return Err(Error::forbidden("Session or user is no longer valid"));
         }
 
         DB::hql()

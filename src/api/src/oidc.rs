@@ -941,17 +941,11 @@ pub async fn post_device_auth(
     }
 
     let scopes = if let Some(scopes) = payload.scope {
-        let iter = scopes.split(' ').collect::<Vec<&str>>();
-        for scope in iter {
-            if !client.scopes.contains(scope) {
-                return HttpResponse::BadRequest().json(OAuth2ErrorResponse {
-                    error: OAuth2ErrorTypeResponse::InvalidScope,
-                    error_description: Some(Cow::from(format!(
-                        "Allowed scopes: {}",
-                        client.scopes
-                    ))),
-                });
-            }
+        if !client.is_scope_request_allowed(scopes.split(' ')) {
+            return HttpResponse::BadRequest().json(OAuth2ErrorResponse {
+                error: OAuth2ErrorTypeResponse::InvalidScope,
+                error_description: Some(Cow::from(format!("Allowed scopes: {}", client.scopes))),
+            });
         }
         Some(scopes)
     } else {
@@ -1378,8 +1372,10 @@ pub async fn get_session_xsrf(principal: ReqPrincipal) -> Result<HttpResponse, E
 pub async fn post_token(
     req: HttpRequest,
     browser_id: BrowserId,
-    Form(payload): Form<TokenRequest>,
+    Form(mut payload): Form<TokenRequest>,
 ) -> Result<HttpResponse, Error> {
+    // RFC 6749 section 3.2 treats parameters sent without a value as omitted.
+    payload.client_secret = payload.client_secret.filter(|secret| !secret.is_empty());
     payload.validate()?;
 
     let ip = real_ip_from_req(&req)?;

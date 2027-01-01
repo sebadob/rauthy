@@ -12,8 +12,8 @@ use rauthy_api_types::oidc::{GrantType, LoginRequest, TokenRequest};
 use rauthy_common::sha256;
 use rauthy_common::utils::{base64_url_encode, new_store_id};
 use rauthy_service::token_set::TokenSet;
-use reqwest::Response;
 use reqwest::header::HeaderMap;
+use reqwest::{Response, StatusCode};
 use std::error::Error;
 
 const REDIRECT_URI: &str = "http://localhost:3000/oidc/callback";
@@ -179,6 +179,42 @@ async fn exchange_code(client_id: &str, code: String) -> Response {
         .send()
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn test_public_client_empty_secret_is_omitted() -> Result<(), Box<dyn Error>> {
+    let b = Binding::new(
+        "binding-empty-secret",
+        vec![GrantType::AuthorizationCode],
+        false,
+    )
+    .await?;
+    let id = b.pub_client.as_str();
+    let code = auth_code(id, &b.user_email).await?;
+
+    let res = reqwest::Client::new()
+        .post(format!("{}/oidc/token", get_backend_url()))
+        .form(&TokenRequest {
+            grant_type: GrantType::AuthorizationCode,
+            code: Some(code),
+            redirect_uri: Some(REDIRECT_URI.to_string()),
+            client_id: Some(id.to_string()),
+            client_secret: Some(String::new()),
+            code_verifier: Some(CODE_VERIFIER.to_string()),
+            ..Default::default()
+        })
+        .send()
+        .await?;
+    let status = res.status();
+
+    b.teardown().await?;
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "an empty public-client secret must be treated as omitted"
+    );
+    Ok(())
 }
 
 /// A refresh token grant on a client a test owns.

@@ -9,7 +9,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::roles::{RoleRequest, RoleResponse};
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_ROLES, RAUTHY_ADMIN_ROLE};
 use rauthy_common::is_hiqlite;
-use rauthy_common::utils::new_store_id;
+use rauthy_common::utils::{new_store_id, non_empty};
 use rauthy_derive::FromPgRow;
 use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
@@ -46,7 +46,8 @@ impl Role {
         Ok(count)
     }
 
-    pub async fn create(role_req: RoleRequest) -> Result<Self, Error> {
+    pub async fn create(mut role_req: RoleRequest) -> Result<Self, Error> {
+        role_req.role = non_empty(&role_req.role)?.to_string();
         Self::deny_admin(&role_req.role)?;
 
         for role in Role::find_all().await? {
@@ -170,6 +171,7 @@ impl Role {
         new_name: String,
         meta: Option<serde_json::Value>,
     ) -> Result<Self, Error> {
+        let new_name = non_empty(&new_name)?.to_string();
         Self::deny_admin(&new_name)?;
 
         let role = Role::find(&id).await?;
@@ -260,9 +262,13 @@ impl Role {
     }
 
     pub async fn sanitize(rls: Vec<String>) -> Result<String, Error> {
+        let requested = rls
+            .iter()
+            .filter_map(|role| non_empty(role).ok())
+            .collect::<ahash::HashSet<_>>();
         let mut res = String::with_capacity(rls.len());
         Role::find_all().await?.into_iter().for_each(|r| {
-            if rls.contains(&r.name) {
+            if requested.contains(r.name.as_str()) {
                 res.push_str(r.name.as_str());
                 res.push(',');
             }
