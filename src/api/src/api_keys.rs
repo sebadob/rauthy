@@ -4,7 +4,7 @@ use actix_web::{HttpResponse, delete, get, post, put, web};
 use mime_guess::mime::TEXT_PLAIN_UTF_8;
 use rauthy_api_types::api_keys::{ApiKeyRequest, ApiKeyResponse, ApiKeysResponse};
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights, ApiKeyEntity};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use validator::Validate;
 
 /// Returns all API Keys
@@ -17,12 +17,12 @@ use validator::Validate;
     tag = "api_keys",
     responses(
         (status = 200, description = "Ok", body = ApiKeysResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/api_keys")]
-pub async fn get_api_keys(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_api_keys(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::ApiKeys, AccessRights::Read)?;
 
     let entities = ApiKeyEntity::find_all().await?;
@@ -46,15 +46,15 @@ pub async fn get_api_keys(principal: ReqPrincipal) -> Result<HttpResponse, Error
     request_body = ApiKeyRequest,
     responses(
         (status = 200, description = "Ok", body = String),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/api_keys")]
 pub async fn post_api_key(
     principal: ReqPrincipal,
     Json(payload): Json<ApiKeyRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::ApiKeys, AccessRights::Create)?;
     payload.validate()?;
 
@@ -77,8 +77,8 @@ pub async fn post_api_key(
     request_body = ApiKeyRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/api_keys/{name}")]
@@ -86,14 +86,13 @@ pub async fn put_api_key(
     principal: ReqPrincipal,
     name: web::Path<String>,
     Json(payload): Json<ApiKeyRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::ApiKeys, AccessRights::Update)?;
     payload.validate()?;
 
     let name = name.into_inner();
     if payload.name != name {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "JSON payload does not match the Name from the path".to_string(),
         ));
     }
@@ -114,15 +113,15 @@ pub async fn put_api_key(
     tag = "api_keys",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/api_keys/{name}")]
 pub async fn delete_api_key(
     principal: ReqPrincipal,
     name: web::Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::ApiKeys, AccessRights::Delete)?;
 
     let name = name.into_inner();
@@ -141,31 +140,25 @@ pub async fn delete_api_key(
     tag = "api_keys",
     responses(
         (status = 200, description = "Ok", body = ApiKeyResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/api_keys/{name}/test")]
 pub async fn get_api_key_test(
     principal: ReqPrincipal,
     name: web::Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let p = principal.into_inner();
     if let Some(api_key) = p.api_key {
         let name = name.into_inner();
         if name != api_key.name {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Wrong API Key given",
-            ))
+            Err(Error::forbidden("Wrong API Key given"))
         } else {
             Ok(HttpResponse::Ok().json(ApiKeyResponse::from(api_key)))
         }
     } else {
-        Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "No API Key given",
-        ))
+        Err(Error::unauthorized("No API Key given"))
     }
 }
 
@@ -179,15 +172,15 @@ pub async fn get_api_key_test(
     tag = "api_keys",
     responses(
         (status = 200, description = "Ok", body = String),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/api_keys/{name}/secret")]
 pub async fn put_api_key_secret(
     principal: ReqPrincipal,
     name: web::Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::ApiKeys, AccessRights::Update)?;
 
     let name = name.into_inner();

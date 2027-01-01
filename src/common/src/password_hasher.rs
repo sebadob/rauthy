@@ -1,5 +1,5 @@
 use argon2::{Algorithm, Argon2, PasswordHash, PasswordHasher, PasswordVerifier, Version};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_metrics::{
     PASSWORD_HASH_AWAIT_WARN, PASSWORD_HASH_DURATION, PASSWORD_HASHED, PASSWORD_VERIFIED,
 };
@@ -16,7 +16,7 @@ pub static ARGON2_PARAMS: OnceLock<argon2::Params> = OnceLock::new();
 pub static HASH_AWAIT_WARN_TIME: OnceLock<Duration> = OnceLock::new();
 pub static HASH_SEMAPHORE: OnceLock<Semaphore> = OnceLock::new();
 
-pub async fn hash_password(plain_text: String) -> Result<String, ErrorResponse> {
+pub async fn hash_password(plain_text: String) -> Result<String, Error> {
     let permit = acquire_hash_permit().await;
 
     tokio::task::spawn_blocking(move || {
@@ -24,10 +24,10 @@ pub async fn hash_password(plain_text: String) -> Result<String, ErrorResponse> 
         hash_password_blocking(plain_text)
     })
     .await
-    .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))
+    .map_err(|err| Error::internal(err.to_string()))
 }
 
-pub async fn compare_passwords(plain_text: String, hash: String) -> Result<bool, ErrorResponse> {
+pub async fn compare_passwords(plain_text: String, hash: String) -> Result<bool, Error> {
     let permit = acquire_hash_permit().await;
 
     tokio::task::spawn_blocking(move || {
@@ -35,7 +35,7 @@ pub async fn compare_passwords(plain_text: String, hash: String) -> Result<bool,
         compare_passwords_blocking(plain_text, &hash)
     })
     .await
-    .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))
+    .map_err(|err| Error::internal(err.to_string()))
 }
 
 async fn acquire_hash_permit() -> SemaphorePermit<'static> {

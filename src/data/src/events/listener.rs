@@ -4,7 +4,7 @@ use crate::events::notifier::EventNotifier;
 use crate::rauthy_config::RauthyConfig;
 use actix_sse as sse;
 use rauthy_common::constants::EVENTS_LATEST_LIMIT;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -43,7 +43,7 @@ impl EventListener {
         tx_router: flume::Sender<EventRouterMsg>,
         rx_router: flume::Receiver<EventRouterMsg>,
         rx_event: flume::Receiver<Event>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         debug!("EventListener::listen has been started");
 
         tokio::spawn(Self::router(rx_router));

@@ -15,7 +15,7 @@ use actix_web::HttpRequest;
 use jiff::Timestamp;
 use rauthy_api_types::users::{MfaPurpose, WebauthnAuthFinishRequest, WebauthnAuthStartResponse};
 use rauthy_common::utils::get_rand;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::cmp::min;
 use tracing::{error, info, warn};
@@ -32,7 +32,7 @@ pub struct WebauthnLoginToSAwaitCode {
 pub async fn auth_start(
     user_id: Option<String>,
     purpose: MfaPurpose,
-) -> Result<WebauthnAuthStartResponse, ErrorResponse> {
+) -> Result<WebauthnAuthStartResponse, Error> {
     // This app_data will be returned to the client upon successful webauthn authentication
     let (add_data, user_id) = match purpose {
         MfaPurpose::Login(code) => {
@@ -43,8 +43,7 @@ pub async fn auth_start(
         }
         MfaPurpose::Discover => {
             // Discoverable credentials never use this route.
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "A discoverable credential auth request must use a different endpoint",
             ));
         }
@@ -98,7 +97,7 @@ pub async fn auth_start(
             (false, true) => "No Security Keys with a stored AAGUID found",
             (false, false) => "No Security Keys found",
         };
-        return Err(ErrorResponse::new(ErrorResponseType::NotFound, msg));
+        return Err(Error::not_found(msg));
     }
 
     match AuthenticationState::start(&RauthyConfig::get().webauthn, pks, force_uv) {
@@ -125,8 +124,7 @@ pub async fn auth_start(
 
         Err(err) => {
             error!(?err, "Webauthn challenge authentication");
-            Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
+            Err(Error::internal(
                 "Internal error with Webauthn Challenge Authentication",
             ))
         }
@@ -138,7 +136,7 @@ pub async fn auth_finish(
     browser_id: BrowserId,
     session: Option<Session>,
     payload: WebauthnAuthFinishRequest,
-) -> Result<WebauthnAdditionalData, ErrorResponse> {
+) -> Result<WebauthnAdditionalData, Error> {
     let auth_data = WebauthnData::find_remove(payload.code).await?;
 
     let (user_id, is_login) = match &auth_data.data {
@@ -170,8 +168,7 @@ pub async fn auth_finish(
                 .into_iter()
                 .find(|e| e.credential_id.as_slice() == auth_result.cred_id().as_slice())
             else {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "Webauthn CredID not found in authentication result",
                 ));
             };
@@ -188,8 +185,7 @@ pub async fn auth_finish(
                     user.id,
                     "Webauthn Authentication Ceremony without User Verification",
                 );
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
+                return Err(Error::forbidden(
                     "User Presence only is not allowed - Verification is needed",
                 ));
             }
@@ -203,10 +199,7 @@ pub async fn auth_finish(
                     // TODO If this happens, this can only be a try to attack and get into another
                     //  user account. We should probably blacklist the source IP after enough
                     //  testing. We must be sure that this can never happen by accident.
-                    data.delete().await?;
-
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Forbidden,
+                    return Err(Error::forbidden(
                         "Session / User ID mismatch for login ceremony",
                     ));
                 }
@@ -236,8 +229,6 @@ pub async fn auth_finish(
             info!(user.id = uid, "Webauthn Authentication successful");
 
             if let WebauthnAdditionalData::Login(data) = auth_data.data {
-                data.delete().await?;
-
                 if let Some(tos_data) = data.tos_await_data {
                     let code_await = AuthCodeToSAwait {
                         auth_code: tos_data.auth_code,
@@ -265,10 +256,7 @@ pub async fn auth_finish(
         }
         Err(err) => {
             error!(?err, "Webauthn Auth Finish");
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                err.to_string(),
-            ))
+            Err(Error::unauthorized(err.to_string()))
         }
     }
 }

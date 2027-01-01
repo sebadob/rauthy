@@ -8,7 +8,7 @@ use hiqlite::params;
 use rauthy_common::constants::IDX_WEBAUTHN_MDS_CA_LIST;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::collections::BTreeMap;
 use tracing::{error, warn};
 use uuid::Uuid;
@@ -22,13 +22,13 @@ pub struct MdsAuthenticator {
 }
 
 impl MdsAuthenticator {
-    pub async fn clear_cache() -> Result<(), ErrorResponse> {
+    pub async fn clear_cache() -> Result<(), Error> {
         DB::cache_delete_delayed([(Cache::App, Some(IDX_WEBAUTHN_MDS_CA_LIST))]).await?;
         Ok(())
     }
 
     /// Every authenticator in the dataset, each joined with its distinct root certificates.
-    async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    async fn find_all() -> Result<Vec<Self>, Error> {
         let entries = MdsEntrySimple::find_all().await?;
         let certs = MdsAaguidCertRow::find_all().await?;
         let mut certs_map: HashMap<Vec<u8>, Vec<Vec<u8>>> = HashMap::with_capacity(certs.len());
@@ -56,7 +56,7 @@ impl MdsAuthenticator {
         Ok(authenticators)
     }
 
-    pub async fn get_ca_list() -> Result<Option<AttestationCaList>, ErrorResponse> {
+    pub async fn get_ca_list() -> Result<Option<AttestationCaList>, Error> {
         if let Some(json) = DB::hql()
             .get::<_, _, Option<String>>(Cache::App, IDX_WEBAUTHN_MDS_CA_LIST)
             .await?
@@ -78,7 +78,7 @@ impl MdsAuthenticator {
         Ok(ca_list)
     }
 
-    async fn build_ca_list() -> Result<Option<AttestationCaList>, ErrorResponse> {
+    async fn build_ca_list() -> Result<Option<AttestationCaList>, Error> {
         let mut authenticators = Self::find_all().await?;
         if force_mds_attestation() {
             // In this case, we can pre-filter the list
@@ -137,7 +137,7 @@ struct MdsAaguidCertRow {
 }
 
 impl MdsAaguidCertRow {
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = r"
 SELECT e.aaguid, c.cert_der
 FROM fido_mds_entry_certs e

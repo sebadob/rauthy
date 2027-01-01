@@ -21,7 +21,7 @@ use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
@@ -34,20 +34,14 @@ use tracing::warn;
 pub async fn grant_type_authorization_code(
     req: HttpRequest,
     req_data: TokenRequest,
-) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), ErrorResponse> {
+) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), Error> {
     if req_data.code.is_none() {
         warn!("'code' is missing");
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "'code' is missing",
-        ));
+        return Err(Error::bad_request("'code' is missing"));
     }
     if req_data.redirect_uri.is_none() {
         warn!("'redirect_uri' is missing");
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "'redirect_uri' is missing",
-        ));
+        return Err(Error::bad_request("'redirect_uri' is missing"));
     }
 
     // check the client for external origin and oidc flow
@@ -65,7 +59,7 @@ pub async fn grant_type_authorization_code(
     if client.confidential {
         let secret = client_secret.ok_or_else(|| {
             warn!("'client_secret' is missing");
-            ErrorResponse::new(ErrorResponseType::BadRequest, "'client_secret' is missing")
+            Error::bad_request("'client_secret' is missing")
         })?;
         client.validate_secret(secret, &req).await?;
     }
@@ -106,8 +100,7 @@ pub async fn grant_type_authorization_code(
                 "'auth_code' could not be found inside the cache - Host: {}",
                 real_ip_from_req(&req)?,
             );
-            return Err(ErrorResponse::new(
-                ErrorResponseType::InvalidGrant,
+            return Err(Error::invalid_grant(
                 "'auth_code' could not be found inside the cache",
             ));
         }
@@ -121,36 +114,28 @@ pub async fn grant_type_authorization_code(
     if code.client_id != client_id {
         let err = format!("Wrong 'code' for client_id '{client_id}'");
         warn!(err);
-        return Err(ErrorResponse::new(ErrorResponseType::InvalidGrant, err));
+        return Err(Error::invalid_grant(err));
     }
     if !code.is_for_client(&client) {
         warn!("The Authorization Code was issued for a deleted client");
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
+        return Err(Error::invalid_grant(
             "'auth_code' could not be found inside the cache",
         ));
     }
     if code.exp < Timestamp::now().as_second() {
         warn!("The Authorization Code has expired");
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
-            "The Authorization Code has expired",
-        ));
+        return Err(Error::invalid_grant("The Authorization Code has expired"));
     }
     if code.challenge.is_some() {
         if req_data.code_verifier.is_none() {
             warn!("'code_verifier' is missing");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'code_verifier' is missing",
-            ));
+            return Err(Error::bad_request("'code_verifier' is missing"));
         }
 
         if code.challenge_method.as_ref().unwrap().eq("plain") {
             if !code.challenge.eq(&req_data.code_verifier) {
                 warn!("'code_verifier' does not match the challenge");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::InvalidGrant,
+                return Err(Error::invalid_grant(
                     "'code_verifier' does not match the challenge",
                 ));
             }
@@ -160,8 +145,7 @@ pub async fn grant_type_authorization_code(
 
             if code.challenge != Some(hash_base64) {
                 warn!("'code_verifier' does not match the challenge");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::InvalidGrant,
+                return Err(Error::invalid_grant(
                     "'code_verifier' does not match the challenge",
                 ));
             }
@@ -174,8 +158,7 @@ pub async fn grant_type_authorization_code(
         (Some(requested), Some(granted)) if requested == granted => Some(granted.to_string()),
         (Some(_), _) => {
             warn!("token request `resource` was not granted at the authorization request");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::InvalidTarget,
+            return Err(Error::invalid_target(
                 "the requested `resource` was not granted at the authorization request",
             ));
         }

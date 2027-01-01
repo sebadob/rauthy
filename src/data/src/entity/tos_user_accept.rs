@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use rauthy_api_types::tos::ToSUserAcceptResponse;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
@@ -22,7 +22,7 @@ impl ToSUserAccept {
         tos_ts: i64,
         ip: IpAddr,
         location: Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let accept_ts = Timestamp::now().as_second();
         let location = format!("{} {}", ip, location.unwrap_or_default());
 
@@ -57,7 +57,7 @@ ON CONFLICT DO NOTHING"
         Ok(())
     }
 
-    pub async fn find_all(user_id: String) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all(user_id: String) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             ToSUserAccept,
             r"
@@ -74,7 +74,7 @@ WHERE user_id = $1"
         Ok(res)
     }
 
-    pub async fn find_latest(user_id: String) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_latest(user_id: String) -> Result<Option<Self>, Error> {
         if let Some(slf) = DB::hql().get(Cache::ToS, Self::cache_idx(&user_id)).await? {
             return Ok(slf);
         }

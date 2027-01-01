@@ -9,7 +9,7 @@
 When you now remove the `rauthy_admin` or a `rauthy_admin:*` role from a user, Rauthy will
 automatically trigger a full invalidation chain for this user for all sessions and refresh tokens.
 
-#### MFA Code Confusiong
+#### MFA Code Confusion
 
 It was possible that MFA codes for login and service could be mixed up and confused in the wrong
 context. A service code was a bit shorter than a login one, and it was possible to deserialize a
@@ -25,6 +25,38 @@ there might be cache errors and a retry might be necessary because of the change
 The upload limit for SVGs was 10MiB, inherited from other pictures and logos. However, SVGs should
 never even come close to that, and are now limited to max 16 KiB. This prevents a WAL writer stall
 that was possible if you had an SVG that was bigger than the max size of a single WAL file.
+
+#### OTP Cache Race
+
+The email OTP ceremony and MFA service requests were retrieved and deleted from the cache in two
+separate steps. Concurrent requests could all pass the retrieval before any deletion landed and
+each be validated against the same code. These are now claimed atomically in a single cache
+operation, so only one concurrent request can ever consume a ceremony or service request.
+
+#### Magic Link Double-Spend via Database Race
+
+Two concurrent requests could both pass the validation before either update landed and both perform
+the action, for example resetting the password or registering a passkey twice with the same link.
+Links are now claimed with a single atomic statement, so only one concurrent request can ever
+consume a link.
+
+This was not a security issue. It's a hardening step. You could construct a test in the lab where an
+attacker had a victims inbox under control, and then races a password reset. However, in real life,
+the attacker would have many other, easier way to hijack everything when it controls the users email
+already.
+
+#### Device Code Approval Race
+
+The device authorization flow allowed a race between the polling device and the accepting user.
+The device updated its last poll timestamp by writing back the full cache entry, which could
+overwrite a concurrent approval from the user with a stale copy. Both sides now hold a
+distributed lock on the user code during their read-modify-write cycle, so the approval can
+never be reverted by a concurrent poll.
+
+The same as for magic links: this was not a security issue. It's a hardening step. All of that was
+already guarded by a valid session in the browser with all security fences in place. The distributed
+lock makes it easier to maintain in the future, and almost misues resistant, and it made it possible
+to remove a delayed cache cleanup workaround.
 
 ### Breaking
 
@@ -145,6 +177,47 @@ Rauthy validates all formats now and does not start with an invalid one.
 
 ### Changes
 
+#### Logos for the Dark Theme
+
+You can upload an additional logo for the dark theme, for clients as well as for upstream auth
+providers. It is optional: without it, the normal logo is used for both themes, which means that
+nothing changes for existing logos.
+
+On the API, `GET`, `PUT` and `DELETE` for `/clients/{id}/logo` and `/providers/{id}/img` accept the
+new query parameter `theme=light|dark`. The default is `light`, and a `GET` for a missing `dark`
+logo returns the `light` one.
+
+[#2171](https://github.com/sebadob/rauthy/pull/2171)
+
+#### TOTP
+
+Time-based one-time passwords (RFC 6238) with an authenticator app are now supported as a 2nd
+factor, in addition to E-Mail OTPs. They are opt-in, and Passkeys still take precedence:
+
+```toml
+[otp.time]
+# default: 'false'
+# overwritten by: OTP_TIME_ENABLE
+enable = false
+```
+
+- Users can register multiple authenticator apps in their account dashboard, and they select the one
+  to use if they have more than one OTP.
+- Only HMAC-SHA2 is supported, with the length from `otp.digest_len_default`. Apps that only support
+  SHA-1 will not work. This is noticed during the registration, which must be confirmed with a code.
+- The secrets are encrypted in the database and included in the encryption key migration.
+- Each code is accepted only once, and the failed attempts for each TOTP are limited to 5 in 5
+  minutes.
+
+`otp.digest_len_default` is used for TOTP now. If you change it or `otp.length` later on, all
+existing TOTPs become invalid and must be registered again.
+
+`otp.email.enable` had no effect before. If it is `false`, users cannot register new E-Mail OTPs
+anymore. Existing OTPs always stay valid, so that no account silently loses its 2nd factor. Rauthy
+does not start if `otp.enable` is `true` while both kinds are disabled.
+
+[#2170](https://github.com/sebadob/rauthy/pull/2170)
+
 #### Scoped Device Entity API Keys
 
 `GET /users/{id}/devices` accepts API keys with `users: read`,
@@ -171,6 +244,30 @@ a client secret.
 
 [#2128](https://github.com/sebadob/rauthy/issues/2128)
 
+#### Consent Revoke For A Single App
+
+When a user (or an admin) revoked the consent for a single app, Rauthy deleted all sessions of the
+user and logged them out of every app. Now, only the revoked app is affected:
+
+- its refresh tokens are deleted, like before
+- it receives a backchannel logout, if it has one configured
+- if it is behind forward auth, its next request asks for consent again. Forward auth did not check
+  the consent before, which means it was only the deleted session that ended the access.
+
+Revoking the consent for Rauthy itself, or all consents at once, still deletes all sessions of the
+user. A revoke via the API when there is no consent does not log out the user anymore.
+
+[#2175](https://github.com/sebadob/rauthy/pull/2175)
+
+#### JWKS Credential
+
+This is a preparation for trusted external issuers and cannot be configured yet. When Rauthy fetches
+a remote JWKS, it can now send a credential in the `Authorization` header, either inline or from a
+file. The scheme defaults to `Bearer`, and a file is read again for each fetch, so a rotated token is
+picked up without a restart. Upstream auth providers never use such a credential.
+
+[#2181](https://github.com/sebadob/rauthy/pull/2181)
+
 ### Bugfix
 
 - The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm
@@ -182,6 +279,13 @@ a client secret.
 - When switching between light and dark mode, buttons, links and inputs briefly kept the old
   colors. They now change at the same time as the page background.
   [#2163](https://github.com/sebadob/rauthy/pull/2163)
+- When using the `danger_reg_acc_init_immediate = true`, the registration UI always errored with an
+  HTTP 500 because of a missing `<template>` block.
+  [#2186](https://github.com/sebadob/rauthy/pull/2186)
+- With Postgres, saving the SCIM config of a client did not sync the existing users, and a failed SCIM
+  update was never saved for a retry, because both queries returned an error. Hiqlite was not
+  affected.
+  [#2182](https://github.com/sebadob/rauthy/pull/2182)
 
 #### Custom `/metrics` Endpoint
 

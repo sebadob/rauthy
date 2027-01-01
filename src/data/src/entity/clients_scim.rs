@@ -11,7 +11,7 @@ use cryptr::EncValue;
 use hiqlite::macros::{SqlShape, params, sql, sql_map};
 use rauthy_common::constants::APPLICATION_JSON_SCIM;
 use rauthy_common::{http_client, is_hiqlite};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use std::collections::HashMap;
 use std::default::Default;
@@ -76,7 +76,7 @@ impl ClientScim {
         base_endpoint: String,
         sync_groups: bool,
         group_sync_prefix: Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let bearer_encrypted = EncValue::encrypt(bearer_token.as_bytes())?.into_bytes();
 
         let sql = sql!(
@@ -117,7 +117,7 @@ SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix =
         Ok(())
     }
 
-    pub async fn find(client_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(client_id: String) -> Result<Self, Error> {
         let sql = sql_map!(
             ClientScim,
             "SELECT * FROM clients_scim WHERE client_id = $1"
@@ -130,7 +130,7 @@ SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix =
         Ok(slf)
     }
 
-    pub async fn find_opt(client_id: String) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_opt(client_id: String) -> Result<Option<Self>, Error> {
         let sql = sql_map!(
             ClientScim,
             "SELECT * FROM clients_scim WHERE client_id = $1"
@@ -145,7 +145,7 @@ SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix =
         Ok(slf)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(ClientScim, "SELECT * FROM clients_scim");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -155,7 +155,7 @@ SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix =
         Ok(res)
     }
 
-    pub async fn find_with_attr_mapping(attr_name: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_with_attr_mapping(attr_name: &str) -> Result<Vec<Self>, Error> {
         let scopes = Scope::find_with_mapping(attr_name).await?;
         let clients = Client::find_all().await?;
         let mut res = Vec::with_capacity(clients.len());
@@ -175,7 +175,7 @@ SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix =
         Ok(res)
     }
 
-    pub async fn delete(client_id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(client_id: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM clients_scim WHERE client_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(client_id)).await?;
@@ -187,7 +187,7 @@ SET bearer_token = $2, base_endpoint = $3, sync_groups = $4, group_sync_prefix =
 }
 
 impl ClientScim {
-    pub fn decrypt_bearer_token(encrypted_token: Vec<u8>) -> Result<String, ErrorResponse> {
+    pub fn decrypt_bearer_token(encrypted_token: Vec<u8>) -> Result<String, Error> {
         let bytes = EncValue::try_from(encrypted_token)?.decrypt()?;
         let cleartext = String::from_utf8_lossy(bytes.as_ref()).to_string();
         Ok(cleartext)
@@ -248,7 +248,7 @@ impl ClientScim {
     /// Groups are synced in the foreground to catch possible config errors early. They should
     /// finish rather fast. User + group assignment syncs will be pushed into a background task,
     /// because this can take a very long time depending on the amount of existing users.
-    pub async fn sync_full(self) -> Result<(), ErrorResponse> {
+    pub async fn sync_full(self) -> Result<(), Error> {
         // We want to sync the groups synchronous to catch possible config errors early.
         // The user sync however can take a very long time depending on the amount of users,
         // so it will be pushed into the background.
@@ -274,7 +274,7 @@ impl ClientScim {
     /// Should be called if SCIM has been newly configured for a client or the config has been
     /// changed. This will fetch all existing groups from the client, compare them against local
     /// and update on remote if necessary.
-    pub async fn sync_groups(&self) -> Result<(), ErrorResponse> {
+    pub async fn sync_groups(&self) -> Result<(), Error> {
         match self.sync_groups_exec().await {
             Ok(()) => Ok(()),
             Err(err) => {
@@ -283,12 +283,12 @@ impl ClientScim {
 
                 FailedScimTask::upsert(&ScimAction::GroupsSync, &self.client_id).await?;
 
-                Err(ErrorResponse::new(ErrorResponseType::Scim, err))
+                Err(Error::scim(err))
             }
         }
     }
 
-    async fn sync_groups_exec(&self) -> Result<(), ErrorResponse> {
+    async fn sync_groups_exec(&self) -> Result<(), Error> {
         info!("Syncing SCIM groups for {}", self.client_id);
         let mut groups = Group::find_all().await?;
         let mut start_index = 1;
@@ -304,10 +304,7 @@ impl ClientScim {
                 .await?;
             if !res.status().is_success() {
                 let err = ScimError::extract_from_res(res).await;
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Scim,
-                    format!("SCIM GET /Groups error: {err:?}"),
-                ));
+                return Err(Error::scim(format!("SCIM GET /Groups error: {err:?}")));
             }
 
             let lr = res.json::<ScimListResponse>().await?;
@@ -320,13 +317,10 @@ impl ClientScim {
             for res in lr.resources {
                 match res {
                     ScimResource::User(_) => {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::Scim,
-                            format!(
-                                "SCIM Client {} returned a User when Group was requested",
-                                self.client_id
-                            ),
-                        ));
+                        return Err(Error::scim(format!(
+                            "SCIM Client {} returned a User when Group was requested",
+                            self.client_id
+                        )));
                     }
                     ScimResource::Group(remote) => {
                         // we can drop the following groups here
@@ -398,7 +392,7 @@ impl ClientScim {
         &self,
         group: &Group,
         ext_id_only: bool,
-    ) -> Result<Option<ScimGroup>, ErrorResponse> {
+    ) -> Result<Option<ScimGroup>, Error> {
         let url = format!(
             "{}/Groups?filter=externalId%20eq%20%22{}%22",
             self.base_uri.trim_end_matches('/'),
@@ -420,11 +414,7 @@ impl ClientScim {
         }
     }
 
-    async fn get_group_with(
-        &self,
-        group: &Group,
-        url: String,
-    ) -> Result<Option<ScimGroup>, ErrorResponse> {
+    async fn get_group_with(&self, group: &Group, url: String) -> Result<Option<ScimGroup>, Error> {
         let res = http_client()
             .get(url)
             .header(AUTHORIZATION, self.auth_header())
@@ -438,24 +428,18 @@ impl ClientScim {
             } else {
                 let res = lr.resources.swap_remove(0);
                 match res {
-                    ScimResource::User(_) => Err(ErrorResponse::new(
-                        ErrorResponseType::Scim,
-                        format!(
-                            "Received a User from SCIM client {} when expected a Group",
-                            self.client_id
-                        ),
-                    )),
+                    ScimResource::User(_) => Err(Error::scim(format!(
+                        "Received a User from SCIM client {} when expected a Group",
+                        self.client_id
+                    ))),
                     ScimResource::Group(remote) => {
                         if let Some(ext_id) = &remote.external_id
                             && ext_id != &group.id
                         {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::Scim,
-                                format!(
-                                    "Error for SCIM client {} with group {}: Group has an external ID which does not match ours",
-                                    self.client_id, group.name
-                                ),
-                            ));
+                            return Err(Error::scim(format!(
+                                "Error for SCIM client {} with group {}: Group has an external ID which does not match ours",
+                                self.client_id, group.name
+                            )));
                         }
                         Ok(Some(*remote))
                     }
@@ -464,20 +448,17 @@ impl ClientScim {
         } else {
             let err = ScimError::extract_from_res(res).await;
             error!(?err);
-            Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                format!(
-                    "Error getting group from SCIM client {}: {err:?}",
-                    self.client_id
-                ),
-            ))
+            Err(Error::scim(format!(
+                "Error getting group from SCIM client {}: {err:?}",
+                self.client_id
+            )))
         }
     }
 
     /// Either creates or updates the group, depending on if it exists on remote already, or not.
     /// Set `sync_maybe_delete` to `true` for syncs after config updates, if e.g. the sync prefix
     /// was changed. Never for create though!
-    pub async fn create_update_group(&self, group: Group) -> Result<(), ErrorResponse> {
+    pub async fn create_update_group(&self, group: Group) -> Result<(), Error> {
         if !self.should_sync_groups() || !self.is_group_sync_prefix_match(&group) {
             return Ok(());
         }
@@ -512,7 +493,7 @@ impl ClientScim {
     }
 
     /// Does no additional check if it should actually create the group - must be done beforehand.
-    async fn create_group(&self, group: Group) -> Result<Option<ScimGroup>, ErrorResponse> {
+    async fn create_group(&self, group: Group) -> Result<Option<ScimGroup>, Error> {
         let local_id = group.id.clone();
 
         let payload = ScimGroup {
@@ -539,23 +520,17 @@ impl ClientScim {
             if remote.external_id == Some(local_id) {
                 Ok(Some(remote))
             } else {
-                Err(ErrorResponse::new(
-                    ErrorResponseType::Scim,
-                    format!(
-                        "SCIM client {} has not respected our group id",
-                        self.client_id
-                    ),
-                ))
+                Err(Error::scim(format!(
+                    "SCIM client {} has not respected our group id",
+                    self.client_id
+                )))
             }
         } else {
             let err = ScimError::extract_from_res(res).await;
-            Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                format!(
-                    "SCIM client {} group creation failed: {err:?}",
-                    self.client_id
-                ),
-            ))
+            Err(Error::scim(format!(
+                "SCIM client {} group creation failed: {err:?}",
+                self.client_id
+            )))
         }
     }
 
@@ -568,12 +543,9 @@ impl ClientScim {
         group_local: Group,
         group_remote: ScimGroup,
         remove_ext_id_link: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let Some(remote_id) = group_remote.id else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                "Remote SCIM group without an ID",
-            ));
+            return Err(Error::scim("Remote SCIM group without an ID"));
         };
         let url = format!("{}/Groups/{remote_id}", self.base_uri.trim_end_matches('/'));
 
@@ -597,13 +569,10 @@ impl ClientScim {
             Ok(())
         } else {
             let err = ScimError::extract_from_res(res).await;
-            Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                format!(
-                    "SCIM client {} group update failed: {err:?}",
-                    self.client_id
-                ),
-            ))
+            Err(Error::scim(format!(
+                "SCIM client {} group update failed: {err:?}",
+                self.client_id
+            )))
         }
     }
 
@@ -611,7 +580,7 @@ impl ClientScim {
         &self,
         group: Group,
         remote_group: Option<ScimGroup>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let gid = group.id.clone();
         if let Err(err) = self.delete_group_exec(group, remote_group).await {
             error!(
@@ -629,7 +598,7 @@ impl ClientScim {
         &self,
         group: Group,
         remote_group: Option<ScimGroup>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !self.should_sync_groups() && !RauthyConfig::get().vars.scim.sync_delete_groups {
             return Ok(());
         }
@@ -643,10 +612,7 @@ impl ClientScim {
             return Ok(());
         }
         let Some(remote_id) = remote_group.unwrap().id else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                "Remote SCIM group without an ID",
-            ));
+            return Err(Error::scim("Remote SCIM group without an ID"));
         };
         let url = format!("{}/Groups/{remote_id}", self.base_uri.trim_end_matches('/'));
 
@@ -659,13 +625,10 @@ impl ClientScim {
             Ok(())
         } else {
             let err = ScimError::extract_from_res(res).await;
-            Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                format!(
-                    "Error deleting group on SCIM client {}: {err:?}",
-                    self.client_id
-                ),
-            ))
+            Err(Error::scim(format!(
+                "Error deleting group on SCIM client {}: {err:?}",
+                self.client_id
+            )))
         }
     }
 
@@ -677,7 +640,7 @@ impl ClientScim {
         user_id: &str,
         user_email: &str,
         old_email: Option<&str>,
-    ) -> Result<Option<ScimUser>, ErrorResponse> {
+    ) -> Result<Option<ScimUser>, Error> {
         let url = format!(
             "{}/Users?filter=externalId%20eq%20%22{}%22",
             self.base_uri.trim_end_matches('/'),
@@ -702,7 +665,7 @@ impl ClientScim {
         user_id: &str,
         user_email: &str,
         url: String,
-    ) -> Result<Option<ScimUser>, ErrorResponse> {
+    ) -> Result<Option<ScimUser>, Error> {
         let res = http_client()
             .get(url)
             .header(AUTHORIZATION, self.auth_header())
@@ -726,29 +689,23 @@ impl ClientScim {
                                 self.client_id
                             );
                             error!("{}", err);
-                            return Err(ErrorResponse::new(ErrorResponseType::Scim, err));
+                            return Err(Error::scim(err));
                         }
                         Ok(Some(*remote))
                     }
-                    ScimResource::Group(_) => Err(ErrorResponse::new(
-                        ErrorResponseType::Scim,
-                        format!(
-                            "Received a Group from SCIM client {} when expected a User",
-                            self.client_id
-                        ),
-                    )),
+                    ScimResource::Group(_) => Err(Error::scim(format!(
+                        "Received a Group from SCIM client {} when expected a User",
+                        self.client_id
+                    ))),
                 }
             }
         } else {
             let err = ScimError::extract_from_res(res).await;
             error!("{:?}", err);
-            Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                format!(
-                    "Error getting user from SCIM client {}: {err:?}",
-                    self.client_id
-                ),
-            ))
+            Err(Error::scim(format!(
+                "Error getting user from SCIM client {}: {err:?}",
+                self.client_id
+            )))
         }
     }
 
@@ -758,7 +715,7 @@ impl ClientScim {
         retry_failed_user_ts: Option<i64>,
         groups_local: &[Group],
         groups_remote: &mut HashMap<String, ScimGroup>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         // Only the ts is persisted for retries; an empty id re-syncs every user created in that
         // same second, which is idempotent and never skips one.
         let mut last_created = (retry_failed_user_ts.unwrap_or(0), String::new());
@@ -775,7 +732,7 @@ impl ClientScim {
                 FailedScimTask::upsert(&ScimAction::UsersSync(last_created.0), &self.client_id)
                     .await?;
 
-                Err(ErrorResponse::new(ErrorResponseType::Scim, err))
+                Err(Error::scim(err))
             }
         }
     }
@@ -786,7 +743,7 @@ impl ClientScim {
         last_created: &mut (i64, String),
         groups_local: &[Group],
         groups_remote: &mut HashMap<String, ScimGroup>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let client = Client::find(self.client_id.clone()).await?;
 
         let limit = 100;
@@ -850,7 +807,7 @@ impl ClientScim {
     }
 
     /// Either creates or updates the user, depending on if it exists on remote already, or not.
-    pub async fn create_update_user(user: User) -> Result<(), ErrorResponse> {
+    pub async fn create_update_user(user: User) -> Result<(), Error> {
         let clients_scim = Self::find_all().await?;
         if clients_scim.is_empty() {
             return Ok(());
@@ -914,7 +871,7 @@ impl ClientScim {
         groups_local: &[Group],
         groups_remote: &mut HashMap<String, ScimGroup>,
         unlink_ext_id: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let scopes = format!("{},{}", client.scopes, client.default_scopes);
         let expected_groups = user.get_groups();
 
@@ -957,7 +914,7 @@ impl ClientScim {
         update_payload: ScimUser,
         groups_local: &[Group],
         groups_remote: &mut HashMap<String, ScimGroup>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let json = serde_json::to_string(&update_payload)?;
         let base = self.base_uri.trim_end_matches('/');
         let res = http_client()
@@ -987,13 +944,10 @@ impl ClientScim {
         } else {
             let err = ScimError::extract_from_res(res).await;
             error!("{:?}", err);
-            Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                format!(
-                    "Error creating user with SCIM client {}: {err:?}",
-                    self.client_id
-                ),
-            ))
+            Err(Error::scim(format!(
+                "Error creating user with SCIM client {}: {err:?}",
+                self.client_id
+            )))
         }
     }
 
@@ -1007,7 +961,7 @@ impl ClientScim {
         groups_local: &[Group],
         groups_remote: &mut HashMap<String, ScimGroup>,
         unlink_ext_id: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if unlink_ext_id {
             update_payload.external_id = None;
         }
@@ -1049,17 +1003,14 @@ impl ClientScim {
             Ok(())
         } else {
             let err = ScimError::extract_from_res(res).await;
-            Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                format!(
-                    "Error updating user with SCIM client {}: {err:?}",
-                    self.client_id
-                ),
-            ))
+            Err(Error::scim(format!(
+                "Error updating user with SCIM client {}: {err:?}",
+                self.client_id
+            )))
         }
     }
 
-    pub async fn delete_user(&self, user: &User) -> Result<(), ErrorResponse> {
+    pub async fn delete_user(&self, user: &User) -> Result<(), Error> {
         let user_id = user.id.clone();
         if let Err(err) = self.delete_user_exec(user).await {
             error!(
@@ -1074,17 +1025,14 @@ impl ClientScim {
         Ok(())
     }
 
-    pub async fn delete_user_exec(&self, user: &User) -> Result<(), ErrorResponse> {
+    pub async fn delete_user_exec(&self, user: &User) -> Result<(), Error> {
         let remote_user = self.get_user(&user.id, &user.email, None).await?;
         if remote_user.is_none() {
             debug!("Should delete remote user but does not exist - nothing to do");
             return Ok(());
         }
         let Some(remote_id) = remote_user.unwrap().id else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                "Remote SCIM user without an ID",
-            ));
+            return Err(Error::scim("Remote SCIM user without an ID"));
         };
         let url = format!(
             "{}/Users/{}",
@@ -1101,13 +1049,10 @@ impl ClientScim {
             Ok(())
         } else {
             let err = ScimError::extract_from_res(res).await;
-            Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                format!(
-                    "Error deleting user on SCIM client {}: {err:?}",
-                    self.client_id
-                ),
-            ))
+            Err(Error::scim(format!(
+                "Error deleting user on SCIM client {}: {err:?}",
+                self.client_id
+            )))
         }
     }
 
@@ -1122,15 +1067,14 @@ impl ClientScim {
         groups_local: &[Group],
         groups_remote: &mut HashMap<String, ScimGroup>,
         unlink_all_groups: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if let Some(prefix) = &self.group_sync_prefix {
             user_groups_local.retain(|g| g.starts_with(prefix));
         }
         let Some(user_id_remote) = &user_remote.id else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Scim,
-                format!("empty remote user id for SCIM user {user_remote:?}"),
-            ));
+            return Err(Error::scim(format!(
+                "empty remote user id for SCIM user {user_remote:?}"
+            )));
         };
         let mut user_groups_remote = user_remote.groups.unwrap_or_default();
         debug!(?user_groups_local);
@@ -1223,14 +1167,11 @@ impl ClientScim {
                         ?err,
                         "Error adding Group assignment for SCIM client",
                     );
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Scim,
-                        format!(
-                            "SCIM client {} failed to add member {user_id_remote} to group \
+                    return Err(Error::scim(format!(
+                        "SCIM client {} failed to add member {user_id_remote} to group \
                              '{expected_name}': {err:?}",
-                            self.client_id
-                        ),
-                    ));
+                        self.client_id
+                    )));
                 }
             }
         }
@@ -1258,14 +1199,11 @@ impl ClientScim {
             if !res.status().is_success() {
                 let err = ScimError::extract_from_res(res).await;
                 error!(self.client_id, ?err, "Error removing SCIM Group assignment",);
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Scim,
-                    format!(
-                        "SCIM client {} failed to remove member {user_id_remote} from group \
+                return Err(Error::scim(format!(
+                    "SCIM client {} failed to remove member {user_id_remote} from group \
                          '{}': {err:?}",
-                        self.client_id, group_remote.value
-                    ),
-                ));
+                    self.client_id, group_remote.value
+                )));
             }
         }
 

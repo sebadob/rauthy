@@ -7,10 +7,10 @@ use rauthy_api_types::auth_providers::{ProviderCallbackRequest, ProviderLoginReq
 use rauthy_api_types::oidc::LoginConsent;
 use rauthy_common::sha256;
 use rauthy_common::utils::base64_url_encode;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_handlers::dev_only::atproto_mock::{MOCK_EMAIL, TOKEN_FAIL_CODE};
 use reqwest::header::{self, HeaderMap, HeaderValue, LOCATION};
-use std::error::Error;
+use std::error::Error as StdError;
 
 const PKCE_VERIFIER: &str = "Vt8qLm2xRd7kZw3nYb5jHs9fGc4tPa6eUq1oIy0rNx8dKe2wMz7vBh4jSf6gDa3cQp";
 /// The did:web identifier of the test backend. Its dev handlers serve the mock ATProto documents
@@ -20,7 +20,7 @@ const DID: &str = "did:web:localhost%3A8081";
 /// The ATProto integration scenarios as one test: the ones around the mocked `getSession`
 /// account must never run beside each other, so the module runs as a single test.
 #[tokio::test]
-async fn test_atproto() -> Result<(), Box<dyn Error>> {
+async fn test_atproto() -> Result<(), Box<dyn StdError>> {
     atproto_login_flow().await?;
     atproto_never_auto_links().await?;
     atproto_token_exchange_failure().await?;
@@ -32,7 +32,7 @@ async fn test_atproto() -> Result<(), Box<dyn Error>> {
 /// The full ATProto login flow against the backend's own mock ATProto server: the identifier
 /// resolves via the dev-handler documents, the pushed request and the token exchange hit the
 /// mocked endpoints, and the user is created from the mocked `getSession` email.
-async fn atproto_login_flow() -> Result<(), Box<dyn Error>> {
+async fn atproto_login_flow() -> Result<(), Box<dyn StdError>> {
     let auth_headers = get_auth_headers().await?;
     let backend_url = get_backend_url();
     let http = reqwest::Client::new();
@@ -75,7 +75,7 @@ async fn atproto_login_flow() -> Result<(), Box<dyn Error>> {
 
 /// A failing token exchange must yield a clean error instead of a panic: the mocked token
 /// endpoint refuses the marker code with a 500.
-async fn atproto_token_exchange_failure() -> Result<(), Box<dyn Error>> {
+async fn atproto_token_exchange_failure() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
     let http = reqwest::Client::new();
 
@@ -99,7 +99,7 @@ async fn atproto_token_exchange_failure() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     let res = expect_status!(res, 500);
-    let err = res.json::<ErrorResponse>().await?;
+    let err = res.json::<Error>().await?;
     assert!(err.message.contains("ATProto"), "{}", err.message);
 
     // the backend is still healthy
@@ -112,7 +112,7 @@ async fn atproto_token_exchange_failure() -> Result<(), Box<dyn Error>> {
 /// A callback state must belong to the session completing the callback: the state pushed for one
 /// login, submitted in the callback of another session, is rejected by the client before the
 /// state is consumed.
-async fn atproto_callback_state_binding() -> Result<(), Box<dyn Error>> {
+async fn atproto_callback_state_binding() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
     let http = reqwest::Client::new();
 
@@ -136,7 +136,7 @@ async fn atproto_callback_state_binding() -> Result<(), Box<dyn Error>> {
         .await?;
     let res = expect_status!(res, 403);
 
-    let err = res.json::<ErrorResponse>().await?;
+    let err = res.json::<Error>().await?;
     assert_eq!(err.error, ErrorResponseType::Forbidden);
     assert!(
         err.message.contains("state mismatch"),
@@ -151,7 +151,7 @@ async fn atproto_callback_state_binding() -> Result<(), Box<dyn Error>> {
 /// login, and the mocked server binds every issued nonce to the flow that requested it and
 /// rejects proofs presenting any other nonce. If the nonce were cached per server instead of
 /// per login, the second login would present the nonce of the first one and be rejected.
-async fn atproto_dpop_nonce_is_per_login() -> Result<(), Box<dyn Error>> {
+async fn atproto_dpop_nonce_is_per_login() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
     let http = reqwest::Client::new();
 
@@ -175,7 +175,7 @@ async fn atproto_dpop_nonce_is_per_login() -> Result<(), Box<dyn Error>> {
 async fn atproto_login_start(
     http: &reqwest::Client,
     backend_url: &str,
-) -> Result<(HeaderMap, String, String), Box<dyn Error>> {
+) -> Result<(HeaderMap, String, String), Box<dyn StdError>> {
     let res = http
         .post(format!("{backend_url}/oidc/session"))
         .send()
@@ -259,7 +259,7 @@ async fn atproto_login_start(
 /// back to rauthy's provider callback.
 async fn mock_authorize_callback(
     authorize_url: &str,
-) -> Result<(String, String, String), Box<dyn Error>> {
+) -> Result<(String, String, String), Box<dyn StdError>> {
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
@@ -287,7 +287,7 @@ async fn user_exists(
     http: &reqwest::Client,
     auth_headers: &HeaderMap,
     email: &str,
-) -> Result<bool, Box<dyn Error>> {
+) -> Result<bool, Box<dyn StdError>> {
     let res = http
         .get(format!("{}/users", get_backend_url()))
         .headers(auth_headers.clone())
@@ -303,7 +303,7 @@ async fn user_exists(
 /// unlinked local account, and the login is rejected instead of linking it. The upstream email
 /// comes from a user-hosted document and can never be verified, so auto-linking would hand the
 /// account to anyone who adds the victim's email to their own ATProto identity.
-async fn atproto_never_auto_links() -> Result<(), Box<dyn Error>> {
+async fn atproto_never_auto_links() -> Result<(), Box<dyn StdError>> {
     let auth_headers = get_auth_headers().await?;
     let http = reqwest::Client::new();
 
@@ -327,7 +327,7 @@ async fn atproto_never_auto_links() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     let res = expect_status!(res, 403);
-    let err = res.json::<ErrorResponse>().await?;
+    let err = res.json::<Error>().await?;
     assert_eq!(err.error, ErrorResponseType::Forbidden);
     assert!(
         err.message.contains("already exists"),

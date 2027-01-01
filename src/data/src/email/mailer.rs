@@ -9,7 +9,7 @@ use lettre::message::{MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Mechanism;
 use lettre::transport::smtp::{authentication, client};
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Tokio1Executor, message};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::Deserialize;
 use std::fmt::{Display, Formatter};
 use std::time::Duration;
@@ -266,7 +266,7 @@ async fn create_mailer(smtp_url: &str) -> AsyncSmtpTransport<Tokio1Executor> {
 async fn connect_test_smtp(
     smtp_url: &str,
     smtp_port: Option<u16>,
-) -> Result<AsyncSmtpTransport<lettre::Tokio1Executor>, ErrorResponse> {
+) -> Result<AsyncSmtpTransport<lettre::Tokio1Executor>, Error> {
     let vars = &RauthyConfig::get().vars.email;
     let username = vars
         .smtp_username
@@ -351,16 +351,13 @@ async fn connect_test_smtp(
         }
     }
 
-    Err(ErrorResponse::new(
-        ErrorResponseType::Internal,
-        format!("Could not connect to {smtp_url}"),
-    ))
+    Err(Error::internal(format!("Could not connect to {smtp_url}")))
 }
 
 async fn conn_test_smtp_insecure(
     smtp_url: &str,
     smtp_port: Option<u16>,
-) -> Result<AsyncSmtpTransport<lettre::Tokio1Executor>, ErrorResponse> {
+) -> Result<AsyncSmtpTransport<lettre::Tokio1Executor>, Error> {
     let port = smtp_port.unwrap_or(1025);
 
     let conn = AsyncSmtpTransport::<lettre::Tokio1Executor>::builder_dangerous(smtp_url)
@@ -376,10 +373,7 @@ async fn conn_test_smtp_insecure(
         }
         Ok(false) => {
             error!(smtp_url, port, "Could not connect to insecure SMTP relay",);
-            Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "Could not connect to localhost SMTP relay",
-            ))
+            Err(Error::internal("Could not connect to localhost SMTP relay"))
         }
         Err(err) => {
             error!(
@@ -388,10 +382,7 @@ async fn conn_test_smtp_insecure(
                 ?err,
                 "Could not connect to insecure SMTP relay",
             );
-            Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "Could not connect to localhost SMTP relay",
-            ))
+            Err(Error::internal("Could not connect to localhost SMTP relay"))
         }
     }
 }

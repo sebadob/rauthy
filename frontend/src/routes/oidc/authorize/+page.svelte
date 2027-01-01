@@ -8,6 +8,7 @@
         TPL_AUTH_PROVIDERS,
         TPL_CLIENT_FAVICON_UPDATED,
         TPL_CLIENT_LOGO_UPDATED,
+        TPL_CLIENT_LOGO_UPDATED_DARK,
         TPL_CLIENT_NAME,
         TPL_CLIENT_URL,
         TPL_CONSENT_CONTENT,
@@ -75,6 +76,7 @@
     // we can't use undefined to avoid a JSON error in the Template component
     let clientFaviconUpdated = $state(-1);
     let clientLogoUpdated = $state(-1);
+    let clientLogoUpdatedDark = $state(-1);
     let clientUri = $state('');
     let clientUriNormalized = $state('');
     let redirectUri = useParam('redirect_uri').get();
@@ -96,7 +98,9 @@
     let providers: AuthProviderTemplate[] = $state([]);
     let mfaPurpose: undefined | MfaPurpose = $state();
     let mfaKind: undefined | 'webauthn' | 'otp' | 'selection' = $state();
-    let activeOtps: undefined | ActiveOtp[] = $state();
+    let activeOtps: ActiveOtp[] = $state([]);
+    let selectedOtp: undefined | ActiveOtp = $state();
+    let hasPasskeyLogin = $state(false);
 
     let isLoading = $state(false);
     let isAutoRefreshing = $state(false);
@@ -442,7 +446,12 @@
                 let otp = body.find(r => 'active_otps' in r);
                 if (otp && 'active_otps' in otp) {
                     activeOtps = otp.active_otps;
-                    mfaKind = body.length > 1 ? 'selection' : 'otp';
+                    hasPasskeyLogin = body.length > 1;
+                    if (hasPasskeyLogin || activeOtps.length > 1) {
+                        mfaKind = 'selection';
+                    } else {
+                        onMfaSelect(activeOtps[0]);
+                    }
                 } else {
                     mfaKind = 'webauthn';
                 }
@@ -634,6 +643,11 @@
         mfaPurpose = undefined;
     }
 
+    function onMfaSelect(otp?: ActiveOtp) {
+        selectedOtp = otp;
+        mfaKind = otp ? 'otp' : 'webauthn';
+    }
+
     function onMfaError(error: string) {
         let isAttErr =
             error.includes('certification level') ||
@@ -727,11 +741,12 @@
 
 <Template id={TPL_AUTH_PROVIDERS} bind:value={providers} />
 <Template id={TPL_ATPROTO_ID} bind:value={atprotoId} />
-<Template id={TPL_CLIENT_NAME} bind:value={clientName} />
+<Template id={TPL_CLIENT_NAME} {clientId} bind:value={clientName} />
 <Template id={TPL_CLIENT_URL} bind:value={clientUri} />
 <Template id={TPL_CONSENT_CONTENT} bind:value={consent} />
 <Template id={TPL_CLIENT_FAVICON_UPDATED} {clientId} bind:value={clientFaviconUpdated} />
 <Template id={TPL_CLIENT_LOGO_UPDATED} bind:value={clientLogoUpdated} />
+<Template id={TPL_CLIENT_LOGO_UPDATED_DARK} bind:value={clientLogoUpdatedDark} />
 <Template id={TPL_CSRF_TOKEN} bind:value={csrfToken} />
 <Template id={TPL_LOGIN_ACTION} bind:value={loginAction} />
 <Template id={TPL_IS_REG_OPEN} bind:value={isRegOpen} />
@@ -765,6 +780,7 @@
                 <ClientLogo
                     {clientId}
                     updated={clientLogoUpdated > -1 ? clientLogoUpdated : undefined}
+                    updatedDark={clientLogoUpdatedDark > -1 ? clientLogoUpdatedDark : undefined}
                 />
             {/if}
             {#if clientUriNormalized}
@@ -787,9 +803,10 @@
             -->
             {#if mfaKind == 'selection'}
                 <MfaSelection
+                    hasPasskey={hasPasskeyLogin}
                     {activeOtps}
                     isDisabled={isLoading}
-                    onSelect={kind => (mfaKind = kind)}
+                    onSelect={onMfaSelect}
                     onError={onMfaError}
                 />
             {:else if mfaKind == 'webauthn'}
@@ -798,9 +815,9 @@
                     onSuccess={onMfaSuccess}
                     onError={onMfaError}
                 />
-            {:else if mfaKind == 'otp' && activeOtps}
+            {:else if mfaKind == 'otp' && selectedOtp}
                 <OtpRequest
-                    {activeOtps}
+                    otp={selectedOtp}
                     purpose={mfaPurpose}
                     onSuccess={onMfaSuccess}
                     onError={onMfaError}

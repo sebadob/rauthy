@@ -1,7 +1,7 @@
 use crate::fido_mds::masks::{AttachmentHintMask, KeyProtectionMask, MdsCertLevel};
 use crate::fido_mds::mds_entry::MdsEntrySimple;
 use crate::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use tracing::debug;
 
 pub mod aaguid;
@@ -27,7 +27,7 @@ async fn verify_attestation(
     aaguid: Option<&[u8]>,
     user_id: &str,
     pk_name: &str,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     if !force_mds_attestation() {
         return Ok(());
     }
@@ -39,10 +39,7 @@ async fn verify_attestation(
         debug!(
             "FIDO attestation enforced but passkey has not been verified: {user_id} / {pk_name}",
         );
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Missing FIDO authenticator attestation",
-        ));
+        return Err(Error::forbidden("Missing FIDO authenticator attestation"));
     };
     let mds = MdsEntrySimple::find(aaguid).await?;
     let config = &RauthyConfig::get().vars.webauthn;
@@ -60,7 +57,7 @@ pub(crate) fn verify_mds_attestation(
     force_passkey_cert_level: Option<&MdsCertLevel>,
     force_passkey_protection: Option<&KeyProtectionMask>,
     force_passkey_attachment: Option<&AttachmentHintMask>,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     debug!("Validating FIDO attestation for {mds}");
 
     // Note: It's important that we return 406 instead of 403 here. The UI matches on 406 to show
@@ -74,8 +71,7 @@ pub(crate) fn verify_mds_attestation(
             "FIDO certification level mismatch. Allowed: {} / Found: {}",
             level, mds.cert_level
         );
-        return Err(ErrorResponse::new(
-            ErrorResponseType::NotAccepted,
+        return Err(Error::not_accepted(
             "FIDO Authenticator certification level too low",
         ));
     }
@@ -88,8 +84,7 @@ pub(crate) fn verify_mds_attestation(
             "FIDO key protection mismatch. Allowed: {} / Found: {}",
             allowed, mds.key_protection
         );
-        return Err(ErrorResponse::new(
-            ErrorResponseType::NotAccepted,
+        return Err(Error::not_accepted(
             "FIDO Authenticator key protection not allowed",
         ));
     }
@@ -101,8 +96,7 @@ pub(crate) fn verify_mds_attestation(
             "FIDO key attachment mismatch. Allowed: {} / Found: {}",
             allowed, mds.attachment_hint
         );
-        return Err(ErrorResponse::new(
-            ErrorResponseType::NotAccepted,
+        return Err(Error::not_accepted(
             "FIDO Authenticator attachment hint not allowed",
         ));
     }
@@ -116,6 +110,7 @@ mod tests {
     use crate::fido_mds::masks::{
         AttachmentHint, AttachmentHintMask, AttestationTypeMask, KeyProtection, KeyProtectionMask,
     };
+    use rauthy_error::ErrorResponseType;
 
     fn mds_entry(
         key_protection: KeyProtectionMask,
@@ -148,7 +143,7 @@ mod tests {
         mask
     }
 
-    fn assert_forbidden(res: Result<(), ErrorResponse>, message: &str) {
+    fn assert_forbidden(res: Result<(), Error>, message: &str) {
         let err = res.unwrap_err();
         assert_eq!(err.error, ErrorResponseType::NotAccepted);
         assert_eq!(err.message, message);

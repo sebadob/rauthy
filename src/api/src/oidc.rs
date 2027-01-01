@@ -10,6 +10,7 @@ use actix_web::http::{StatusCode, header};
 use actix_web::web::{Form, Json, Query};
 use actix_web::{HttpRequest, HttpResponse, HttpResponseBuilder, ResponseError, get, post, web};
 use jiff::Timestamp;
+use rauthy_api_types::generic::LogoTheme;
 use rauthy_api_types::oidc::{
     AuthRequest, CertsParams, DeviceAcceptedRequest, DeviceCodeResponse, DeviceGrantRequest,
     DeviceVerifyRequest, DeviceVerifyResponse, GrantType, JWKSCerts, JWKSPublicKeyCerts,
@@ -39,7 +40,7 @@ use rauthy_data::entity::devices::DeviceAuthCode;
 use rauthy_data::entity::fed_cm::FedCMLoginStatus;
 use rauthy_data::entity::ip_rate_limit::DeviceIpRateLimit;
 use rauthy_data::entity::jwk::{CertsShape, JWKS, JWKSCached, JWKSPublicKey, JwkKeyPair};
-use rauthy_data::entity::logos::{Logo, LogoRes, LogoType};
+use rauthy_data::entity::logos::{Logo, LogoType};
 use rauthy_data::entity::mfa_cookie::MfaCookie;
 use rauthy_data::entity::pow::PowEntity;
 use rauthy_data::entity::sessions::Session;
@@ -50,7 +51,7 @@ use rauthy_data::html::templates::{
     AuthorizeHtml, CallbackHtml, Error1Html, ErrorHtml, FrontendAction, HtmlTemplate,
 };
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_metrics::{
     AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod, POW_SOLVE_DURATION, RATE_LIMITED,
 };
@@ -68,7 +69,7 @@ use std::mem;
 use std::ops::Add;
 use std::sync::LazyLock;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tracing::{debug, error, info, warn};
 use validator::Validate;
 
@@ -86,7 +87,7 @@ const CERTS_CACHE_CONTROL: HeaderValue =
     params(AuthRequest),
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest on invalid params", body = ErrorResponse),
+        (status = 400, description = "BadRequest on invalid params", body = Error),
     ),
 )]
 #[get("/oidc/authorize")]
@@ -96,7 +97,7 @@ pub async fn get_authorize(
     browser_id: BrowserId,
     Query(params): Query<AuthRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     params.validate()?;
 
     let principal = principal.into_inner();
@@ -247,11 +248,12 @@ pub async fn get_authorize(
     }
 
     let auth_providers_json = AuthProviderTemplate::get_all_json_template().await?;
-    let logo_updated = Logo::find_updated(&client.id, &LogoType::Client).await?;
-    let favicon_updated =
-        Logo::find_updated_with_res(&client.id, LogoRes::Favicon, &LogoType::Client).await?;
+    let logo_updated = Logo::find_updated(&client.id, &LogoType::Client, LogoTheme::Light).await?;
+    let logo_updated_dark =
+        Logo::find_updated(&client.id, &LogoType::Client, LogoTheme::Dark).await?;
+    let favicon_updated = Logo::find_client_favicon_updated(&client.id).await?;
 
-    let mut templates = Vec::with_capacity(12);
+    let mut templates = Vec::with_capacity(13);
     templates.push(HtmlTemplate::AuthProviders(auth_providers_json));
     templates.push(HtmlTemplate::ClientName(client.name.unwrap_or_default()));
     templates.push(HtmlTemplate::ClientUrl(
@@ -259,6 +261,7 @@ pub async fn get_authorize(
     ));
     templates.push(HtmlTemplate::ClientFaviconUpdated(favicon_updated));
     templates.push(HtmlTemplate::ClientLogoUpdated(logo_updated));
+    templates.push(HtmlTemplate::ClientLogoUpdatedDark(logo_updated_dark));
     templates.push(HtmlTemplate::IsRegOpen(
         RauthyConfig::get().vars.user_registration.enable,
     ));
@@ -430,7 +433,7 @@ fn idp_hint_bridge_body(
 
 /// The `error` of the authorization redirect when the consent to ask for cannot be resolved:
 /// `temporarily_unavailable` for the back pressure of the consent fetcher, else `server_error`.
-fn consent_error_code(err: &ErrorResponse) -> &'static str {
+fn consent_error_code(err: &Error) -> &'static str {
     if matches!(err.error, ErrorResponseType::ServiceUnavailable(_)) {
         debug!("The consent for the authorization request is busy: {err}");
         "temporarily_unavailable"
@@ -511,9 +514,9 @@ fn build_authorize_resp(
     responses(
         (status = 200, description = "Correct credentials, but needs to continue with MFA Login, one entry per method the user may choose", body = Vec<LoginResponse>),
         (status = 202, description = "Correct credentials and no MFA Login required, adds Location header"),
-        (status = 400, description = "Password required, invalid form credentials, missing / bad input data, or `ConsentRequired` carrying the consent content to ask for", body = ErrorResponse),
-        (status = 401, description = "Invalid authentication, expired session, or CSRF token error", body = ErrorResponse),
-        (status = 503, description = "`ServiceUnavailable`: the consent fetcher is busy, retry after the `x-retry-not-before` timestamp", body = ErrorResponse),
+        (status = 400, description = "Password required, invalid form credentials, missing / bad input data, or `ConsentRequired` carrying the consent content to ask for", body = Error),
+        (status = 401, description = "Invalid authentication, expired session, or CSRF token error", body = Error),
+        (status = 503, description = "`ServiceUnavailable`: the consent fetcher is busy, retry after the `x-retry-not-before` timestamp", body = Error),
     ),
 )]
 #[post("/oidc/authorize")]
@@ -522,7 +525,7 @@ pub async fn post_authorize(
     Json(payload): Json<LoginRequest>,
     principal: ReqPrincipal,
     browser_id: BrowserId,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     post_authorize_handle(req, payload, principal, browser_id).await
 }
 
@@ -533,7 +536,7 @@ pub async fn post_authorize_handle(
     mut payload: LoginRequest,
     principal: ReqPrincipal,
     browser_id: BrowserId,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth_or_init()?;
     payload.validate()?;
 
@@ -556,10 +559,7 @@ pub async fn post_authorize_handle(
         .consent
         .missing_required_resource(&client, payload.resource.as_deref())
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "a `resource` is required",
-        ));
+        return Err(Error::bad_request("a `resource` is required"));
     }
 
     let uses_password_form = payload.email.is_some() && payload.resident_key_token.is_none();
@@ -645,15 +645,11 @@ pub async fn post_authorize_handle(
 
             // Normalize by the submitted form step, even when the account does not exist.
             // Safari can retry a challenged POST and reuse its already consumed proof of work.
-            let (kind, message) = match (uses_password_form, has_password) {
-                (true, false) => (ErrorResponseType::PasswordRequired, "Password required"),
-                (true, true) => (
-                    ErrorResponseType::InvalidCredentials,
-                    "Invalid user credentials",
-                ),
-                _ => (ErrorResponseType::Unauthorized, "Invalid user credentials"),
+            let err = match (uses_password_form, has_password) {
+                (true, false) => Err(Error::password_required("Password required")),
+                (true, true) => Err(Error::invalid_credentials("Invalid user credentials")),
+                _ => Err(Error::unauthorized("Invalid user credentials")),
             };
-            let err = Err(ErrorResponse::new(kind, message));
             if !add_login_delay {
                 return err;
             }
@@ -675,7 +671,7 @@ pub async fn post_authorize_handle(
 
 /// `ConsentRequired` and the fetcher back pressure, which `POST /authorize` passes through instead
 /// of the normalized credentials error.
-fn is_consent_error(err: &ErrorResponse) -> bool {
+fn is_consent_error(err: &Error) -> bool {
     matches!(
         err.error,
         ErrorResponseType::ConsentRequired | ErrorResponseType::ServiceUnavailable(_)
@@ -694,9 +690,9 @@ fn is_consent_error(err: &ErrorResponse) -> bool {
     request_body = LoginRefreshRequest,
     responses(
         (status = 202, description = "Accepted"),
-        (status = 400, description = "BadRequest, or `ConsentRequired` carrying the consent content to ask for", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 503, description = "`ServiceUnavailable`: the consent fetcher is busy, retry after the `x-retry-not-before` timestamp", body = ErrorResponse),
+        (status = 400, description = "BadRequest, or `ConsentRequired` carrying the consent content to ask for", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 503, description = "`ServiceUnavailable`: the consent fetcher is busy, retry after the `x-retry-not-before` timestamp", body = Error),
     ),
 )]
 #[post("/oidc/authorize/refresh")]
@@ -704,7 +700,7 @@ pub async fn post_authorize_refresh(
     req: HttpRequest,
     Json(payload): Json<LoginRefreshRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
     payload.validate()?;
 
@@ -728,7 +724,7 @@ pub async fn post_authorize_refresh(
 pub async fn get_callback_html(
     principal: ReqPrincipal,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth_or_init()?;
 
     let lang = Language::try_from(&req).unwrap_or_default();
@@ -757,7 +753,7 @@ pub async fn get_certs(
     req: HttpRequest,
     accept_encoding: Option<web::Header<header::AcceptEncoding>>,
     params: Query<CertsParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     // `skip_akp` defaults to the inverse of the PQC switch: a deployment that does not generate
     // post-quantum keys also does not serve them by default, and one that does publishes its `AKP`
     // keys unless a client asks for the reduced set.
@@ -844,7 +840,7 @@ pub async fn get_certs(
 pub async fn get_cert_by_kid(
     kid: web::Path<String>,
     params: Query<CertsParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let kid = kid.into_inner();
     let kp = JwkKeyPair::find(kid.clone()).await?;
     let pub_key = JWKSPublicKey::from_key_pair(&kp)?;
@@ -877,7 +873,7 @@ pub async fn post_device_auth(
     Form(payload): Form<DeviceGrantRequest>,
 ) -> HttpResponse {
     if let Err(err) = payload.validate() {
-        return ErrorResponse::from(err).error_response();
+        return Error::from(err).error_response();
     }
 
     if RauthyConfig::get().vars.device_grant.rate_limit.is_some() {
@@ -945,17 +941,11 @@ pub async fn post_device_auth(
     }
 
     let scopes = if let Some(scopes) = payload.scope {
-        let iter = scopes.split(' ').collect::<Vec<&str>>();
-        for scope in iter {
-            if !client.scopes.contains(scope) {
-                return HttpResponse::BadRequest().json(OAuth2ErrorResponse {
-                    error: OAuth2ErrorTypeResponse::InvalidScope,
-                    error_description: Some(Cow::from(format!(
-                        "Allowed scopes: {}",
-                        client.scopes
-                    ))),
-                });
-            }
+        if !client.is_scope_request_allowed(scopes.split(' ')) {
+            return HttpResponse::BadRequest().json(OAuth2ErrorResponse {
+                error: OAuth2ErrorTypeResponse::InvalidScope,
+                error_description: Some(Cow::from(format!("Allowed scopes: {}", client.scopes))),
+            });
         }
         Some(scopes)
     } else {
@@ -1041,7 +1031,7 @@ pub async fn post_device_auth(
     request_body = DeviceVerifyRequest,
     responses(
         (status = 200, description = "Ok", body = DeviceVerifyResponse),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
     ),
 )]
 #[post("/oidc/device/verify")]
@@ -1049,7 +1039,7 @@ pub async fn post_device_auth(
 pub async fn post_device_verify(
     Json(payload): Json<DeviceVerifyRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
     payload.validate()?;
 
@@ -1061,46 +1051,25 @@ pub async fn post_device_verify(
     }
     PowEntity::check_prevent_reuse(challenge.to_string()).await?;
 
+    // Acquire the distributed lock to serialize the read-modify-write cycle against the
+    // polling device. Without it, a concurrent poll could write back a stale entry and
+    // revert the approval set below. The lock is released automatically on drop.
+    let _lock = DeviceAuthCode::acquire_lock(&payload.user_code).await?;
+
     let mut device_code = DeviceAuthCode::find_pending(payload.user_code.clone())
         .await?
-        .ok_or_else(|| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "DeviceAuthCode does not exist".to_string(),
-            )
-        })?;
+        .ok_or_else(|| Error::bad_request("DeviceAuthCode does not exist".to_string()))?;
 
     match payload.device_accepted {
         DeviceAcceptedRequest::Accept => {
             // The session tells whether this login actually used MFA, the device poll cannot.
             let client = Client::find(device_code.client_id.clone()).await?;
             if client.force_mfa && !principal.has_mfa_active() {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::MfaRequired,
-                    "MFA is required for this client",
-                ));
+                return Err(Error::mfa_required("MFA is required for this client"));
             }
 
             device_code.verified_by = Some(principal.user_id()?.to_string());
             device_code.save().await?;
-
-            // If very unlucky, we might get a race-condition here because of no distributed
-            // lock and the consistent, concurrent polling from the device waiting for approval.
-            // The polling device will update the cached code with the last poll timestamp. When
-            // this happens, there is a tiny window between fetching and validation, where a client
-            // might update a just approved code with a stale device code that reverts the approval.
-            // To counter this, we have this very short wait and refetch here to make sure our
-            // approval got through.
-            // 50ms is very conservative. The full poll check request will usually take less than
-            // 1ms, and we also only need to do it once, since devices will usually wait at least
-            // 5s between polls and are rate-limited.
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            if let Some(mut device_code) = DeviceAuthCode::find_pending(payload.user_code).await?
-                && device_code.verified_by.is_none()
-            {
-                device_code.verified_by = Some(principal.user_id()?.to_string());
-                device_code.save().await?;
-            }
 
             Ok(HttpResponse::Accepted().finish())
         }
@@ -1135,7 +1104,7 @@ pub async fn post_device_verify(
     params(LogoutRequest),
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
     ),
 )]
 #[get("/oidc/logout")]
@@ -1143,9 +1112,9 @@ pub async fn get_logout(
     req: HttpRequest,
     Query(params): Query<LogoutRequest>,
     principal: Option<ReqPrincipal>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if let Err(err) = params.validate() {
-        return Ok(ErrorResponse::from(err).error_response());
+        return Ok(Error::from(err).error_response());
     }
 
     if params.id_token_hint.is_some() {
@@ -1187,7 +1156,7 @@ pub async fn get_logout(
     responses(
         (status = 200, description = "Ok without `post_logout_redirect_uri`"),
         (status = 301, description = "if a `post_logout_redirect_uri` was given"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
     ),
 )]
 #[post("/oidc/logout")]
@@ -1195,7 +1164,7 @@ pub async fn post_logout(
     Form(payload): Form<LogoutRequest>,
     principal: Option<ReqPrincipal>,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
     let session = principal.and_then(|p| p.validate_session_auth().ok().cloned());
     logout::post_logout_handle(req, payload, session).await
@@ -1216,11 +1185,11 @@ pub async fn post_logout(
     tag = "oidc",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[post("/oidc/rotate_jwk")]
-pub async fn rotate_jwk(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn rotate_jwk(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Secrets, AccessRights::Update)?;
 
     JWKS::rotate().await.map(|()| HttpResponse::Ok().finish())
@@ -1247,7 +1216,7 @@ pub async fn rotate_jwk(principal: ReqPrincipal) -> Result<HttpResponse, ErrorRe
 pub async fn post_session(
     principal: ReqPrincipal,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if principal.validate_session_auth_or_init().is_ok() {
         return Ok(HttpResponse::Ok().finish());
     }
@@ -1311,10 +1280,8 @@ pub async fn get_session_info(principal: ReqPrincipal) -> HttpResponse {
         }
     };
     if session.user_id.is_none() {
-        return HttpResponse::InternalServerError().json(ErrorResponse::new(
-            ErrorResponseType::Internal,
-            "no user_id for authenticated session",
-        ));
+        return HttpResponse::InternalServerError()
+            .json(Error::internal("no user_id for authenticated session"));
     }
 
     let timeout = OffsetDateTime::from_unix_timestamp(session.last_seen)
@@ -1362,7 +1329,7 @@ pub async fn get_session_info(principal: ReqPrincipal) -> HttpResponse {
     ),
 )]
 #[get("/oidc/sessioninfo/xsrf")]
-pub async fn get_session_xsrf(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_session_xsrf(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
     let session = principal.get_session()?;
 
@@ -1395,9 +1362,9 @@ pub async fn get_session_xsrf(principal: ReqPrincipal) -> Result<HttpResponse, E
     request_body(content = TokenRequest, content_type = "application/x-www-form-urlencoded"),
     responses(
         (status = 200, description = "Ok", body = TokenSet),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[post("/oidc/token")]
@@ -1405,8 +1372,10 @@ pub async fn get_session_xsrf(principal: ReqPrincipal) -> Result<HttpResponse, E
 pub async fn post_token(
     req: HttpRequest,
     browser_id: BrowserId,
-    Form(payload): Form<TokenRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+    Form(mut payload): Form<TokenRequest>,
+) -> Result<HttpResponse, Error> {
+    // RFC 6749 section 3.2 treats parameters sent without a value as omitted.
+    payload.client_secret = payload.client_secret.filter(|secret| !secret.is_empty());
     payload.validate()?;
 
     let ip = real_ip_from_req(&req)?;
@@ -1440,10 +1409,9 @@ pub async fn post_token(
                 ErrorResponseType::Disabled
                 | ErrorResponseType::NotFound
                 | ErrorResponseType::PasswordExpired
-                | ErrorResponseType::Unauthorized => Err(ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
-                    "Invalid user credentials",
-                )),
+                | ErrorResponseType::Unauthorized => {
+                    Err(Error::unauthorized("Invalid user credentials"))
+                }
                 _ => Err(err),
             }
         }
@@ -1466,16 +1434,16 @@ pub async fn post_token(
     tag = "oidc",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[post("/oidc/token/revoke")]
 pub async fn post_token_revoke(
     req: HttpRequest,
     Form(payload): Form<TokenRevocationRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let cors_header = token_revocation::handle_token_revocation(req, payload).await?;
 
     if let Some((n, v)) = cors_header {
@@ -1513,15 +1481,15 @@ pub async fn post_token_revoke(
     request_body = TokenValidationRequest,
     responses(
         (status = 200, description = "Ok", body = TokenInfo),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[post("/oidc/introspect")]
 pub async fn post_token_introspect(
     req: HttpRequest,
     Form(payload): Form<TokenValidationRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     let (info, cors_header) = token_info::get_token_info(&req, &payload.token).await?;
@@ -1555,13 +1523,13 @@ pub async fn post_token_introspect(
     tag = "oidc",
     responses(
         (status = 200, description = "Ok", body = Userinfo),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/oidc/userinfo")]
-pub async fn get_userinfo(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_userinfo(req: HttpRequest) -> Result<HttpResponse, Error> {
     let (info, cors_header) = userinfo::get_userinfo(req).await?;
     if let Some((n, v)) = cors_header {
         Ok(HttpResponse::Ok()
@@ -1590,13 +1558,13 @@ pub async fn get_userinfo(req: HttpRequest) -> Result<HttpResponse, ErrorRespons
     tag = "oidc",
     responses(
         (status = 200, description = "Ok", body = Userinfo),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[post("/oidc/userinfo")]
-pub async fn post_userinfo(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn post_userinfo(req: HttpRequest) -> Result<HttpResponse, Error> {
     let (info, cors_header) = userinfo::get_userinfo(req).await?;
     if let Some((n, v)) = cors_header {
         Ok(HttpResponse::Ok()
@@ -1635,11 +1603,11 @@ pub async fn post_userinfo(req: HttpRequest) -> Result<HttpResponse, ErrorRespon
     tag = "oidc",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[get("/oidc/forward_auth")]
-pub async fn get_forward_auth(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_forward_auth(req: HttpRequest) -> Result<HttpResponse, Error> {
     let (info, _) = userinfo::get_userinfo(req).await?;
 
     let headers = &RauthyConfig::get().vars.auth_headers;
@@ -1680,7 +1648,7 @@ pub async fn get_forward_auth(req: HttpRequest) -> Result<HttpResponse, ErrorRes
 ///
 /// Capable OIDC clients can use this endpoint to auto-discover all necessary OIDC information and
 /// endpoints that are provided by rauthy to automatically choose the best / safest options.
-pub(crate) async fn well_known_response() -> Result<HttpResponse, ErrorResponse> {
+pub(crate) async fn well_known_response() -> Result<HttpResponse, Error> {
     let wk = WellKnown::json().await?;
     Ok(HttpResponse::Ok()
         .insert_header((CONTENT_TYPE, APPLICATION_JSON))
@@ -1700,7 +1668,7 @@ pub(crate) async fn well_known_response() -> Result<HttpResponse, ErrorResponse>
     ),
 )]
 #[get("/.well-known/openid-configuration")]
-pub async fn get_well_known() -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_well_known() -> Result<HttpResponse, Error> {
     well_known_response().await
 }
 
@@ -1709,7 +1677,7 @@ pub async fn get_well_known() -> Result<HttpResponse, ErrorResponse> {
 // discovery and won't read `client_id_metadata_document_supported` from the
 // OIDC-only doc. Body is identical; we just expose it under the second path.
 #[get("/.well-known/oauth-authorization-server")]
-pub async fn get_well_known_oauth() -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_well_known_oauth() -> Result<HttpResponse, Error> {
     well_known_response().await
 }
 
@@ -1730,12 +1698,12 @@ pub async fn get_well_known_oauth() -> Result<HttpResponse, ErrorResponse> {
 // claude.ai probes the no-slash form. rauthy runs no `NormalizePath` middleware,
 // so each exact path needs its own route.
 #[get("/.well-known/oauth-authorization-server/auth/v1")]
-pub async fn get_well_known_oauth_rfc8414() -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_well_known_oauth_rfc8414() -> Result<HttpResponse, Error> {
     well_known_response().await
 }
 
 #[get("/.well-known/oauth-authorization-server/auth/v1/")]
-pub async fn get_well_known_oauth_rfc8414_trailing() -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_well_known_oauth_rfc8414_trailing() -> Result<HttpResponse, Error> {
     well_known_response().await
 }
 
@@ -1798,40 +1766,33 @@ mod tests {
 
     #[test]
     fn test_consent_error_code() {
-        let busy = ErrorResponse::new(ErrorResponseType::ServiceUnavailable(1), "busy");
+        let busy = Error::service_unavailable(1, "busy");
         assert_eq!(consent_error_code(&busy), "temporarily_unavailable");
-        for typ in [
-            ErrorResponseType::TooManyRequests(1),
-            ErrorResponseType::Connection,
-            ErrorResponseType::Internal,
+        for err in [
+            Error::too_many_requests(1, "err"),
+            Error::connection("err"),
+            Error::internal("err"),
         ] {
-            let err = ErrorResponse::new(typ.clone(), "err");
-            assert_eq!(consent_error_code(&err), "server_error", "{typ:?}");
+            assert_eq!(consent_error_code(&err), "server_error", "{err:?}");
         }
     }
 
     #[test]
     fn test_is_consent_error() {
-        for typ in [
-            ErrorResponseType::ConsentRequired,
-            ErrorResponseType::ServiceUnavailable(1),
+        for err in [
+            Error::consent_required(""),
+            Error::service_unavailable(1, ""),
         ] {
-            assert!(
-                is_consent_error(&ErrorResponse::new(typ.clone(), "")),
-                "{typ:?}"
-            );
+            assert!(is_consent_error(&err), "{err:?}");
         }
-        for typ in [
-            ErrorResponseType::TooManyRequests(1),
-            ErrorResponseType::BadRequest,
-            ErrorResponseType::NotFound,
-            ErrorResponseType::Unauthorized,
-            ErrorResponseType::InvalidCredentials,
+        for err in [
+            Error::too_many_requests(1, ""),
+            Error::bad_request(""),
+            Error::not_found(""),
+            Error::unauthorized(""),
+            Error::invalid_credentials(""),
         ] {
-            assert!(
-                !is_consent_error(&ErrorResponse::new(typ.clone(), "")),
-                "{typ:?}"
-            );
+            assert!(!is_consent_error(&err), "{err:?}");
         }
     }
 }

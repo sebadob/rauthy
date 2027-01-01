@@ -4,7 +4,7 @@ use actix_web::{HttpResponse, delete, get, post, put, web};
 use rauthy_api_types::scopes::{ScopeRequest, ScopeResponse};
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::scopes::Scope;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use validator::Validate;
 
 /// Returns all existing scopes
@@ -17,12 +17,12 @@ use validator::Validate;
     tag = "scopes",
     responses(
         (status = 200, description = "Ok", body = [Scope]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/scopes")]
-pub async fn get_scopes(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_scopes(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Scopes, AccessRights::Read)?;
 
     Scope::find_all().await.map(|scp| {
@@ -45,15 +45,15 @@ pub async fn get_scopes(principal: ReqPrincipal) -> Result<HttpResponse, ErrorRe
     request_body = ScopeRequest,
     responses(
         (status = 200, description = "Ok", body = Scope),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/scopes")]
 pub async fn post_scope(
     principal: ReqPrincipal,
     Json(payload): Json<ScopeRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Scopes, AccessRights::Create)?;
     payload.validate()?;
 
@@ -73,8 +73,8 @@ pub async fn post_scope(
     request_body = ScopeRequest,
     responses(
         (status = 200, description = "Ok", body = Scope),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/scopes/{id}")]
@@ -82,7 +82,7 @@ pub async fn put_scope(
     path: web::Path<String>,
     principal: ReqPrincipal,
     Json(payload): Json<ScopeRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Scopes, AccessRights::Update)?;
     payload.validate()?;
 
@@ -103,15 +103,15 @@ pub async fn put_scope(
     tag = "scopes",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/scopes/{id}")]
 pub async fn delete_scope(
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Scopes, AccessRights::Delete)?;
 
     Scope::delete(path.as_str())

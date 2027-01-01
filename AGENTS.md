@@ -83,7 +83,7 @@ only via mail, so `/dev/magic_link` returns the id of the user's current reset l
 | `service`      | Business logic. The OIDC flow lives in the `oidc/` subdirectory (simple endpoints skip it) |
 | `data`         | Entities + DB methods (`entity/`), migrations, config (`rauthy_config.rs`), email          |
 | `api_types`    | Request/response types shared with the frontend                                            |
-| `error`        | `ErrorResponse` — the error type for all `Result`s in this repo                            |
+| `error`        | `Error` — the error type for all `Result`s in this repo                            |
 | `jwt`          | JWT/JWK handling (access tokens, signing keys)                                             |
 | `middlewares`  | actix middleware: `ip_blacklist`, `csrf_protection`, `principal`, `logging`                |
 | `common`       | Shared utilities (base64, `get_rand`, IP extraction, …)                                    |

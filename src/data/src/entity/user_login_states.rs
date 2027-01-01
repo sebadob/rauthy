@@ -3,7 +3,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::Deserialize;
 use std::time::Duration;
 use tracing::error;
@@ -26,7 +26,7 @@ impl UserLoginState {
         user_id: &str,
         client_id: &str,
         session_id: Option<&str>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         for i in 1..=3 {
             match Self::insert_exec(user_id, client_id, session_id).await {
                 Ok(()) => break,
@@ -46,7 +46,7 @@ impl UserLoginState {
         user_id: &str,
         client_id: &str,
         session_id: Option<&str>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let now = Timestamp::now().as_millisecond();
 
         if is_hiqlite() {
@@ -110,7 +110,7 @@ WHERE NOT EXISTS (
         Ok(())
     }
 
-    pub async fn find_all_without_session() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all_without_session() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             UserLoginState,
             r"
@@ -126,9 +126,7 @@ SELECT * FROM user_login_states WHERE session_id IS NULL"
         Ok(res)
     }
 
-    pub async fn find_by_client_without_session(
-        client_id: String,
-    ) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_by_client_without_session(client_id: String) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             UserLoginState,
             r"
@@ -144,7 +142,7 @@ SELECT * FROM user_login_states WHERE client_id = $1 AND session_id IS NULL"
         Ok(res)
     }
 
-    pub async fn find_by_user(user_id: String) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_by_user(user_id: String) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             UserLoginState,
             "SELECT * FROM user_login_states WHERE user_id = $1"
@@ -158,7 +156,7 @@ SELECT * FROM user_login_states WHERE client_id = $1 AND session_id IS NULL"
         Ok(res)
     }
 
-    pub async fn find_by_session(session_id: String) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_by_session(session_id: String) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             UserLoginState,
             "SELECT * FROM user_login_states WHERE session_id = $1"
@@ -172,7 +170,7 @@ SELECT * FROM user_login_states WHERE client_id = $1 AND session_id IS NULL"
         Ok(slf)
     }
 
-    pub async fn delete(self) -> Result<(), ErrorResponse> {
+    pub async fn delete(self) -> Result<(), Error> {
         let sql = sql!("DELETE FROM user_login_states WHERE timestamp = $1 AND user_id = $2");
         if is_hiqlite() {
             DB::hql()
@@ -185,7 +183,7 @@ SELECT * FROM user_login_states WHERE client_id = $1 AND session_id IS NULL"
         Ok(())
     }
 
-    pub async fn delete_all() -> Result<(), ErrorResponse> {
+    pub async fn delete_all() -> Result<(), Error> {
         let sql = sql!("DELETE FROM user_login_states");
         if is_hiqlite() {
             DB::hql().execute(sql, params!()).await?;
@@ -196,7 +194,7 @@ SELECT * FROM user_login_states WHERE client_id = $1 AND session_id IS NULL"
         Ok(())
     }
 
-    pub async fn delete_all_by_cid(cid: String) -> Result<(), ErrorResponse> {
+    pub async fn delete_all_by_cid(cid: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM user_login_states WHERE client_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(cid)).await?;
@@ -207,7 +205,7 @@ SELECT * FROM user_login_states WHERE client_id = $1 AND session_id IS NULL"
         Ok(())
     }
 
-    pub async fn delete_all_by_uid(uid: String) -> Result<(), ErrorResponse> {
+    pub async fn delete_all_by_uid(uid: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM user_login_states WHERE user_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(uid)).await?;
@@ -218,7 +216,18 @@ SELECT * FROM user_login_states WHERE client_id = $1 AND session_id IS NULL"
         Ok(())
     }
 
-    pub async fn delete_all_by_sid(sid: String) -> Result<(), ErrorResponse> {
+    pub async fn delete_all_by_uid_cid(uid: &str, cid: &str) -> Result<(), Error> {
+        let sql = sql!("DELETE FROM user_login_states WHERE user_id = $1 AND client_id = $2");
+        if is_hiqlite() {
+            DB::hql().execute(sql, params!(uid, cid)).await?;
+        } else {
+            DB::pg_execute(sql, &[&uid, &cid]).await?;
+        }
+
+        Ok(())
+    }
+
+    pub async fn delete_all_by_sid(sid: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM user_login_states WHERE session_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(sid)).await?;

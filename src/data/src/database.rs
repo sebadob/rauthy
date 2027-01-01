@@ -9,7 +9,7 @@ use hiqlite::macros::CacheVariants;
 use hiqlite::macros::embed::*;
 use rauthy_common::constants::CACHE_INVALIDATION_DELAY;
 use rauthy_common::{is_hiqlite, is_postgres};
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use semver::Version;
@@ -80,7 +80,7 @@ pub struct DB;
 
 impl DB {
     /// Builds the NodeConfig and starts the Hiqlite node
-    pub async fn init(config: hiqlite::NodeConfig) -> Result<(), ErrorResponse> {
+    pub async fn init(config: hiqlite::NodeConfig) -> Result<(), Error> {
         if HIQLITE_CLIENT.get().is_some() {
             panic!("DB::init() must only be called once at startup");
         }
@@ -130,7 +130,7 @@ impl DB {
     /// `(Cache, None)` wipes that entire cache, for writes that cannot name every affected
     /// key. One call sleeps once, which keeps the delay at one [`CACHE_INVALIDATION_DELAY`]
     /// per request.
-    pub async fn cache_delete_delayed<K, E>(entries: E) -> Result<(), ErrorResponse>
+    pub async fn cache_delete_delayed<K, E>(entries: E) -> Result<(), Error>
     where
         K: Into<String>,
         E: IntoIterator<Item = (Cache, Option<K>)>,
@@ -149,13 +149,13 @@ impl DB {
 
     /// Returns a client from the Postgres connection pool
     #[inline]
-    pub async fn pg() -> Result<PgClient, ErrorResponse> {
+    pub async fn pg() -> Result<PgClient, Error> {
         PG_POOL
             .get()
             .expect("Database not initialized")
             .get()
             .await
-            .map_err(ErrorResponse::from)
+            .map_err(Error::from)
     }
 
     #[inline]
@@ -163,7 +163,7 @@ impl DB {
         txn: &deadpool_postgres::Transaction<'_>,
         stmt: &str,
         params: &[&(dyn postgres_types::ToSql + Sync)],
-    ) -> Result<u64, ErrorResponse> {
+    ) -> Result<u64, Error> {
         let st = txn.prepare_cached(stmt).await?;
         let rows_affected = txn.execute(&st, params).await?;
         Ok(rows_affected)
@@ -176,7 +176,7 @@ impl DB {
         password: &str,
         db_name: &str,
         db_max_conn: u16,
-    ) -> Result<deadpool_postgres::Pool, ErrorResponse> {
+    ) -> Result<deadpool_postgres::Pool, Error> {
         let vars = &RauthyConfig::get().vars.database;
 
         // let mut config: tokio_postgres::Config = db_host.parse().expect("invalid database url");
@@ -300,7 +300,7 @@ impl DB {
         Ok(pool)
     }
 
-    async fn init_connect_postgres() -> Result<(), ErrorResponse> {
+    async fn init_connect_postgres() -> Result<(), Error> {
         let cfg = &RauthyConfig::get().vars.database;
         let host = cfg.pg_host.as_ref().expect("PG_HOST is not set");
         let user = cfg.pg_user.as_ref().expect("PG_USER is not set");
@@ -321,7 +321,7 @@ impl DB {
     /// Runs the Postgres migrations, retrying on errors that go away once the database has
     /// finished starting up, e.g. pgactive refusing DDL until it knows its peer nodes.
     /// Any other error is fatal immediately.
-    async fn migrate_postgres() -> Result<(), ErrorResponse> {
+    async fn migrate_postgres() -> Result<(), Error> {
         let mut attempt = 1;
         let mut backoff = PG_CONNECT_BACKOFF_START;
         loop {
@@ -355,7 +355,7 @@ impl DB {
     }
 
     /// Applies migrations and returns the pre-migration DB version.
-    pub async fn migrate() -> Result<Option<Version>, ErrorResponse> {
+    pub async fn migrate() -> Result<Option<Version>, Error> {
         // before we do any db migrations, we need to check the current DB version
         // for compatibility
         let db_version = DbVersion::check_app_version().await?;
@@ -466,7 +466,7 @@ impl DB {
     pub async fn pg_execute(
         stmt: &str,
         params: &[&(dyn postgres_types::ToSql + Sync)],
-    ) -> Result<usize, ErrorResponse> {
+    ) -> Result<usize, Error> {
         let cl = Self::pg().await?;
         let st = cl.prepare_cached(stmt).await?;
         let rows_affected = cl.execute(&st, params).await?;
@@ -478,7 +478,7 @@ impl DB {
     pub async fn pg_query_one<T: From<tokio_postgres::Row>>(
         stmt: &str,
         params: &[&(dyn postgres_types::ToSql + Sync)],
-    ) -> Result<T, ErrorResponse> {
+    ) -> Result<T, Error> {
         let cl = Self::pg().await?;
         let st = cl.prepare_cached(stmt).await?;
         let row = cl.query_one(&st, params).await?;
@@ -489,7 +489,7 @@ impl DB {
     pub async fn pg_query_one_row(
         stmt: &str,
         params: &[&(dyn postgres_types::ToSql + Sync)],
-    ) -> Result<tokio_postgres::Row, ErrorResponse> {
+    ) -> Result<tokio_postgres::Row, Error> {
         let cl = Self::pg().await?;
         let st = cl.prepare_cached(stmt).await?;
         let row = cl.query_one(&st, params).await?;
@@ -500,7 +500,7 @@ impl DB {
     pub async fn pg_query_opt<T: From<tokio_postgres::Row>>(
         stmt: &str,
         params: &[&(dyn postgres_types::ToSql + Sync)],
-    ) -> Result<Option<T>, ErrorResponse> {
+    ) -> Result<Option<T>, Error> {
         let cl = Self::pg().await?;
         let st = cl.prepare_cached(stmt).await?;
 
@@ -519,7 +519,7 @@ impl DB {
         stmt: &str,
         params: &'a [&'a (dyn postgres_types::ToSql + Sync)],
         expected_rows_size_hint: usize,
-    ) -> Result<Vec<T>, ErrorResponse> {
+    ) -> Result<Vec<T>, Error> {
         Self::pg_query_map_with(&Self::pg().await?, stmt, params, expected_rows_size_hint).await
     }
 
@@ -529,7 +529,7 @@ impl DB {
         stmt: &str,
         params: &'a [&'a (dyn postgres_types::ToSql + Sync)],
         expected_rows_size_hint: usize,
-    ) -> Result<Vec<T>, ErrorResponse> {
+    ) -> Result<Vec<T>, Error> {
         let st = client.prepare_cached(stmt).await?;
         let s = client.query_raw(&st, Self::params_iter(params)).await?;
         pin!(s);
@@ -550,7 +550,7 @@ impl DB {
         stmt: &str,
         params: &'a [&'a (dyn postgres_types::ToSql + Sync)],
         expected_rows_size_hint: usize,
-    ) -> Result<Vec<tokio_postgres::Row>, ErrorResponse> {
+    ) -> Result<Vec<tokio_postgres::Row>, Error> {
         let cl = Self::pg().await?;
         Self::pg_query_rows_with(&cl, stmt, params, expected_rows_size_hint).await
     }
@@ -561,7 +561,7 @@ impl DB {
         stmt: &str,
         params: &'a [&'a (dyn postgres_types::ToSql + Sync)],
         expected_rows_size_hint: usize,
-    ) -> Result<Vec<tokio_postgres::Row>, ErrorResponse> {
+    ) -> Result<Vec<tokio_postgres::Row>, Error> {
         let st = client.prepare_cached(stmt).await?;
         let s = client.query_raw(&st, Self::params_iter(params)).await?;
         pin!(s);
@@ -696,6 +696,27 @@ pub(crate) async fn pg_test_conn(pool: &deadpool_postgres::Pool, schema: &str) -
         .await
         .unwrap();
     cl
+}
+
+/// Sets the database type to Postgres and connects `DB::pg()` to a fresh schema from
+/// [`pg_test_pool`], for tests that call functions which take their connection from there. Only
+/// once per process. Drop the returned schema at the end of the test.
+#[cfg(test)]
+pub(crate) async fn init_test_postgres(prefix: &str) -> String {
+    use deadpool_postgres::{Config, Runtime};
+
+    let (_, schema) = pg_test_pool(prefix).await;
+    let cfg = Config {
+        url: env::var("RAUTHY_TEST_PG_URL").ok(),
+        options: Some(format!("-c search_path={schema}")),
+        ..Default::default()
+    };
+    let pool = cfg.create_pool(Some(Runtime::Tokio1), NoTls).unwrap();
+    assert!(PG_POOL.set(pool).is_ok(), "Postgres is already connected");
+    rauthy_common::DB_TYPE
+        .set(rauthy_common::DbType::Postgres)
+        .expect("the database type is already set");
+    schema
 }
 
 /// Starts a single hiqlite node with all migrations for the tests of this crate, once per test

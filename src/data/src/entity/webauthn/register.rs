@@ -8,7 +8,7 @@ use crate::entity::webauthn::{force_mds_attestation, verify_attestation};
 use crate::fido_mds::authenticator::MdsAuthenticator;
 use crate::rauthy_config::RauthyConfig;
 use rauthy_api_types::users::{WebauthnRegFinishRequest, WebauthnRegStartRequest};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::cmp::min;
 use std::str::FromStr;
@@ -26,7 +26,7 @@ pub struct WebauthnReg {
 pub async fn reg_start(
     user_id: String,
     payload: WebauthnRegStartRequest,
-) -> Result<CreationChallengeResponse, ErrorResponse> {
+) -> Result<CreationChallengeResponse, Error> {
     let user = User::find(user_id).await?;
     let passkey_user_id = if let Some(id) = &user.webauthn_user_id {
         Uuid::from_str(id).expect("corrupted database: user.webauthn_user_id")
@@ -41,10 +41,7 @@ pub async fn reg_start(
     let cfg = &RauthyConfig::get().vars.webauthn;
     let allow_rk = payload.allow_rk.unwrap_or(false);
     if !cfg.is_passkey_reg_type_allowed(allow_rk) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "This Passkey Type is not allowed",
-        ));
+        return Err(Error::bad_request("This Passkey Type is not allowed"));
     }
     // New-user magic links may remove an initialized password at finish.
     let require_uv =
@@ -91,8 +88,7 @@ pub async fn reg_start(
 
         Err(err) => {
             error!(?err, "Webauthn challenge register");
-            Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
+            Err(Error::internal(
                 "Internal error with Webauthn Challenge Registration",
             ))
         }
@@ -104,7 +100,7 @@ pub async fn reg_finish(
     id: String,
     payload: WebauthnRegFinishRequest,
     is_new_user: bool,
-) -> Result<Acr, ErrorResponse> {
+) -> Result<Acr, Error> {
     let mut user = User::find(id).await?;
 
     let idx = format!("reg_{:?}_{}", payload.passkey_name, user.id);
@@ -112,8 +108,7 @@ pub async fn reg_finish(
         .get_remove::<_, _, WebauthnReg>(Cache::Webauthn, idx)
         .await?
     else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "Webauthn Registration Request not found",
         ));
     };
@@ -156,8 +151,7 @@ pub async fn reg_finish(
                     user.id,
                     "Webauthn Registration Ceremony without User Verification",
                 );
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
+                return Err(Error::forbidden(
                     "User Presence only is not allowed - Verification is needed",
                 ));
             }
@@ -197,8 +191,7 @@ pub async fn reg_finish(
                 // Do NOT update this error message. If you need to, also update the check
                 // in the acc dashboard -> frontend/src/lib/account/AccMFA.svelte
                 // It grabs the `Missing attestation` from it.
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::NotAccepted,
+                return Err(Error::not_accepted(
                     "The authenticator does not meet the security standards. Missing attestation.",
                 ));
             }
@@ -267,10 +260,7 @@ pub async fn reg_finish(
         }
         Err(err) => {
             error!(?err, "Webauthn Reg Finish");
-            Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("{err}"),
-            ))
+            Err(Error::bad_request(format!("{err}")))
         }
     }
 }

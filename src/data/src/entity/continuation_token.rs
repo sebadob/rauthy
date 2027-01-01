@@ -1,5 +1,5 @@
 use actix_web::http::header::{HeaderName, HeaderValue};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
@@ -17,22 +17,16 @@ impl Display for ContinuationToken {
 }
 
 impl FromStr for ContinuationToken {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         if value.len() < 16 {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid continuation_token",
-            ));
+            return Err(Error::bad_request("Invalid continuation_token"));
         }
 
         let (ts, id) = value.split_at(10);
         let ts = i64::from_str(ts).map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("timestamp str cannot be parsed into i64: {err:?}"),
-            )
+            Error::bad_request(format!("timestamp str cannot be parsed into i64: {err:?}"))
         })?;
 
         Ok(Self {

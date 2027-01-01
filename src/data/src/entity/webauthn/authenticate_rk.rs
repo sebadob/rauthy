@@ -12,7 +12,7 @@ use actix_web::HttpRequest;
 use jiff::Timestamp;
 use rauthy_api_types::users::WebauthnAuthStartResponse;
 use rauthy_common::utils::get_rand;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::cmp::min;
 use std::str::FromStr;
@@ -21,7 +21,7 @@ use webauthn_rs::prelude::{Credential, Uuid};
 use webauthn_rs_proto::{PublicKeyCredential, UserVerificationPolicy};
 
 /// Starts the user discovery flow via Resident Keys.
-pub async fn auth_start_discover() -> Result<WebauthnAuthStartResponse, ErrorResponse> {
+pub async fn auth_start_discover() -> Result<WebauthnAuthStartResponse, Error> {
     match RauthyConfig::get()
         .webauthn
         .start_passkey_authentication(&[])
@@ -50,8 +50,7 @@ pub async fn auth_start_discover() -> Result<WebauthnAuthStartResponse, ErrorRes
 
         Err(err) => {
             error!(?err, "Webauthn challenge authentication");
-            Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
+            Err(Error::internal(
                 "Internal error with Webauthn Challenge Authentication",
             ))
         }
@@ -87,10 +86,9 @@ pub async fn auth_finish_discover(
     session: Option<Session>,
     pubkey_cred: PublicKeyCredential,
     auth_data: WebauthnData,
-) -> Result<WebauthnAdditionalData, ErrorResponse> {
+) -> Result<WebauthnAdditionalData, Error> {
     let Some(mut session) = session else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "Webauthn user discvoery requires a session conext",
         ));
     };
@@ -140,35 +138,23 @@ pub async fn auth_finish_discover(
             .await?;
 
             if RauthyConfig::get().vars.webauthn.force_uv && !auth_result.user_verified() {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    "User Verification missing",
-                ));
+                return Err(Error::forbidden("User Verification missing"));
             }
             let Some(user_handle) = pubkey_cred.response.user_handle else {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    "User Handle missing",
-                ));
+                return Err(Error::forbidden("User Handle missing"));
             };
             let user_uuid = Uuid::from_slice(user_handle.as_ref()).unwrap_or_default();
 
             let pk_uuid =
                 Uuid::from_str(&pk_entity.passkey_user_id).expect("to always be a valid UUID");
             if pk_uuid != user_uuid {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    "Invalid User Handle",
-                ));
+                return Err(Error::forbidden("Invalid User Handle"));
             }
 
             if let Some(suid) = &session.user_id
                 && suid != &user.id
             {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    "User ID mismatch for session",
-                ));
+                return Err(Error::forbidden("User ID mismatch for session"));
             }
 
             let acr = Acr::from_webauthn(auth_result.user_verified(), pk_entity.aaguid.as_deref())
@@ -195,10 +181,7 @@ pub async fn auth_finish_discover(
         }
         Err(err) => {
             error!(?err, "Webauthn Auth Finish");
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                err.to_string(),
-            ))
+            Err(Error::unauthorized(err.to_string()))
         }
     }
 }

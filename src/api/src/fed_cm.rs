@@ -18,7 +18,7 @@ use rauthy_data::entity::fed_cm::{
 use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_service::oidc::consent_grant::exists_consent_grant;
 use rauthy_service::token_set::{
     AuthCodeFlow, AuthTime, ConsentCheck, DeviceCodeFlow, TokenNonce, TokenSet,
@@ -42,7 +42,7 @@ const HEADER_ALLOW_CREDENTIALS: (&str, &str) = ("access-control-allow-credential
 )]
 #[get("/fed_cm/accounts")]
 #[tracing::instrument(level = "debug", skip_all)]
-pub async fn get_fed_cm_accounts(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_fed_cm_accounts(req: HttpRequest) -> Result<HttpResponse, Error> {
     is_fed_cm_enabled()?;
     is_web_identity_fetch(&req)?;
 
@@ -82,22 +82,22 @@ pub async fn get_fed_cm_accounts(req: HttpRequest) -> Result<HttpResponse, Error
 pub async fn get_fed_cm_client_meta(
     req: HttpRequest,
     Query(params): Query<FedCMClientMetadataRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     is_fed_cm_enabled()?;
     is_web_identity_fetch(&req)?;
     params.validate()?;
 
     if &params.client_id == "rauthy" {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("client-forbidden".to_string()),
+        return Err(Error::www_authenticate(
+            "client-forbidden".to_string(),
             "The 'rauthy' client is forbidden to be used with FedCM",
         ));
     }
 
     let client = Client::find_maybe_ephemeral(params.client_id).await?;
     if !client.enabled {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("client-disabled".to_string()),
+        return Err(Error::www_authenticate(
+            "client-disabled".to_string(),
             "This client has been disabled",
         ));
     }
@@ -124,7 +124,7 @@ pub async fn get_fed_cm_client_meta(
 )]
 #[get("/fed_cm/config")]
 #[tracing::instrument(level = "debug", skip_all)]
-pub async fn get_fed_cm_config(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_fed_cm_config(req: HttpRequest) -> Result<HttpResponse, Error> {
     is_fed_cm_enabled()?;
     is_web_identity_fetch(&req)?;
 
@@ -149,7 +149,7 @@ pub async fn get_fed_cm_config(req: HttpRequest) -> Result<HttpResponse, ErrorRe
 // #[get("/fed_cm/disconnect")]
 // pub async fn post_fed_cm_disconnect(
 //     _data: web::Data<AppState>,
-// ) -> Result<HttpResponse, ErrorResponse> {
+// ) -> Result<HttpResponse, Error> {
 //     is_fed_cm_enabled()?;
 //
 //     // TODO like it is defined in the spec now, the disconnect endpoint does not really work with
@@ -244,7 +244,7 @@ pub async fn get_fed_cm_status(req: HttpRequest) -> HttpResponse {
 pub async fn post_fed_cm_token(
     req: HttpRequest,
     Form(payload): Form<FedCMAssertionRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     is_fed_cm_enabled()?;
     is_web_identity_fetch(&req)?;
     payload.validate()?;
@@ -266,8 +266,8 @@ pub async fn post_fed_cm_token(
     };
     if !client.enabled {
         debug!("client {} is disabled", client.id);
-        return Err(ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("client-disabled".to_string()),
+        return Err(Error::www_authenticate(
+            "client-disabled".to_string(),
             "This client has been disabled",
         ));
     }
@@ -285,8 +285,8 @@ pub async fn post_fed_cm_token(
             "payload.account_id != user.id -> {} != {}",
             payload.account_id, user.id
         );
-        return Err(ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("invalid-user".to_string()),
+        return Err(Error::www_authenticate(
+            "invalid-user".to_string(),
             "The `account_id` does not match the `user_id` from the active session",
         ));
     }
@@ -341,7 +341,7 @@ pub async fn post_fed_cm_token(
     ),
 )]
 #[get("/.well-known/web-identity")]
-pub async fn get_fed_cm_well_known(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_fed_cm_well_known(req: HttpRequest) -> Result<HttpResponse, Error> {
     is_fed_cm_enabled()?;
     is_web_identity_fetch(&req)?;
 
@@ -352,24 +352,20 @@ pub async fn get_fed_cm_well_known(req: HttpRequest) -> Result<HttpResponse, Err
 }
 
 #[inline(always)]
-fn is_fed_cm_enabled() -> Result<(), ErrorResponse> {
+fn is_fed_cm_enabled() -> Result<(), Error> {
     if RauthyConfig::get().vars.fedcm.experimental_enable {
         Ok(())
     } else {
         error!("EXPERIMENTAL_FED_CM_ENABLE is not set");
-        Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
+        Err(Error::internal(
             "The FedCM API is disabled on this instance",
         ))
     }
 }
 
-fn consent_required_as_www_authenticate(err: ErrorResponse) -> ErrorResponse {
+fn consent_required_as_www_authenticate(err: Error) -> Error {
     if err.error == ErrorResponseType::ConsentRequired {
-        ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("consent-required".to_string()),
-            err.message,
-        )
+        Error::www_authenticate("consent-required".to_string(), err.message)
     } else {
         err
     }
@@ -378,7 +374,7 @@ fn consent_required_as_www_authenticate(err: ErrorResponse) -> ErrorResponse {
 /// Checks for `Sec-Fetch-Dest: webidentity`
 /// Ignores validation of empty origin and referrer headers - not our job
 #[inline(always)]
-fn is_web_identity_fetch(req: &HttpRequest) -> Result<(), ErrorResponse> {
+fn is_web_identity_fetch(req: &HttpRequest) -> Result<(), Error> {
     if req
         .headers()
         .get("sec-fetch-dest")
@@ -388,8 +384,7 @@ fn is_web_identity_fetch(req: &HttpRequest) -> Result<(), ErrorResponse> {
         Ok(())
     } else {
         warn!("`Sec-Fetch-Dest: webidentity` not set`");
-        Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        Err(Error::bad_request(
             "Expected header `Sec-Fetch-Dest: webidentity`",
         ))
     }
@@ -398,14 +393,14 @@ fn is_web_identity_fetch(req: &HttpRequest) -> Result<(), ErrorResponse> {
 fn client_origin_header(
     req: &HttpRequest,
     client: &Client,
-) -> Result<(HeaderName, HeaderValue), ErrorResponse> {
+) -> Result<(HeaderName, HeaderValue), Error> {
     let origin = req
         .headers()
         .get(header::ORIGIN)
         .map(|v| v.to_str().unwrap_or_default())
         .ok_or_else(|| {
             debug!("Origin header is missing");
-            ErrorResponse::new(ErrorResponseType::BadRequest, "Origin header is missing")
+            Error::bad_request("Origin header is missing")
         })?;
     debug!("Origin header from request: {}", origin);
     let header = (
@@ -441,8 +436,7 @@ fn client_origin_header(
     }
 
     debug!("No match found for allowed origin");
-    Err(ErrorResponse::new(
-        ErrorResponseType::Forbidden,
+    Err(Error::forbidden(
         "The origin is not allowed for this client",
     ))
 }
@@ -488,7 +482,7 @@ mod tests {
     use super::*;
     use actix_web::ResponseError;
 
-    fn assert_consent_required(err: &ErrorResponse) {
+    fn assert_consent_required(err: &Error) {
         assert_eq!(
             err.error,
             ErrorResponseType::WWWAuthenticate("consent-required".to_string())
@@ -498,14 +492,18 @@ mod tests {
 
     #[test]
     fn test_consent_required_as_www_authenticate() {
-        assert_consent_required(&consent_required_as_www_authenticate(ErrorResponse::new(
-            ErrorResponseType::ConsentRequired,
-            "no consent grant for this client",
-        )));
-        for typ in [ErrorResponseType::Database, ErrorResponseType::InvalidGrant] {
-            let err =
-                consent_required_as_www_authenticate(ErrorResponse::new(typ.clone(), "other"));
-            assert_eq!(err.error, typ);
+        assert_consent_required(&consent_required_as_www_authenticate(
+            Error::consent_required("no consent grant for this client"),
+        ));
+        for (err, expected) in [
+            (Error::database("other"), ErrorResponseType::Database),
+            (
+                Error::invalid_grant("other"),
+                ErrorResponseType::InvalidGrant,
+            ),
+        ] {
+            let err = consent_required_as_www_authenticate(err);
+            assert_eq!(err.error, expected);
         }
     }
 }

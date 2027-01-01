@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use rauthy_api_types::users::UserFederationResponse;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 
 static SQL_INSERT: &str = r"
@@ -33,15 +33,12 @@ impl UserFederation {
         }
     }
 
-    pub async fn insert(self) -> Result<(), ErrorResponse> {
+    pub async fn insert(self) -> Result<(), Error> {
         let res = if is_hiqlite() {
             let mut txn = Vec::with_capacity(1);
             self.insert_txn_append(&mut txn);
             let (sql, params) = txn.remove(0);
-            DB::hql()
-                .execute(sql, params)
-                .await
-                .map_err(ErrorResponse::from)
+            DB::hql().execute(sql, params).await.map_err(Error::from)
         } else {
             DB::pg_execute(
                 SQL_INSERT,
@@ -57,10 +54,7 @@ impl UserFederation {
 
         res.map(|_| ()).map_err(|err| {
             if err.message.to_lowercase().contains("unique") {
-                ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "this upstream account is already linked",
-                )
+                Error::bad_request("this upstream account is already linked")
             } else {
                 err
             }
@@ -79,10 +73,7 @@ impl UserFederation {
         ));
     }
 
-    pub async fn insert_txn(
-        &self,
-        txn: &deadpool_postgres::Transaction<'_>,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn insert_txn(&self, txn: &deadpool_postgres::Transaction<'_>) -> Result<(), Error> {
         DB::pg_txn_append(
             txn,
             SQL_INSERT,
@@ -98,7 +89,7 @@ impl UserFederation {
     }
 
     /// Oldest link first
-    pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             UserFederation,
             r"
@@ -115,7 +106,7 @@ ORDER BY created_at ASC, auth_provider_id ASC"
         Ok(res)
     }
 
-    pub async fn exists_for_user(user_id: &str) -> Result<bool, ErrorResponse> {
+    pub async fn exists_for_user(user_id: &str) -> Result<bool, Error> {
         let sql = sql!("SELECT 1 FROM user_federations WHERE user_id = $1 LIMIT 1");
         let exists = if is_hiqlite() {
             !DB::hql().query_raw(sql, params!(user_id)).await?.is_empty()
@@ -125,7 +116,7 @@ ORDER BY created_at ASC, auth_provider_id ASC"
         Ok(exists)
     }
 
-    pub async fn delete(user_id: &str, auth_provider_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete(user_id: &str, auth_provider_id: &str) -> Result<(), Error> {
         let sql = sql!("DELETE FROM user_federations WHERE user_id = $1 AND auth_provider_id = $2");
         if is_hiqlite() {
             DB::hql()

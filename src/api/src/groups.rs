@@ -7,7 +7,7 @@ use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::groups::Group;
 use rauthy_data::entity::users::User;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use validator::Validate;
 
 /// Returns all existing *groups*
@@ -20,12 +20,12 @@ use validator::Validate;
     tag = "groups",
     responses(
         (status = 200, description = "Ok", body = [GroupResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/groups")]
-pub async fn get_groups(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_groups(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     // group admins need to read the group list so the user management UI works
     principal.validate_api_key_or_group_admin(AccessGroup::Groups, AccessRights::Read)?;
 
@@ -49,15 +49,15 @@ pub async fn get_groups(principal: ReqPrincipal) -> Result<HttpResponse, ErrorRe
     request_body = GroupRequest,
     responses(
         (status = 200, description = "Ok", body = GroupResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/groups")]
 pub async fn post_group(
     Json(payload): Json<GroupRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Groups, AccessRights::Create)?;
     payload.validate()?;
 
@@ -81,8 +81,8 @@ pub async fn post_group(
     request_body = GroupRequest,
     responses(
         (status = 200, description = "Ok", body = GroupResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/groups/{id}")]
@@ -90,7 +90,7 @@ pub async fn put_group(
     id: web::Path<String>,
     Json(payload): Json<GroupRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Groups, AccessRights::Update)?;
     payload.validate()?;
 
@@ -115,15 +115,15 @@ pub async fn put_group(
     tag = "groups",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/groups/{id}")]
 pub async fn delete_group(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Groups, AccessRights::Delete)?;
 
     let gid = id.into_inner();
@@ -151,16 +151,16 @@ pub async fn delete_group(
     tag = "groups",
     responses(
         (status = 200, description = "Ok", body = [UserResponseSimple]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/groups/{id}/users")]
 pub async fn get_group_users(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_group_admin(AccessGroup::Users, AccessRights::Read)?;
 
     let group = Group::find(id.into_inner()).await?;

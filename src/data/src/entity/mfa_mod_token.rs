@@ -3,7 +3,7 @@ use cryptr::utils::secure_random_alnum;
 use jiff::Timestamp;
 use rauthy_api_types::users::MfaModTokenResponse;
 use rauthy_common::constants::IDX_MFA_MOD;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::ops::Add;
@@ -18,7 +18,7 @@ pub struct MfaModToken {
 }
 
 impl MfaModToken {
-    pub async fn new(user_id: String, ip: IpAddr) -> Result<Self, ErrorResponse> {
+    pub async fn new(user_id: String, ip: IpAddr) -> Result<Self, Error> {
         // TODO make configurable
         let exp_secs = 120;
 
@@ -43,14 +43,11 @@ impl MfaModToken {
         Ok(slf)
     }
 
-    pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: &str) -> Result<Self, Error> {
         if let Some(slf) = DB::hql().get(Cache::Webauthn, Self::cache_idx(id)).await? {
             Ok(slf)
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid MfaModToken id",
-            ))
+            Err(Error::unauthorized("Invalid MfaModToken id"))
         }
     }
 }
@@ -62,26 +59,17 @@ impl MfaModToken {
         format!("{IDX_MFA_MOD}{id}")
     }
 
-    pub fn validate(&self, user_id: &str, ip: IpAddr) -> Result<(), ErrorResponse> {
+    pub fn validate(&self, user_id: &str, ip: IpAddr) -> Result<(), Error> {
         if self.exp < Timestamp::now().as_second() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "MfaModToken has expired",
-            ));
+            return Err(Error::unauthorized("MfaModToken has expired"));
         }
 
         if self.user_id != user_id {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "MfaModToken is bound to a different User",
-            ));
+            return Err(Error::forbidden("MfaModToken is bound to a different User"));
         }
 
         if self.ip != ip {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "MfaModToken is bound to a different IP",
-            ));
+            return Err(Error::forbidden("MfaModToken is bound to a different IP"));
         }
 
         Ok(())

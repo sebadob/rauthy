@@ -3,7 +3,7 @@ use crate::entity::config::ConfigEntity;
 use hiqlite::macros::{params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use tracing::error;
 
@@ -41,7 +41,7 @@ impl SponsorReminder {
             .map(|slf| slf.timestamp)
     }
 
-    pub async fn upsert(timestamp: i64) -> Result<(), ErrorResponse> {
+    pub async fn upsert(timestamp: i64) -> Result<(), Error> {
         let data = serialize(&Self { timestamp })?;
 
         let sql = sql!(

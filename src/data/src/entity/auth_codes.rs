@@ -3,7 +3,7 @@ use crate::entity::clients::Client;
 use crate::rauthy_config::RauthyConfig;
 use jiff::Timestamp;
 use rauthy_common::utils::get_rand;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
 use std::ops::Add;
@@ -57,25 +57,16 @@ impl Debug for AuthCode {
 
 // CRUD
 impl AuthCode {
-    // Deletes an Authorization Code from the cache
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql().delete(Cache::AuthCode, self.id.clone()).await?;
-        Ok(())
-    }
-
     // Claims an Authorization code from the cache
-    pub async fn find_remove(id: String) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_remove(id: String) -> Result<Option<Self>, Error> {
         let Some(slf) = DB::hql().get_remove(Cache::AuthCode, id).await? else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "`auth_code` not found",
-            ));
+            return Err(Error::unauthorized("`auth_code` not found"));
         };
         Ok(Some(slf))
     }
 
     // Saves an Authorization Code
-    pub async fn save(&self, ttl: i64) -> Result<(), ErrorResponse> {
+    pub async fn save(&self, ttl: i64) -> Result<(), Error> {
         DB::hql()
             .put(Cache::AuthCode, self.id.clone(), self, Some(ttl))
             .await?;
@@ -189,10 +180,7 @@ impl AuthCode {
     }
 
     /// CAUTION: DO NOT use this reset in any other case than after accepting updated ToS!
-    pub async fn danger_save_reset_exp(
-        &mut self,
-        auth_code_lifetime: i64,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn danger_save_reset_exp(&mut self, auth_code_lifetime: i64) -> Result<(), Error> {
         self.exp = Timestamp::now()
             .add(jiff::SignedDuration::from_secs(auth_code_lifetime))
             .as_second();
@@ -206,7 +194,7 @@ impl AuthCode {
         client: &Client,
         redirect_uri: &str,
         rfc_8252_enable: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         // The `client.validate_redirect_uri()` already prevents an empty URI, this makes it
         // obvious.
         debug_assert!(!self.redirect_uri.is_empty());
@@ -218,10 +206,7 @@ impl AuthCode {
         if self.redirect_uri == redirect_uri {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::InvalidGrant,
-                "Invalid `redirect_uri`",
-            ))
+            Err(Error::invalid_grant("Invalid `redirect_uri`"))
         }
     }
 }
@@ -238,13 +223,13 @@ pub struct AuthCodeToSAwait {
 
 // CRUD
 impl AuthCodeToSAwait {
-    pub async fn find_remove(code: &str) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_remove(code: &str) -> Result<Option<Self>, Error> {
         Ok(DB::hql()
             .get_remove(Cache::AuthCode, Self::cache_idx(code))
             .await?)
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         DB::hql()
             .put(
                 Cache::AuthCode,
@@ -276,6 +261,7 @@ impl AuthCodeToSAwait {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rauthy_error::ErrorResponseType;
 
     const ISSUER: &str = "https://iam.example.com/auth/v1/";
     const ISSUER_ENC: &str = "https%3A%2F%2Fiam.example.com%2Fauth%2Fv1%2F";

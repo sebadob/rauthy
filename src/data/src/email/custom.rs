@@ -3,7 +3,7 @@ use crate::email::mailer_callback::EMailCallback;
 use crate::entity::theme::ThemeCssFull;
 use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::time::Duration;
 
 pub static HTML_EMAIL_HEAD_LEFT: &str = r#"
@@ -62,14 +62,14 @@ pub static HTML_EMAIL_HEAD_RIGHT: &str = r"
 ";
 
 #[inline]
-pub async fn build_custom_email_head() -> Result<String, ErrorResponse> {
+pub async fn build_custom_email_head() -> Result<String, Error> {
     let theme = ThemeCssFull::find_theme_variables_email().await?;
     Ok(format!(
         "{HTML_EMAIL_HEAD_LEFT}\n{theme}\n{HTML_EMAIL_HEAD_RIGHT}"
     ))
 }
 
-pub async fn build_custom_html_email(body: &str) -> Result<String, ErrorResponse> {
+pub async fn build_custom_html_email(body: &str) -> Result<String, Error> {
     let head = build_custom_email_head().await?;
     Ok(format!(
         r"<!DOCTYPE html>
@@ -86,7 +86,7 @@ pub async fn send_custom(
     subject: &str,
     text: Option<String>,
     html: Option<String>,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     let email_sub_prefix = &RauthyConfig::get().vars.email.sub_prefix;
     let req = EMail {
         typ: EmailType::Custom,
@@ -101,5 +101,5 @@ pub async fn send_custom(
         .tx_email
         .send_timeout((req, EMailCallback::None), Duration::from_secs(10))
         .await
-        .map_err(|_| ErrorResponse::new(ErrorResponseType::Timeout, "email send timeout"))
+        .map_err(|_| Error::timeout("email send timeout"))
 }

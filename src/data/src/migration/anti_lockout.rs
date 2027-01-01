@@ -4,10 +4,10 @@ use crate::rauthy_config::RauthyConfig;
 use deadpool_postgres::GenericClient;
 use rauthy_api_types::oidc::GrantType;
 use rauthy_common::is_hiqlite;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tracing::debug;
 
-pub async fn anti_lockout() -> Result<(), ErrorResponse> {
+pub async fn anti_lockout() -> Result<(), Error> {
     debug!("Executing anti_lockout_check");
 
     let vars = &RauthyConfig::get().vars;

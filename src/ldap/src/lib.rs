@@ -19,7 +19,7 @@ use rauthy_data::entity::ip_blacklist::IpBlacklist;
 use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_metrics::{AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod};
 use rauthy_service::login_delay::handle_login_delay;
 use rauthy_service::password_login::password_login;
@@ -265,9 +265,8 @@ async fn check_bind(
     ip: IpAddr,
     user_failed_logins: &mut Option<i64>,
     ip_checks: bool,
-) -> Result<(String, Option<String>), ErrorResponse> {
-    let unauthorized = || ErrorResponse::new(ErrorResponseType::Unauthorized, "invalid bind DN");
-    let (client_id, uid) = match bind_dn.ok_or_else(unauthorized)? {
+) -> Result<(String, Option<String>), Error> {
+    let (client_id, uid) = match bind_dn.ok_or_else(|| Error::unauthorized("invalid bind DN"))? {
         BindDn::Client(id) => (id, None),
         BindDn::User { client_id, uid } => (client_id, Some(uid)),
     };
@@ -279,7 +278,7 @@ async fn check_bind(
     let user_id = match uid {
         None => {
             if !client.confidential {
-                return Err(unauthorized());
+                return Err(Error::unauthorized("invalid bind DN"));
             }
             client.check_secret(password).await?;
             None
@@ -298,7 +297,7 @@ async fn check_bind(
                     CredStuffDetect::trigger(ip, &uid, Some(&password)).await;
                 }
                 password.zeroize();
-                return Err(unauthorized());
+                return Err(Error::unauthorized("invalid bind DN"));
             };
             let user =
                 password_login(&client, email, password, ip, user_failed_logins, ip_checks).await?;
@@ -374,7 +373,7 @@ async fn search_client(
                 "client disabled".into(),
             )
         })?;
-    let internal = |err: ErrorResponse| {
+    let internal = |err: Error| {
         error!("LDAP search failed to load the directory: {}", err.message);
         (LdapResultCode::Other, "internal error".to_string())
     };

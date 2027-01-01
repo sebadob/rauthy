@@ -4,7 +4,7 @@ use crate::rauthy_config::RauthyConfig;
 use rauthy_api_types::oidc::{GrantType, TokenType};
 use rauthy_common::constants::CACHE_TTL_APP;
 use rauthy_common::language::Language;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -62,7 +62,7 @@ pub struct WellKnown {
 static IDX: &str = concat!(".well-known-", env!("CARGO_PKG_VERSION"));
 
 impl WellKnown {
-    pub async fn json() -> Result<String, ErrorResponse> {
+    pub async fn json() -> Result<String, Error> {
         let client = DB::hql();
         if let Some(slf) = client.get(Cache::App, IDX).await? {
             return Ok(slf);
@@ -83,7 +83,7 @@ impl WellKnown {
 
     /// Rebuilds the WellKnown, serializes it as json and updates it inside the cache.
     /// Should be called after any update on the Scopes.
-    pub async fn rebuild() -> Result<(), ErrorResponse> {
+    pub async fn rebuild() -> Result<(), Error> {
         let scopes = Scope::find_all()
             .await?
             .into_iter()

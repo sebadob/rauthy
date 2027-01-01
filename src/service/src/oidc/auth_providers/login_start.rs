@@ -19,7 +19,7 @@ use rauthy_data::entity::auth_providers::{
 };
 use rauthy_data::entity::clients::Client;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::fmt::Write;
 use tracing::error;
 
@@ -41,15 +41,12 @@ pub enum ProviderLoginStart {
 pub async fn login_start<'a>(
     payload: ProviderLoginRequest,
     start: ProviderLoginStart,
-) -> Result<(Cookie<'a>, String, HeaderValue), ErrorResponse> {
+) -> Result<(Cookie<'a>, String, HeaderValue), Error> {
     let mut provider = AuthProvider::find(&payload.provider_id).await?;
 
     provider.validate_enabled()?;
     if !RauthyConfig::get().vars.atproto.enable && provider.issuer == PROVIDER_ATPROTO {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "atproto is disabled",
-        ));
+        return Err(Error::bad_request("atproto is disabled"));
     }
 
     let client = Client::find(payload.client_id).await?;
@@ -67,10 +64,7 @@ pub async fn login_start<'a>(
                 .consent
                 .missing_required_resource(&client, resource)
             {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "a `resource` is required",
-                ));
+                return Err(Error::bad_request("a `resource` is required"));
             }
             let consent_req = ConsentRequest {
                 client: &client,
@@ -172,10 +166,7 @@ pub async fn login_start<'a>(
             .await
             .map_err(|error| {
                 error!(%error, "failed to start authorization for ATProto");
-                ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    "failed to start authorization for ATProto",
-                )
+                Error::internal("failed to start authorization for ATProto")
             })?;
     }
 
@@ -208,7 +199,7 @@ pub struct IdpHintLoginStart<'a> {
 /// # Errors
 ///
 /// An unknown or disabled provider.
-pub async fn resolve_idp_hint(idp_hint: &str) -> Result<AuthProvider, ErrorResponse> {
+pub async fn resolve_idp_hint(idp_hint: &str) -> Result<AuthProvider, Error> {
     let provider = AuthProvider::find(idp_hint).await?;
     provider.validate_enabled()?;
     Ok(provider)
@@ -226,7 +217,7 @@ pub async fn login_start_idp_hint<'a>(
     params: &AuthRequest,
     provider: AuthProvider,
     lang: Language,
-) -> Result<Option<IdpHintLoginStart<'a>>, ErrorResponse> {
+) -> Result<Option<IdpHintLoginStart<'a>>, Error> {
     if provider.issuer == PROVIDER_ATPROTO {
         return Ok(None);
     }
@@ -235,10 +226,7 @@ pub async fn login_start_idp_hint<'a>(
     if let Some(nonce) = &params.nonce
         && !RE_URI.is_match(nonce)
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "invalid `nonce`",
-        ));
+        return Err(Error::bad_request("invalid `nonce`"));
     }
 
     let pkce_verifier = secure_random_alnum(64);
@@ -272,7 +260,7 @@ pub async fn login_start_idp_hint<'a>(
 }
 
 /// Rejects literal internal hosts in atproto identifiers.
-fn validate_atproto_identifier(input: &str) -> Result<(), ErrorResponse> {
+fn validate_atproto_identifier(input: &str) -> Result<(), Error> {
     let host: String = if let Some((_, host)) = input.rsplit_once('@') {
         host.to_string()
     } else if let Some(rest) = input.strip_prefix("did:web:") {
@@ -312,8 +300,7 @@ fn validate_atproto_identifier(input: &str) -> Result<(), ErrorResponse> {
         host.trim_matches(['[', ']'])
     };
     if host_plain.is_empty() || host_plain.eq_ignore_ascii_case("localhost") {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "atproto identifier must not point to loopback / internal hosts",
         ));
     }
@@ -331,8 +318,7 @@ fn validate_atproto_identifier(input: &str) -> Result<(), ErrorResponse> {
             || matches!(ip, std::net::IpAddr::V6(v6) if (v6.segments()[0] & 0xfe00) == 0xfc00)
             || matches!(ip, std::net::IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfe80);
         if unsafe_ip {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "atproto identifier must not point to loopback / private networks",
             ));
         }

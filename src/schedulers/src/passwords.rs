@@ -5,7 +5,7 @@ use rauthy_data::database::DB;
 use rauthy_data::email::password_reset_info::send_pwd_reset_info;
 use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::ops::{Add, Sub};
 use std::time::Duration;
 use tokio::time;
@@ -35,7 +35,7 @@ pub async fn password_expiry_checker() {
     }
 }
 
-async fn execute() -> Result<(), ErrorResponse> {
+async fn execute() -> Result<(), Error> {
     let now = Timestamp::now();
 
     let past = now
@@ -52,11 +52,11 @@ WHERE password_expires <= $1 AND NOT EXISTS (
     SELECT 1 FROM pwd_exp_mails WHERE user_id = id AND mail_sent_ts > $2
 )";
 
-    let expiring_users: Result<Vec<User>, ErrorResponse> = if is_hiqlite() {
+    let expiring_users: Result<Vec<User>, Error> = if is_hiqlite() {
         DB::hql()
             .query_as(sql, params!(fut, past))
             .await
-            .map_err(ErrorResponse::from)
+            .map_err(Error::from)
     } else {
         DB::pg_query(sql, &[&fut, &past], 0).await
     };

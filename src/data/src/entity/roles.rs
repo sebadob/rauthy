@@ -9,9 +9,9 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::roles::{RoleRequest, RoleResponse};
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_ROLES, RAUTHY_ADMIN_ROLE};
 use rauthy_common::is_hiqlite;
-use rauthy_common::utils::new_store_id;
+use rauthy_common::utils::{new_store_id, non_empty};
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use tokio::task;
 use tracing::error;
@@ -31,7 +31,7 @@ pub struct Role {
 
 // CRUD
 impl Role {
-    pub async fn count() -> Result<i64, ErrorResponse> {
+    pub async fn count() -> Result<i64, Error> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM roles");
         let count: i64 = if is_hiqlite() {
@@ -46,15 +46,13 @@ impl Role {
         Ok(count)
     }
 
-    pub async fn create(role_req: RoleRequest) -> Result<Self, ErrorResponse> {
+    pub async fn create(mut role_req: RoleRequest) -> Result<Self, Error> {
+        role_req.role = non_empty(&role_req.role)?.to_string();
         Self::deny_admin(&role_req.role)?;
 
         for role in Role::find_all().await? {
             if role.name == role_req.role {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "Role already exists",
-                ));
+                return Err(Error::bad_request("Role already exists"));
             }
         }
 
@@ -88,7 +86,7 @@ impl Role {
         Ok(new_role)
     }
 
-    pub async fn delete(id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete(id: &str) -> Result<(), Error> {
         let role = Role::find(id).await?;
 
         Self::deny_admin(&role.name)?;
@@ -136,7 +134,7 @@ impl Role {
         Ok(())
     }
 
-    pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: &str) -> Result<Self, Error> {
         let sql = sql_map!(Role, "SELECT * FROM roles WHERE id = $1");
         let res = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -147,7 +145,7 @@ impl Role {
         Ok(res)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let client = DB::hql();
         if let Some(slf) = client.get(Cache::App, IDX_ROLES).await? {
             return Ok(slf);
@@ -172,7 +170,8 @@ impl Role {
         id: String,
         new_name: String,
         meta: Option<serde_json::Value>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
+        let new_name = non_empty(&new_name)?.to_string();
         Self::deny_admin(&new_name)?;
 
         let role = Role::find(&id).await?;
@@ -252,10 +251,9 @@ impl Role {
 }
 
 impl Role {
-    pub fn deny_admin(role: &str) -> Result<(), ErrorResponse> {
+    pub fn deny_admin(role: &str) -> Result<(), Error> {
         if role == RAUTHY_ADMIN_ROLE {
-            Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            Err(Error::bad_request(
                 "The 'rauthy_admin' role is forbidden - internal use only",
             ))
         } else {
@@ -263,10 +261,14 @@ impl Role {
         }
     }
 
-    pub async fn sanitize(rls: Vec<String>) -> Result<String, ErrorResponse> {
+    pub async fn sanitize(rls: Vec<String>) -> Result<String, Error> {
+        let requested = rls
+            .iter()
+            .filter_map(|role| non_empty(role).ok())
+            .collect::<ahash::HashSet<_>>();
         let mut res = String::with_capacity(rls.len());
         Role::find_all().await?.into_iter().for_each(|r| {
-            if rls.contains(&r.name) {
+            if requested.contains(r.name.as_str()) {
                 res.push_str(r.name.as_str());
                 res.push(',');
             }

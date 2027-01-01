@@ -51,17 +51,14 @@ use hiqlite::macros::params;
 use itertools::Itertools;
 use rauthy_common::constants::RAUTHY_VERSION;
 use rauthy_common::utils::deserialize;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use semver::Version;
 use serde::Deserialize;
 use std::fmt::Debug;
 use std::str::FromStr;
 use tracing::{debug, info};
 
-fn query_sqlite<T>(
-    conn: &hiqlite::rusqlite::Connection,
-    query: &str,
-) -> Result<Vec<T>, ErrorResponse>
+fn query_sqlite<T>(conn: &hiqlite::rusqlite::Connection, query: &str) -> Result<Vec<T>, Error>
 where
     T: Debug + for<'a> Deserialize<'a>,
 {
@@ -81,7 +78,7 @@ where
 /// their serde impls, so the row is mapped by hand like the `FromRow` derive does.
 fn sqlite_fido_mds_entries(
     conn: &hiqlite::rusqlite::Connection,
-) -> Result<Vec<MdsEntrySimple>, ErrorResponse> {
+) -> Result<Vec<MdsEntrySimple>, Error> {
     let mut stmt = conn.prepare("SELECT * FROM fido_mds_entries")?;
     let entries = stmt
         .query_map([], |row| {
@@ -103,7 +100,7 @@ fn sqlite_fido_mds_entries(
 /// Note: This uses `rusqlite` blocking calls, but we don't really care, since this function
 /// will be executed at startup only once, before the API is even up and running. Blocking calls
 /// here will make the code cleaner.
-pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
+pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), Error> {
     info!("Starting migration to another DB");
 
     let url = db_from.strip_prefix("sqlite:").unwrap_or(db_from);
@@ -139,7 +136,7 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
     debug!("Migrating table: auth_provider_logos");
     let before = query_sqlite::<Logo>(
         &conn,
-        "SELECT auth_provider_id AS id, res, content_type, data, updated FROM auth_provider_logos",
+        "SELECT auth_provider_id AS id, res, theme, content_type, data, updated FROM auth_provider_logos",
     )?;
     inserts::auth_provider_logos(before).await?;
 
@@ -210,7 +207,7 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
     debug!("Migrating table: client_logos");
     let before = query_sqlite::<Logo>(
         &conn,
-        "SELECT client_id AS id, res, content_type, data, updated FROM client_logos",
+        "SELECT client_id AS id, res, theme, content_type, data, updated FROM client_logos",
     )?;
     inserts::client_logos(before).await?;
 
@@ -671,7 +668,7 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
     Ok(())
 }
 
-pub async fn migrate_from_postgres() -> Result<(), ErrorResponse> {
+pub async fn migrate_from_postgres() -> Result<(), Error> {
     info!("Starting migration from Postgres to another DB");
 
     let vars = &RauthyConfig::get().vars.database;
@@ -721,7 +718,7 @@ pub async fn migrate_from_postgres() -> Result<(), ErrorResponse> {
     debug!("Migrating table: auth_provider_logos");
     let before = DB::pg_query_map_with(
         &cl,
-        "SELECT auth_provider_id AS id, res, content_type, data, updated FROM auth_provider_logos",
+        "SELECT auth_provider_id AS id, res, theme, content_type, data, updated FROM auth_provider_logos",
         &[],
         0,
     )
@@ -807,7 +804,7 @@ pub async fn migrate_from_postgres() -> Result<(), ErrorResponse> {
     debug!("Migrating table: client_logos");
     let before = DB::pg_query_map_with(
         &cl,
-        "SELECT client_id AS id, res, content_type, data, updated FROM client_logos",
+        "SELECT client_id AS id, res, theme, content_type, data, updated FROM client_logos",
         &[],
         0,
     )

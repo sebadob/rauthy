@@ -17,7 +17,7 @@ use rauthy_data::entity::principal::Principal;
 use rauthy_data::entity::sessions::Session;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_data::{AuthStep, MfaMethod};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rust_embed::Embed;
 use tracing::error;
 
@@ -102,7 +102,7 @@ pub async fn map_auth_step(
     new_user_created: NewFederatedUserCreated,
     // the bool for Ok() is true is the password has been hashed
     // the bool for Err() means if we need to add a login delay (and none otherwise for better UX)
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     // we will only get here after a successful login -> always return logged-in header
     let fed_cm_header = FedCMLoginStatus::LoggedIn.as_header_pair();
 
@@ -214,29 +214,20 @@ pub async fn map_auth_step(
 }
 
 /// Throws an error if the `content-length` exceeds the given size in MB.
-fn content_len_limit(req: &HttpRequest, limit_mb: u16) -> Result<(), ErrorResponse> {
+fn content_len_limit(req: &HttpRequest, limit_mb: u16) -> Result<(), Error> {
     match req.headers().get("Content-Length") {
-        None => Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Content-Length header missing",
-        )),
+        None => Err(Error::bad_request("Content-Length header missing")),
         Some(value) => match value.to_str().unwrap_or("0").parse::<u32>() {
             Ok(len) => {
                 if len > u32::from(limit_mb) * 1024 * 1024 {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        format!("Max size {limit_mb}MB"),
-                    ))
+                    Err(Error::bad_request(format!("Max size {limit_mb}MB")))
                 } else {
                     Ok(())
                 }
             }
             Err(err) => {
                 error!("Error decoding Content-Length header {:?}: {}", value, err);
-                Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "invalid Content-Length header",
-                ))
+                Err(Error::bad_request("invalid Content-Length header"))
             }
         },
     }

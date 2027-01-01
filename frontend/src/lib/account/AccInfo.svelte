@@ -8,7 +8,11 @@
     } from '#utils/helpers.ts';
     import Button from '#lib/button/Button.svelte';
     import Modal from '#lib/Modal.svelte';
-    import { PKCE_VERIFIER_UPSTREAM, TPL_IS_OTP_ENABLED } from '#utils/constants.ts';
+    import {
+        PKCE_VERIFIER_UPSTREAM,
+        TPL_IS_OTP_EMAIL_ENABLED,
+        TPL_IS_OTP_TIME_ENABLED,
+    } from '#utils/constants.ts';
     import { useI18n } from '#state/i18n.svelte.js';
     import type { UserResponse } from '#api/types/user.ts';
     import type { AuthProvidersTemplate } from '#api/templates/AuthProvider.ts';
@@ -46,7 +50,9 @@
 
     let isLoading = $state(false);
 
-    let isOtpEnabled = $state(false);
+    let isOtpEmailEnabled = $state(false);
+    let isOtpTimeEnabled = $state(false);
+    let isOtpEnabled = $derived(isOtpEmailEnabled || isOtpTimeEnabled);
     let hasOtp = $state(false);
 
     $effect(() => {
@@ -116,7 +122,8 @@
     }
 </script>
 
-<Template id={TPL_IS_OTP_ENABLED} bind:value={isOtpEnabled} />
+<Template id={TPL_IS_OTP_EMAIL_ENABLED} bind:value={isOtpEmailEnabled} />
+<Template id={TPL_IS_OTP_TIME_ENABLED} bind:value={isOtpTimeEnabled} />
 
 <div class="info-grid">
     <div class="row">

@@ -7,11 +7,11 @@ use hiqlite::macros::params;
 use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::deserialize;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::ops::Add;
 use tracing::warn;
 
-pub async fn migrate_dev_data() -> Result<(), ErrorResponse> {
+pub async fn migrate_dev_data() -> Result<(), Error> {
     warn!("Migrating DEV DATA - DO NOT USE IN PRODUCTION!");
 
     let sql = "SELECT * FROM jwks";

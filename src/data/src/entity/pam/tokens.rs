@@ -3,7 +3,7 @@ use crate::entity::pam::users::PamUser;
 use crate::entity::users::User;
 use cryptr::utils::secure_random_alnum;
 use jiff::Timestamp;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
 use std::ops::Add;
@@ -50,7 +50,7 @@ impl Debug for PamToken {
 //  the existing patch level for stress-free testing. The current Rauthy version is still in the
 //  patch-phase.
 impl PamToken {
-    pub async fn new(user: User, pam_user: PamUser) -> Result<Self, ErrorResponse> {
+    pub async fn new(user: User, pam_user: PamUser) -> Result<Self, Error> {
         let lifetime_secs = 300;
         // let lifetime_secs = 16 * 3600;
 
@@ -80,17 +80,14 @@ impl PamToken {
         Ok(slf)
     }
 
-    pub async fn find(id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: String) -> Result<Self, Error> {
         match DB::hql().get(Cache::PAM, id).await? {
             Some(slf) => Ok(slf),
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid PAM token",
-            )),
+            None => Err(Error::unauthorized("Invalid PAM token")),
         }
     }
 
-    pub async fn delete(self) -> Result<(), ErrorResponse> {
+    pub async fn delete(self) -> Result<(), Error> {
         DB::hql().delete(Cache::PAM, self.id).await?;
         Ok(())
     }

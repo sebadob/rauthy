@@ -258,15 +258,21 @@ export interface I18n {
         otp: {
             activationCode: string;
             active: string;
+            appCode: string;
             code: string;
+            copyUri: string;
             empty: string;
             inactive: string;
+            manualSecret: string;
             registerNew: string;
+            registerTime: string;
             resendOtp: string;
+            scanQrCode: string;
             sessionExpired: string;
             sessionExpiresIn: string;
             title: string;
             titleEmail: string;
+            titleTime: string;
         };
         passkeyName: string;
         passkeyNameErr: string;

@@ -8,7 +8,7 @@ use dashmap::DashMap;
 use futures::StreamExt;
 use rauthy_common::utils::{base64_url_no_pad_decode, base64_url_no_pad_encode, get_rand};
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::sync::LazyLock;
 
 /// The email of the mocked `getSession` response. The integration tests assert the user created
@@ -33,7 +33,7 @@ static AUTH_CODES: LazyLock<DashMap<String, String>> = LazyLock::new(DashMap::de
 static PAR_NONCES: LazyLock<DashMap<String, String>> = LazyLock::new(DashMap::default);
 
 /// Dev-only: the DID document of the test backend, served at the canonical did:web path.
-pub fn get_did_json() -> Result<HttpResponse, ErrorResponse> {
+pub fn get_did_json() -> Result<HttpResponse, Error> {
     let config = RauthyConfig::get();
     if !config.vars.dev.dev_mode {
         return Ok(HttpResponse::NotFound().finish());
@@ -55,7 +55,7 @@ pub fn get_did_json() -> Result<HttpResponse, ErrorResponse> {
 }
 
 /// Dev-only: the protected resource metadata of the test backend, served at its canonical path.
-pub fn get_oauth_protected_resource() -> Result<HttpResponse, ErrorResponse> {
+pub fn get_oauth_protected_resource() -> Result<HttpResponse, Error> {
     let config = RauthyConfig::get();
     if !config.vars.dev.dev_mode {
         return Ok(HttpResponse::NotFound().finish());
@@ -69,7 +69,7 @@ pub fn get_oauth_protected_resource() -> Result<HttpResponse, ErrorResponse> {
 
 /// Dev-only: the authorization server metadata of the test backend, served at its canonical path.
 /// All endpoints point back at this backend's own dev endpoints.
-pub fn get_oauth_authorization_server() -> Result<HttpResponse, ErrorResponse> {
+pub fn get_oauth_authorization_server() -> Result<HttpResponse, Error> {
     let config = RauthyConfig::get();
     if !config.vars.dev.dev_mode {
         return Ok(HttpResponse::NotFound().finish());
@@ -89,7 +89,7 @@ pub fn get_oauth_authorization_server() -> Result<HttpResponse, ErrorResponse> {
 }
 
 /// Dev-only: the mocked `com.atproto.server.getSession` response of the PDS.
-pub fn get_get_session() -> Result<HttpResponse, ErrorResponse> {
+pub fn get_get_session() -> Result<HttpResponse, Error> {
     let config = RauthyConfig::get();
     if !config.vars.dev.dev_mode {
         return Ok(HttpResponse::NotFound().finish());
@@ -107,7 +107,7 @@ pub fn get_get_session() -> Result<HttpResponse, ErrorResponse> {
 /// back to rauthy's provider callback with the pushed state and a freshly issued code.
 pub fn get_atproto_authorize(
     query: web::Query<AtprotoAuthorizeQuery>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let config = RauthyConfig::get();
     if !config.vars.dev.dev_mode {
         return Ok(HttpResponse::NotFound().finish());
@@ -115,10 +115,7 @@ pub fn get_atproto_authorize(
 
     let request_uri = query.into_inner().request_uri;
     let Some((_, entry)) = PAR_ENTRIES.remove(&request_uri) else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "unknown request_uri",
-        ));
+        return Err(Error::bad_request("unknown request_uri"));
     };
     let code = get_rand(16);
     AUTH_CODES.insert(code.clone(), entry.code_challenge);
@@ -141,7 +138,7 @@ pub async fn post_atproto_mock(
     typ: web::Path<String>,
     mut payload: web::Payload,
     headers: &HeaderMap,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let config = RauthyConfig::get();
     if !config.vars.dev.dev_mode {
         return Ok(HttpResponse::NotFound().finish());
@@ -157,8 +154,7 @@ pub async fn post_atproto_mock(
         "par" => {
             let params: ParParams = serde_urlencoded::from_bytes(bytes)?;
             if params.code_challenge_method != "S256" {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "only the S256 code challenge method is supported",
                 ));
             }
@@ -212,18 +208,12 @@ pub async fn post_atproto_mock(
             }
 
             let Some((_, code_challenge)) = AUTH_CODES.remove(&params.code) else {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "unknown code",
-                ));
+                return Err(Error::bad_request("unknown code"));
             };
             let challenge =
                 base64_url_no_pad_encode(rauthy_common::sha256!(params.code_verifier.as_bytes()));
             if challenge != code_challenge {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "invalid code_verifier",
-                ));
+                return Err(Error::bad_request("invalid code_verifier"));
             }
 
             let did = format!("did:web:{}", config.vars.server.pub_url.replace(':', "%3A"));

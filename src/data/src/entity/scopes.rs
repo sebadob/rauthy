@@ -8,9 +8,9 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::scopes::{ScopeRequest, ScopeResponse};
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_CLIENTS, IDX_SCOPES};
 use rauthy_common::is_hiqlite;
-use rauthy_common::utils::{csv_rename, new_store_id};
+use rauthy_common::utils::{csv_rename, new_store_id, non_empty};
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -33,7 +33,7 @@ pub struct Scope {
 
 // CRUD
 impl Scope {
-    pub async fn count() -> Result<i64, ErrorResponse> {
+    pub async fn count() -> Result<i64, Error> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM scopes");
         let count: i64 = if is_hiqlite() {
@@ -48,28 +48,25 @@ impl Scope {
         Ok(count)
     }
 
-    pub async fn clear_cache() -> Result<(), ErrorResponse> {
+    pub async fn clear_cache() -> Result<(), Error> {
         DB::cache_delete_delayed([(Cache::App, Some(Cow::from(IDX_SCOPES)))]).await?;
         Ok(())
     }
 
-    pub async fn create(scope_req: ScopeRequest) -> Result<Self, ErrorResponse> {
+    pub async fn create(mut scope_req: ScopeRequest) -> Result<Self, Error> {
+        scope_req.scope = non_empty(&scope_req.scope)?.to_string();
         // check for already existing scope
         let mut scopes = Scope::find_all().await?;
         for s in &scopes {
             if s.name == scope_req.scope {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "Scope already exists",
-                ));
+                return Err(Error::bad_request("Scope already exists"));
             }
         }
 
         if !Scope::is_custom(&scope_req.scope)
             && (scope_req.attr_include_access.is_some() || scope_req.attr_include_id.is_some())
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "OpenID default scopes cannot have custom mappings",
             ));
         }
@@ -134,13 +131,10 @@ VALUES ($1, $2, $3, $4, $5)"
         Ok(new_scope)
     }
 
-    pub async fn delete(id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete(id: &str) -> Result<(), Error> {
         let scope = Scope::find(id).await?;
         if scope.name == "openid" {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "The 'openid' scope cannot be deleted",
-            ));
+            return Err(Error::bad_request("The 'openid' scope cannot be deleted"));
         }
 
         let mut clients = Client::find_with_scope(&scope.name).await?;
@@ -204,7 +198,7 @@ VALUES ($1, $2, $3, $4, $5)"
         Ok(())
     }
 
-    pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: &str) -> Result<Self, Error> {
         let sql = sql_map!(Scope, "SELECT * FROM scopes WHERE id = $1");
         let res = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -215,7 +209,7 @@ VALUES ($1, $2, $3, $4, $5)"
         Ok(res)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let client = DB::hql();
         if let Some(slf) = client.get(Cache::App, IDX_SCOPES).await? {
             return Ok(slf);
@@ -235,7 +229,7 @@ VALUES ($1, $2, $3, $4, $5)"
         Ok(res)
     }
 
-    pub async fn find_with_mapping(attr_name: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_with_mapping(attr_name: &str) -> Result<Vec<Self>, Error> {
         Ok(Scope::find_all()
             .await?
             .into_iter()
@@ -251,20 +245,17 @@ VALUES ($1, $2, $3, $4, $5)"
             .collect::<Vec<_>>())
     }
 
-    pub async fn update(id: &str, scope_req: ScopeRequest) -> Result<Self, ErrorResponse> {
+    pub async fn update(id: &str, mut scope_req: ScopeRequest) -> Result<Self, Error> {
+        scope_req.scope = non_empty(&scope_req.scope)?.to_string();
         let scope = Scope::find(id).await?;
         if scope.name == "openid" {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "The 'openid' scope cannot be changed",
-            ));
+            return Err(Error::bad_request("The 'openid' scope cannot be changed"));
         }
 
         if !Scope::is_custom(&scope_req.scope)
             && (scope_req.attr_include_access.is_some() || scope_req.attr_include_id.is_some())
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "OpenID default scopes cannot have custom mappings",
             ));
         }
@@ -406,7 +397,7 @@ WHERE id = $5",
         attr_include_access: Option<String>,
         attr_include_id: Option<String>,
         txn: &deadpool_postgres::Transaction<'_>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         DB::pg_txn_append(
             txn,
             r"

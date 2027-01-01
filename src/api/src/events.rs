@@ -8,7 +8,7 @@ use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::events::event::Event;
 use rauthy_data::events::listener::EventRouterMsg;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use validator::Validate;
@@ -21,16 +21,16 @@ use validator::Validate;
     request_body = EventsRequest,
     responses(
         (status = 200, description = "Ok", body = [EventResponse]),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/events")]
 pub async fn post_events(
     principal: ReqPrincipal,
     Json(payload): Json<EventsRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     // group admins get a read-only view of events for user debugging
     principal.validate_api_key_or_group_admin(AccessGroup::Events, AccessRights::Read)?;
     payload.validate()?;
@@ -59,10 +59,10 @@ pub async fn post_events(
     params(EventsListenParams),
     responses(
         (status = 200, description = "Ok", body = [EventResponse]),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/events/stream")]
@@ -70,7 +70,7 @@ pub async fn sse_events(
     principal: ReqPrincipal,
     params: Query<EventsListenParams>,
     req: HttpRequest,
-) -> Result<impl Responder, ErrorResponse> {
+) -> Result<impl Responder, Error> {
     // group admins get a read-only event stream for user debugging
     principal.validate_api_key_or_group_admin(AccessGroup::Events, AccessRights::Read)?;
     params.validate()?;
@@ -99,10 +99,9 @@ pub async fn sse_events(
         })
         .await
     {
-        Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("Cannot register SSE client: {err:?}"),
-        ))
+        Err(Error::internal(format!(
+            "Cannot register SSE client: {err:?}"
+        )))
     } else {
         Ok(actix_sse::Sse::from_infallible_receiver(rx)
             .with_keep_alive(RauthyConfig::get().vars.server.see_keep_alive)
@@ -117,15 +116,15 @@ pub async fn sse_events(
     tag = "events",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/events/test")]
 pub async fn post_event_test(
     principal: ReqPrincipal,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Events, AccessRights::Create)?;
 
     Event::test(real_ip_from_req(&req)?).send().await?;

@@ -8,7 +8,7 @@ use rauthy_common::constants::{PWD_CSRF_HEADER, PWD_RESET_COOKIE};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{get_rand, real_ip_from_req};
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Display, Formatter};
 use std::ops::Add;
@@ -26,7 +26,7 @@ pub enum MagicLinkUsage {
 }
 
 impl TryFrom<&String> for MagicLinkUsage {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(value: &String) -> Result<Self, Self::Error> {
         Self::from_str(value.as_str())
@@ -34,7 +34,7 @@ impl TryFrom<&String> for MagicLinkUsage {
 }
 
 impl FromStr for MagicLinkUsage {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let (ty, v) = value.split_once('$').unwrap_or((value, ""));
@@ -55,8 +55,7 @@ impl FromStr for MagicLinkUsage {
                 }
             }
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "Invalid string for MagicLinkUsage parsing",
                 ));
             }
@@ -120,7 +119,7 @@ impl Debug for MagicLink {
 
 // CRUD
 impl MagicLink {
-    pub async fn find_expired_unused_count() -> Result<i64, ErrorResponse> {
+    pub async fn find_expired_unused_count() -> Result<i64, Error> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM magic_links WHERE exp <= $1 AND used = $2");
         let now = Timestamp::now().as_second();
@@ -139,7 +138,7 @@ impl MagicLink {
         Ok(count)
     }
 
-    pub async fn find_used_count() -> Result<i64, ErrorResponse> {
+    pub async fn find_used_count() -> Result<i64, Error> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM magic_links WHERE used = $1");
         let count: i64 = if is_hiqlite() {
@@ -161,7 +160,7 @@ impl MagicLink {
         user_id: String,
         lifetime: Duration,
         usage: MagicLinkUsage,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let id = get_rand(64);
         let exp = OffsetDateTime::now_utc().add(lifetime).unix_timestamp();
         let link = MagicLink {
@@ -212,7 +211,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         Ok(link)
     }
 
-    pub async fn delete_all_pwd_reset_for_user(user_id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete_all_pwd_reset_for_user(user_id: String) -> Result<(), Error> {
         let sql =
             sql!("DELETE FROM magic_links WHERE user_id = $1 AND usage LIKE 'password_reset%'");
         if is_hiqlite() {
@@ -224,7 +223,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         Ok(())
     }
 
-    pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: &str) -> Result<Self, Error> {
         let sql = sql_map!(MagicLink, "SELECT * FROM magic_links WHERE id = $1");
         let res = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -235,7 +234,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         Ok(res)
     }
 
-    pub async fn find_by_user(user_id: String) -> Result<MagicLink, ErrorResponse> {
+    pub async fn find_by_user(user_id: String) -> Result<MagicLink, Error> {
         let sql = sql_map!(MagicLink, "SELECT * FROM magic_links WHERE user_id = $1");
         let res = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(user_id)).await?
@@ -251,7 +250,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
     ///
     /// Note: This is currently only used in integration tests.
     #[cfg(debug_assertions)]
-    pub async fn find_pwd_reset_for_user(user_id: &str) -> Result<MagicLink, ErrorResponse> {
+    pub async fn find_pwd_reset_for_user(user_id: &str) -> Result<MagicLink, Error> {
         let sql = sql_map!(
             MagicLink,
             r"
@@ -269,7 +268,7 @@ LIMIT 1"
         Ok(res)
     }
 
-    pub async fn invalidate_all_email_change(user_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn invalidate_all_email_change(user_id: &str) -> Result<(), Error> {
         let sql =
             sql!("DELETE FROM magic_links WHERE user_id = $1 AND usage LIKE 'email_change$%'");
         if is_hiqlite() {
@@ -281,14 +280,17 @@ LIMIT 1"
         Ok(())
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
-        let sql = sql!("UPDATE magic_links SET cookie = $1, exp = $2, used = $3 WHERE id = $4");
+    pub async fn save(&self) -> Result<(), Error> {
+        // `used` is intentionally not updated here. It is only ever set by `claim`, which
+        // guards the update with `WHERE used = false` to stay atomic against concurrent claims.
+        // Writing a stale `used` value from this struct could resurrect an already claimed link.
+        let sql = sql!("UPDATE magic_links SET cookie = $1, exp = $2 WHERE id = $3");
         if is_hiqlite() {
             DB::hql()
-                .execute(sql, params!(&self.cookie, self.exp, self.used, &self.id))
+                .execute(sql, params!(&self.cookie, self.exp, &self.id))
                 .await?;
         } else {
-            DB::pg_execute(sql, &[&self.cookie, &self.exp, &self.used, &self.id]).await?;
+            DB::pg_execute(sql, &[&self.cookie, &self.exp, &self.id]).await?;
         }
 
         Ok(())
@@ -296,23 +298,36 @@ LIMIT 1"
 }
 
 impl MagicLink {
-    /// Sets the magic link as being expired and used.
-    pub async fn invalidate(&mut self) -> Result<(), ErrorResponse> {
-        self.exp = Timestamp::now().as_second() - 10;
-        self.used = true;
-        self.save().await
+    /// Atomically claims the magic link by marking it as used and expired.
+    pub async fn claim(&self) -> Result<(), Error> {
+        // The `used` guard makes the check-and-set a single statement, so two concurrent
+        // requests cannot both claim the same link. Parameters must appear in numerical order
+        // in the SQL: hiqlite binds `$N` parameters by position, and SQLite assigns positions
+        // by order of appearance, not by the number in the name.
+        let sql = sql!("UPDATE magic_links SET used = $1, exp = $2 WHERE id = $3 AND used = $4");
+        // pre-date the exp as additional defense in-depth
+        let exp = Timestamp::now().as_second() - 2;
+        let rows_affected = if is_hiqlite() {
+            DB::hql()
+                .execute(sql, params!(true, exp, &self.id, false))
+                .await?
+        } else {
+            DB::pg_execute(sql, &[&true, &exp, &self.id, &false]).await?
+        };
+
+        if rows_affected == 0 {
+            return Err(Error::bad_request(
+                "The requested link has been used already",
+            ));
+        }
+
+        Ok(())
     }
 
-    pub fn validate(
-        &self,
-        user_id: &str,
-        req: &HttpRequest,
-        with_csrf: bool,
-    ) -> Result<(), ErrorResponse> {
+    pub fn validate(&self, user_id: &str, req: &HttpRequest, with_csrf: bool) -> Result<(), Error> {
         // binding cookie
         if let Some(cookie_slf) = &self.cookie {
-            let err = ErrorResponse::new(
-                ErrorResponseType::Forbidden,
+            let err = Error::forbidden(
                 "The requested password reset link is already tied to another session",
             );
 
@@ -353,42 +368,29 @@ impl MagicLink {
         if with_csrf {
             match req.headers().get(PWD_CSRF_HEADER) {
                 None => {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Unauthorized,
-                        "CSRF Token is missing",
-                    ));
+                    return Err(Error::unauthorized("CSRF Token is missing"));
                 }
                 Some(token) => {
                     if !constant_time_eq::constant_time_eq(
                         self.csrf_token.as_bytes(),
                         token.to_str().unwrap_or("").as_bytes(),
                     ) {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::Unauthorized,
-                            "Invalid CSRF Token",
-                        ));
+                        return Err(Error::unauthorized("Invalid CSRF Token"));
                     }
                 }
             }
         }
 
         if self.user_id != user_id {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid User ID",
-            ));
+            return Err(Error::bad_request("Invalid User ID"));
         }
 
         if self.exp < OffsetDateTime::now_utc().unix_timestamp() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "This link has expired already",
-            ));
+            return Err(Error::bad_request("This link has expired already"));
         }
 
         if self.used {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "The requested link has been used already",
             ));
         }

@@ -3,7 +3,7 @@ use crate::entity::sessions::{Session, SessionState};
 use crate::rauthy_config::RauthyConfig;
 use actix_web::{HttpRequest, web};
 use rauthy_common::constants::{RAUTHY_ADMIN_GROUP_PREFIX, RAUTHY_ADMIN_ROLE};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use std::collections::BTreeSet;
 use tracing::trace;
 
@@ -33,31 +33,23 @@ enum GroupAdminAccess {
 
 impl Principal {
     #[inline(always)]
-    pub fn from_req(
-        principal: web::ReqData<Option<Principal>>,
-    ) -> Result<Principal, ErrorResponse> {
-        principal.into_inner().ok_or_else(|| {
-            ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Only allowed as a logged in user",
-            )
-        })
+    pub fn from_req(principal: web::ReqData<Option<Principal>>) -> Result<Principal, Error> {
+        principal
+            .into_inner()
+            .ok_or_else(|| Error::unauthorized("Only allowed as a logged in user"))
     }
 
     #[inline(always)]
-    pub fn get_session(&self) -> Result<&Session, ErrorResponse> {
+    pub fn get_session(&self) -> Result<&Session, Error> {
         if let Some(s) = &self.session {
             Ok(s)
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "No valid session",
-            ))
+            Err(Error::unauthorized("No valid session"))
         }
     }
 
     #[inline(always)]
-    pub fn get_session_csrf_token(&self) -> Result<&str, ErrorResponse> {
+    pub fn get_session_csrf_token(&self) -> Result<&str, Error> {
         Ok(self.get_session()?.csrf_token.as_str())
     }
 
@@ -162,19 +154,15 @@ impl Principal {
     /// looks at no target user, so it is a cheap gate to run before fetching anything from
     /// the database.
     #[inline]
-    pub fn validate_group_admin_session(&self) -> Result<(), ErrorResponse> {
+    pub fn validate_group_admin_session(&self) -> Result<(), Error> {
         self.validate_session_auth()?;
 
         if !self.is_group_admin() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Group admin access only",
-            ));
+            return Err(Error::forbidden("Group admin access only"));
         }
 
         if RauthyConfig::get().vars.mfa.admin_force_mfa && !self.has_mfa_active() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::MfaRequired,
+            return Err(Error::mfa_required(
                 "Admin access only allowed with MFA active",
             ));
         }
@@ -193,7 +181,7 @@ impl Principal {
         &self,
         access_group: AccessGroup,
         access_rights: AccessRights,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         // most Admin UI requests are a full admin session, so check that first
         if self.is_admin() {
             return self.validate_admin_session();
@@ -217,7 +205,7 @@ impl Principal {
         &self,
         target_roles: R,
         target_groups: G,
-    ) -> Result<(), ErrorResponse>
+    ) -> Result<(), Error>
     where
         R: IntoIterator<Item = &'a str>,
         G: IntoIterator<Item = &'a str>,
@@ -227,14 +215,12 @@ impl Principal {
         }
         match self.group_admin_access(target_roles, target_groups) {
             GroupAdminAccess::Allowed => Ok(()),
-            GroupAdminAccess::TargetIsAdmin => Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "You cannot manage another Admin user",
-            )),
-            GroupAdminAccess::NotInManagedGroup => Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "You are not allowed to manage this user",
-            )),
+            GroupAdminAccess::TargetIsAdmin => {
+                Err(Error::forbidden("You cannot manage another Admin user"))
+            }
+            GroupAdminAccess::NotInManagedGroup => {
+                Err(Error::forbidden("You are not allowed to manage this user"))
+            }
         }
     }
 
@@ -249,7 +235,7 @@ impl Principal {
         &self,
         target_roles: R,
         target_groups: G,
-    ) -> Result<(), ErrorResponse>
+    ) -> Result<(), Error>
     where
         R: IntoIterator<Item = &'a str>,
         G: IntoIterator<Item = &'a str>,
@@ -259,12 +245,10 @@ impl Principal {
         }
         match self.group_admin_access(target_roles, target_groups) {
             GroupAdminAccess::Allowed => Ok(()),
-            GroupAdminAccess::TargetIsAdmin => Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "You cannot manage another Admin user",
-            )),
-            GroupAdminAccess::NotInManagedGroup => Err(ErrorResponse::new(
-                ErrorResponseType::PreconditionRequired,
+            GroupAdminAccess::TargetIsAdmin => {
+                Err(Error::forbidden("You cannot manage another Admin user"))
+            }
+            GroupAdminAccess::NotInManagedGroup => Err(Error::precondition_required(
                 "You can manage this user once it is a member of one of your groups",
             )),
         }
@@ -283,7 +267,7 @@ impl Principal {
         current_groups: CG,
         new_roles: &[String],
         new_groups: &[String],
-    ) -> Result<(), ErrorResponse>
+    ) -> Result<(), Error>
     where
         CR: IntoIterator<Item = &'a str>,
         CG: IntoIterator<Item = &'a str>,
@@ -306,14 +290,10 @@ impl Principal {
             new_roles.iter().map(String::as_str),
             new_groups.iter().map(String::as_str),
         ) {
-            GroupAdminAccess::TargetIsAdmin => Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "You cannot manage another Admin user",
-            )),
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "You are not allowed to manage this user",
-            )),
+            GroupAdminAccess::TargetIsAdmin => {
+                Err(Error::forbidden("You cannot manage another Admin user"))
+            }
+            _ => Err(Error::forbidden("You are not allowed to manage this user")),
         }
     }
 
@@ -369,7 +349,7 @@ impl Principal {
         current_groups: CG,
         new_roles: &[String],
         new_groups: &[String],
-    ) -> Result<(), ErrorResponse>
+    ) -> Result<(), Error>
     where
         CR: IntoIterator<Item = &'a str>,
         CG: IntoIterator<Item = &'a str>,
@@ -388,10 +368,7 @@ impl Principal {
             .map(String::as_str)
             .collect();
         if current_roles != new_roles {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Group admins cannot modify user roles",
-            ));
+            return Err(Error::forbidden("Group admins cannot modify user roles"));
         }
 
         let current_groups: BTreeSet<&str> = current_groups
@@ -405,8 +382,7 @@ impl Principal {
             .collect();
         for changed in current_groups.symmetric_difference(&new_groups) {
             if !self.group_admin_matches(changed) {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
+                return Err(Error::forbidden(
                     "Group admins can only change memberships of groups they manage",
                 ));
             }
@@ -424,16 +400,13 @@ impl Principal {
         &self,
         new_roles: &[String],
         new_groups: Option<&[String]>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if self.api_key.is_some() || self.is_admin() {
             return Ok(());
         }
 
         if new_roles.iter().any(|r| !r.is_empty()) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Group admins cannot assign roles",
-            ));
+            return Err(Error::forbidden("Group admins cannot assign roles"));
         }
 
         // the new user must be placed into at least one group, so it stays in scope
@@ -444,15 +417,13 @@ impl Principal {
                 .collect()
         });
         if groups.is_empty() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
+            return Err(Error::forbidden(
                 "Group admins must assign the new user to a group they manage",
             ));
         }
         for g in groups {
             if !self.group_admin_matches(g) {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
+                return Err(Error::forbidden(
                     "Group admins can only assign groups they manage",
                 ));
             }
@@ -461,12 +432,9 @@ impl Principal {
     }
 
     #[inline(always)]
-    pub fn is_user(&self, id: &str) -> Result<(), ErrorResponse> {
+    pub fn is_user(&self, id: &str) -> Result<(), Error> {
         if self.user_id() != Ok(id) {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "You are not allowed to modify this user",
-            ))
+            Err(Error::forbidden("You are not allowed to modify this user"))
         } else {
             Ok(())
         }
@@ -480,13 +448,11 @@ impl Principal {
     /// Returns the `user_id` linked to this session. Will `Err` if this principal does not
     /// have a valid session.
     #[inline(always)]
-    pub fn user_id(&self) -> Result<&str, ErrorResponse> {
+    pub fn user_id(&self) -> Result<&str, Error> {
         self.session
             .as_ref()
             .and_then(|s| s.user_id.as_deref())
-            .ok_or_else(|| {
-                ErrorResponse::new(ErrorResponseType::Forbidden, "No session for principal")
-            })
+            .ok_or_else(|| Error::forbidden("No session for principal"))
     }
 
     #[inline(always)]
@@ -494,57 +460,44 @@ impl Principal {
         &self,
         access_group: AccessGroup,
         access_rights: AccessRights,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if let Some(api_key) = &self.api_key {
             match api_key.validate_access(&access_group, &access_rights) {
                 Ok(()) => Ok(()),
-                Err(_) => Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    format!(
-                        "Bad permissions for given ApiKey. Needed: {access_group:?} / \
+                Err(_) => Err(Error::forbidden(format!(
+                    "Bad permissions for given ApiKey. Needed: {access_group:?} / \
                         {access_rights:?}"
-                    ),
-                )),
+                ))),
             }
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "No API Key found",
-            ))
+            Err(Error::unauthorized("No API Key found"))
         }
     }
 
     /// Validates the Principal's session that it is authenticated and either an admin session, or
     /// that the given `id` belongs to the user of this session.
     #[inline(always)]
-    pub fn validate_admin_or_user(&self, id: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_admin_or_user(&self, id: &str) -> Result<(), Error> {
         self.validate_session_auth()?;
 
         if self.is_admin() || self.user_id() == Ok(id) {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "You are not allowed to modify this user",
-            ))
+            Err(Error::forbidden("You are not allowed to modify this user"))
         }
     }
 
     /// Validates the Principal's session to only allow authorized Rauthy admin access.
     #[inline(always)]
-    pub fn validate_admin_session(&self) -> Result<(), ErrorResponse> {
+    pub fn validate_admin_session(&self) -> Result<(), Error> {
         self.validate_session_auth()?;
 
         if !self.is_admin() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Rauthy admin access only",
-            ));
+            return Err(Error::forbidden("Rauthy admin access only"));
         }
 
         if RauthyConfig::get().vars.mfa.admin_force_mfa && !self.has_mfa_active() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::MfaRequired,
+            return Err(Error::mfa_required(
                 "Rauthy admin access only allowed with MFA active",
             ));
         }
@@ -560,7 +513,7 @@ impl Principal {
         &self,
         access_group: AccessGroup,
         access_rights: AccessRights,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         match self.validate_api_key(access_group, access_rights) {
             Ok(()) => Ok(()),
 
@@ -580,77 +533,59 @@ impl Principal {
     /// Validates the principal, that it is either an admin or the user matches the
     /// given `user_id`
     #[inline(always)]
-    pub fn validate_user_or_admin(&self, user_id: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_user_or_admin(&self, user_id: &str) -> Result<(), Error> {
         let session = self.validate_session_auth()?;
         if !self.is_admin() && session.user_id.as_deref() != Some(user_id) {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Access is forbidden with this user",
-            ))
+            Err(Error::forbidden("Access is forbidden with this user"))
         } else {
             Ok(())
         }
     }
 
     /// Validates the given user_id against this Principal.
-    pub fn validate_user_session(&self, user_id: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_user_session(&self, user_id: &str) -> Result<(), Error> {
         let session = self.validate_session_auth()?;
         if session.user_id.as_deref() == Some(user_id) {
             Ok(())
         } else {
             trace!("Validating the session failed - was not in auth state");
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Invalid user ID",
-            ))
+            Err(Error::forbidden("Invalid user ID"))
         }
     }
 
     #[inline(always)]
-    pub fn validate_session_auth(&self) -> Result<&Session, ErrorResponse> {
+    pub fn validate_session_auth(&self) -> Result<&Session, Error> {
         if let Some(session) = &self.session {
             if session.state()? == SessionState::Auth {
                 Ok(session)
             } else {
                 trace!("Validating the session failed - was not in auth state");
-                Err(ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
-                    "Unauthorized Session",
-                ))
+                Err(Error::unauthorized("Unauthorized Session"))
             }
         } else {
             trace!("Validating the session failed - no session found");
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "No valid session",
-            ))
+            Err(Error::unauthorized("No valid session"))
         }
     }
 
     #[inline(always)]
-    pub fn validate_session_auth_or_init(&self) -> Result<(), ErrorResponse> {
+    pub fn validate_session_auth_or_init(&self) -> Result<(), Error> {
         if let Some(session) = &self.session {
             let state = session.state()?;
             if state == SessionState::Auth || state == SessionState::Init {
                 Ok(())
             } else {
                 trace!("Validating the session failed - was not in init or auth state");
-                Err(ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
-                    "Unauthorized Session",
-                ))
+                Err(Error::unauthorized("Unauthorized Session"))
             }
         } else {
             trace!("Validating the session failed - no session found");
-            Err(ErrorResponse::new(
-                ErrorResponseType::NoSession,
-                "No valid session",
-            ))
+            Err(Error::no_session("No valid session"))
         }
     }
 
     #[inline(always)]
-    pub fn validate_session_csrf_exception(&self, req: &HttpRequest) -> Result<(), ErrorResponse> {
+    pub fn validate_session_csrf_exception(&self, req: &HttpRequest) -> Result<(), Error> {
         let s = self.get_session()?;
         s.validate_csrf(req)?;
         Ok(())

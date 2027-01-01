@@ -5,7 +5,7 @@ use crate::http_client::{GuardedFetcher, consent_fetcher};
 use crate::rauthy_config::{RauthyConfig, VarsConsent};
 use rauthy_common::language::Language;
 use rauthy_common::validation::{validate_consent_source_url, validate_https_url};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -113,7 +113,7 @@ impl ConsentDocs {
         client: &Client,
         resource: Option<&str>,
         lang: Language,
-    ) -> Result<Option<Self>, ErrorResponse> {
+    ) -> Result<Option<Self>, Error> {
         Self::find_with(
             client,
             resource,
@@ -131,9 +131,9 @@ impl ConsentDocs {
         lang: Language,
         vars: &'static VarsConsent,
         find_remote: F,
-    ) -> Result<Option<Self>, ErrorResponse>
+    ) -> Result<Option<Self>, Error>
     where
-        F: AsyncFn(&Url, Language) -> Result<RemoteConsent, ErrorResponse>,
+        F: AsyncFn(&Url, Language) -> Result<RemoteConsent, Error>,
     {
         let Some(source) = client.consent_source_with(resource, vars) else {
             return Ok(None);
@@ -384,7 +384,7 @@ impl RemoteConsent {
     /// Cached [`Self::fetch`] via the consent source fetcher. A failed fetch is cached as
     /// well, for at most [`REMOTE_CONSENT_NEGATIVE_TTL`]. Concurrent lookups of the same
     /// uncached document share one fetch.
-    async fn find(url: &Url, lang: Language) -> Result<Self, ErrorResponse> {
+    async fn find(url: &Url, lang: Language) -> Result<Self, Error> {
         Self::find_with(
             &HqlConsentCache,
             &IN_FLIGHT,
@@ -404,11 +404,11 @@ impl RemoteConsent {
         lang: Language,
         ttl: Duration,
         fetch: F,
-    ) -> Result<Self, ErrorResponse>
+    ) -> Result<Self, Error>
     where
         C: ConsentCache,
         F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<Self, ErrorResponse>>,
+        Fut: Future<Output = Result<Self, Error>>,
     {
         let idx = Self::cache_idx(url, lang);
         if let Some(res) = Self::cached(cache, &idx, url).await {
@@ -447,11 +447,10 @@ impl RemoteConsent {
         cache: &C,
         idx: &str,
         url: &Url,
-    ) -> Option<Result<Self, ErrorResponse>> {
+    ) -> Option<Result<Self, Error>> {
         match cache.get(idx).await {
             Ok(Some(Some(slf))) => Some(Ok(slf)),
-            Ok(Some(None)) => Some(Err(ErrorResponse::new(
-                ErrorResponseType::Connection,
+            Ok(Some(None)) => Some(Err(Error::connection(
                 "consent source recently unavailable",
             ))),
             Ok(None) => None,
@@ -467,7 +466,7 @@ impl RemoteConsent {
         cache: &C,
         idx: &str,
         url: &Url,
-        res: &Result<Self, ErrorResponse>,
+        res: &Result<Self, Error>,
         ttl: Duration,
     ) {
         let Some((value, ttl)) = cache_value(res, ttl) else {
@@ -482,11 +481,7 @@ impl RemoteConsent {
         }
     }
 
-    async fn fetch(
-        fetcher: &GuardedFetcher,
-        url: &Url,
-        lang: Language,
-    ) -> Result<Self, ErrorResponse> {
+    async fn fetch(fetcher: &GuardedFetcher, url: &Url, lang: Language) -> Result<Self, Error> {
         let mut url = url.clone();
         url.query_pairs_mut().append_pair("lang", lang.as_bcp47());
 
@@ -494,20 +489,13 @@ impl RemoteConsent {
         Self::parse(&bytes)
     }
 
-    fn parse(bytes: &[u8]) -> Result<Self, ErrorResponse> {
-        let slf = serde_json::from_slice::<Self>(bytes).map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("invalid consent document: {err}"),
-            )
-        })?;
+    fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        let slf = serde_json::from_slice::<Self>(bytes)
+            .map_err(|err| Error::bad_request(format!("invalid consent document: {err}")))?;
 
         if let Some(url) = &slf.terms_url {
             validate_https_url(url).map_err(|err| {
-                ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("invalid consent document `terms_url`: {err}"),
-                )
+                Error::bad_request(format!("invalid consent document `terms_url`: {err}"))
             })?;
         }
 
@@ -518,7 +506,7 @@ impl RemoteConsent {
 /// The cache value and TTL for the result of a fetch. `None` for the local back pressure of
 /// the fetcher, which says nothing about the source.
 fn cache_value(
-    res: &Result<RemoteConsent, ErrorResponse>,
+    res: &Result<RemoteConsent, Error>,
     ttl: Duration,
 ) -> Option<(Option<&RemoteConsent>, Duration)> {
     match res {
@@ -538,21 +526,21 @@ fn keeps_cached<E>(reread: &Result<Option<Option<RemoteConsent>>, E>) -> bool {
 /// Cache of [`RemoteConsent::find`]. A value is the document, or `None` for a recently
 /// unavailable source.
 trait ConsentCache {
-    async fn get(&self, idx: &str) -> Result<Option<Option<RemoteConsent>>, ErrorResponse>;
+    async fn get(&self, idx: &str) -> Result<Option<Option<RemoteConsent>>, Error>;
 
     async fn put(
         &self,
         idx: &str,
         value: Option<&RemoteConsent>,
         ttl: Duration,
-    ) -> Result<(), ErrorResponse>;
+    ) -> Result<(), Error>;
 }
 
 /// [`ConsentCache`] in [`Cache::ConsentContent`].
 struct HqlConsentCache;
 
 impl ConsentCache for HqlConsentCache {
-    async fn get(&self, idx: &str) -> Result<Option<Option<RemoteConsent>>, ErrorResponse> {
+    async fn get(&self, idx: &str) -> Result<Option<Option<RemoteConsent>>, Error> {
         Ok(DB::hql().get(Cache::ConsentContent, idx).await?)
     }
 
@@ -561,7 +549,7 @@ impl ConsentCache for HqlConsentCache {
         idx: &str,
         value: Option<&RemoteConsent>,
         ttl: Duration,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         DB::hql()
             .put(
                 Cache::ConsentContent,
@@ -576,7 +564,7 @@ impl ConsentCache for HqlConsentCache {
 }
 
 /// A lookup result shared by concurrent lookups of the same document.
-type SharedResult = OnceCell<Result<RemoteConsent, ErrorResponse>>;
+type SharedResult = OnceCell<Result<RemoteConsent, Error>>;
 type SharedLookup = Arc<SharedResult>;
 
 /// The remote lookups in flight, by cache key.
@@ -722,7 +710,7 @@ mod tests {
         find: F,
     ) -> Option<ConsentContent>
     where
-        F: AsyncFn(&Url, Language) -> Result<RemoteConsent, ErrorResponse>,
+        F: AsyncFn(&Url, Language) -> Result<RemoteConsent, Error>,
     {
         ConsentDocs::find_with(client, resource, lang, vars, find)
             .await
@@ -770,7 +758,6 @@ mod tests {
             ..Default::default()
         };
         let no_sources = vars(Vec::new());
-        let busy = || ErrorResponse::new(ErrorResponseType::ServiceUnavailable(1), "busy");
         for (lang, busy_lang) in [
             (Language::En, Language::En),
             (Language::De, Language::En),
@@ -778,7 +765,7 @@ mod tests {
         ] {
             let find = async |_: &Url, l: Language| {
                 if l == busy_lang {
-                    Err(busy())
+                    Err(Error::service_unavailable(1, "busy"))
                 } else {
                     RemoteConsent::parse(REMOTE.as_bytes())
                 }
@@ -791,9 +778,7 @@ mod tests {
             );
         }
 
-        let unavailable = async |_: &Url, _: Language| {
-            Err(ErrorResponse::new(ErrorResponseType::Connection, "down"))
-        };
+        let unavailable = async |_: &Url, _: Language| Err(Error::connection("down"));
         let docs = ConsentDocs::find_with(&client, None, Language::En, no_sources, unavailable)
             .await
             .unwrap()
@@ -1252,10 +1237,7 @@ mod tests {
             };
             match doc {
                 Some(doc) => RemoteConsent::parse(doc.as_bytes()),
-                None => Err(ErrorResponse::new(
-                    ErrorResponseType::Connection,
-                    "unavailable",
-                )),
+                None => Err(Error::connection("unavailable")),
             }
         };
         let content = resolve_with(
@@ -1484,13 +1466,10 @@ mod tests {
     impl ConsentCache for MemCache {
         // Only HqlConsentCache is async; this mock answers immediately.
         #[allow(clippy::unused_async_trait_impl)]
-        async fn get(&self, idx: &str) -> Result<Option<Option<RemoteConsent>>, ErrorResponse> {
+        async fn get(&self, idx: &str) -> Result<Option<Option<RemoteConsent>>, Error> {
             let n = self.reads.fetch_add(1, Ordering::SeqCst);
             if self.fail_reads_from.is_some_and(|from| n >= from) {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    "cache unavailable",
-                ));
+                return Err(Error::internal("cache unavailable"));
             }
             Ok(self.value(idx))
         }
@@ -1501,7 +1480,7 @@ mod tests {
             idx: &str,
             value: Option<&RemoteConsent>,
             _ttl: Duration,
-        ) -> Result<(), ErrorResponse> {
+        ) -> Result<(), Error> {
             self.puts.fetch_add(1, Ordering::SeqCst);
             self.insert(idx, value.cloned());
             Ok(())
@@ -1516,14 +1495,6 @@ mod tests {
         RemoteConsent::parse(REMOTE.as_bytes()).unwrap()
     }
 
-    fn unavailable() -> ErrorResponse {
-        ErrorResponse::new(ErrorResponseType::Connection, "unavailable")
-    }
-
-    fn too_many() -> ErrorResponse {
-        ErrorResponse::new(ErrorResponseType::ServiceUnavailable(0), "too many")
-    }
-
     #[test]
     fn cache_value_by_result() {
         assert_eq!(
@@ -1531,11 +1502,14 @@ mod tests {
             Some((Some(&remote_doc()), TTL))
         );
         assert_eq!(
-            cache_value(&Err(unavailable()), TTL),
+            cache_value(&Err(Error::connection("unavailable")), TTL),
             Some((None, negative_cache_ttl(TTL)))
         );
         // the fetcher's own back pressure says nothing about the source
-        assert_eq!(cache_value(&Err(too_many()), TTL), None);
+        assert_eq!(
+            cache_value(&Err(Error::service_unavailable(0, "too many")), TTL),
+            None
+        );
     }
 
     #[test]
@@ -1576,7 +1550,7 @@ mod tests {
             &url,
             Language::En,
             TTL,
-            || async { Err(unavailable()) },
+            || async { Err(Error::connection("unavailable")) },
         )
         .await;
         assert!(res.is_err());
@@ -1597,7 +1571,7 @@ mod tests {
             || async {
                 // another lookup caches the document while this fetch fails
                 cache.insert(&idx, Some(remote_doc()));
-                Err(unavailable())
+                Err(Error::connection("unavailable"))
             },
         )
         .await;
@@ -1679,7 +1653,7 @@ mod tests {
             TTL,
             || async {
                 cache.insert(&idx, Some(remote_doc()));
-                Err(too_many())
+                Err(Error::service_unavailable(0, "too many"))
             },
         )
         .await;
@@ -1693,7 +1667,7 @@ mod tests {
             &url,
             Language::En,
             TTL,
-            || async { Err(too_many()) },
+            || async { Err(Error::service_unavailable(0, "too many")) },
         )
         .await;
         assert!(matches!(

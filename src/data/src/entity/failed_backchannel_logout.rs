@@ -2,7 +2,7 @@ use crate::database::DB;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, FromRow, FromPgRow)]
@@ -16,7 +16,7 @@ pub struct FailedBackchannelLogout {
 }
 
 impl FailedBackchannelLogout {
-    pub async fn find_count_grouped_by_client() -> Result<Vec<(String, i64)>, ErrorResponse> {
+    pub async fn find_count_grouped_by_client() -> Result<Vec<(String, i64)>, Error> {
         let sql = sql!(
             "SELECT client_id, COUNT(*) AS count FROM failed_backchannel_logouts GROUP BY client_id"
         );
@@ -41,7 +41,7 @@ impl FailedBackchannelLogout {
         client_id: String,
         sub: Option<String>,
         sid: Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let sub = sub.unwrap_or_default();
         let sid = sid.unwrap_or_default();
 
@@ -62,7 +62,7 @@ DO UPDATE SET retry_count = f.retry_count + 1"
         Ok(())
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             FailedBackchannelLogout,
             "SELECT * FROM failed_backchannel_logouts"
@@ -76,7 +76,7 @@ DO UPDATE SET retry_count = f.retry_count + 1"
         Ok(res)
     }
 
-    pub async fn delete(self) -> Result<(), ErrorResponse> {
+    pub async fn delete(self) -> Result<(), Error> {
         let sql = sql!(
             r"
 DELETE FROM failed_backchannel_logouts
@@ -98,7 +98,7 @@ WHERE client_id = $1 AND sub = $2 AND sid = $3"
         client_id: String,
         sub: Option<String>,
         sid: Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let sub = sub.unwrap_or_default();
         let sid = sid.unwrap_or_default();
 
@@ -117,7 +117,7 @@ WHERE client_id = $1 AND sub = $2 AND sid = $3"
         Ok(())
     }
 
-    pub async fn delete_all_by_client(client_id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete_all_by_client(client_id: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM failed_backchannel_logouts WHERE client_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(client_id)).await?;

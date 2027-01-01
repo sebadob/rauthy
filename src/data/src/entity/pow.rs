@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
 use crate::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_metrics::POW_SOLVED;
 use spow::pow::Pow;
 use std::cmp::min;
@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 pub struct PowEntity;
 
 impl PowEntity {
-    pub async fn create() -> Result<Pow, ErrorResponse> {
+    pub async fn create() -> Result<Pow, Error> {
         let cfg = &RauthyConfig::get().vars;
         let difficulty = if cfg.dev.dev_mode {
             10
@@ -37,7 +37,7 @@ impl PowEntity {
     /// Checks re-usages of PoWs and prevents a future re-use. The challenge is
     /// consumed atomically: `get_remove` claims it in one raft entry, so two
     /// concurrent requests cannot both consume it.
-    pub async fn check_prevent_reuse(challenge: String) -> Result<(), ErrorResponse> {
+    pub async fn check_prevent_reuse(challenge: String) -> Result<(), Error> {
         let client = DB::hql();
 
         let claimed: Option<Pow> = client.get_remove(Cache::PoW, challenge).await?;
@@ -46,10 +46,7 @@ impl PowEntity {
                 POW_SOLVED.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             }
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "PoW not found",
-            )),
+            None => Err(Error::not_found("PoW not found")),
         }
     }
 }

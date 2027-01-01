@@ -14,11 +14,11 @@ use rauthy_api_types::users::UserValuesRequest;
 use rauthy_common::is_hiqlite;
 use rauthy_common::password_hasher::hash_password;
 use rauthy_common::utils::new_store_id;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tracing::info;
 use zeroize::Zeroize;
 
-pub async fn bootstrap() -> Result<(), ErrorResponse> {
+pub async fn bootstrap() -> Result<(), Error> {
     let users = bootstrap_data!(User, "users");
     let len = users.len();
 

@@ -2,13 +2,11 @@ use crate::database::DB;
 use crate::entity::db_version::DbVersion;
 use hiqlite::macros::params;
 use rauthy_common::is_hiqlite;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use semver::Version;
 
 #[allow(clippy::unused_async)]
-pub async fn apply_temp_migrations(
-    previous_db_version: Option<Version>,
-) -> Result<(), ErrorResponse> {
+pub async fn apply_temp_migrations(previous_db_version: Option<Version>) -> Result<(), Error> {
     let app_version = DbVersion::app_version();
     if let Some(prev) = previous_db_version
         && prev.major == app_version.major

@@ -13,7 +13,7 @@ use rauthy_api_types::users::UserConsentResponse;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
@@ -63,7 +63,7 @@ impl UserConsent {
         user_id: &str,
         client_id: &str,
         resource: Option<&str>,
-    ) -> Result<Option<Self>, ErrorResponse> {
+    ) -> Result<Option<Self>, Error> {
         let resource = resource_key(resource);
         let slf = if is_hiqlite() {
             DB::hql()
@@ -75,10 +75,7 @@ impl UserConsent {
         Ok(slf)
     }
 
-    pub async fn find_for_user(
-        user_id: &str,
-        resource: Option<&str>,
-    ) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_for_user(user_id: &str, resource: Option<&str>) -> Result<Vec<Self>, Error> {
         let res = if let Some(resource) = resource {
             if is_hiqlite() {
                 DB::hql()
@@ -109,7 +106,7 @@ impl UserConsent {
         user_id: &str,
         client_id: &str,
         resource: Option<&str>,
-    ) -> Result<ConsentRevoked, ErrorResponse> {
+    ) -> Result<ConsentRevoked, Error> {
         let resource = resource_key(resource);
         let drop_legacy = RauthyConfig::get().vars.consent.enable;
         if is_hiqlite() {
@@ -154,7 +151,7 @@ async fn pg_revoke(
     user_id: &str,
     client_id: &str,
     resource: &str,
-) -> Result<ConsentRevoked, ErrorResponse> {
+) -> Result<ConsentRevoked, Error> {
     let txn = cl
         .build_transaction()
         .isolation_level(IsolationLevel::ReadCommitted)
@@ -280,7 +277,7 @@ impl PgRevoke {
         user_id: &str,
         client_id: &str,
         resource: &str,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let rows = match step {
             PgRevokeStep::Consent => {
                 self.consent_rows +=
@@ -345,7 +342,7 @@ RETURNING access_token_jti",
     async fn revoke_access_tokens(
         &self,
         txn: &deadpool_postgres::Transaction<'_>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !self.jtis.is_empty() {
             DB::pg_txn_append(txn, SQL_PG_IT_REVOKE_JTIS, &[&self.jtis]).await?;
         }
@@ -478,7 +475,7 @@ impl PendingConsent {
         &self,
         user: &User,
         req: &HttpRequest,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if Url::from_str(&self.client_id).is_ok() {
             return self.upsert(user, req).await;
         }
@@ -487,7 +484,7 @@ impl PendingConsent {
                 self.upsert(user, req).await
             }
             Ok(_)
-            | Err(ErrorResponse {
+            | Err(Error {
                 error: ErrorResponseType::NotFound,
                 ..
             }) => {
@@ -503,7 +500,7 @@ impl PendingConsent {
 
     /// Inserts or replaces the user's grant with the IP and `User-Agent` of `req`, and sends the
     /// `ConsentGranted` event. A failed event is logged, the grant is written.
-    pub async fn upsert(&self, user: &User, req: &HttpRequest) -> Result<(), ErrorResponse> {
+    pub async fn upsert(&self, user: &User, req: &HttpRequest) -> Result<(), Error> {
         let resource = resource_key(self.resource.as_deref());
         let scopes = self.scopes.join(",");
         let now = Timestamp::now().as_second();
@@ -1170,7 +1167,7 @@ VALUES ('u1', 'c1', '', 'openid', 'hash', 1, 1, '127.0.0.1');
 
     /// `RefreshToken::discard` on `cl`: the row deleted and its access token revoked in one
     /// transaction
-    async fn pg_discard(cl: &mut deadpool_postgres::Object, id: &str) -> Result<(), ErrorResponse> {
+    async fn pg_discard(cl: &mut deadpool_postgres::Object, id: &str) -> Result<(), Error> {
         pg_discard_txn(cl, SQL_RT_DISCARD_PG_DELETE, id).await
     }
 
@@ -1286,10 +1283,7 @@ VALUES ('rtd_new', 'd1', 'u1', 1, 2, 'j_new')";
             if rows > 0 {
                 Ok(())
             } else {
-                Err(ErrorResponse::new(
-                    rauthy_error::ErrorResponseType::NotFound,
-                    "Invalid Refresh Token",
-                ))
+                Err(Error::not_found("Invalid Refresh Token"))
             }
         };
         let res = finish_rotation_with(delete_checked, || async {
@@ -1399,10 +1393,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_block', 'u1', 2), ('j_r
             if rows > 0 {
                 Ok(())
             } else {
-                Err(ErrorResponse::new(
-                    rauthy_error::ErrorResponseType::NotFound,
-                    "Invalid Refresh Token",
-                ))
+                Err(Error::not_found("Invalid Refresh Token"))
             }
         };
         let _ = finish_rotation_with(delete_checked, || pg_discard(&mut refresher, "rt_new")).await;
@@ -1567,7 +1558,7 @@ VALUES ('u1', 'c1', '', 'openid', 'h', 1, 1, '127.0.0.1'),
             txn: &deadpool_postgres::Transaction<'_>,
             range: std::ops::Range<usize>,
             state: &mut PgSideState,
-        ) -> Result<(), ErrorResponse> {
+        ) -> Result<(), Error> {
             for i in range {
                 match self {
                     Self::Revoke => {
@@ -1674,11 +1665,11 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
                 .await?;
             let mut revoke = PgSideState::default();
             second.run(&txn, 0..second.len(), &mut revoke).await?;
-            txn.commit().await.map_err(ErrorResponse::from)
+            txn.commit().await.map_err(Error::from)
         });
         pg_wait_blocked_or_done(&monitor, pid, &task).await;
         let res_first = match first.run(&txn, split..first.len(), &mut revoke).await {
-            Ok(()) => txn.commit().await.map_err(ErrorResponse::from),
+            Ok(()) => txn.commit().await.map_err(Error::from),
             Err(err) => Err(err),
         };
         let res_second = task.await.unwrap();
@@ -1727,7 +1718,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
         txn: &deadpool_postgres::Transaction<'_>,
         range: std::ops::Range<usize>,
         jtis: &mut PgDeletedJtis,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let stmts = pg_delete_statements();
         for i in range {
             match stmts.get(i) {
@@ -1814,7 +1805,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
             });
             pg_wait_blocked_or_done(&monitor, pid, &revoke).await;
             let res = match pg_client_delete(&txn, split..delete_len, &mut jtis).await {
-                Ok(()) => txn.commit().await.map_err(ErrorResponse::from),
+                Ok(()) => txn.commit().await.map_err(Error::from),
                 Err(err) => Err(err),
             };
             (res, revoke.await.unwrap())
@@ -1828,7 +1819,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
                 let txn = second.transaction().await?;
                 let mut jtis = PgDeletedJtis::default();
                 pg_client_delete(&txn, 0..delete_len, &mut jtis).await?;
-                txn.commit().await.map_err(ErrorResponse::from)
+                txn.commit().await.map_err(Error::from)
             });
             pg_wait_blocked_or_done(&monitor, pid, &delete).await;
             let mut res = Ok(());
@@ -1840,7 +1831,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
             }
             if res.is_ok() {
                 res = match revoke.revoke_access_tokens(&txn).await {
-                    Ok(()) => txn.commit().await.map_err(ErrorResponse::from),
+                    Ok(()) => txn.commit().await.map_err(Error::from),
                     Err(err) => Err(err),
                 };
             }
@@ -1893,7 +1884,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
         token: RaceToken,
         range: std::ops::Range<usize>,
         discard: &mut PgDiscard,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let (sql, id) = match token {
             RaceToken::RefreshToken(id) => (SQL_RT_DISCARD_PG_DELETE, id),
             RaceToken::DeviceToken(id) => (SQL_RTD_DISCARD_PG_DELETE, id),
@@ -1977,7 +1968,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
                     .run(&txn, 0..PgTxnSide::Revoke.len(), &mut revoke)
                     .await?;
             }
-            txn.commit().await.map_err(ErrorResponse::from)
+            txn.commit().await.map_err(Error::from)
         });
         pg_wait_blocked_or_done(&monitor, pid, &task).await;
         let res = if discard_first {
@@ -1988,7 +1979,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
                 .await
         };
         let res_first = match res {
-            Ok(()) => txn.commit().await.map_err(ErrorResponse::from),
+            Ok(()) => txn.commit().await.map_err(Error::from),
             Err(err) => Err(err),
         };
         let res_second = task.await.unwrap();
@@ -2107,7 +2098,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
                 let mut discard = PgDiscard::default();
                 pg_discard_run(&txn, token, 0..PG_DISCARD_LEN, &mut discard).await?;
             }
-            txn.commit().await.map_err(ErrorResponse::from)
+            txn.commit().await.map_err(Error::from)
         });
         pg_wait_blocked_or_done(&monitor, pid, &task).await;
         let res = if discard_first {
@@ -2116,7 +2107,7 @@ INSERT INTO issued_tokens (jti, user_id, exp) VALUES ('j_c1', 'u1', 2);
             side.run(&txn, split..side.len(), &mut state).await
         };
         let res_first = match res {
-            Ok(()) => txn.commit().await.map_err(ErrorResponse::from),
+            Ok(()) => txn.commit().await.map_err(Error::from),
             Err(err) => Err(err),
         };
         let res_second = task.await.unwrap();
@@ -2315,7 +2306,7 @@ VALUES ('rt_r', 'u1', 1, 2, 'j_r', 'c1')"
             if delete.deleted.is_some() {
                 txn.commit().await?;
             }
-            Ok::<_, ErrorResponse>(delete.deleted)
+            Ok::<_, Error>(delete.deleted)
         });
         pg_wait_blocked_or_done(&monitor, pid, &task).await;
         for step in &PG_DELETE_STEPS[split..] {

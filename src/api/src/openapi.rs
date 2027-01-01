@@ -30,7 +30,7 @@ use rauthy_data::rauthy_config::{
     RauthyConfig, UserValueConfigValue, VarsUserPreferredUsername, VarsUserValuesConfig,
 };
 use rauthy_data::{ListenScheme, entity};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_service::token_set;
 use utoipa::openapi::{ExternalDocs, Server};
 use utoipa::{OpenApi, openapi};
@@ -314,7 +314,7 @@ use utoipa::{OpenApi, openapi};
 
             rauthy_jwt::claims::JwtTokenType,
 
-            ErrorResponse,
+            Error,
             ErrorResponseType,
 
             ApiKeyRequest,
@@ -441,10 +441,12 @@ use utoipa::{OpenApi, openapi};
             OAuth2ErrorTypeResponse,
             PasswordPolicyResponse,
             MfaModTokenResponse,
+            OtpCreateResponse,
             OtpGetResponse,
             LoginResponse,
             OtpLoginResponse,
             OtpAuthStartResponse,
+            TotpSetupResponse,
             OtpLoginFinishResponse,
             PasskeyResponse,
             ResidentKeyToken,

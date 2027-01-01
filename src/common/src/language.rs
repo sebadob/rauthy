@@ -1,7 +1,7 @@
 use crate::constants::COOKIE_LOCALE;
 use actix_web::HttpRequest;
 use actix_web::http::header::{ACCEPT_LANGUAGE, HeaderValue};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
@@ -142,7 +142,7 @@ impl From<&str> for Language {
 }
 
 impl FromStr for Language {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = match s {
@@ -162,10 +162,9 @@ impl FromStr for Language {
             "uk" | "uk-UA" => Self::Uk,
             "zh" | "zhhans" | "zh-hans" | "zh-Hans" => Self::ZhHans,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::NotFound,
-                    format!("Cannot parse Language from given input: {s}"),
-                ));
+                return Err(Error::not_found(format!(
+                    "Cannot parse Language from given input: {s}"
+                )));
             }
         };
         Ok(slf)
@@ -173,7 +172,7 @@ impl FromStr for Language {
 }
 
 impl TryFrom<&HttpRequest> for Language {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(value: &HttpRequest) -> Result<Self, Self::Error> {
         // Do not use ApiCookie::from_req here since this cookie is non-sensitive and
@@ -193,8 +192,7 @@ impl TryFrom<&HttpRequest> for Language {
             }
         }
 
-        Err(ErrorResponse::new(
-            ErrorResponseType::NotFound,
+        Err(Error::not_found(
             "Could not find and extract  a locale cookie or the accept-language header",
         ))
     }

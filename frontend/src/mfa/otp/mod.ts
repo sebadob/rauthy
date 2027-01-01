@@ -1,5 +1,7 @@
 import { fetchDelete, fetchPost, fetchPut } from '#api/fetch.ts';
-import type { OtpResponse } from '#api/types/otp.ts';
+import type { ActiveOtp } from '#api/types/authorize.ts';
+import type { OtpCreatedResponse, OtpResponse } from '#api/types/otp.ts';
+import type { I18n } from '../../i18n/common/interface';
 import type {
     OtpActivateRequest,
     OtpActivateResponse,
@@ -10,6 +12,22 @@ import type {
     OtpKind,
 } from '#mfa/otp/types.ts';
 
+/** The name the user has set for this OTP, or a generic one for its kind. */
+export function otpDisplayName(t: I18n, otp: ActiveOtp | OtpResponse): string {
+    let [name, kind] = 'otp_id' in otp ? [otp.otp_name, otp.otp_kind] : [otp.name, otp.kind];
+    if (name) {
+        return name;
+    }
+    switch (kind) {
+        case 'email':
+            return t.mfa.otp.titleEmail;
+        case 'time':
+            return t.mfa.otp.titleTime;
+        default:
+            return kind;
+    }
+}
+
 export async function postOtp(
     userId: string,
     kind: OtpKind,
@@ -17,11 +35,11 @@ export async function postOtp(
     mfaModTokenId: string,
 ): Promise<OtpCreateResponse> {
     let payload: OtpCreateRequest = {
-        otp_name: name?.trim(),
+        otp_name: name?.trim() || undefined,
         otp_kind: kind,
         mfa_mod_token_id: mfaModTokenId,
     };
-    let res = await fetchPost<OtpResponse>(`/auth/v1/users/${userId}/otp`, payload);
+    let res = await fetchPost<OtpCreatedResponse>(`/auth/v1/users/${userId}/otp`, payload);
     if (res.error) {
         console.error(res.error);
         return {

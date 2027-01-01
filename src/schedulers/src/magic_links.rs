@@ -5,7 +5,7 @@ use rauthy_data::database::DB;
 use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::ops::Sub;
 use std::time::Duration;
 use tokio::time;
@@ -48,7 +48,7 @@ pub async fn magic_link_cleanup() {
     }
 }
 
-async fn cleanup(exp: i64) -> Result<(), ErrorResponse> {
+async fn cleanup(exp: i64) -> Result<(), Error> {
     let sql = r"
 DELETE FROM users
 WHERE id IN (
@@ -69,10 +69,9 @@ RETURNING id, email";
                 }
                 Ok(deleted)
             }
-            Err(err) => Err(ErrorResponse::new(
-                ErrorResponseType::Database,
-                format!("Error during Magic Link Cleanup: {err}"),
-            )),
+            Err(err) => Err(Error::database(format!(
+                "Error during Magic Link Cleanup: {err}"
+            ))),
         }
     } else {
         DB::pg_query_rows(sql, &[&exp], 0)
@@ -82,12 +81,7 @@ RETURNING id, email";
                     .map(|row| (row.get::<_, String>("id"), row.get::<_, String>("email")))
                     .collect::<Vec<_>>()
             })
-            .map_err(|err| {
-                ErrorResponse::new(
-                    ErrorResponseType::Database,
-                    format!("Error during Magic Link Cleanup: {err}"),
-                )
-            })
+            .map_err(|err| Error::database(format!("Error during Magic Link Cleanup: {err}")))
     };
 
     match res {

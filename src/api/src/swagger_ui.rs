@@ -4,7 +4,7 @@ use actix_web::web::Path;
 use actix_web::{HttpResponse, get};
 use rauthy_common::constants::APPLICATION_JSON;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::sync::{Arc, LazyLock, OnceLock};
 use tracing::warn;
 
@@ -19,7 +19,7 @@ pub static OPENAPI_CONFIG: LazyLock<Arc<utoipa_swagger_ui::Config>> = LazyLock::
 });
 
 #[get("/docs/openapi.json")]
-pub async fn get_openapi_doc(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_openapi_doc(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     let cfg = &RauthyConfig::get().vars.server;
     if !cfg.swagger_ui_enable {
         warn!("Request for /docs/openapi.json but `swagger_ui_enable` is set to `false`");
@@ -39,7 +39,7 @@ pub async fn get_openapi_doc(principal: ReqPrincipal) -> Result<HttpResponse, Er
 pub async fn get_swagger_ui(
     path: Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let cfg = &RauthyConfig::get().vars.server;
     if !cfg.swagger_ui_enable {
         warn!("Request for the Swagger UI but `swagger_ui_enable` is set to `false`");

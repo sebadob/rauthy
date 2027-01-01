@@ -362,3 +362,27 @@ export function federationNames(
         f => providers.find(p => p.id === f.auth_provider_id)?.name ?? f.auth_provider_id,
     );
 }
+
+/**
+ * The URL of an uploaded logo, which may have an additional version for the dark theme. Each version
+ * has its own timestamp for cache-busting.
+ */
+export function themedLogoUrl(
+    path: string,
+    isDark: undefined | boolean,
+    updated?: number | null,
+    updatedDark?: number | null,
+): string {
+    // `!= null` instead of a check for `undefined`, because the template values may be `null`
+    const useDark = isDark && (updatedDark != null || updated == null);
+    const ts = useDark ? updatedDark : updated;
+
+    const params = new URLSearchParams();
+    if (ts != null) {
+        params.set('updated', ts.toString());
+    }
+    if (useDark) {
+        params.set('theme', 'dark');
+    }
+    return params.size > 0 ? `${path}?${params}` : path;
+}

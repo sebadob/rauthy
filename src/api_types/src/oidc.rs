@@ -9,7 +9,7 @@ use rauthy_common::regex::{
     RE_CODE_VERIFIER, RE_LOWERCASE, RE_RESOURCE, RE_SCOPE_SPACE, RE_URI,
 };
 use rauthy_common::utils::base64_decode;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
@@ -65,7 +65,7 @@ impl GrantType {
 }
 
 impl FromStr for GrantType {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = match s {
@@ -76,10 +76,7 @@ impl FromStr for GrantType {
             "urn:ietf:params:oauth:grant-type:device_code" => Self::DeviceCode,
             "urn:ietf:params:oauth:grant-type:token-exchange" => Self::TokenExchange,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("Invalid `grant_type`: {s}"),
-                ));
+                return Err(Error::bad_request(format!("Invalid `grant_type`: {s}")));
             }
         };
         Ok(slf)
@@ -141,7 +138,7 @@ impl TokenType {
 }
 
 impl FromStr for TokenType {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = match s {
@@ -153,10 +150,7 @@ impl FromStr for TokenType {
             "urn:ietf:params:oauth:token-type:jwt" => Self::Jwt,
             "urn:ietf:params:oauth:token-type:id-jag" => Self::IdJag,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("Invalid token type: {s}"),
-                ));
+                return Err(Error::bad_request(format!("Invalid token type: {s}")));
             }
         };
         Ok(slf)
@@ -554,7 +548,7 @@ impl TokenRequest {
     pub fn try_get_client_id_secret(
         &self,
         req: &HttpRequest,
-    ) -> Result<(String, Option<String>), ErrorResponse> {
+    ) -> Result<(String, Option<String>), Error> {
         let auth_header = req.headers().get(header::AUTHORIZATION).map(|h| {
             let (_, b64) = h
                 .to_str()
@@ -567,10 +561,7 @@ impl TokenRequest {
         if let Some(header) = auth_header {
             let decoded = String::from_utf8(base64_decode(header)?)?;
             match decoded.split_once(':') {
-                None => Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "Bad Authorization header",
-                )),
+                None => Err(Error::bad_request("Bad Authorization header")),
                 Some((client_id, client_secret)) => {
                     Ok((client_id.to_string(), Some(client_secret.to_string())))
                 }

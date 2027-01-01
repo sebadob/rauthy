@@ -9,7 +9,7 @@ use actix_web::http::{StatusCode, header};
 use actix_web::{HttpResponse, HttpResponseBuilder};
 use rauthy_api_types::tos::ToSAwaitLoginResponse;
 use rauthy_api_types::users::{ResidentKeyToken, WebauthnLoginFinishResponse};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -23,23 +23,15 @@ pub struct WebauthnData {
 
 // CURD
 impl WebauthnData {
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql().delete(Cache::Webauthn, self.code.clone()).await?;
-        Ok(())
-    }
-
-    pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_remove(code: String) -> Result<Self, Error> {
         let res: Option<Self> = DB::hql().get_remove(Cache::Webauthn, code).await?;
         match res {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "Webauthn Data not found",
-            )),
+            None => Err(Error::not_found("Webauthn Data not found")),
             Some(res) => Ok(res),
         }
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let ttl = Some(RauthyConfig::get().vars.webauthn.data_exp.as_secs() as i64);
         DB::hql()
             .put(Cache::Webauthn, self.code.clone(), &self, ttl)

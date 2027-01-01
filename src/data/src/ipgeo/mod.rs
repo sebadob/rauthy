@@ -1,10 +1,11 @@
-use crate::rauthy_config::RauthyConfig;
+use crate::rauthy_config::{GeoDbType, RauthyConfig};
 use actix_web::HttpRequest;
 use actix_web::http::header::HeaderMap;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::fmt::{Display, Formatter};
 use std::net::IpAddr;
 
+pub mod ip2location;
 pub mod maxmind;
 
 #[derive(Debug)]
@@ -28,18 +29,30 @@ impl Display for LookupResponse {
 
 pub async fn init_geo() {
     let geo = &RauthyConfig::get().vars.geo;
-    if geo.maxmind_account_id.is_some() && geo.maxmind_license_key.is_some() {
-        let acc = geo.maxmind_account_id.clone().unwrap();
-        let key = geo.maxmind_license_key.clone().unwrap();
-
-        maxmind::init(geo.maxmind_db_dir.as_ref(), acc, key)
-            .await
-            .expect("Error initializing Maxmind IP Geolocation Database");
+    match geo.db_type {
+        GeoDbType::Maxmind => {
+            if let (Some(acc), Some(key)) = (
+                geo.maxmind_account_id.clone(),
+                geo.maxmind_license_key.clone(),
+            ) {
+                maxmind::init(geo.maxmind_db_dir.as_ref(), acc, key)
+                    .await
+                    .expect("Error initializing Maxmind IP Geolocation Database");
+            }
+        }
+        GeoDbType::Ip2LocationLite | GeoDbType::Ip2Location => {
+            let res = if let Some(db_path) = geo.ip2location_db_path.as_deref() {
+                ip2location::init_from_path(db_path).await
+            } else {
+                ip2location::init_auto().await
+            };
+            res.expect("Error initializing IP2Location IP Geolocation Database");
+        }
     }
 }
 
 #[inline]
-pub fn get_location(req: &HttpRequest, ip: IpAddr) -> Result<Option<String>, ErrorResponse> {
+pub fn get_location(req: &HttpRequest, ip: IpAddr) -> Result<Option<String>, Error> {
     // TODO maybe check upfront if it's a private IP and skip the lookup?
 
     if let Some(loc) = location_from_header(req.headers()) {
@@ -51,16 +64,14 @@ pub fn get_location(req: &HttpRequest, ip: IpAddr) -> Result<Option<String>, Err
         return Ok(data.map(|d| d.to_string()));
     }
 
-    Ok(None)
+    let data = ip2location::get_location(ip)?;
+    Ok(data.map(|d| d.to_string()))
 }
 
 /// Returns only the Alpha2-ISO code for the country, or the raw value from the configured
 /// `country_header`.
 #[inline]
-pub fn get_location_alpha2(
-    headers: &HeaderMap,
-    ip: IpAddr,
-) -> Result<Option<String>, ErrorResponse> {
+pub fn get_location_alpha2(headers: &HeaderMap, ip: IpAddr) -> Result<Option<String>, Error> {
     // TODO maybe check upfront if it's a private IP and skip the lookup?
 
     if let Some(loc) = location_from_header(headers) {
@@ -72,17 +83,19 @@ pub fn get_location_alpha2(
         return Ok(data.map(|d| d.alpha_2_code));
     }
 
-    Ok(None)
+    let data = ip2location::get_location(ip)?;
+    Ok(data.map(|d| d.alpha_2_code))
 }
 
 #[inline]
-pub fn get_location_from_db(ip: IpAddr) -> Result<Option<String>, ErrorResponse> {
+pub fn get_location_from_db(ip: IpAddr) -> Result<Option<String>, Error> {
     if maxmind::is_configured() {
         let data = maxmind::get_location(ip)?;
         return Ok(data.map(|d| d.to_string()));
     }
 
-    Ok(None)
+    let data = ip2location::get_location(ip)?;
+    Ok(data.map(|d| d.to_string()))
 }
 
 #[inline]

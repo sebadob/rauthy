@@ -12,7 +12,7 @@ use rauthy_common::constants::{CACHE_TTL_APP, CACHE_TTL_USER, IDX_SCOPES, IDX_US
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{csv_remove, csv_rename};
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -37,10 +37,9 @@ impl UserAttrConfigEntity {
         format!("{IDX_USER_ATTR_CONFIG}_{name}")
     }
 
-    pub async fn create(new_attr: UserAttrConfigRequest) -> Result<Self, ErrorResponse> {
+    pub async fn create(new_attr: UserAttrConfigRequest) -> Result<Self, Error> {
         if Self::find(new_attr.name.clone()).await.is_ok() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "User attribute config does already exist",
             ));
         }
@@ -97,7 +96,7 @@ VALUES ($1, $2, $3, $4, $5)"#,
         })
     }
 
-    pub async fn delete(name: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(name: String) -> Result<(), Error> {
         // we do this empty check beforehand to avoid much more unnecessary work if it does not
         // exist anyway
         let slf = Self::find(name.clone()).await?;
@@ -200,7 +199,7 @@ VALUES ($1, $2, $3, $4, $5)"#,
         Ok(())
     }
 
-    pub async fn find(name: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(name: String) -> Result<Self, Error> {
         let client = DB::hql();
         if let Some(slf) = client.get(Cache::App, Self::cache_idx(&name)).await? {
             return Ok(slf);
@@ -223,7 +222,7 @@ VALUES ($1, $2, $3, $4, $5)"#,
         Ok(slf)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let client = DB::hql();
         if let Some(slf) = client.get(Cache::App, IDX_USER_ATTR_CONFIG).await? {
             return Ok(slf);
@@ -244,7 +243,7 @@ VALUES ($1, $2, $3, $4, $5)"#,
     }
 
     #[inline]
-    pub async fn find_all_user_editable() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all_user_editable() -> Result<Vec<Self>, Error> {
         // Self::find_all() is always cached. Therefore,
         // it is not that huge of a waste, if we filter later.
         Ok(Self::find_all()
@@ -255,7 +254,7 @@ VALUES ($1, $2, $3, $4, $5)"#,
     }
 
     #[inline]
-    pub async fn find_with_default_value() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_with_default_value() -> Result<Vec<Self>, Error> {
         // Even though with naively fetch all of them first and filter later, the `Self::find_all()`
         // is cached locally and therefore very fast. The total amount of custom attributes will
         // be small anyway.
@@ -266,10 +265,7 @@ VALUES ($1, $2, $3, $4, $5)"#,
             .collect())
     }
 
-    pub async fn update(
-        name: String,
-        req_data: UserAttrConfigRequest,
-    ) -> Result<Self, ErrorResponse> {
+    pub async fn update(name: String, req_data: UserAttrConfigRequest) -> Result<Self, Error> {
         let mut slf = Self::find(name.clone()).await?;
 
         slf.name.clone_from(&req_data.name);
@@ -426,7 +422,7 @@ WHERE name = $6"#,
 }
 
 impl UserAttrConfigEntity {
-    pub async fn find_all_as_set() -> Result<HashSet<String>, ErrorResponse> {
+    pub async fn find_all_as_set() -> Result<HashSet<String>, Error> {
         let attrs = Self::find_all().await?;
 
         let mut set = HashSet::with_capacity(attrs.len());
@@ -471,7 +467,7 @@ pub struct UserAttrValueEntity {
 }
 
 impl UserAttrValueEntity {
-    pub async fn clear_cache(cache_idx: String) -> Result<(), ErrorResponse> {
+    pub async fn clear_cache(cache_idx: String) -> Result<(), Error> {
         DB::cache_delete_delayed([(Cache::User, Some(Cow::from(cache_idx)))]).await?;
         Ok(())
     }
@@ -481,7 +477,7 @@ impl UserAttrValueEntity {
     pub async fn delete_all_by_key(
         key: &str,
         txn: &deadpool_postgres::Transaction<'_>,
-    ) -> Result<Vec<String>, ErrorResponse> {
+    ) -> Result<Vec<String>, Error> {
         let cache_idxs = DB::pg_query_rows(
             "SELECT user_id FROM user_attr_values WHERE key = $1",
             &[&key],
@@ -505,7 +501,7 @@ impl UserAttrValueEntity {
     pub async fn delete_all_by_key_append(
         key: &str,
         txn: &mut Vec<(&str, Params)>,
-    ) -> Result<Vec<String>, ErrorResponse> {
+    ) -> Result<Vec<String>, Error> {
         let cache_idxs = DB::hql()
             .query_raw(
                 sql!("SELECT user_id FROM user_attr_values WHERE key = $1"),
@@ -524,7 +520,7 @@ impl UserAttrValueEntity {
         Ok(cache_idxs)
     }
 
-    pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, Error> {
         let idx = Self::cache_idx(user_id);
         let client = DB::hql();
 
@@ -552,7 +548,7 @@ SELECT * FROM user_attr_values WHERE user_id = $1"
     /// Finds all existing values for the user and expands the result with default values from
     /// config entities, if any exist.
     #[inline]
-    pub async fn find_for_user_with_defaults(user_id: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_for_user_with_defaults(user_id: &str) -> Result<Vec<Self>, Error> {
         let mut res = Self::find_for_user(user_id).await?;
         let defaults = UserAttrConfigEntity::find_with_default_value().await?;
 
@@ -578,7 +574,7 @@ SELECT * FROM user_attr_values WHERE user_id = $1"
     pub async fn find_key_value_by_scope(
         scopes: &str,
         user_id: String,
-    ) -> Result<Option<HashMap<String, serde_json::Value>>, ErrorResponse> {
+    ) -> Result<Option<HashMap<String, serde_json::Value>>, Error> {
         let values = Self::find_for_user(&user_id).await?;
         if values.is_empty() {
             return Ok(None);
@@ -624,7 +620,7 @@ SELECT * FROM user_attr_values WHERE user_id = $1"
     pub async fn upsert_for_user(
         user_id: &str,
         req_data: UserAttrValuesUpdateRequest,
-    ) -> Result<Vec<Self>, ErrorResponse> {
+    ) -> Result<Vec<Self>, Error> {
         // Not necessary for the operation and correctness, but look up the user first and return
         // an error, if it does not exist at all, for a better user experience.
         User::exists(user_id.to_string()).await?;

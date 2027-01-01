@@ -5,12 +5,13 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use image::imageops::FilterType;
 use image::{DynamicImage, EncodableLayout, ImageFormat};
 use jiff::Timestamp;
+use rauthy_api_types::generic::LogoTheme;
 use rauthy_common::constants::{
     CACHE_TTL_APP, CONTENT_TYPE_WEBP, IDX_AUTH_PROVIDER_LOGO, IDX_CLIENT_DASHBOARD, IDX_CLIENT_LOGO,
 };
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use svg_hush::data_url_filter;
@@ -78,35 +79,40 @@ pub struct Logo {
     pub id: String,
     #[column(from_string)]
     pub res: LogoRes,
+    #[column(from_i32)]
+    pub theme: LogoTheme,
     pub content_type: String,
     pub data: Vec<u8>,
     pub updated: i64,
 }
 
 impl Logo {
-    pub async fn delete(id: &str, typ: &LogoType) -> Result<(), ErrorResponse> {
+    pub async fn delete(id: &str, typ: &LogoType, theme: LogoTheme) -> Result<(), Error> {
+        let theme_i32 = theme as i32;
         match typ {
             LogoType::Client => {
-                let sql = sql!("DELETE FROM client_logos WHERE client_id = $1");
+                let sql = sql!("DELETE FROM client_logos WHERE client_id = $1 AND theme = $2");
                 if is_hiqlite() {
-                    DB::hql().execute(sql, params!(id)).await?;
+                    DB::hql().execute(sql, params!(id, theme_i32)).await?;
                 } else {
-                    DB::pg_execute(sql, &[&id]).await?;
+                    DB::pg_execute(sql, &[&id, &theme_i32]).await?;
                 }
             }
             LogoType::AuthProvider => {
-                let sql = sql!("DELETE FROM auth_provider_logos WHERE auth_provider_id = $1");
+                let sql = sql!(
+                    "DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND theme = $2"
+                );
                 if is_hiqlite() {
-                    DB::hql().execute(sql, params!(id)).await?;
+                    DB::hql().execute(sql, params!(id, theme_i32)).await?;
                 } else {
-                    DB::pg_execute(sql, &[&id]).await?;
+                    DB::pg_execute(sql, &[&id, &theme_i32]).await?;
                 }
             }
         }
 
         let mut entries = vec![
-            (Cache::App, Some(Self::cache_idx(typ, id))),
-            (Cache::App, Some(Self::cache_idx_updated(typ, id))),
+            (Cache::App, Some(Self::cache_idx(typ, id, theme))),
+            (Cache::App, Some(Self::cache_idx_updated(typ, id, theme))),
         ];
         if typ == &LogoType::Client {
             entries.push((Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned())));
@@ -116,19 +122,27 @@ impl Logo {
         Ok(())
     }
 
-    pub async fn delete_client_logo(id: &str) -> Result<(), ErrorResponse> {
-        let sql = sql!("DELETE FROM client_logos WHERE client_id = $1 AND res != 'favicon'");
+    pub async fn delete_client_logo(id: &str, theme: LogoTheme) -> Result<(), Error> {
+        let theme_i32 = theme as i32;
+        let favicon = LogoRes::Favicon.as_str();
+        let sql =
+            sql!("DELETE FROM client_logos WHERE client_id = $1 AND theme = $2 AND res != $3");
         if is_hiqlite() {
-            DB::hql().execute(sql, params!(id)).await?;
+            DB::hql()
+                .execute(sql, params!(id, theme_i32, favicon))
+                .await?;
         } else {
-            DB::pg_execute(sql, &[&id]).await?;
+            DB::pg_execute(sql, &[&id, &theme_i32, &favicon]).await?;
         }
 
         DB::cache_delete_delayed([
-            (Cache::App, Some(Self::cache_idx(&LogoType::Client, id))),
             (
                 Cache::App,
-                Some(Self::cache_idx_updated(&LogoType::Client, id)),
+                Some(Self::cache_idx(&LogoType::Client, id, theme)),
+            ),
+            (
+                Cache::App,
+                Some(Self::cache_idx_updated(&LogoType::Client, id, theme)),
             ),
             (Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned())),
         ])
@@ -137,39 +151,15 @@ impl Logo {
         Ok(())
     }
 
-    pub async fn delete_res(id: &str, typ: &LogoType, res: LogoRes) -> Result<(), ErrorResponse> {
-        let res = res.as_str();
-        match typ {
-            LogoType::Client => {
-                let sql = sql!("DELETE FROM client_logos WHERE client_id = $1 AND res = $2");
-                if is_hiqlite() {
-                    DB::hql().execute(sql, params!(id, res)).await?;
-                } else {
-                    DB::pg_execute(sql, &[&id, &res]).await?;
-                }
-            }
-            LogoType::AuthProvider => {
-                let sql = sql!(
-                    r"
-DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
-                );
-
-                if is_hiqlite() {
-                    DB::hql().execute(sql, params!(id, res)).await?;
-                } else {
-                    DB::pg_execute(sql, &[&id, &res]).await?;
-                }
-            }
+    /// The favicon is independent of any theme.
+    pub async fn delete_client_favicon(id: &str) -> Result<(), Error> {
+        let res = LogoRes::Favicon.as_str();
+        let sql = sql!("DELETE FROM client_logos WHERE client_id = $1 AND res = $2");
+        if is_hiqlite() {
+            DB::hql().execute(sql, params!(id, res)).await?;
+        } else {
+            DB::pg_execute(sql, &[&id, &res]).await?;
         }
-
-        let mut entries = vec![
-            (Cache::App, Some(Self::cache_idx(typ, id))),
-            (Cache::App, Some(Self::cache_idx_updated(typ, id))),
-        ];
-        if typ == &LogoType::Client && res != LogoRes::Favicon.as_str() {
-            entries.push((Cache::App, Some(IDX_CLIENT_DASHBOARD.to_owned())));
-        }
-        DB::cache_delete_delayed(entries).await?;
 
         Ok(())
     }
@@ -179,7 +169,8 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
         logo: Vec<u8>,
         content_type: mime::Mime,
         typ: LogoType,
-    ) -> Result<(), ErrorResponse> {
+        theme: LogoTheme,
+    ) -> Result<(), Error> {
         // for an insert, we will do a few steps:
         // - if the content_type is not svg, try to parse it into a DynamicImage
         // - resize down to `RES_LATER_USE`px height and a smaller version depending on `typ`
@@ -190,65 +181,57 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
         // technically not do an upsert, but actually delete + insert.
 
         match content_type.as_ref() {
-            "image/svg+xml" => Self::upsert_svg(id, logo, content_type.to_string(), &typ).await,
-            "image/jpeg" | "image/png" => Self::upsert_jpg_png(id, logo, typ).await,
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid mime type for image asset",
-            )),
+            "image/svg+xml" => {
+                Self::upsert_svg(
+                    id,
+                    logo,
+                    content_type.to_string(),
+                    &typ,
+                    LogoRes::Svg,
+                    theme,
+                )
+                .await
+            }
+            "image/jpeg" | "image/png" => Self::upsert_jpg_png(id, logo, typ, theme).await,
+            _ => Err(Error::bad_request("Invalid mime type for image asset")),
         }
     }
 
-    pub async fn upsert_with_res(
+    pub async fn upsert_client_favicon(
         id: String,
         logo: Vec<u8>,
         content_type: mime::Mime,
-        typ: LogoType,
-        res: LogoRes,
-    ) -> Result<(), ErrorResponse> {
-        if res == LogoRes::Favicon && typ == LogoType::Client {
-            match content_type.as_ref() {
-                "image/svg+xml" => {
-                    Self::upsert_svg_with_res(
-                        id,
-                        logo,
-                        content_type.to_string(),
-                        &typ,
-                        LogoRes::Favicon,
-                    )
-                    .await
-                }
-                "image/jpeg" | "image/png" => Self::upsert_favicon_jpg_png(id, logo, typ).await,
-                _ => Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "Invalid mime type for client favicon",
-                )),
+    ) -> Result<(), Error> {
+        match content_type.as_ref() {
+            "image/svg+xml" => {
+                Self::upsert_svg(
+                    id,
+                    logo,
+                    content_type.to_string(),
+                    &LogoType::Client,
+                    LogoRes::Favicon,
+                    LogoTheme::Light,
+                )
+                .await
             }
-        } else {
-            Self::upsert(id, logo, content_type, typ).await
+            "image/jpeg" | "image/png" => Self::upsert_favicon_jpg_png(id, logo).await,
+            _ => Err(Error::bad_request("Invalid mime type for client favicon")),
         }
     }
 
     async fn upsert_svg(
         id: String,
-        logo: Vec<u8>,
-        content_type: String,
-        typ: &LogoType,
-    ) -> Result<(), ErrorResponse> {
-        Self::upsert_svg_with_res(id, logo, content_type, typ, LogoRes::Svg).await
-    }
-
-    async fn upsert_svg_with_res(
-        id: String,
         mut logo: Vec<u8>,
         content_type: String,
         typ: &LogoType,
         res: LogoRes,
-    ) -> Result<(), ErrorResponse> {
+        theme: LogoTheme,
+    ) -> Result<(), Error> {
         // SVG's don't have a resolution, sanitize and validate them before replacing an asset.
         let slf = Self {
             id,
             res,
+            theme,
             content_type,
             data: Self::sanitize_svg(logo.as_mut_slice())?,
             updated: Timestamp::now().as_millisecond(),
@@ -257,18 +240,23 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
         match typ {
             LogoType::Client => {
                 if slf.res == LogoRes::Favicon {
-                    Self::delete_res(&slf.id, typ, LogoRes::Favicon).await?;
+                    Self::delete_client_favicon(&slf.id).await?;
                 } else {
-                    Self::delete_client_logo(&slf.id).await?;
+                    Self::delete_client_logo(&slf.id, theme).await?;
                 }
             }
-            LogoType::AuthProvider => Self::delete(&slf.id, typ).await?,
+            LogoType::AuthProvider => Self::delete(&slf.id, typ, theme).await?,
         }
 
         slf.upsert_self(typ, slf.res != LogoRes::Favicon).await
     }
 
-    async fn upsert_jpg_png(id: String, logo: Vec<u8>, typ: LogoType) -> Result<(), ErrorResponse> {
+    async fn upsert_jpg_png(
+        id: String,
+        logo: Vec<u8>,
+        typ: LogoType,
+        theme: LogoTheme,
+    ) -> Result<(), Error> {
         // we will save jpg / png in 2 downscaled and optimized resolutions:
         // - `RES_LATER_USE`px for possible later use
         // - smaller for the login page
@@ -297,10 +285,9 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
             );
 
             if img.height() < size_small {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("size must be at least {size_small} px"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "size must be at least {size_small} px"
+                )));
             }
 
             let (image_medium, logo_res) =
@@ -317,6 +304,7 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
                 id: id.clone(),
                 res: logo_res, /* will not always be `Medium`, if the given size is smaller than
                                 * that */
+                theme,
                 content_type: CONTENT_TYPE_WEBP.to_string(),
                 data: buf.into_inner(),
                 updated: Timestamp::now().as_millisecond(),
@@ -328,29 +316,26 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
             let slf_small = Self {
                 id,
                 res: LogoRes::Small,
+                theme,
                 content_type: CONTENT_TYPE_WEBP.to_string(),
                 data: buf.into_inner(),
                 updated: Timestamp::now().as_millisecond(),
             };
 
-            Ok::<(Self, Self), ErrorResponse>((slf_medium, slf_small))
+            Ok::<(Self, Self), Error>((slf_medium, slf_small))
         })
         .await??;
 
         match typ {
-            LogoType::Client => Self::delete_client_logo(&slf_medium.id).await?,
-            LogoType::AuthProvider => Self::delete(&slf_medium.id, &typ).await?,
+            LogoType::Client => Self::delete_client_logo(&slf_medium.id, theme).await?,
+            LogoType::AuthProvider => Self::delete(&slf_medium.id, &typ, theme).await?,
         }
 
         slf_medium.upsert_self(&typ, false).await?;
         slf_small.upsert_self(&typ, true).await
     }
 
-    async fn upsert_favicon_jpg_png(
-        id: String,
-        logo: Vec<u8>,
-        typ: LogoType,
-    ) -> Result<(), ErrorResponse> {
+    async fn upsert_favicon_jpg_png(id: String, logo: Vec<u8>) -> Result<(), Error> {
         let slf = web::block(move || {
             let img = image::load_from_memory(&logo)?;
             let size_small = RES_CLIENT_FAVICON;
@@ -362,19 +347,19 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
             );
 
             if img.height() < size_small {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("size must be at least {size_small} px"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "size must be at least {size_small} px"
+                )));
             }
 
             let img_small = img.resize_to_fill(size_small, size_small, FilterType::Lanczos3);
             let mut buf = Cursor::new(Vec::with_capacity(8 * 1024));
             img_small.write_to(&mut buf, ImageFormat::WebP)?;
 
-            Ok::<Self, ErrorResponse>(Self {
+            Ok::<Self, Error>(Self {
                 id,
                 res: LogoRes::Favicon,
+                theme: LogoTheme::Light,
                 content_type: CONTENT_TYPE_WEBP.to_string(),
                 data: buf.into_inner(),
                 updated: Timestamp::now().as_millisecond(),
@@ -382,30 +367,31 @@ DELETE FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
         })
         .await??;
 
-        Self::delete_res(&slf.id, &typ, LogoRes::Favicon).await?;
-        slf.upsert_self(&typ, false).await
+        Self::delete_client_favicon(&slf.id).await?;
+        slf.upsert_self(&LogoType::Client, false).await
     }
 
-    async fn upsert_self(&self, typ: &LogoType, with_cache: bool) -> Result<(), ErrorResponse> {
+    async fn upsert_self(&self, typ: &LogoType, with_cache: bool) -> Result<(), Error> {
         let res = self.res.as_str();
+        let theme = self.theme as i32;
 
         let sql = match typ {
             LogoType::Client => {
                 sql!(
                     r"
-INSERT INTO client_logos (client_id, res, content_type, data, updated)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT(client_id, res) DO UPDATE
-SET content_type = $3, data = $4, updated = $5"
+INSERT INTO client_logos (client_id, res, theme, content_type, data, updated)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT(client_id, res, theme) DO UPDATE
+SET content_type = $4, data = $5, updated = $6"
                 )
             }
             LogoType::AuthProvider => {
                 sql!(
                     r"
-INSERT INTO auth_provider_logos (auth_provider_id, res, content_type, data, updated)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT(auth_provider_id, res) DO UPDATE
-SET content_type = $3, data = $4, updated = $5"
+INSERT INTO auth_provider_logos (auth_provider_id, res, theme, content_type, data, updated)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT(auth_provider_id, res, theme) DO UPDATE
+SET content_type = $4, data = $5, updated = $6"
                 )
             }
         };
@@ -417,6 +403,7 @@ SET content_type = $3, data = $4, updated = $5"
                     params!(
                         self.id.clone(),
                         res,
+                        theme,
                         self.content_type.clone(),
                         self.data.clone(),
                         self.updated
@@ -429,6 +416,7 @@ SET content_type = $3, data = $4, updated = $5"
                 &[
                     &self.id,
                     &res,
+                    &theme,
                     &self.content_type,
                     &self.data,
                     &self.updated,
@@ -445,7 +433,7 @@ SET content_type = $3, data = $4, updated = $5"
             DB::hql()
                 .put(
                     Cache::App,
-                    Self::cache_idx(typ, &self.id),
+                    Self::cache_idx(typ, &self.id, self.theme),
                     self,
                     CACHE_TTL_APP,
                 )
@@ -453,7 +441,7 @@ SET content_type = $3, data = $4, updated = $5"
             DB::hql()
                 .put(
                     Cache::App,
-                    Self::cache_idx_updated(typ, &self.id),
+                    Self::cache_idx_updated(typ, &self.id, self.theme),
                     &Some(self.updated),
                     CACHE_TTL_APP,
                 )
@@ -467,61 +455,18 @@ SET content_type = $3, data = $4, updated = $5"
         Ok(())
     }
 
-    pub async fn find(id: &str, res: LogoRes, typ: &LogoType) -> Result<Self, ErrorResponse> {
-        let res = res.as_str();
-        let use_svg_fallback = res != LogoRes::Favicon.as_str();
-
-        let sql = match typ {
-            LogoType::Client => {
-                if use_svg_fallback {
-                    sql_map!(
-                        Logo,
-                        r"
-SELECT client_id AS id, res, content_type, data, updated
-FROM client_logos
-WHERE client_id = $1 AND (res = $2 OR res = $3)"
-                    )
-                } else {
-                    sql_map!(
-                        Logo,
-                        r"
-SELECT client_id AS id, res, content_type, data, updated
+    pub async fn find_client_favicon(id: &str) -> Result<Self, Error> {
+        let sql = sql_map!(
+            Logo,
+            r"
+SELECT client_id AS id, res, theme, content_type, data, updated
 FROM client_logos
 WHERE client_id = $1 AND res = $2"
-                    )
-                }
-            }
-            LogoType::AuthProvider => {
-                if use_svg_fallback {
-                    sql_map!(
-                        Logo,
-                        r"
-SELECT auth_provider_id AS id, res, content_type, data, updated
-FROM auth_provider_logos
-WHERE auth_provider_id = $1 AND (res = $2 OR res = $3)"
-                    )
-                } else {
-                    sql_map!(
-                        Logo,
-                        r"
-SELECT auth_provider_id AS id, res, content_type, data, updated
-FROM auth_provider_logos
-WHERE auth_provider_id = $1 AND res = $2"
-                    )
-                }
-            }
-        };
+        );
 
+        let res = LogoRes::Favicon.as_str();
         let slf = if is_hiqlite() {
-            if use_svg_fallback {
-                DB::hql()
-                    .query_map_one(sql, params!(id, res, LogoRes::Svg.as_str()))
-                    .await?
-            } else {
-                DB::hql().query_map_one(sql, params!(id, res)).await?
-            }
-        } else if use_svg_fallback {
-            DB::pg_query_one(sql, &[&id, &res, &LogoRes::Svg.as_str()]).await?
+            DB::hql().query_map_one(sql, params!(id, res)).await?
         } else {
             DB::pg_query_one(sql, &[&id, &res]).await?
         };
@@ -529,107 +474,125 @@ WHERE auth_provider_id = $1 AND res = $2"
         Ok(slf)
     }
 
-    /// special fn because we only want to cache the small logos
-    pub async fn find_cached(id: &str, typ: &LogoType) -> Result<Self, ErrorResponse> {
-        let client = DB::hql();
-        if let Some(slf) = client.get(Cache::App, Self::cache_idx(typ, id)).await? {
-            return Ok(slf);
-        }
+    /// Finds the small logo or the SVG for exactly this `theme`.
+    async fn find_small(id: &str, typ: &LogoType, theme: LogoTheme) -> Result<Self, Error> {
+        let sql = match typ {
+            LogoType::Client => sql_map!(
+                Logo,
+                r"
+SELECT client_id AS id, res, theme, content_type, data, updated
+FROM client_logos
+WHERE client_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
+            ),
+            LogoType::AuthProvider => sql_map!(
+                Logo,
+                r"
+SELECT auth_provider_id AS id, res, theme, content_type, data, updated
+FROM auth_provider_logos
+WHERE auth_provider_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
+            ),
+        };
 
-        let slf = Self::find(id, LogoRes::Small, typ).await?;
-
-        client
-            .put(Cache::App, Self::cache_idx(typ, id), &slf, CACHE_TTL_APP)
-            .await?;
+        let theme = theme as i32;
+        let small = LogoRes::Small.as_str();
+        let svg = LogoRes::Svg.as_str();
+        let slf = if is_hiqlite() {
+            DB::hql()
+                .query_map_one(sql, params!(id, theme, small, svg))
+                .await?
+        } else {
+            DB::pg_query_one(sql, &[&id, &theme, &small, &svg]).await?
+        };
 
         Ok(slf)
     }
 
-    pub async fn find_updated(id: &str, typ: &LogoType) -> Result<Option<i64>, ErrorResponse> {
-        Self::find_updated_with_res(id, LogoRes::Small, typ).await
+    /// special fn because we only want to cache the small logos
+    async fn find_small_cached(id: &str, typ: &LogoType, theme: LogoTheme) -> Result<Self, Error> {
+        let client = DB::hql();
+        let idx = Self::cache_idx(typ, id, theme);
+        if let Some(slf) = client.get(Cache::App, idx.clone()).await? {
+            return Ok(slf);
+        }
+
+        let slf = Self::find_small(id, typ, theme).await?;
+        client.put(Cache::App, idx, &slf, CACHE_TTL_APP).await?;
+
+        Ok(slf)
     }
 
-    pub async fn find_updated_with_res(
+    /// Finds the small logo for this `theme`, and falls back to the `Light` one.
+    pub async fn find_cached(id: &str, typ: &LogoType, theme: LogoTheme) -> Result<Self, Error> {
+        if theme != LogoTheme::Light {
+            match Self::find_small_cached(id, typ, theme).await {
+                Err(err) if err.error == ErrorResponseType::NotFound => {}
+                res => return res,
+            }
+        }
+        Self::find_small_cached(id, typ, LogoTheme::Light).await
+    }
+
+    /// The timestamp of the logo for exactly this `theme`, used for cache-busting.
+    pub async fn find_updated(
         id: &str,
-        res: LogoRes,
         typ: &LogoType,
-    ) -> Result<Option<i64>, ErrorResponse> {
+        theme: LogoTheme,
+    ) -> Result<Option<i64>, Error> {
         let client = DB::hql();
-        let cacheable = matches!(typ, LogoType::Client) && matches!(res, LogoRes::Small);
-        if cacheable
-            && let Some(updated) = client
-                .get(Cache::App, Self::cache_idx_updated(typ, id))
-                .await?
-        {
+        let idx = Self::cache_idx_updated(typ, id, theme);
+        if let Some(updated) = client.get(Cache::App, idx.clone()).await? {
             return Ok(updated);
         }
 
-        let use_svg_fallback = res != LogoRes::Favicon;
         let sql = match typ {
-            LogoType::Client => {
-                if use_svg_fallback {
-                    sql!(
-                        r"
-SELECT updated FROM client_logos WHERE client_id = $1 AND (res = $2 OR res = $3)"
-                    )
-                } else {
-                    sql!("SELECT updated FROM client_logos WHERE client_id = $1 AND res = $2")
-                }
-            }
-            LogoType::AuthProvider => {
-                if use_svg_fallback {
-                    sql!(
-                        r"
-SELECT updated FROM auth_provider_logos WHERE auth_provider_id = $1 AND (res = $2 OR res = $3)"
-                    )
-                } else {
-                    sql!(
-                        r"
-SELECT updated FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2"
-                    )
-                }
-            }
+            LogoType::Client => sql!(
+                r"
+SELECT updated FROM client_logos
+WHERE client_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
+            ),
+            LogoType::AuthProvider => sql!(
+                r"
+SELECT updated FROM auth_provider_logos
+WHERE auth_provider_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
+            ),
         };
 
-        let res = res.as_str();
+        let theme = theme as i32;
+        let small = LogoRes::Small.as_str();
+        let svg = LogoRes::Svg.as_str();
         let updated = if is_hiqlite() {
-            if use_svg_fallback {
-                DB::hql()
-                    .query_raw(sql, params!(id, res, LogoRes::Svg.as_str()))
-                    .await?
-                    .first_mut()
-                    .map(|r| r.get::<i64>("updated"))
-            } else {
-                DB::hql()
-                    .query_raw(sql, params!(id, res))
-                    .await?
-                    .first_mut()
-                    .map(|r| r.get::<i64>("updated"))
-            }
+            DB::hql()
+                .query_raw(sql, params!(id, theme, small, svg))
+                .await?
+                .first_mut()
+                .map(|r| r.get::<i64>("updated"))
         } else {
-            if use_svg_fallback {
-                DB::pg_query_rows(sql, &[&id, &res, &LogoRes::Svg.as_str()], 1)
-                    .await?
-                    .first()
-                    .map(|r| r.get::<_, i64>("updated"))
-            } else {
-                DB::pg_query_rows(sql, &[&id, &res], 1)
-                    .await?
-                    .first()
-                    .map(|r| r.get::<_, i64>("updated"))
-            }
+            DB::pg_query_rows(sql, &[&id, &theme, &small, &svg], 1)
+                .await?
+                .first()
+                .map(|r| r.get::<_, i64>("updated"))
         };
 
-        if cacheable {
-            client
-                .put(
-                    Cache::App,
-                    Self::cache_idx_updated(typ, id),
-                    &updated,
-                    CACHE_TTL_APP,
-                )
-                .await?;
-        }
+        client.put(Cache::App, idx, &updated, CACHE_TTL_APP).await?;
+
+        Ok(updated)
+    }
+
+    pub async fn find_client_favicon_updated(id: &str) -> Result<Option<i64>, Error> {
+        let sql = sql!("SELECT updated FROM client_logos WHERE client_id = $1 AND res = $2");
+        let res = LogoRes::Favicon.as_str();
+        let updated = if is_hiqlite() {
+            DB::hql()
+                .query_raw(sql, params!(id, res))
+                .await?
+                .first_mut()
+                .map(|r| r.get::<i64>("updated"))
+        } else {
+            DB::pg_query_rows(sql, &[&id, &res], 1)
+                .await?
+                .first()
+                .map(|r| r.get::<_, i64>("updated"))
+        };
 
         Ok(updated)
     }
@@ -637,24 +600,26 @@ SELECT updated FROM auth_provider_logos WHERE auth_provider_id = $1 AND res = $2
 
 impl Logo {
     #[inline]
-    fn cache_idx(typ: &LogoType, id: &str) -> String {
+    fn cache_idx(typ: &LogoType, id: &str, theme: LogoTheme) -> String {
+        let theme = theme as i32;
         match typ {
-            LogoType::Client => format!("{IDX_CLIENT_LOGO}_{id}"),
-            LogoType::AuthProvider => format!("{IDX_AUTH_PROVIDER_LOGO}_{id}"),
+            LogoType::Client => format!("{IDX_CLIENT_LOGO}_{theme}_{id}"),
+            LogoType::AuthProvider => format!("{IDX_AUTH_PROVIDER_LOGO}_{theme}_{id}"),
         }
     }
 
     #[inline]
-    fn cache_idx_updated(typ: &LogoType, id: &str) -> String {
+    fn cache_idx_updated(typ: &LogoType, id: &str, theme: LogoTheme) -> String {
+        let theme = theme as i32;
         match typ {
-            LogoType::Client => format!("{IDX_CLIENT_LOGO}_{id}_updated"),
-            LogoType::AuthProvider => format!("{IDX_AUTH_PROVIDER_LOGO}_{id}_updated"),
+            LogoType::Client => format!("{IDX_CLIENT_LOGO}_{theme}_{id}_updated"),
+            LogoType::AuthProvider => format!("{IDX_AUTH_PROVIDER_LOGO}_{theme}_{id}_updated"),
         }
     }
 
-    pub fn sanitize_svg(source: &mut [u8]) -> Result<Vec<u8>, ErrorResponse> {
+    pub fn sanitize_svg(source: &mut [u8]) -> Result<Vec<u8>, Error> {
         if source.len() > MAX_SIZE_SVG {
-            return Err(ErrorResponse::bad_request(format!(
+            return Err(Error::bad_request(format!(
                 "SVG size limit is {MAX_SIZE_SVG}"
             )));
         }

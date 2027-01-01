@@ -130,7 +130,8 @@ export interface DashboardClientResponse {
     id: string;
     name?: string | null;
     client_uri: string;
-    logo_updated?: number | null;
+    logo_updated?: number;
+    logo_updated_dark?: number;
 }
 
 export interface ClientSecretResponse {

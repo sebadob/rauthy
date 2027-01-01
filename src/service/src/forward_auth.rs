@@ -1,3 +1,4 @@
+use crate::oidc::consent_grant::exists_consent_grant;
 use actix_web::http::StatusCode;
 use actix_web::http::header::{HeaderName, HeaderValue, LOCATION};
 use actix_web::{HttpRequest, HttpResponse};
@@ -13,7 +14,7 @@ use rauthy_data::entity::sessions::{Session, SessionState};
 use rauthy_data::entity::users::User;
 use rauthy_data::entity::users_values::UserValues;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use std::borrow::Cow;
 use std::net::IpAddr;
 use std::str::FromStr;
@@ -23,15 +24,12 @@ pub async fn get_forward_auth_client(
     client_id: String,
     req: HttpRequest,
     params: ForwardAuthParams,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     validate_proxy(&req)?;
 
     let proto = http_scheme(get_header("X-Forwarded-Proto", &req)?);
     if !params.danger_cookie_insecure && proto.eq_ignore_ascii_case("http") {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Non-encrypted requests are forbidden",
-        ));
+        return Err(Error::bad_request("Non-encrypted requests are forbidden"));
     }
 
     let host = get_header("X-Forwarded-Host", &req)?;
@@ -69,13 +67,26 @@ pub async fn get_forward_auth_client(
         }
     };
 
+    // The forwarded app has no session of its own that a consent revoke could end. Without a grant,
+    // the user is sent to the login page, which asks for it.
+    let session = match session {
+        None => None,
+        Some(s) => {
+            let user_id = s.inner.user_id.as_deref().unwrap_or_default();
+            match exists_consent_grant(user_id, &client.id, None).await {
+                Ok(()) => Some(s),
+                Err(err) if err.error == ErrorResponseType::ConsentRequired => None,
+                Err(err) => return Err(err),
+            }
+        }
+    };
+
     if session.is_none() {
         let redirect_uris = client.get_redirect_uris();
         let redirect_uri = match redirect_uris.first() {
             None => {
                 debug!("The first configured `redirect_uri` must be absolute for `forward_auth`");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "The first configured `redirect_uri` must be absolute for `forward_auth`",
                 ));
             }
@@ -84,8 +95,7 @@ pub async fn get_forward_auth_client(
                     debug!(
                         "The first configured `redirect_uri` must start with the `X-Forwarded-Host`"
                     );
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
+                    return Err(Error::bad_request(
                         "The first configured `redirect_uri` must start with the `X-Forwarded-Host`",
                     ));
                 }
@@ -93,8 +103,7 @@ pub async fn get_forward_auth_client(
                     debug!(
                         "The first configured `redirect_uri` must be absolute for `forward_auth`"
                     );
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
+                    return Err(Error::bad_request(
                         "The first configured `redirect_uri` must be absolute for `forward_auth`",
                     ));
                 }
@@ -141,8 +150,7 @@ pub async fn get_forward_auth_client(
     debug!("Checking user and client validity");
 
     let Some(user_id) = session.user_id.clone() else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
+        return Err(Error::internal(
             "missing user_id in valid session - this should never happen",
         ));
     };
@@ -192,7 +200,7 @@ pub async fn get_forward_auth_client_callback(
     client_id: String,
     req: HttpRequest,
     params: ForwardAuthCallbackParams,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     validate_proxy(&req)?;
 
     let ip = real_ip_from_req(&req)?;
@@ -205,78 +213,51 @@ pub async fn get_forward_auth_client_callback(
     debug!(?state);
 
     if !state.danger_cookie_insecure && proto.eq_ignore_ascii_case("http") {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Non-encrypted requests are forbidden",
-        ));
+        return Err(Error::bad_request("Non-encrypted requests are forbidden"));
     }
 
     if state.client_id != client_id {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Mismatch in client_id",
-        ));
+        return Err(Error::forbidden("Mismatch in client_id"));
     }
     if RauthyConfig::get().vars.access.session_validate_ip && state.peer_ip != ip {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "State created from different IP",
-        ));
+        return Err(Error::forbidden("State created from different IP"));
     }
     if state.origin != origin {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "State created from different Origin",
-        ));
+        return Err(Error::forbidden("State created from different Origin"));
     }
 
     let client = get_client_validated(client_id, &origin).await?;
     client.validate_enabled()?;
 
     let Some(auth_code) = AuthCode::find_remove(params.code).await? else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Invalid auth code or code expired",
-        ));
+        return Err(Error::bad_request("Invalid auth code or code expired"));
     };
     if auth_code.client_id != client.id {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Mismatch in AuthCode.client_id",
-        ));
+        return Err(Error::forbidden("Mismatch in AuthCode.client_id"));
     }
     if !auth_code.is_for_client(&client) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Invalid auth code or code expired",
-        ));
+        return Err(Error::bad_request("Invalid auth code or code expired"));
     }
     // Bind the presented `state` to this exact authorization code. Without this check, an
     // attacker on the same proxy IP could pair their own valid `state` with a victim's
     // unconsumed auth code.
     if let Some(st) = auth_code.state {
         if st.as_slice() != sha256!(params.state.as_bytes()) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
+            return Err(Error::forbidden(
                 "The `state` does not match this authorization code",
             ));
         }
     } else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "The internal `state` binding is missing",
         ));
     }
     let now = Timestamp::now().as_second();
     if auth_code.exp < now {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "AuthCode has expired",
-        ));
+        return Err(Error::bad_request("AuthCode has expired"));
     }
     let Some(sid) = auth_code.session_id else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
+        return Err(Error::internal(
             "AuthCode does not contain a SessionID when it should",
         ));
     };
@@ -289,8 +270,7 @@ pub async fn get_forward_auth_client_callback(
 
     let mut session = Session::find(sid).await?;
     if session.user_id.as_deref() != Some(user.id.as_str()) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
+        return Err(Error::internal(
             "The Session and the AuthCode belong to different users",
         ));
     }
@@ -324,33 +304,28 @@ pub async fn get_forward_auth_client_callback(
 }
 
 #[inline]
-async fn get_client_validated(client_id: String, origin: &str) -> Result<Client, ErrorResponse> {
+async fn get_client_validated(client_id: String, origin: &str) -> Result<Client, Error> {
     let client = Client::find(client_id).await?;
     client.validate_enabled()?;
 
     match client.get_allowed_origins() {
         None => {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "No `allowed_origin`s configured for this client",
             ));
         }
         Some(origins) => {
             if !origins.iter().any(|o| o == origin) {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!(
-                        "The origin '{origin}' is not an `allowed_origin` for this \
+                return Err(Error::bad_request(format!(
+                    "The origin '{origin}' is not an `allowed_origin` for this \
                         client"
-                    ),
-                ));
+                )));
             }
         }
     }
 
     if client.challenge.is_some() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "A client used for `forward_auth` must not have PKCE enabled",
         ));
     }
@@ -359,24 +334,16 @@ async fn get_client_validated(client_id: String, origin: &str) -> Result<Client,
 }
 
 #[inline]
-pub fn auth_header(name: &str, value: &str) -> Result<(HeaderName, HeaderValue), ErrorResponse> {
-    let name = HeaderName::from_str(name).map_err(|_| {
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("Invalid header name '{name}'"),
-        )
-    })?;
+pub fn auth_header(name: &str, value: &str) -> Result<(HeaderName, HeaderValue), Error> {
+    let name = HeaderName::from_str(name)
+        .map_err(|_| Error::internal(format!("Invalid header name '{name}'")))?;
     let value = if RauthyConfig::get().vars.auth_headers.percent_encode {
         percent_encode_header_value(value)
     } else {
         Cow::Borrowed(value)
     };
-    let value = HeaderValue::from_str(&value).map_err(|_| {
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("Invalid value for header '{name}'"),
-        )
-    })?;
+    let value = HeaderValue::from_str(&value)
+        .map_err(|_| Error::internal(format!("Invalid value for header '{name}'")))?;
 
     Ok((name, value))
 }
@@ -403,21 +370,15 @@ fn http_scheme(proto: &str) -> &str {
 }
 
 #[inline]
-fn get_header<'a>(key: &str, req: &'a HttpRequest) -> Result<&'a str, ErrorResponse> {
+fn get_header<'a>(key: &str, req: &'a HttpRequest) -> Result<&'a str, Error> {
     match req.headers().get(key) {
         None => {
             debug!("Missing header {key}");
-            Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("Missing header {key}"),
-            ))
+            Err(Error::bad_request(format!("Missing header {key}")))
         }
         Some(v) => v.to_str().map_err(|err| {
             debug!("Header {key} is not valid UTF-8: {err:?}");
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("Header {key} is not valid UTF-8"),
-            )
+            Error::bad_request(format!("Header {key} is not valid UTF-8"))
         }),
     }
 }
@@ -427,7 +388,7 @@ fn get_header_alt<'a>(
     key_first: &str,
     key_second: &str,
     req: &'a HttpRequest,
-) -> Result<&'a str, ErrorResponse> {
+) -> Result<&'a str, Error> {
     match get_header(key_first, req) {
         Ok(v) => Ok(v),
         Err(_) => {
@@ -435,17 +396,16 @@ fn get_header_alt<'a>(
                 Ok(v)
             } else {
                 debug!("Missing at least one of headers {key_first} / {key_second}");
-                Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("Missing at least one of headers {key_first} / {key_second}"),
-                ))
+                Err(Error::bad_request(format!(
+                    "Missing at least one of headers {key_first} / {key_second}"
+                )))
             }
         }
     }
 }
 
 #[inline]
-fn validate_proxy(req: &HttpRequest) -> Result<(), ErrorResponse> {
+fn validate_proxy(req: &HttpRequest) -> Result<(), Error> {
     // the proxy can always be trusted when listening on UDS
     if matches!(
         RauthyConfig::get().vars.server.scheme.as_ref(),
@@ -459,8 +419,7 @@ fn validate_proxy(req: &HttpRequest) -> Result<(), ErrorResponse> {
     let proxy_ip = match req.connection_info().peer_addr() {
         None => {
             debug!("Cannot extract peer IP from HTTP request");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Connection,
+            return Err(Error::connection(
                 "Cannot extract peer IP from HTTP request",
             ));
         }
@@ -468,10 +427,7 @@ fn validate_proxy(req: &HttpRequest) -> Result<(), ErrorResponse> {
             Ok(ip) => ip,
             Err(err) => {
                 debug!(?err, "Cannot parse peer IP from HTTP request");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "Cannot parse peer IP from HTTP request",
-                ));
+                return Err(Error::bad_request("Cannot parse peer IP from HTTP request"));
             }
         },
     };
@@ -487,10 +443,7 @@ fn validate_proxy(req: &HttpRequest) -> Result<(), ErrorResponse> {
         Ok(())
     } else {
         debug!("Invalid proxy peer IP");
-        Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Invalid proxy peer IP",
-        ))
+        Err(Error::forbidden("Invalid proxy peer IP"))
     }
 }
 

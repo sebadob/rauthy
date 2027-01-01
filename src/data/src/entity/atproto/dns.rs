@@ -4,7 +4,7 @@ use crate::database::{Cache, DB};
 use hickory_resolver::proto::rr::RData;
 use hickory_resolver::{Resolver, TokioResolver};
 use rauthy_common::constants::CACHE_TTL_ATPROTO;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::sync::LazyLock;
 
 static DNS_RESOLVER: LazyLock<TokioResolver> = LazyLock::new(|| {
@@ -17,7 +17,7 @@ static DNS_RESOLVER: LazyLock<TokioResolver> = LazyLock::new(|| {
 
 /// Looks up the TXT records of `query`, used to resolve a handle to its DID via the
 /// `_atproto.<handle>` record.
-pub async fn resolve_txt(query: &str) -> Result<Vec<String>, ErrorResponse> {
+pub async fn resolve_txt(query: &str) -> Result<Vec<String>, Error> {
     let key = format!("dns_txt:{query}");
     if let Some(cached) = DB::hql()
         .get::<_, _, Vec<String>>(Cache::Atproto, key.as_str())
@@ -26,12 +26,10 @@ pub async fn resolve_txt(query: &str) -> Result<Vec<String>, ErrorResponse> {
         return Ok(cached);
     }
 
-    let lookup = DNS_RESOLVER.txt_lookup(query).await.map_err(|err| {
-        ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("DNS lookup failed: {err}"),
-        )
-    })?;
+    let lookup = DNS_RESOLVER
+        .txt_lookup(query)
+        .await
+        .map_err(|err| Error::connection(format!("DNS lookup failed: {err}")))?;
     let records: Vec<String> = lookup
         .answers()
         .iter()

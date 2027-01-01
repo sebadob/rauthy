@@ -1,4 +1,4 @@
-use actix_web::Error;
+use actix_web::Error as ActixError;
 use actix_web::dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready};
 use actix_web::http::Method;
 use actix_web::http::header::HeaderMap;
@@ -19,12 +19,12 @@ pub struct RauthyMetricsMiddleware;
 // `B` - type of response's body
 impl<S, B> Transform<S, ServiceRequest> for RauthyMetricsMiddleware
 where
-    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
+    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = ActixError> + 'static,
     S::Future: 'static,
     B: 'static,
 {
     type Response = ServiceResponse<B>;
-    type Error = Error;
+    type Error = ActixError;
     type Transform = MetricsMiddleware<S>;
     type InitError = ();
     type Future = Ready<Result<Self::Transform, Self::InitError>>;
@@ -42,12 +42,12 @@ pub struct MetricsMiddleware<S> {
 
 impl<S, B> Service<ServiceRequest> for MetricsMiddleware<S>
 where
-    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
+    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = ActixError> + 'static,
     S::Future: 'static,
     B: 'static,
 {
     type Response = ServiceResponse<B>;
-    type Error = Error;
+    type Error = ActixError;
     type Future = LocalBoxFuture<'static, Result<Self::Response, Self::Error>>;
 
     forward_ready!(service);
@@ -126,7 +126,7 @@ fn http_method(method: &Method) -> HttpMethod {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rauthy_error::{ErrorResponse, ErrorResponseType};
+    use rauthy_error::Error;
 
     #[test]
     fn metrics_path_is_excluded() {
@@ -146,8 +146,7 @@ mod tests {
 
     #[test]
     fn error_status_uses_the_response_error_status() {
-        let err =
-            actix_web::Error::from(ErrorResponse::new(ErrorResponseType::NotFound, "not found"));
+        let err = actix_web::Error::from(Error::not_found("not found"));
         assert_eq!(err.as_response_error().status_code().as_u16(), 404);
     }
 }

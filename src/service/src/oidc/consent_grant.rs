@@ -8,7 +8,7 @@ use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::consent_sources::{ConsentContent, ConsentDocs, LoginConsentContent};
 use rauthy_data::entity::user_consents::UserConsent;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 
 /// When the login page asks for consent: always, or only when the user's grant does not cover
 /// the request.
@@ -36,7 +36,7 @@ pub async fn consent_to_ask(
     req: &ConsentRequest<'_>,
     user_id: Option<&str>,
     ask: ConsentAsk,
-) -> Result<Option<LoginConsentContent>, ErrorResponse> {
+) -> Result<Option<LoginConsentContent>, Error> {
     let Some(docs) = ConsentDocs::find(req.client, req.resource, req.lang).await? else {
         return Ok(None);
     };
@@ -70,7 +70,7 @@ pub async fn consented_docs(
     req: &ConsentRequest<'_>,
     consent: Option<&LoginConsent>,
     shown_grant: Option<&UserConsent>,
-) -> Result<Option<ConsentDocs>, ErrorResponse> {
+) -> Result<Option<ConsentDocs>, Error> {
     let Some(docs) = ConsentDocs::find(req.client, req.resource, req.lang).await? else {
         return Ok(None);
     };
@@ -85,8 +85,7 @@ pub async fn consented_docs(
             && accepted.iter().all(|a| req.scopes.contains(a))
     });
     if !is_valid {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::ConsentRequired,
+        return Err(Error::consent_required(
             LoginConsentContent::new(content, req.client, shown_grant).to_json_escaped(),
         ));
     }
@@ -99,7 +98,7 @@ pub async fn exists_consent_grant(
     user_id: &str,
     client_id: &str,
     resource: Option<&str>,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     if !RauthyConfig::get().vars.consent.enable {
         return Ok(());
     }
@@ -109,10 +108,7 @@ pub async fn exists_consent_grant(
         .is_none()
     {
         tracing::warn!(user_id, client_id, "no consent grant for the client");
-        return Err(ErrorResponse::new(
-            ErrorResponseType::ConsentRequired,
-            "no consent grant for this client",
-        ));
+        return Err(Error::consent_required("no consent grant for this client"));
     }
     Ok(())
 }
@@ -120,9 +116,9 @@ pub async fn exists_consent_grant(
 /// A missing consent grant (`ConsentRequired`) as the `invalid_grant` of the token endpoint. Any
 /// other error is returned as is.
 #[must_use]
-pub fn consent_as_invalid_grant(err: ErrorResponse) -> ErrorResponse {
+pub fn consent_as_invalid_grant(err: Error) -> Error {
     if err.error == ErrorResponseType::ConsentRequired {
-        ErrorResponse::new(ErrorResponseType::InvalidGrant, err.message)
+        Error::invalid_grant(err.message)
     } else {
         err
     }
@@ -207,17 +203,15 @@ mod tests {
 
     #[test]
     fn test_consent_as_invalid_grant() {
-        let err = consent_as_invalid_grant(ErrorResponse::new(
-            ErrorResponseType::ConsentRequired,
-            "no consent grant for this client",
-        ));
+        let err =
+            consent_as_invalid_grant(Error::consent_required("no consent grant for this client"));
         assert_eq!(err.error, ErrorResponseType::InvalidGrant);
         assert_eq!(err.message, "no consent grant for this client");
-        for typ in [ErrorResponseType::Database, ErrorResponseType::InvalidGrant] {
-            assert_eq!(
-                consent_as_invalid_grant(ErrorResponse::new(typ.clone(), "x")).error,
-                typ
-            );
+        for (err, expected) in [
+            (Error::database("x"), ErrorResponseType::Database),
+            (Error::invalid_grant("x"), ErrorResponseType::InvalidGrant),
+        ] {
+            assert_eq!(consent_as_invalid_grant(err).error, expected);
         }
     }
 }

@@ -11,21 +11,21 @@ use rauthy_api_types::api_keys::ApiKeyRequest;
 use rauthy_common::constants::API_KEY_LENGTH;
 use rauthy_common::utils::{base64_decode, get_rand, serialize};
 use rauthy_common::{is_hiqlite, sha256};
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::path::Path;
 use std::time::Duration;
 use tracing::{debug, info};
 use validator::Validate;
 use zeroize::Zeroize;
 
-pub async fn bootstrap() -> Result<(), ErrorResponse> {
+pub async fn bootstrap() -> Result<(), Error> {
     bootstrap_legacy_config_api_key().await?;
     bootstrap_api_keys_json().await?;
 
     Ok(())
 }
 
-async fn bootstrap_legacy_config_api_key() -> Result<(), ErrorResponse> {
+async fn bootstrap_legacy_config_api_key() -> Result<(), Error> {
     let Some(api_key_raw) = RauthyConfig::get().vars.bootstrap.api_key.as_ref() else {
         return Ok(());
     };
@@ -54,7 +54,7 @@ async fn bootstrap_legacy_config_api_key() -> Result<(), ErrorResponse> {
     Ok(())
 }
 
-async fn bootstrap_api_keys_json() -> Result<(), ErrorResponse> {
+async fn bootstrap_api_keys_json() -> Result<(), Error> {
     let api_keys = bootstrap_data!(BootstrapApiKey, "api_keys");
 
     let len = api_keys.len();
@@ -120,7 +120,7 @@ async fn create_or_update_api_key_access(
     name: String,
     expires: Option<i64>,
     access: Vec<crate::entity::api_keys::ApiKeyAccess>,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     if api_key_exists(&name).await {
         ApiKeyEntity::update(&name, expires, access).await?;
     } else {
@@ -140,7 +140,7 @@ async fn upsert_generated_api_key_token(
     ttl: Duration,
     key_name: &str,
     token: &str,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     crate::migration::bootstrap::generated_secrets::upsert_secret(
         path,
         ttl,
@@ -149,7 +149,7 @@ async fn upsert_generated_api_key_token(
     .await
 }
 
-async fn set_api_key_secret(name: &str, secret_plain: &str) -> Result<(), ErrorResponse> {
+async fn set_api_key_secret(name: &str, secret_plain: &str) -> Result<(), Error> {
     assert!(
         secret_plain.len() >= API_KEY_LENGTH,
         "Given API Key secret too short. Expected at least {API_KEY_LENGTH} characters."

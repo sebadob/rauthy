@@ -6,7 +6,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use jiff::Timestamp;
 use rauthy_api_types::email_jobs::{EmailJobFilterType, EmailJobRequest, EmailJobResponse};
 use rauthy_common::{is_hiqlite, markdown};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
@@ -53,7 +53,7 @@ pub enum EmailContentType {
 }
 
 impl FromStr for EmailContentType {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = match s {
@@ -116,7 +116,7 @@ impl From<i64> for EmailJobStatus {
 }
 
 impl FromStr for EmailJobFilter {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = if let Some(group) = s.strip_prefix("group_") {
@@ -161,7 +161,7 @@ impl Display for EmailJobFilter {
 }
 
 impl EmailJob {
-    pub async fn cancel(&mut self) -> Result<(), ErrorResponse> {
+    pub async fn cancel(&mut self) -> Result<(), Error> {
         let sql = sql!("UPDATE email_jobs SET status = $1 WHERE id = $2");
 
         let status = EmailJobStatus::Canceled.value();
@@ -176,7 +176,7 @@ impl EmailJob {
     }
 
     /// Expects body to be already sanitized if `is_html`!
-    pub async fn insert(payload: EmailJobRequest) -> Result<Self, ErrorResponse> {
+    pub async fn insert(payload: EmailJobRequest) -> Result<Self, Error> {
         let now = Timestamp::now().as_second();
         let status = EmailJobStatus::Open.value();
         let filter = if let Some(value) = payload.filter_value {
@@ -236,7 +236,7 @@ RETURNING *"
         Ok(slf)
     }
 
-    pub async fn find(id: i64) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: i64) -> Result<Self, Error> {
         let sql = sql_map!(EmailJob, "SELECT * FROM email_jobs WHERE id = $1");
 
         let slf = if is_hiqlite() {
@@ -248,7 +248,7 @@ RETURNING *"
         Ok(slf)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(EmailJob, "SELECT * FROM email_jobs ORDER BY id DESC");
 
         let res = if is_hiqlite() {
@@ -264,7 +264,7 @@ RETURNING *"
     ///
     /// In HA deployments, only the current leader should look for orphaned jobs and pick them
     /// up to avoid duplicate emails because of possible race conditions.
-    pub async fn find_orphaned_or_schedule() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_orphaned_or_schedule() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             EmailJob,
             r"
@@ -295,7 +295,7 @@ WHERE status = 0 AND updated < $2 AND (scheduled IS NULL OR scheduled <= $1)"
     /// - status
     /// - updated
     /// - last_user_ts
-    pub async fn save(&mut self) -> Result<(), ErrorResponse> {
+    pub async fn save(&mut self) -> Result<(), Error> {
         let sql = sql!(
             r"
 UPDATE email_jobs
@@ -337,7 +337,7 @@ WHERE id = $5"
 }
 
 impl EmailJob {
-    async fn render_html_content(&self) -> Result<Option<String>, ErrorResponse> {
+    async fn render_html_content(&self) -> Result<Option<String>, Error> {
         let body = match self.content_type {
             EmailContentType::Text => {
                 return Ok(None);
@@ -362,7 +362,7 @@ impl EmailJob {
     }
 
     #[inline]
-    async fn task_execute(mut self) -> Result<(), ErrorResponse> {
+    async fn task_execute(mut self) -> Result<(), Error> {
         let (batch_size, delay) = {
             let vars = &RauthyConfig::get().vars.email.jobs;
             (vars.batch_size, vars.batch_delay)
@@ -460,8 +460,7 @@ impl EmailJob {
                         Err(err) => {
                             if i >= 4 {
                                 self.save().await?;
-                                return Err(ErrorResponse::new(
-                                    ErrorResponseType::Timeout,
+                                return Err(Error::timeout(
                                     "Reached E-Mail send timeout - retries exceeded - \
                                     exiting job",
                                 ));

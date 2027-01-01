@@ -8,10 +8,10 @@ use rauthy_api_types::oidc::GrantType;
 use rauthy_api_types::users::{PasswordResetRequest, UserResponse};
 use rauthy_common::constants::PWD_CSRF_HEADER;
 use rauthy_common::utils::new_store_id;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use reqwest::header::{self, HeaderMap, HeaderValue};
 use serde_json::json;
-use std::error::Error;
+use std::error::Error as StdError;
 use std::panic;
 use std::time::Duration;
 use tokio::time;
@@ -33,7 +33,7 @@ fn setup() -> TestClientSetup {
 /// admin change of the user made while the reset waits for its password hash survives the reset,
 /// which saves only its own columns and verifies the email the reset was sent to.
 #[tokio::test]
-async fn test_get_pwd_reset_form() -> Result<(), Box<dyn Error>> {
+async fn test_get_pwd_reset_form() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
     let client = reqwest::Client::new();
     let admin = get_auth_headers().await?;
@@ -110,7 +110,7 @@ async fn test_get_pwd_reset_form() -> Result<(), Box<dyn Error>> {
     req.magic_link_id = reset_id.clone();
     let res = client.put(&url_put).json(&req).send().await?;
     let res = expect_status!(res, 403);
-    let err = res.json::<ErrorResponse>().await?;
+    let err = res.json::<Error>().await?;
     assert_eq!(err.error, ErrorResponseType::Forbidden);
     assert_eq!(
         err.message,
@@ -126,7 +126,7 @@ async fn test_get_pwd_reset_form() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     let res = expect_status!(res, 401);
-    let err = res.json::<ErrorResponse>().await?;
+    let err = res.json::<Error>().await?;
     assert_eq!(err.error, ErrorResponseType::Unauthorized);
     assert_eq!(err.message, "CSRF Token is missing");
 
@@ -174,14 +174,14 @@ async fn test_get_pwd_reset_form() -> Result<(), Box<dyn Error>> {
             let found = expect_status_json!(res, 200, UserResponse);
             assert_eq!(found.given_name.as_deref(), Some("Reset"));
             assert!(found.email_verified);
-            Ok::<_, Box<dyn Error + Send + Sync>>(())
+            Ok::<_, Box<dyn StdError + Send + Sync>>(())
         }
     })
     .await;
     match checks {
         Err(err) if err.is_panic() => panic::resume_unwind(err.into_panic()),
         Err(err) => return Err(err.into()),
-        Ok(Err(err)) => return Err(err as Box<dyn Error>),
+        Ok(Err(err)) => return Err(err as Box<dyn StdError>),
         Ok(Ok(())) => {}
     }
 
@@ -199,7 +199,7 @@ async fn test_get_pwd_reset_form() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     let res = expect_status!(res, 400);
-    let err = res.json::<ErrorResponse>().await?;
+    let err = res.json::<Error>().await?;
     assert_eq!(err.error, ErrorResponseType::BadRequest);
     assert_eq!(err.message, "This link has expired already");
 

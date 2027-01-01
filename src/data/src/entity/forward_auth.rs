@@ -8,7 +8,7 @@ use rauthy_common::utils::{
     base64_decode, base64_encode, base64_url_no_pad_decode, base64_url_no_pad_encode, deserialize,
     real_ip_from_req, serialize,
 };
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
 use std::net::IpAddr;
@@ -28,10 +28,7 @@ pub struct ForwardAuthSession {
 
 impl ForwardAuthSession {
     #[inline]
-    pub fn build_cookies(
-        &self,
-        danger_insecure: bool,
-    ) -> Result<(Cookie<'_>, Cookie<'_>), ErrorResponse> {
+    pub fn build_cookies(&self, danger_insecure: bool) -> Result<(Cookie<'_>, Cookie<'_>), Error> {
         let max_age = self.inner.exp - Timestamp::now().as_second();
 
         let tagged_sid = tag_sid(&self.client_id, &self.inner.id);
@@ -89,7 +86,7 @@ impl ForwardAuthSession {
     }
 
     #[inline]
-    pub fn validate(&self, req: &HttpRequest, client_id: &str) -> Result<(), ErrorResponse> {
+    pub fn validate(&self, req: &HttpRequest, client_id: &str) -> Result<(), Error> {
         let remote_ip = if RauthyConfig::get().vars.access.session_validate_ip {
             real_ip_from_req(req).ok()
         } else {
@@ -97,10 +94,7 @@ impl ForwardAuthSession {
         };
 
         if self.client_id != client_id {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "client.id mismatch",
-            ));
+            return Err(Error::forbidden("client.id mismatch"));
         }
 
         let session_timeout = RauthyConfig::get().vars.lifetimes.session_timeout.as_secs() as i64;
@@ -108,27 +102,17 @@ impl ForwardAuthSession {
             .inner
             .is_valid(session_timeout, remote_ip, "NO_EXCEPTION")
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "invalid SessionState",
-            ));
+            return Err(Error::forbidden("invalid SessionState"));
         }
 
         Ok(())
     }
 
     #[inline]
-    pub fn validate_csrf(
-        &self,
-        req: &HttpRequest,
-        danger_insecure: bool,
-    ) -> Result<(), ErrorResponse> {
+    pub fn validate_csrf(&self, req: &HttpRequest, danger_insecure: bool) -> Result<(), Error> {
         let Some(cookie) = req.cookie(Self::cookie_name_csrf(danger_insecure)) else {
             debug!("CSRF cookie missing");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "CSRF Token missing",
-            ));
+            return Err(Error::bad_request("CSRF Token missing"));
         };
         let decoded = base64_decode(cookie.value())?;
         let decrypted = EncValue::try_from_bytes(decoded)?.decrypt()?;
@@ -136,10 +120,7 @@ impl ForwardAuthSession {
 
         if !constant_time_eq::constant_time_eq(token.as_bytes(), self.inner.csrf_token.as_bytes()) {
             warn!("CSRF Token mismatch");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "CSRF Token mismatch",
-            ));
+            return Err(Error::bad_request("CSRF Token mismatch"));
         }
 
         if let Some(site) = req.headers().get("sec-fetch-site") {
@@ -150,10 +131,7 @@ impl ForwardAuthSession {
                 Ok(())
             } else {
                 debug!(site, "sec-fetch-site forbidden");
-                Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "CORS requests forbidden",
-                ))
+                Err(Error::bad_request("CORS requests forbidden"))
             };
         }
 
@@ -185,7 +163,7 @@ pub struct ForwardAuthCallbackState {
 }
 
 impl FromStr for ForwardAuthCallbackState {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     #[inline]
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -197,7 +175,7 @@ impl FromStr for ForwardAuthCallbackState {
 
 impl ForwardAuthCallbackState {
     #[inline]
-    pub fn encrypted_str(&self) -> Result<String, ErrorResponse> {
+    pub fn encrypted_str(&self) -> Result<String, Error> {
         let json = serialize(self)?;
         let enc = EncValue::encrypt(&json)?;
         let b64 = base64_url_no_pad_encode(enc.into_bytes().as_ref());
@@ -212,7 +190,7 @@ fn build_cookie<'a>(
     max_age: i64,
     same_site: SameSite,
     danger_insecure: bool,
-) -> Result<Cookie<'a>, ErrorResponse> {
+) -> Result<Cookie<'a>, Error> {
     let max_age = if max_age < 1 {
         cookie::time::Duration::ZERO
     } else {

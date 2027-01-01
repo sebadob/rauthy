@@ -16,11 +16,11 @@ use rauthy_api_types::api_keys::{AccessGroup, AccessRights, ApiKeyAccess, ApiKey
 use rauthy_api_types::clients::{NewClientRequest, UpdateClientRequest};
 use rauthy_api_types::oidc::{GrantType, TokenRequest};
 use rauthy_common::utils::new_store_id;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_service::token_set::TokenSet;
 use reqwest::Response;
 use reqwest::header::{AUTHORIZATION, HeaderMap};
-use std::error::Error;
+use std::error::Error as StdError;
 use std::time::Duration;
 
 /// The device's `access_exp` has a seconds resolution, so rotations need to be further apart than
@@ -46,11 +46,11 @@ struct DeviceClient {
 }
 
 impl DeviceClient {
-    async fn new() -> Result<Self, Box<dyn Error>> {
+    async fn new() -> Result<Self, Box<dyn StdError>> {
         Self::with_name(Some("Device Refresh Test".to_string())).await
     }
 
-    async fn with_name(name: Option<String>) -> Result<Self, Box<dyn Error>> {
+    async fn with_name(name: Option<String>) -> Result<Self, Box<dyn StdError>> {
         let http = device_http()?;
         let admin = get_auth_headers().await?;
         let id = format!("test_{}", new_store_id());
@@ -79,7 +79,7 @@ impl DeviceClient {
         Ok(Self { id, name })
     }
 
-    async fn delete(&self) -> Result<(), Box<dyn Error>> {
+    async fn delete(&self) -> Result<(), Box<dyn StdError>> {
         delete_client(&get_auth_headers().await?, &self.id).await
     }
 
@@ -107,7 +107,7 @@ async fn create_device_api_key(
     http: &reqwest::Client,
     admin: &HeaderMap,
     rights: Vec<AccessRights>,
-) -> Result<(String, String), Box<dyn Error>> {
+) -> Result<(String, String), Box<dyn StdError>> {
     let payload = ApiKeyRequest {
         name: new_store_id(),
         exp: None,
@@ -133,7 +133,7 @@ async fn device_login(
     client: &DeviceClient,
     user: &DeviceUser,
     device_name: Option<&str>,
-) -> Result<TokenSet, Box<dyn Error>> {
+) -> Result<TokenSet, Box<dyn StdError>> {
     let mut form = vec![("client_id", client.id.as_str())];
     if let Some(name) = device_name {
         form.push(("device_name", name));
@@ -175,7 +175,7 @@ async fn verify_pending(
     user: &DeviceUser,
     user_code: &str,
     device_name: Option<&str>,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn StdError>> {
     let res = http
         .post(format!("{}/oidc/device/verify", get_backend_url()))
         .headers(user.headers.clone())
@@ -207,7 +207,7 @@ async fn refresh(
     http: &reqwest::Client,
     client: &DeviceClient,
     refresh_token: &str,
-) -> Result<Response, Box<dyn Error>> {
+) -> Result<Response, Box<dyn StdError>> {
     Ok(http
         .post(format!("{}/oidc/token", get_backend_url()))
         .form(&client.refresh_req(refresh_token))
@@ -221,7 +221,7 @@ async fn device_row(
     admin: &HeaderMap,
     user_id: &str,
     device_id: &str,
-) -> Result<serde_json::Value, Box<dyn Error>> {
+) -> Result<serde_json::Value, Box<dyn StdError>> {
     let res = http
         .get(format!("{}/users/{user_id}/devices", get_backend_url()))
         .headers(admin.clone())
@@ -241,7 +241,7 @@ async fn revoke_device(
     admin: &HeaderMap,
     user_id: &str,
     device_id: &str,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn StdError>> {
     let res = http
         .delete(format!("{}/users/{user_id}/devices", get_backend_url()))
         .headers(admin.clone())
@@ -257,7 +257,7 @@ async fn revoke_device(
 /// and the rotation consumes its source, so a replay fails. Revoking the device ends the whole
 /// chain, also one that has been refreshed many times, and keeps its `refresh_exp` reset.
 #[tokio::test]
-async fn test_device_refresh_keeps_device_binding() -> Result<(), Box<dyn Error>> {
+async fn test_device_refresh_keeps_device_binding() -> Result<(), Box<dyn StdError>> {
     let admin = get_auth_headers().await?;
     let http = device_http()?;
     let client = DeviceClient::new().await?;
@@ -362,7 +362,7 @@ async fn test_device_refresh_keeps_device_binding() -> Result<(), Box<dyn Error>
 /// A client without a `name` leaves `client_name` out of the pending response, so the page falls
 /// back to the `client_id`.
 #[tokio::test]
-async fn test_device_verify_pending_without_client_name() -> Result<(), Box<dyn Error>> {
+async fn test_device_verify_pending_without_client_name() -> Result<(), Box<dyn StdError>> {
     let http = device_http()?;
     let client = DeviceClient::with_name(None).await?;
     let user = DeviceUser::new("device-verify-no-name").await?;
@@ -382,7 +382,7 @@ async fn test_device_verify_pending_without_client_name() -> Result<(), Box<dyn 
 /// A device that names itself on the device authorization request is created under that name.
 /// Without a name, the device is named after its id.
 #[tokio::test]
-async fn test_device_name_from_device_request() -> Result<(), Box<dyn Error>> {
+async fn test_device_name_from_device_request() -> Result<(), Box<dyn StdError>> {
     let admin = get_auth_headers().await?;
     let http = device_http()?;
     let client = DeviceClient::new().await?;
@@ -413,7 +413,7 @@ async fn test_device_name_from_device_request() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn test_device_api_key_authorization() -> Result<(), Box<dyn Error>> {
+async fn test_device_api_key_authorization() -> Result<(), Box<dyn StdError>> {
     let admin = get_auth_headers().await?;
     let http = device_http()?;
     let client = DeviceClient::new().await?;
@@ -542,7 +542,7 @@ async fn test_device_api_key_authorization() -> Result<(), Box<dyn Error>> {
 /// A device name is validated like a rename of the device: 2 - 128 letters, digits, spaces and
 /// `()._-`. Anything else is refused before a device code exists.
 #[tokio::test]
-async fn test_device_name_invalid() -> Result<(), Box<dyn Error>> {
+async fn test_device_name_invalid() -> Result<(), Box<dyn StdError>> {
     let http = device_http()?;
     let client = DeviceClient::new().await?;
 
@@ -560,7 +560,7 @@ async fn test_device_name_invalid() -> Result<(), Box<dyn Error>> {
             &[("client_id", client.id.as_str()), ("device_name", name)],
         )
         .await?;
-        let err = expect_status_json!(res, 400, ErrorResponse, format!("device name {name:?}"));
+        let err = expect_status_json!(res, 400, Error, format!("device name {name:?}"));
         assert_eq!(err.error, ErrorResponseType::BadRequest, "{name:?}");
         assert!(
             err.message.contains("Payload validation error")
