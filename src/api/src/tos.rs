@@ -240,7 +240,7 @@ async fn handle_tos_accept_deny(
 
     if is_accept {
         let ip = principal.real_ip()?;
-        let loc = get_location(&req, ip)?;
+        let loc = get_location(&req, ip).await?;
         ToSUserAccept::create(user.id, tos.ts, ip, loc).await?;
     } else if let Some(ts) = tos.opt_until {
         if ts <= Timestamp::now().as_second() {

@@ -606,7 +606,9 @@ pub async fn catch_all(
         }
 
         {
-            let location = ipgeo::get_location_from_db(ip)?;
+            let location = ipgeo::get_location_from_db(ip)
+                .await?
+                .map(|d| d.to_string());
             Event::suspicious_request(path, ip, location.as_deref())
         }
         .send()

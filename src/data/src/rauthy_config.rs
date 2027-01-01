@@ -5508,7 +5508,7 @@ pub struct VarsAccess {
     pub admin: VarsAccessAdmin,
 }
 
-fn parse_country_code_set(values: &[String], parent: &str) -> ahash::HashSet<[u8; 2]> {
+fn parse_country_code_set(values: &[String], parent: &str) -> ahash::HashSet<[char; 2]> {
     values
         .iter()
         .map(|value| {
@@ -5522,7 +5522,7 @@ fn parse_country_code_set(values: &[String], parent: &str) -> ahash::HashSet<[u8
 #[derive(Debug)]
 pub struct VarsAccessAdmin {
     pub cidr_allowlist: CidrLookup,
-    pub country_allowlist: ahash::HashSet<[u8; 2]>,
+    pub country_allowlist: ahash::HashSet<[char; 2]>,
     pub country_block_unknown: bool,
 }
 
@@ -6007,7 +6007,7 @@ pub struct ConfigVarsGeo {
     pub block_is_whitelist: Option<bool>,
     pub block_unknown: bool,
     pub country_header: Option<String>,
-    pub country_list: ahash::HashSet<[u8; 2]>,
+    pub country_list: ahash::HashSet<[char; 2]>,
     pub maxmind_account_id: Option<String>,
     pub maxmind_license_key: Option<String>,
     pub maxmind_db_dir: Cow<'static, str>,
@@ -6959,9 +6959,9 @@ mod tests {
         .unwrap();
         vars.parse_access(&mut table);
 
-        assert!(vars.access.admin.country_allowlist.contains(b"DE"));
-        assert!(vars.access.admin.country_allowlist.contains(b"FR"));
-        assert!(!vars.access.admin.country_allowlist.contains(b"US"));
+        assert!(vars.access.admin.country_allowlist.contains(&['D', 'E']));
+        assert!(vars.access.admin.country_allowlist.contains(&['F', 'R']));
+        assert!(!vars.access.admin.country_allowlist.contains(&['U', 'S']));
         assert!(vars.access.admin.country_block_unknown);
         assert!(table.is_empty());
     }
@@ -6974,8 +6974,8 @@ mod tests {
                 .unwrap();
         vars.parse_geo(&mut table, &mut RauthySecrets::default());
 
-        assert!(vars.geo.country_list.contains(b"DE"));
-        assert!(!vars.geo.country_list.contains(b"US"));
+        assert!(vars.geo.country_list.contains(&['D', 'E']));
+        assert!(!vars.geo.country_list.contains(&['U', 'S']));
         assert!(table.is_empty());
     }
 

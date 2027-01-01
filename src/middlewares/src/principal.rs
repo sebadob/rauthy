@@ -67,13 +67,14 @@ where
                 Some(real_ip) => Some(real_ip.0),
                 None => real_ip_from_req(&req).ok(),
             };
-            let geolocation = match req.extensions().get::<Geolocation>() {
-                Some(geo) => *geo,
+            let cached_geolocation = req.extensions().get::<Geolocation>().copied();
+            let geolocation = match cached_geolocation {
+                Some(geo) => geo,
                 None => match real_ip {
-                    Some(ip) => {
-                        let code = ipgeo::get_location_alpha2(req.headers(), ip).ok().flatten();
-                        Geolocation::from_alpha_2(code.as_deref().unwrap_or_default())
-                    }
+                    Some(ip) => match ipgeo::get_location_alpha2(req.headers(), ip).await {
+                        Ok(Some(code)) => Geolocation::from_country_code(code),
+                        _ => Geolocation::default(),
+                    },
                     None => Geolocation::default(),
                 },
             };

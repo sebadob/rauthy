@@ -506,7 +506,7 @@ pub async fn post_users_register_handle(
 
     if let Some(tos) = ToS::find_latest().await? {
         let ip = real_ip_from_req(&req)?;
-        let loc = get_location(&req, ip)?;
+        let loc = get_location(&req, ip).await?;
         ToSUserAccept::create(user.id.clone(), tos.ts, ip, loc).await?;
     }
 
@@ -1616,7 +1616,9 @@ async fn user_revoke_handle(user_id: String, code: String, bad_ip: IpAddr) -> Re
     UserRevoke::delete(user.id).await?;
 
     {
-        let location = ipgeo::get_location_from_db(bad_ip)?;
+        let location = ipgeo::get_location_from_db(bad_ip)
+            .await?
+            .map(|d| d.to_string());
         Event::user_login_revoke(&user.email, bad_ip, location.as_deref())
     }
     .send()

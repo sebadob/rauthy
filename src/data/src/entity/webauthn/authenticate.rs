@@ -214,7 +214,7 @@ pub async fn auth_finish(
                 }
             }
 
-            LoginLocation::spawn_background_check(user.clone(), req, browser_id)?;
+            LoginLocation::spawn_background_check(user.clone(), req, browser_id).await?;
 
             if auth_result.needs_update() {
                 let now = Timestamp::now().as_second();

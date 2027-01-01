@@ -1,4 +1,4 @@
-use crate::ipgeo::LookupResponse;
+use crate::ipgeo::{LookupResponse, country_code_from_alpha_2};
 use crate::rauthy_config::RauthyConfig;
 use arc_swap::ArcSwap;
 use flate2::bufread;
@@ -234,12 +234,12 @@ pub(super) fn get_location(ip: IpAddr) -> Result<Option<LookupResponse>, Error> 
         .map_err(|err| Error::internal(err.to_string()))?;
 
     if let Some(city) = city {
-        let Some(alpha_2_code) = city.country.iso_code else {
+        let Some(alpha_2_code) = city.country.iso_code.and_then(country_code_from_alpha_2) else {
             return Ok(None);
         };
 
         return Ok(Some(LookupResponse {
-            alpha_2_code: alpha_2_code.to_uppercase(),
+            alpha_2_code,
             country: city.country.names.english.unwrap_or_default().to_string(),
             city: city.city.names.english.map(String::from),
         }));

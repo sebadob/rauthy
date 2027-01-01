@@ -84,6 +84,8 @@ cidr_allowlist = ['192.168.0.0/24']
 ```
 
 Access logs now include the country code when geolocation is available and `-` for unknown locations.
+Geolocation lookups are cached for one hour, including negative results.
+Private, loopback, link-local, and unspecified IP addresses skip geolocation database lookups.
 
 [#2192](https://github.com/sebadob/rauthy/pull/2192)
 

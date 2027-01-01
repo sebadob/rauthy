@@ -61,8 +61,8 @@ where
             let ip = real_ip_from_req(&req)?;
             req.extensions_mut().insert(RealIp(ip));
 
-            let geo = match ipgeo::get_location_alpha2(req.headers(), ip) {
-                Ok(Some(code)) => Geolocation::from_alpha_2(&code),
+            let geo = match ipgeo::get_location_alpha2(req.headers(), ip).await {
+                Ok(Some(code)) => Geolocation::from_country_code(code),
                 Ok(None) => Geolocation::default(),
                 Err(err) => {
                     if config.block_is_whitelist.is_some() {
@@ -84,14 +84,14 @@ where
                     let listed = config.country_list.contains(alpha_2);
                     if is_whitelist && !listed {
                         info!(
-                            "Denying access from non-whitelisted country '{}'",
-                            String::from_utf8_lossy(alpha_2)
+                            "Denying access from non-whitelisted country '{}{}'",
+                            alpha_2[0], alpha_2[1]
                         );
                         blocked_err()?;
                     } else if !is_whitelist && listed {
                         info!(
-                            "Denying access from blacklisted country '{}'",
-                            String::from_utf8_lossy(alpha_2)
+                            "Denying access from blacklisted country '{}{}'",
+                            alpha_2[0], alpha_2[1]
                         );
                         blocked_err()?;
                     }

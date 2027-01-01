@@ -139,6 +139,29 @@ const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RealIp(pub IpAddr);
 
+/// Returns true for private, loopback, link-local, and unspecified IP addresses.
+#[must_use]
+pub fn is_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified()
+        }
+        IpAddr::V6(ip) => {
+            if ip.is_unique_local()
+                || ip.is_loopback()
+                || ip.is_unicast_link_local()
+                || ip.is_unspecified()
+            {
+                return true;
+            }
+            if let Some(ip) = ip.to_ipv4() {
+                return is_private_ip(IpAddr::V4(ip));
+            }
+            false
+        }
+    }
+}
+
 #[inline(always)]
 pub fn real_ip_from_req<T: RealIpRequest>(req: &T) -> Result<IpAddr, Error> {
     if let Some(ip) = req.real_ip_from_extensions() {
@@ -407,6 +430,28 @@ mod tests {
         req.extensions_mut().insert(RealIp(ip));
 
         assert_eq!(real_ip_from_req(&req).unwrap(), ip);
+    }
+
+    #[test]
+    fn private_ip_classification() {
+        for ip in [
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "::1",
+            "fc00::1",
+            "fe80::1",
+            "::ffff:192.168.1.1",
+        ] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(is_private_ip(ip), "{ip}");
+        }
+
+        for ip in ["8.8.8.8", "2001:4860:4860::8888"] {
+            assert!(!is_private_ip(ip.parse().unwrap()), "{ip}");
+        }
     }
 
     #[test]
