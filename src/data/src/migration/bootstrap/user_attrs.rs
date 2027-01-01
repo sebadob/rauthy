@@ -3,10 +3,10 @@ use crate::migration::bootstrap::bootstrap_data;
 use crate::migration::bootstrap::types::UserAttribute;
 use hiqlite::macros::params;
 use rauthy_common::is_hiqlite;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tracing::info;
 
-pub async fn bootstrap() -> Result<(), ErrorResponse> {
+pub async fn bootstrap() -> Result<(), Error> {
     let attrs = bootstrap_data!(UserAttribute, "user_attributes");
 
     let len = attrs.len();

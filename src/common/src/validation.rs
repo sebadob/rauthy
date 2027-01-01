@@ -2,8 +2,7 @@ use crate::constants::CONSENT_SOURCE_MAX_LEN;
 use crate::regex::RE_RESOURCE;
 use ammonia::Url;
 use ammonia::url::form_urlencoded;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
-use std::borrow::Cow;
+use rauthy_error::Error;
 
 /// Query keys an authorization response sets itself (RFC 6749 §4.1.2 / §4.1.2.1, RFC 9207).
 pub const RESERVED_REDIRECT_QUERY_KEYS: [&str; 6] = [
@@ -59,23 +58,27 @@ pub fn validate_redirect_uri(
     uri: &str,
     allow_wildcard: bool,
     validate_reserved_params: bool,
-) -> Result<Url, ErrorResponse> {
+) -> Result<Url, Error> {
     if !allow_wildcard && uri.ends_with('*') {
-        return bad_request("wildcard `redirect_uri` not allowed");
+        return Err(Error::bad_request("wildcard `redirect_uri` not allowed"));
     }
     if uri.contains(['#', ',']) {
-        return bad_request("`redirect_uri` must not contain any of: # ,");
+        return Err(Error::bad_request(
+            "`redirect_uri` must not contain any of: # ,",
+        ));
     }
     if uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return bad_request("`redirect_uri` must not contain whitespace or control characters");
+        return Err(Error::bad_request(
+            "`redirect_uri` must not contain whitespace or control characters",
+        ));
     }
     let Ok(url) = Url::parse(uri) else {
-        return bad_request("cannot parse `redirect_uri`");
+        return Err(Error::bad_request("cannot parse `redirect_uri`"));
     };
 
     let scheme = url.scheme();
     if FORBIDDEN_REDIRECT_SCHEMES.contains(&scheme) {
-        return bad_request("`redirect_uri` scheme not allowed");
+        return Err(Error::bad_request("`redirect_uri` scheme not allowed"));
     }
     // Extract the raw suffix after `<scheme>:` so WHATWG slash normalization cannot disguise
     // malformed authorities such as `http:///foo`, `http:/foo`, or `app.immich://@evil`.
@@ -84,7 +87,7 @@ pub fn validate_redirect_uri(
         .filter(|(s, _)| s.eq_ignore_ascii_case(scheme))
         .map(|(_, rest)| rest)
     else {
-        return bad_request("cannot parse `redirect_uri`");
+        return Err(Error::bad_request("cannot parse `redirect_uri`"));
     };
     if !url.username().is_empty()
         || url.password().is_some()
@@ -94,7 +97,9 @@ pub fn validate_redirect_uri(
                 .is_some_and(|authority| authority.contains('@'))
         })
     {
-        return bad_request("`redirect_uri` must not contain userinfo");
+        return Err(Error::bad_request(
+            "`redirect_uri` must not contain userinfo",
+        ));
     }
     let has_host = url.host_str().is_some_and(|h| !h.is_empty());
     if SPECIAL_REDIRECT_SCHEMES.contains(&scheme) {
@@ -104,7 +109,9 @@ pub fn validate_redirect_uri(
                 .strip_prefix("//")
                 .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['/', '\\']))
         {
-            return bad_request("invalid `redirect_uri` - missing origin");
+            return Err(Error::bad_request(
+                "invalid `redirect_uri` - missing origin",
+            ));
         }
     } else if !has_host {
         // RFC 8252 §7.1 private-use URI schemes with empty authority (`scheme:///path`) or no
@@ -123,7 +130,9 @@ pub fn validate_redirect_uri(
             || url.port().is_some()
             || !valid_empty_host_prefix
         {
-            return bad_request("invalid `redirect_uri` - missing origin");
+            return Err(Error::bad_request(
+                "invalid `redirect_uri` - missing origin",
+            ));
         }
     }
 
@@ -132,14 +141,16 @@ pub fn validate_redirect_uri(
             continue;
         };
         if key.chars().any(char::is_control) {
-            return bad_request("`redirect_uri` must not contain control characters");
+            return Err(Error::bad_request(
+                "`redirect_uri` must not contain control characters",
+            ));
         }
         if validate_reserved_params
             && let Some(reserved) = reserved_query_key(&key, RESERVED_REDIRECT_QUERY_KEYS.as_ref())
         {
-            return bad_request(format!(
+            return Err(Error::bad_request(format!(
                 "`redirect_uri` must not contain reserved query param {reserved}"
-            ));
+            )));
         }
     }
 
@@ -236,13 +247,10 @@ pub fn validate_consent_source_url(value: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-fn bad_request<T: Into<Cow<'static, str>>>(msg: T) -> Result<Url, ErrorResponse> {
-    Err(ErrorResponse::new(ErrorResponseType::BadRequest, msg))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rauthy_error::ErrorResponseType;
 
     #[test]
     fn test_consent_source_url() {

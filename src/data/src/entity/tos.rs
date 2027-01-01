@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use rauthy_api_types::tos::{ToSLatestResponse, ToSResponse};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 
 static CACHE_IDX: &str = "tos_latest";
@@ -24,7 +24,7 @@ impl ToS {
         is_html: bool,
         opt_until: Option<i64>,
         content: String,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let ts = Timestamp::now().as_second();
 
         let sql = sql!(
@@ -55,7 +55,7 @@ VALUES ($1, $2, $3, $4, $5)"
         Ok(())
     }
 
-    pub async fn find(ts: i64) -> Result<Self, ErrorResponse> {
+    pub async fn find(ts: i64) -> Result<Self, Error> {
         let sql = sql_map!(ToS, "SELECT * FROM tos WHERE ts = $1");
         let res = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(ts)).await?
@@ -65,7 +65,7 @@ VALUES ($1, $2, $3, $4, $5)"
         Ok(res)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(ToS, "SELECT * FROM tos");
         let res: Vec<Self> = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -76,7 +76,7 @@ VALUES ($1, $2, $3, $4, $5)"
         Ok(res)
     }
 
-    pub async fn find_latest() -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_latest() -> Result<Option<Self>, Error> {
         if let Some(slf) = DB::hql().get(Cache::ToS, CACHE_IDX).await? {
             return Ok(slf);
         }

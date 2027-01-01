@@ -4,11 +4,11 @@ use actix_web::web;
 use aws_lc_rs::rsa::KeySize;
 use cryptr::{EncKeys, EncValue};
 use rauthy_common::utils::get_rand;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use time::OffsetDateTime;
 use tracing::info;
 
-pub async fn bootstrap() -> Result<(), ErrorResponse> {
+pub async fn bootstrap() -> Result<(), Error> {
     let enc_key_active = &EncKeys::get_static().enc_key_active;
 
     info!("Generating new JWKs - this might take a few seconds");
@@ -44,7 +44,7 @@ async fn generate_rsa_jwk(
     key_size: KeySize,
     signature: JwkKeyPairAlg,
     enc_key_id: &str,
-) -> Result<Jwk, ErrorResponse> {
+) -> Result<Jwk, Error> {
     let jwk_plain = web::block(move || generate_rsa_pkcs8(key_size)).await??;
     let jwk = EncValue::encrypt(&jwk_plain)?.into_bytes().to_vec();
 
@@ -57,7 +57,7 @@ async fn generate_rsa_jwk(
     })
 }
 
-async fn generate_ed25519_jwk(enc_key_id: &str) -> Result<Jwk, ErrorResponse> {
+async fn generate_ed25519_jwk(enc_key_id: &str) -> Result<Jwk, Error> {
     let jwk_plain = web::block(ed25519_compact::KeyPair::generate).await?;
     let jwk = EncValue::encrypt(jwk_plain.sk.to_der().as_slice())?
         .into_bytes()
@@ -77,7 +77,7 @@ async fn generate_ed25519_jwk(enc_key_id: &str) -> Result<Jwk, ErrorResponse> {
 async fn generate_mldsa_jwk(
     signature: JwkKeyPairAlg,
     enc_key_id: &str,
-) -> Result<Option<Jwk>, ErrorResponse> {
+) -> Result<Option<Jwk>, Error> {
     if !RauthyConfig::get().vars.access.pqc_signatures_enabled {
         return Ok(None);
     }

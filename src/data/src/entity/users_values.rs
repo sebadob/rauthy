@@ -4,7 +4,7 @@ use rauthy_api_types::users::{UserValuesRequest, UserValuesResponse};
 use rauthy_common::constants::{CACHE_TTL_USER, IDX_USERS_VALUES};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, FromRow, FromPgRow)]
@@ -32,7 +32,7 @@ impl UserValues {
         user_id: String,
         values: UserValuesRequest,
         preferred_username: Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let sql = sql!(
             r"
 INSERT INTO
@@ -58,12 +58,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
                 )
                 .await
                 .map_err(|err| {
-                    let err = ErrorResponse::from(err);
+                    let err = Error::from(err);
                     if err.message.contains("UNIQUE") {
-                        ErrorResponse::new(
-                            ErrorResponseType::NotAccepted,
-                            "UNIQUE constraint on: 'preferred_username'",
-                        )
+                        Error::not_accepted("UNIQUE constraint on: 'preferred_username'")
                     } else {
                         err
                     }
@@ -86,10 +83,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
             .await
             .map_err(|err| {
                 if err.message.contains("UNIQUE") {
-                    ErrorResponse::new(
-                        ErrorResponseType::NotAccepted,
-                        "UNIQUE constraint on: 'preferred_username'",
-                    )
+                    Error::not_accepted("UNIQUE constraint on: 'preferred_username'")
                 } else {
                     err
                 }
@@ -99,7 +93,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
         Ok(())
     }
 
-    pub async fn find(user_id: &str) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find(user_id: &str) -> Result<Option<Self>, Error> {
         let idx = Self::cache_idx(user_id);
         let client = DB::hql();
 
@@ -120,7 +114,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
         Ok(slf)
     }
 
-    pub async fn find_preferred_username(user_id: &str) -> Result<Option<String>, ErrorResponse> {
+    pub async fn find_preferred_username(user_id: &str) -> Result<Option<String>, Error> {
         let idx = Self::cache_idx(user_id);
         let client = DB::hql();
 
@@ -151,10 +145,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
 
     /// CAUTION: Does NOT update the `preferred_username`, which has dedicated functions for
     /// additional validation.
-    pub async fn upsert(
-        user_id: String,
-        values: UserValuesRequest,
-    ) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn upsert(user_id: String, values: UserValuesRequest) -> Result<Option<Self>, Error> {
         let idx = Self::cache_idx(&user_id);
         let sql = sql!(
             r"
@@ -210,7 +201,7 @@ RETURNING *"
     pub async fn upsert_preferred_username(
         user_id: String,
         preferred_username: String,
-    ) -> Result<Option<Self>, ErrorResponse> {
+    ) -> Result<Option<Self>, Error> {
         let idx = Self::cache_idx(&user_id);
         let sql = sql!(
             r"
@@ -227,12 +218,9 @@ RETURNING *"
                 .execute_returning_map_one(sql, params!(user_id, preferred_username))
                 .await
                 .map_err(|err| {
-                    let err = ErrorResponse::from(err);
+                    let err = Error::from(err);
                     if err.message.contains("UNIQUE") {
-                        ErrorResponse::new(
-                            ErrorResponseType::NotAccepted,
-                            "'preferred_username' is not available",
-                        )
+                        Error::not_accepted("'preferred_username' is not available")
                     } else {
                         err
                     }
@@ -242,10 +230,7 @@ RETURNING *"
                 .await
                 .map_err(|err| {
                     if err.message.contains("UNIQUE") {
-                        ErrorResponse::new(
-                            ErrorResponseType::NotAccepted,
-                            "'preferred_username' is not available",
-                        )
+                        Error::not_accepted("'preferred_username' is not available")
                     } else {
                         err
                     }
@@ -260,7 +245,7 @@ RETURNING *"
         Ok(slf)
     }
 
-    pub async fn delete(user_id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(user_id: String) -> Result<(), Error> {
         let cache_idx = Self::cache_idx(&user_id);
         let sql = sql!("DELETE FROM users_values WHERE id = $1");
 
@@ -275,7 +260,7 @@ RETURNING *"
         Ok(())
     }
 
-    pub async fn delete_preferred_username(user_id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete_preferred_username(user_id: String) -> Result<(), Error> {
         let idx = Self::cache_idx(&user_id);
         let sql = sql!(
             r"
@@ -300,9 +285,7 @@ RETURNING *"
         Ok(())
     }
 
-    pub async fn validate_preferred_username_free(
-        preferred_username: String,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn validate_preferred_username_free(preferred_username: String) -> Result<(), Error> {
         let sql = sql!("SELECT 1 FROM users_values WHERE preferred_username = $1");
 
         let is_free = if is_hiqlite() {
@@ -319,8 +302,7 @@ RETURNING *"
         if is_free {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::NotAccepted,
+            Err(Error::not_accepted(
                 "UNIQUE constraint on: 'preferred_username'",
             ))
         }

@@ -13,7 +13,7 @@ use rauthy_data::entity::auth_providers::{
 };
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::sessions::{Session, SessionState};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_metrics::{AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod};
 use tracing::error;
 
@@ -23,14 +23,10 @@ pub async fn login_finish<'a>(
     req: &'a HttpRequest,
     payload: &'a ProviderCallbackRequest,
     mut session: Session,
-) -> Result<(AuthStep, Cookie<'a>, NewFederatedUserCreated), ErrorResponse> {
+) -> Result<(AuthStep, Cookie<'a>, NewFederatedUserCreated), Error> {
     // the callback id for the cache should be inside the encrypted cookie
-    let callback_id = ApiCookie::from_req(req, COOKIE_UPSTREAM_CALLBACK).ok_or_else(|| {
-        ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Missing encrypted callback cookie",
-        )
-    })?;
+    let callback_id = ApiCookie::from_req(req, COOKIE_UPSTREAM_CALLBACK)
+        .ok_or_else(|| Error::forbidden("Missing encrypted callback cookie"))?;
 
     let slf = AuthProviderCallback::find_remove(callback_id).await?;
     let mut provider = AuthProvider::find(&slf.provider_id).await?;
@@ -46,20 +42,14 @@ pub async fn login_finish<'a>(
     if !constant_time_eq::constant_time_eq(slf.xsrf_token.as_bytes(), payload.xsrf_token.as_bytes())
     {
         error!("invalid CSRF token");
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "invalid CSRF token",
-        ));
+        return Err(Error::unauthorized("invalid CSRF token"));
     }
 
     // validate PKCE verifier
     let hash_base64 = base64_url_encode(sha256!(payload.pkce_verifier.as_bytes()));
     if !constant_time_eq::constant_time_eq(slf.pkce_challenge.as_bytes(), hash_base64.as_bytes()) {
         error!("invalid PKCE verifier");
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "invalid PKCE verifier",
-        ));
+        return Err(Error::unauthorized("invalid PKCE verifier"));
     }
 
     // A link is only finished by the session of the user that started it.
@@ -68,8 +58,7 @@ pub async fn login_finish<'a>(
             || session.id != link.session_id
             || session.user_id.as_deref() != Some(link.user_id.as_str()))
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
+        return Err(Error::forbidden(
             "the session does not match the one that started the link",
         ));
     }
@@ -132,10 +121,7 @@ pub async fn login_finish<'a>(
     .map_err(|err| {
         // the spent callback cannot be retried
         if matches!(err.error, ErrorResponseType::ServiceUnavailable(_)) {
-            ErrorResponse::new(
-                ErrorResponseType::Connection,
-                "The consent content is unavailable, please start the login again",
-            )
+            Error::connection("The consent content is unavailable, please start the login again")
         } else {
             err
         }
@@ -157,16 +143,13 @@ fn validate_callback_state(
     provider_issuer: &str,
     callback_id: &str,
     payload: &ProviderCallbackRequest,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     if provider_issuer == PROVIDER_ATPROTO {
         return Ok(());
     }
 
     if !constant_time_eq::constant_time_eq(callback_id.as_bytes(), payload.state.as_bytes()) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "`state` does not match",
-        ));
+        return Err(Error::bad_request("`state` does not match"));
     }
 
     Ok(())

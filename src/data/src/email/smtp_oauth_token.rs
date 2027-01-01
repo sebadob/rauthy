@@ -2,7 +2,7 @@ use crate::database::{Cache, DB};
 use crate::rauthy_config::RauthyConfig;
 use rauthy_common::HTTP_CLIENT;
 use rauthy_common::constants::IDX_SMTP_OAUTH_TOKEN;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::time;
@@ -31,7 +31,7 @@ pub struct SmtpOauthToken {
 }
 
 impl SmtpOauthToken {
-    pub async fn get() -> Result<Self, ErrorResponse> {
+    pub async fn get() -> Result<Self, Error> {
         if let Some(slf) = DB::hql().get(Cache::App, IDX_SMTP_OAUTH_TOKEN).await? {
             return Ok(slf);
         }
@@ -55,7 +55,7 @@ impl SmtpOauthToken {
         Ok(slf)
     }
 
-    async fn fetch() -> Result<TokenResponse, ErrorResponse> {
+    async fn fetch() -> Result<TokenResponse, Error> {
         let vars = &RauthyConfig::get().vars.email;
 
         // all these are validated during RauthyConfig build at startup
@@ -92,8 +92,7 @@ impl SmtpOauthToken {
             }
         }
 
-        Err(ErrorResponse::new(
-            ErrorResponseType::Connection,
+        Err(Error::connection(
             "Could not fetch an SMTP OAUTH2 token - retries exceeded",
         ))
     }

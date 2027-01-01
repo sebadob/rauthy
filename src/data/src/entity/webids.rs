@@ -8,7 +8,7 @@ use rauthy_api_types::users::WebIdResponse;
 use rauthy_common::constants::CACHE_TTL_USER;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
 
@@ -45,7 +45,7 @@ impl WebId {
     }
 
     /// Returns the WebId from the database, if it exists, and a default otherwise.
-    pub async fn find(user_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(user_id: String) -> Result<Self, Error> {
         let client = DB::hql();
         if let Some(slf) = client.get(Cache::User, Self::cache_idx(&user_id)).await? {
             return Ok(slf);
@@ -77,7 +77,7 @@ impl WebId {
         Ok(slf)
     }
 
-    pub async fn upsert(web_id: WebId) -> Result<(), ErrorResponse> {
+    pub async fn upsert(web_id: WebId) -> Result<(), Error> {
         let sql = sql!(
             r"
 INSERT INTO webids (user_id, custom_triples, expose_email)
@@ -129,7 +129,7 @@ impl WebId {
         custom_data_turtle: Option<&str>,
         expose_email: bool,
         pub_url: &str,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let custom_triples = if let Some(data) = custom_data_turtle {
             // Relative IRIs inside the user's input are resolved against this WebID card.
             let parser = TurtleParser::new()
@@ -154,7 +154,7 @@ impl WebId {
     }
 
     /// Serialize the webid response to a graph serializable syntax.
-    pub fn try_into_turtle(resp: WebIdResponse) -> Result<String, ErrorResponse> {
+    pub fn try_into_turtle(resp: WebIdResponse) -> Result<String, Error> {
         let webid: WebId = resp.webid.into();
         let profile_uri = WebId::resolve_webid_uri(&webid.user_id);
         let card_uri = WebId::resolve_webid_card_uri(

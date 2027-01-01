@@ -4,7 +4,7 @@ use cryptr::EncValue;
 use hiqlite::macros::{params, sql};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose,
@@ -42,7 +42,7 @@ impl From<tokio_postgres::Row> for SelfSignedCA {
 }
 
 impl SelfSignedCA {
-    pub async fn find_or_generate_new() -> Result<Self, ErrorResponse> {
+    pub async fn find_or_generate_new() -> Result<Self, Error> {
         let now = OffsetDateTime::now_utc();
 
         let sql = sql!("SELECT data FROM config WHERE id = 'ca'");
@@ -92,7 +92,7 @@ SET data = $2
         Ok(slf)
     }
 
-    pub async fn create_end_entity(&self) -> Result<SelfSignedCert, ErrorResponse> {
+    pub async fn create_end_entity(&self) -> Result<SelfSignedCert, Error> {
         let pub_url = &RauthyConfig::get().vars.server.pub_url;
         let name = if let Some((name, _)) = pub_url.rsplit_once(':') {
             name
@@ -101,10 +101,9 @@ SET data = $2
         };
 
         let mut params = CertificateParams::new(vec![name.to_string()]).map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("`server.pub_url` host '{name}' is not a valid certificate name: {err}"),
-            )
+            Error::internal(format!(
+                "`server.pub_url` host '{name}' is not a valid certificate name: {err}"
+            ))
         })?;
         params.distinguished_name.push(DnType::CommonName, name);
         params.use_authority_key_identifier_extension = true;
@@ -142,7 +141,7 @@ SET data = $2
             .unwrap()
     }
 
-    fn key_pair(&self) -> Result<KeyPair, ErrorResponse> {
+    fn key_pair(&self) -> Result<KeyPair, Error> {
         let dec = EncValue::try_from(self.key_pair.clone())?.decrypt()?;
         let s = String::from_utf8_lossy(dec.as_ref());
         Ok(KeyPair::from_pem(s.as_ref()).unwrap())

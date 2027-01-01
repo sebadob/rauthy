@@ -1,7 +1,7 @@
 use rauthy_data::database::DB;
 use rauthy_data::entity::email_jobs::EmailJob;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::time::Duration;
 use tokio::time;
 use tracing::{debug, error, info};
@@ -35,7 +35,7 @@ pub async fn orphaned_email_jobs() {
 }
 
 #[inline]
-async fn execute() -> Result<(), ErrorResponse> {
+async fn execute() -> Result<(), Error> {
     let jobs = EmailJob::find_orphaned_or_schedule().await?;
     if jobs.is_empty() {
         return Ok(());

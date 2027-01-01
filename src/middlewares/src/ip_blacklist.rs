@@ -1,4 +1,4 @@
-use actix_web::Error;
+use actix_web::Error as ActixError;
 use actix_web::dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready};
 use futures::future::LocalBoxFuture;
 use jiff::Timestamp;
@@ -7,7 +7,7 @@ use rauthy_data::entity::ip_blacklist::IpBlacklist;
 use rauthy_data::html::templates::{BlockedHtml, TooManyRequestsHtml};
 use rauthy_data::ipgeo;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_metrics::{BlacklistReason, IP_BLACKLISTED};
 use std::future::{Ready, ready};
 use std::rc::Rc;
@@ -20,12 +20,12 @@ pub struct RauthyIpBlacklistMiddleware;
 // `B` - type of response's body
 impl<S, B> Transform<S, ServiceRequest> for RauthyIpBlacklistMiddleware
 where
-    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
+    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = ActixError> + 'static,
     S::Future: 'static,
     B: 'static,
 {
     type Response = ServiceResponse<B>;
-    type Error = Error;
+    type Error = ActixError;
     type Transform = IpBlacklistMiddleware<S>;
     type InitError = ();
     type Future = Ready<Result<Self::Transform, Self::InitError>>;
@@ -43,12 +43,12 @@ pub struct IpBlacklistMiddleware<S> {
 
 impl<S, B> Service<ServiceRequest> for IpBlacklistMiddleware<S>
 where
-    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
+    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = ActixError> + 'static,
     S::Future: 'static,
     B: 'static,
 {
     type Response = ServiceResponse<B>;
-    type Error = Error;
+    type Error = ActixError;
     type Future = LocalBoxFuture<'static, Result<Self::Response, Self::Error>>;
 
     forward_ready!(service);
@@ -87,8 +87,8 @@ where
                     .fetch_add(1, Ordering::Relaxed);
 
                 let ts = blacklisted.exp.as_second();
-                return Err(Error::from(ErrorResponse::new(
-                    ErrorResponseType::TooManyRequests(ts),
+                return Err(ActixError::from(Error::too_many_requests(
+                    ts,
                     TooManyRequestsHtml::build(ip.to_string(), ts),
                 )));
             }
@@ -99,10 +99,7 @@ where
 }
 
 #[inline]
-fn blocked_err() -> Result<(), Error> {
+fn blocked_err() -> Result<(), ActixError> {
     IP_BLACKLISTED[BlacklistReason::GeoBlock as usize].fetch_add(1, Ordering::Relaxed);
-    Err(Error::from(ErrorResponse::new(
-        ErrorResponseType::Blocked,
-        BlockedHtml::build(),
-    )))
+    Err(ActixError::from(Error::blocked(BlockedHtml::build())))
 }

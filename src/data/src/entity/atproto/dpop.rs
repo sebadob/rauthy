@@ -6,7 +6,7 @@ use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use rauthy_common::constants::CACHE_TTL_AUTH_PROVIDER_CALLBACK;
 use rauthy_common::utils::{base64_url_no_pad_encode, get_rand};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::header::{HeaderName, HeaderValue, WWW_AUTHENTICATE};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -23,7 +23,7 @@ pub struct DpopResponse {
 }
 
 /// Generates a fresh P-256 key pair as PKCS#8 DER for the DPoP proofs of one login.
-pub fn generate_key() -> Result<Vec<u8>, ErrorResponse> {
+pub fn generate_key() -> Result<Vec<u8>, Error> {
     let key_pair = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING)
         .map_err(|err| crypto_error("DPoP key generation failed", err))?;
     let pkcs8 = key_pair
@@ -42,7 +42,7 @@ pub async fn send(
     dpop_key: &[u8],
     nonce_key: &str,
     auth_server: bool,
-) -> Result<DpopResponse, ErrorResponse> {
+) -> Result<DpopResponse, Error> {
     // https://datatracker.ietf.org/doc/html/rfc9449#section-4.2
     let ath = request
         .headers()
@@ -71,9 +71,9 @@ pub async fn send(
     );
 
     let client = rauthy_common::http_client();
-    let first = request.try_clone().ok_or_else(|| {
-        ErrorResponse::new(ErrorResponseType::Internal, "failed to clone request")
-    })?;
+    let first = request
+        .try_clone()
+        .ok_or_else(|| Error::internal("failed to clone request"))?;
     let response = client.execute(first).await?;
     let status = response.status().as_u16();
     let headers = response.headers().clone();
@@ -154,7 +154,7 @@ fn build_proof(
     htu: &str,
     ath: Option<&str>,
     nonce: Option<&str>,
-) -> Result<String, ErrorResponse> {
+) -> Result<String, Error> {
     let key_pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, dpop_key)
         .map_err(|err| crypto_error("invalid DPoP key", err))?;
     let point: EcPublicKeyUncompressedBin<'static> =
@@ -229,8 +229,8 @@ struct NonceError {
     error: String,
 }
 
-fn crypto_error(reason: &str, err: impl std::error::Error) -> ErrorResponse {
-    ErrorResponse::new(ErrorResponseType::Internal, format!("{reason}: {err}"))
+fn crypto_error(reason: &str, err: impl std::error::Error) -> Error {
+    Error::internal(format!("{reason}: {err}"))
 }
 
 #[cfg(test)]

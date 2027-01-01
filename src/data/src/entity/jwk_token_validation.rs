@@ -1,18 +1,14 @@
 use crate::entity::jwk::{JWKSPublicKey, JwkKeyPairAlg, mldsa_verify, rsa_verify_params};
 use aws_lc_rs::rsa::PublicKeyComponents;
 use rauthy_common::utils::base64_url_no_pad_decode_buf;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use tracing::warn;
 
 impl JWKSPublicKey {
-    pub fn validate_token_signature(
-        &self,
-        token: &str,
-        buf: &mut Vec<u8>,
-    ) -> Result<(), ErrorResponse> {
+    pub fn validate_token_signature(&self, token: &str, buf: &mut Vec<u8>) -> Result<(), Error> {
         let (message, sig) = token
             .rsplit_once('.')
-            .ok_or_else(|| ErrorResponse::new(ErrorResponseType::BadRequest, "Malformed token"))?;
+            .ok_or_else(|| Error::bad_request("Malformed token"))?;
 
         buf.clear();
         base64_url_no_pad_decode_buf(sig, buf)?;
@@ -49,9 +45,6 @@ impl JWKSPublicKey {
         }
 
         warn!("JWT Token validation error");
-        Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "Invalid JWT Token signature",
-        ))
+        Err(Error::unauthorized("Invalid JWT Token signature"))
     }
 }

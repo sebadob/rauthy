@@ -5,7 +5,7 @@ use crate::entity::atproto::dpop;
 use crate::entity::atproto::resolver::Did;
 use rauthy_api_types::atproto::TokenSet;
 use rauthy_common::constants::CACHE_TTL_SESSION;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 
 /// The cached ATProto session of one login, keyed by the user's DID.
@@ -29,7 +29,7 @@ pub struct SessionData {
 /// # Errors
 ///
 /// For a failed cache write.
-pub async fn store_session(did: &Did, session: &Session) -> Result<(), ErrorResponse> {
+pub async fn store_session(did: &Did, session: &Session) -> Result<(), Error> {
     DB::hql()
         .put(Cache::Atproto, did.as_ref(), session, CACHE_TTL_SESSION)
         .await?;
@@ -41,12 +41,9 @@ pub async fn store_session(did: &Did, session: &Session) -> Result<(), ErrorResp
 /// # Errors
 ///
 /// For a missing session or a failed cache read.
-pub async fn find_session(did: &Did) -> Result<Session, ErrorResponse> {
+pub async fn find_session(did: &Did) -> Result<Session, Error> {
     let Some(session) = DB::hql().get(Cache::Atproto, did.as_ref()).await? else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "no ATProto session found",
-        ));
+        return Err(Error::bad_request("no ATProto session found"));
     };
     Ok(session)
 }
@@ -57,21 +54,16 @@ pub async fn find_session(did: &Did) -> Result<Session, ErrorResponse> {
 /// # Errors
 ///
 /// For a failed or unauthorized request, or an invalid response.
-pub async fn get_session(session: &Session) -> Result<SessionData, ErrorResponse> {
+pub async fn get_session(session: &Session) -> Result<SessionData, Error> {
     let pds = reqwest::Url::parse(&session.token_set.aud).map_err(|err| {
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("invalid PDS endpoint `{}`: {err}", session.token_set.aud),
-        )
+        Error::internal(format!(
+            "invalid PDS endpoint `{}`: {err}",
+            session.token_set.aud
+        ))
     })?;
     let url = pds
         .join("/xrpc/com.atproto.server.getSession")
-        .map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("failed to build the getSession URL: {err}"),
-            )
-        })?;
+        .map_err(|err| Error::internal(format!("failed to build the getSession URL: {err}")))?;
     let request = rauthy_common::http_client()
         .get(url)
         .header(
@@ -79,23 +71,15 @@ pub async fn get_session(session: &Session) -> Result<SessionData, ErrorResponse
             format!("DPoP {}", session.token_set.access_token),
         )
         .build()
-        .map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("failed to build request: {err}"),
-            )
-        })?;
+        .map_err(|err| Error::internal(format!("failed to build request: {err}")))?;
 
     let response = dpop::send(request, &session.dpop_key, &session.token_set.sub, false).await?;
     if response.status != 200 {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!(
-                "getSession failed with status {}: {}",
-                response.status,
-                String::from_utf8_lossy(&response.body),
-            ),
-        ));
+        return Err(Error::internal(format!(
+            "getSession failed with status {}: {}",
+            response.status,
+            String::from_utf8_lossy(&response.body),
+        )));
     }
 
     let parsed: GetSessionResponse = serde_json::from_slice(&response.body)?;

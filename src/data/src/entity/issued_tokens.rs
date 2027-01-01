@@ -4,7 +4,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use tracing::debug;
 
 #[derive(Debug, Clone, FromRow, FromPgRow)]
@@ -18,7 +18,7 @@ pub struct IssuedToken {
 }
 
 impl IssuedToken {
-    pub async fn cleanup_expired() -> Result<(), ErrorResponse> {
+    pub async fn cleanup_expired() -> Result<(), Error> {
         let sql = "DELETE FROM issued_tokens WHERE exp < $1";
         // Only a 1s clock-skew margin: `validate_not_revoked` rejects tokens whose
         // row is gone, so deleting rows further before their expiry would reject
@@ -43,7 +43,7 @@ impl IssuedToken {
         did: Option<&str>,
         sid: Option<String>,
         exp: i64,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         // Even though the chance is tiny, we want to handle PK
         // conflicts here to keep the `jti` somewhat small. Retry only on a unique
         // violation, recognized by the uppercase `UNIQUE` keyword in the error
@@ -68,7 +68,7 @@ impl IssuedToken {
     }
 
     #[inline]
-    async fn insert(&self) -> Result<(), ErrorResponse> {
+    async fn insert(&self) -> Result<(), Error> {
         let sql = sql!(
             r"
 INSERT INTO issued_tokens (jti, user_id, did, sid, exp)
@@ -93,7 +93,7 @@ VALUES ($1, $2, $3, $4, $5)
         Ok(())
     }
 
-    pub async fn revoke(jti: String) -> Result<(), ErrorResponse> {
+    pub async fn revoke(jti: String) -> Result<(), Error> {
         let sql = sql!("UPDATE issued_tokens SET revoked = $1 WHERE jti = $2");
 
         if is_hiqlite() {
@@ -105,7 +105,7 @@ VALUES ($1, $2, $3, $4, $5)
         Ok(())
     }
 
-    pub async fn revoke_all() -> Result<(), ErrorResponse> {
+    pub async fn revoke_all() -> Result<(), Error> {
         let sql = sql!("UPDATE issued_tokens SET revoked = $1");
 
         if is_hiqlite() {
@@ -117,7 +117,7 @@ VALUES ($1, $2, $3, $4, $5)
         Ok(())
     }
 
-    pub async fn revoke_for_device(did: &str) -> Result<(), ErrorResponse> {
+    pub async fn revoke_for_device(did: &str) -> Result<(), Error> {
         let sql = sql!("UPDATE issued_tokens SET revoked = $1 WHERE did = $2");
 
         if is_hiqlite() {
@@ -129,10 +129,7 @@ VALUES ($1, $2, $3, $4, $5)
         Ok(())
     }
 
-    pub async fn revoke_for_user(
-        user_id: &str,
-        include_device_tokens: bool,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn revoke_for_user(user_id: &str, include_device_tokens: bool) -> Result<(), Error> {
         let sql = if include_device_tokens {
             sql!("UPDATE issued_tokens SET revoked = $1 WHERE user_id = $2")
         } else {
@@ -148,10 +145,7 @@ VALUES ($1, $2, $3, $4, $5)
         Ok(())
     }
 
-    pub async fn revoke_for_session(
-        sid: &str,
-        include_device_tokens: bool,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn revoke_for_session(sid: &str, include_device_tokens: bool) -> Result<(), Error> {
         let sql = if include_device_tokens {
             sql!("UPDATE issued_tokens SET revoked = $1 WHERE sid = $2")
         } else {
@@ -168,7 +162,7 @@ VALUES ($1, $2, $3, $4, $5)
     }
 
     #[inline]
-    pub async fn validate_not_revoked(jti: &str) -> Result<Self, ErrorResponse> {
+    pub async fn validate_not_revoked(jti: &str) -> Result<Self, Error> {
         let sql = sql_map!(IssuedToken, "SELECT * FROM issued_tokens WHERE jti = $1");
 
         let opt: Option<Self> = if is_hiqlite() {
@@ -181,16 +175,10 @@ VALUES ($1, $2, $3, $4, $5)
             if slf.revoked != Some(true) {
                 Ok(slf)
             } else {
-                Err(ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
-                    "token was revoked",
-                ))
+                Err(Error::unauthorized("token was revoked"))
             }
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "token does not exist",
-            ))
+            Err(Error::unauthorized("token does not exist"))
         }
     }
 }

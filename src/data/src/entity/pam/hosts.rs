@@ -9,7 +9,7 @@ use rauthy_api_types::pam::{
 };
 use rauthy_common::constants::{PAM_WHEEL_ID, PAM_WHEEL_NAME, SECRET_LEN_CLIENTS};
 use rauthy_common::is_hiqlite;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -47,7 +47,7 @@ impl From<tokio_postgres::Row> for PamHost {
 }
 
 impl PamHost {
-    pub async fn count() -> Result<i64, ErrorResponse> {
+    pub async fn count() -> Result<i64, Error> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM pam_hosts");
         let count: i64 = if is_hiqlite() {
@@ -67,7 +67,7 @@ impl PamHost {
         gid: u32,
         force_mfa: bool,
         local_password_only: bool,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let id = secure_random_alnum(24);
         let secret = secure_random_alnum(SECRET_LEN_CLIENTS);
         let enc = EncValue::encrypt(secret.as_bytes())?.into_bytes().to_vec();
@@ -107,7 +107,7 @@ RETURNING *
     }
 
     /// Will always return empty `ips` and `aliases`
-    pub async fn find_simple(host_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_simple(host_id: String) -> Result<Self, Error> {
         let sql = sql_map!(PamHost, "SELECT * FROM pam_hosts WHERE id = $1");
 
         let slf = if is_hiqlite() {
@@ -120,7 +120,7 @@ RETURNING *
     }
 
     #[inline(always)]
-    async fn find_aliases(host_id: String) -> Result<Vec<String>, ErrorResponse> {
+    async fn find_aliases(host_id: String) -> Result<Vec<String>, Error> {
         let sql = sql!("SELECT alias FROM pam_hosts_aliases WHERE host_id = $1");
 
         let aliases = if is_hiqlite() {
@@ -141,9 +141,7 @@ RETURNING *
         Ok(aliases)
     }
 
-    async fn find_aliases_map(
-        gid: Option<u32>,
-    ) -> Result<BTreeMap<String, Vec<String>>, ErrorResponse> {
+    async fn find_aliases_map(gid: Option<u32>) -> Result<BTreeMap<String, Vec<String>>, Error> {
         let sql = if gid.is_some() {
             sql!(
                 r"
@@ -188,7 +186,7 @@ WHERE h.gid = $1"
     }
 
     #[inline(always)]
-    async fn find_ips(host_id: String) -> Result<Vec<IpAddr>, ErrorResponse> {
+    async fn find_ips(host_id: String) -> Result<Vec<IpAddr>, Error> {
         let sql = sql!("SELECT ip FROM pam_hosts_ips WHERE host_id = $1");
 
         let ips = if is_hiqlite() {
@@ -209,9 +207,7 @@ WHERE h.gid = $1"
         Ok(ips)
     }
 
-    async fn find_ips_map(
-        gid: Option<u32>,
-    ) -> Result<BTreeMap<String, Vec<IpAddr>>, ErrorResponse> {
+    async fn find_ips_map(gid: Option<u32>) -> Result<BTreeMap<String, Vec<IpAddr>>, Error> {
         let sql = if gid.is_some() {
             sql!(
                 r"
@@ -257,7 +253,7 @@ WHERE h.gid = $1"
         Ok(res)
     }
 
-    pub async fn find_by_id_full(id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_by_id_full(id: String) -> Result<Self, Error> {
         let sql = sql_map!(PamHost, "SELECT * FROM pam_hosts WHERE id = $1");
 
         let mut slf: Self = if is_hiqlite() {
@@ -276,7 +272,7 @@ WHERE h.gid = $1"
         Ok(slf)
     }
 
-    pub async fn find_by_ip_full(ip: IpAddr) -> Result<Self, ErrorResponse> {
+    pub async fn find_by_ip_full(ip: IpAddr) -> Result<Self, Error> {
         let sql = sql_map!(
             PamHost,
             r"
@@ -305,7 +301,7 @@ SELECT * FROM pam_hosts WHERE id = (
         Ok(slf)
     }
 
-    pub async fn find_by_alias_full(hostname: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_by_alias_full(hostname: String) -> Result<Self, Error> {
         let sql = sql_map!(
             PamHost,
             r"
@@ -334,7 +330,7 @@ LIMIT 1
         Ok(slf)
     }
 
-    pub async fn count_with_group(gid: u32) -> Result<i64, ErrorResponse> {
+    pub async fn count_with_group(gid: u32) -> Result<i64, Error> {
         let sql = sql!("SELECT COUNT(*) AS count FROM pam_hosts WHERE gid = $1");
 
         let count: i64 = if is_hiqlite() {
@@ -348,7 +344,7 @@ LIMIT 1
         Ok(count)
     }
 
-    pub async fn find_in_group_full(gid: u32) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_in_group_full(gid: u32) -> Result<Vec<Self>, Error> {
         let hosts_fut = async {
             let sql = sql_map!(PamHost, "SELECT * FROM pam_hosts WHERE gid = $1");
             let hosts: Vec<Self> = if is_hiqlite() {
@@ -356,14 +352,14 @@ LIMIT 1
             } else {
                 DB::pg_query(sql, &[&i64::from(gid)], 8).await?
             };
-            Ok::<_, ErrorResponse>(hosts)
+            Ok::<_, Error>(hosts)
         };
 
         attach_aliases_and_ips(hosts_fut, Some(gid)).await
     }
 
     /// Finds basic host data.
-    pub async fn find_all_simple() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all_simple() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(PamHost, "SELECT * FROM pam_hosts");
 
         let res = if is_hiqlite() {
@@ -376,11 +372,11 @@ LIMIT 1
     }
 
     /// Finds hosts with all details, JOINs with IPs and Aliases.
-    pub async fn find_all_full() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all_full() -> Result<Vec<Self>, Error> {
         attach_aliases_and_ips(Self::find_all_simple(), None).await
     }
 
-    pub async fn delete(host_id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(host_id: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM pam_hosts WHERE id = $1");
 
         if is_hiqlite() {
@@ -392,10 +388,7 @@ LIMIT 1
         Ok(())
     }
 
-    pub async fn update(
-        host_id: String,
-        payload: PamHostUpdateRequest,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn update(host_id: String, payload: PamHostUpdateRequest) -> Result<(), Error> {
         let sql_update = sql!(
             r"
 UPDATE pam_hosts
@@ -467,7 +460,7 @@ WHERE id = $6
         Ok(())
     }
 
-    pub async fn rotate_secret(host_id: String) -> Result<String, ErrorResponse> {
+    pub async fn rotate_secret(host_id: String) -> Result<String, Error> {
         let secret = secure_random_alnum(SECRET_LEN_CLIENTS);
         let enc = EncValue::encrypt(secret.as_bytes())?.into_bytes().to_vec();
 
@@ -483,9 +476,7 @@ WHERE id = $6
 }
 
 impl PamHost {
-    pub async fn build_wheel_group_response(
-        &self,
-    ) -> Result<PamGroupMembersResponse, ErrorResponse> {
+    pub async fn build_wheel_group_response(&self) -> Result<PamGroupMembersResponse, Error> {
         let sql = sql!(
             r"
 SELECT name FROM pam_rel_groups_users pu
@@ -543,15 +534,12 @@ WHERE pu.gid = $1 AND pu.wheel = $2
     }
 
     #[inline]
-    pub fn validate_secret(&self, mut secret: String) -> Result<(), ErrorResponse> {
+    pub fn validate_secret(&self, mut secret: String) -> Result<(), Error> {
         // make sure this function is updated if the secret length ever changes
         debug_assert_eq!(SECRET_LEN_CLIENTS, 64);
 
         if secret.len() != 64 {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid secret",
-            ));
+            return Err(Error::unauthorized("Invalid secret"));
         }
 
         let decrypted = EncValue::try_from_bytes(self.secret.clone())?.decrypt()?;
@@ -560,10 +548,7 @@ WHERE pu.gid = $1 AND pu.wheel = $2
         let res = if constant_time_eq::constant_time_eq_64(a, b) {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid secret",
-            ))
+            Err(Error::unauthorized("Invalid secret"))
         };
         secret.zeroize();
 
@@ -611,9 +596,9 @@ impl From<PamHost> for PamHostDetailsResponse {
 }
 
 async fn attach_aliases_and_ips(
-    hosts_fut: impl Future<Output = Result<Vec<PamHost>, ErrorResponse>>,
+    hosts_fut: impl Future<Output = Result<Vec<PamHost>, Error>>,
     gid: Option<u32>,
-) -> Result<Vec<PamHost>, ErrorResponse> {
+) -> Result<Vec<PamHost>, Error> {
     let (mut hosts, mut aliases, mut ips) = tokio::try_join!(
         hosts_fut,
         PamHost::find_aliases_map(gid),

@@ -6,7 +6,7 @@ use rauthy_api_types::atproto::{OAuthAuthorizationServerMetadata, OAuthProtected
 use rauthy_common::constants::{CACHE_TTL_ATPROTO, CACHE_TTL_ATPROTO_NEGATIVE};
 use rauthy_common::http_client;
 use rauthy_common::regex::RE_ATPROTO_HANDLE_DOMAIN;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use regex::Regex;
 use reqwest::Url;
 use serde::de::DeserializeOwned;
@@ -31,23 +31,17 @@ impl Did {
     /// # Errors
     ///
     /// For a DID that is too long or does not match the ATProto DID syntax.
-    pub fn new(did: &str) -> Result<Self, ErrorResponse> {
+    pub fn new(did: &str) -> Result<Self, Error> {
         // https://atproto.com/specs/did#at-protocol-did-identifier-syntax
         static RE_DID: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"^did:[a-z]+:[a-zA-Z0-9._:%-]*[a-zA-Z0-9._-]$").expect("valid DID regex")
         });
 
         if did.len() > MAX_DID_LEN {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "DID too long",
-            ));
+            return Err(Error::bad_request("DID too long"));
         }
         if !RE_DID.is_match(did) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid DID",
-            ));
+            return Err(Error::bad_request("Invalid DID"));
         }
         Ok(Self(did.to_string()))
     }
@@ -75,7 +69,7 @@ impl Display for Did {
 /// authorization server.
 pub async fn resolve(
     input: &str,
-) -> Result<(OAuthAuthorizationServerMetadata, Option<(Did, String)>), ErrorResponse> {
+) -> Result<(OAuthAuthorizationServerMetadata, Option<(Did, String)>), Error> {
     if input.starts_with("https://") {
         // Assume the input is a PDS URL first, then fall back to an entryway issuer.
         let metadata = match as_metadata_via_pds(input).await {
@@ -97,18 +91,15 @@ pub async fn resolve(
 /// # Errors
 ///
 /// For an unresolvable DID or an issuer mismatch.
-pub async fn verify_sub_issuer(did: &Did, expected_iss: &str) -> Result<String, ErrorResponse> {
+pub async fn verify_sub_issuer(did: &Did, expected_iss: &str) -> Result<String, Error> {
     let document = resolve_did_document(did).await?;
     let pds = document.pds_endpoint()?;
     let metadata = as_metadata_via_pds(&pds).await?;
     if metadata.issuer != expected_iss {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!(
-                "issuer mismatch: expected {expected_iss}, got {}",
-                metadata.issuer
-            ),
-        ));
+        return Err(Error::bad_request(format!(
+            "issuer mismatch: expected {expected_iss}, got {}",
+            metadata.issuer
+        )));
     }
     Ok(pds)
 }
@@ -120,7 +111,7 @@ pub async fn verify_sub_issuer(did: &Did, expected_iss: &str) -> Result<String, 
 /// For an unreachable issuer or invalid metadata.
 pub async fn authorization_server_metadata(
     issuer: &str,
-) -> Result<OAuthAuthorizationServerMetadata, ErrorResponse> {
+) -> Result<OAuthAuthorizationServerMetadata, Error> {
     let url = well_known_url(issuer, "/.well-known/oauth-authorization-server")?;
     cached_fetch_json(&url, &format!("as_meta:{issuer}"), CACHE_TTL_ATPROTO).await
 }
@@ -131,7 +122,7 @@ pub async fn authorization_server_metadata(
 ///
 /// For an unsupported identifier, an unreachable directory or DID document, or a document
 /// without a valid `atproto_pds` service.
-async fn resolve_identity(input: &str) -> Result<(Did, String), ErrorResponse> {
+async fn resolve_identity(input: &str) -> Result<(Did, String), Error> {
     let key = format!("identity:{input}");
     if let Some(cached) = DB::hql()
         .get::<_, _, CachedIdentity>(Cache::Atproto, key.as_str())
@@ -139,14 +130,11 @@ async fn resolve_identity(input: &str) -> Result<(Did, String), ErrorResponse> {
     {
         return match cached {
             CachedIdentity::Resolved(did, pds) => Ok((Did::new(&did)?, pds)),
-            CachedIdentity::NotFound => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid ATProto identifier",
-            )),
+            CachedIdentity::NotFound => Err(Error::bad_request("Invalid ATProto identifier")),
         };
     }
 
-    let resolved: Result<(Did, String), ErrorResponse> = async {
+    let resolved: Result<(Did, String), Error> = async {
         let (did, document) = match parse_identifier(input)? {
             AtIdentifier::Did(did) => {
                 let document = resolve_did_document(&did).await?;
@@ -160,10 +148,9 @@ async fn resolve_identity(input: &str) -> Result<(Did, String), ErrorResponse> {
                         .iter()
                         .any(|aka| aka.strip_prefix("at://") == Some(handle.as_str()))
                 {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        format!("did document for `{did}` does not include the handle `{handle}`"),
-                    ));
+                    return Err(Error::bad_request(format!(
+                        "did document for `{did}` does not include the handle `{handle}`"
+                    )));
                 }
                 (did, document)
             }
@@ -199,7 +186,7 @@ enum AtIdentifier {
     Handle(String),
 }
 
-fn parse_identifier(input: &str) -> Result<AtIdentifier, ErrorResponse> {
+fn parse_identifier(input: &str) -> Result<AtIdentifier, Error> {
     if let Ok(did) = Did::new(input) {
         return Ok(AtIdentifier::Did(did));
     }
@@ -207,30 +194,26 @@ fn parse_identifier(input: &str) -> Result<AtIdentifier, ErrorResponse> {
     Ok(AtIdentifier::Handle(input.to_string()))
 }
 
-fn validate_handle(handle: &str) -> Result<(), ErrorResponse> {
+fn validate_handle(handle: &str) -> Result<(), Error> {
     // https://atproto.com/specs/handle#handle-identifier-syntax
     if handle.len() > MAX_HANDLE_LEN || !RE_ATPROTO_HANDLE_DOMAIN.is_match(handle) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Invalid ATProto identifier",
-        ));
+        return Err(Error::bad_request("Invalid ATProto identifier"));
     }
     Ok(())
 }
 
-async fn resolve_handle(handle: &str) -> Result<Did, ErrorResponse> {
+async fn resolve_handle(handle: &str) -> Result<Did, Error> {
     for record in dns::resolve_txt(&format!("_atproto.{handle}")).await? {
         if let Some(did) = record.strip_prefix("did=") {
             return Did::new(did);
         }
     }
-    Err(ErrorResponse::new(
-        ErrorResponseType::BadRequest,
-        format!("no DID found for handle `{handle}`"),
-    ))
+    Err(Error::bad_request(format!(
+        "no DID found for handle `{handle}`"
+    )))
 }
 
-async fn resolve_did_document(did: &Did) -> Result<DidDocument, ErrorResponse> {
+async fn resolve_did_document(did: &Did) -> Result<DidDocument, Error> {
     let url = match did
         .as_ref()
         .strip_prefix("did:")
@@ -239,22 +222,18 @@ async fn resolve_did_document(did: &Did) -> Result<DidDocument, ErrorResponse> {
         Some(("web", method_specific)) => did_web_url(method_specific)?,
         Some(("plc", _)) => format!("{PLC_DIRECTORY_URL}{did}"),
         _ => {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("unsupported DID method: {did}"),
-            ));
+            return Err(Error::bad_request(format!("unsupported DID method: {did}")));
         }
     };
     cached_fetch_json(&url, &format!("did_doc:{did}"), CACHE_TTL_ATPROTO).await
 }
 
-fn did_web_url(method_specific: &str) -> Result<String, ErrorResponse> {
+fn did_web_url(method_specific: &str) -> Result<String, Error> {
     let (domain, rest) = method_specific
         .split_once(':')
         .unwrap_or((method_specific, ""));
     if !rest.is_empty() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "did:web with path segments is not supported",
         ));
     }
@@ -275,7 +254,7 @@ fn did_web_url(method_specific: &str) -> Result<String, ErrorResponse> {
     Ok(format!("{scheme}://{domain}/.well-known/did.json"))
 }
 
-async fn as_metadata_via_pds(pds: &str) -> Result<OAuthAuthorizationServerMetadata, ErrorResponse> {
+async fn as_metadata_via_pds(pds: &str) -> Result<OAuthAuthorizationServerMetadata, Error> {
     let rs_metadata = resource_server_metadata(pds).await?;
     // ATPROTO requires one, and only one, authorization server entry
     let servers = rs_metadata
@@ -283,44 +262,34 @@ async fn as_metadata_via_pds(pds: &str) -> Result<OAuthAuthorizationServerMetada
         .as_ref()
         .filter(|servers| !servers.is_empty())
         .ok_or_else(|| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("no authorization server found for PDS: {pds}"),
-            )
+            Error::bad_request(format!("no authorization server found for PDS: {pds}"))
         })?;
     if servers.len() > 1 {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("unable to determine authorization server for PDS: {pds}"),
-        ));
+        return Err(Error::bad_request(format!(
+            "unable to determine authorization server for PDS: {pds}"
+        )));
     }
 
     let metadata = authorization_server_metadata(&servers[0]).await?;
     if let Some(protected) = &metadata.protected_resources
         && !protected.contains(&rs_metadata.resource)
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("pds {pds} is not protected by issuer: {}", metadata.issuer),
-        ));
+        return Err(Error::bad_request(format!(
+            "pds {pds} is not protected by issuer: {}",
+            metadata.issuer
+        )));
     }
     Ok(metadata)
 }
 
-async fn resource_server_metadata(
-    pds: &str,
-) -> Result<OAuthProtectedResourceMetadata, ErrorResponse> {
+async fn resource_server_metadata(pds: &str) -> Result<OAuthProtectedResourceMetadata, Error> {
     let url = well_known_url(pds, "/.well-known/oauth-protected-resource")?;
     cached_fetch_json(&url, &format!("rs_meta:{pds}"), CACHE_TTL_ATPROTO).await
 }
 
-fn well_known_url(base: &str, path: &str) -> Result<String, ErrorResponse> {
-    let mut url = Url::parse(base).map_err(|_| {
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("invalid URL: {base}"),
-        )
-    })?;
+fn well_known_url(base: &str, path: &str) -> Result<String, Error> {
+    let mut url =
+        Url::parse(base).map_err(|_| Error::bad_request(format!("invalid URL: {base}")))?;
     url.set_path(path);
     url.set_query(None);
     Ok(url.to_string())
@@ -330,7 +299,7 @@ async fn cached_fetch_json<T: Serialize + DeserializeOwned>(
     url: &str,
     key: &str,
     ttl: Option<i64>,
-) -> Result<T, ErrorResponse> {
+) -> Result<T, Error> {
     if let Some(cached) = DB::hql().get::<_, _, T>(Cache::Atproto, key).await? {
         return Ok(cached);
     }
@@ -339,18 +308,14 @@ async fn cached_fetch_json<T: Serialize + DeserializeOwned>(
     Ok(value)
 }
 
-async fn fetch_json<T: DeserializeOwned>(url: &str) -> Result<T, ErrorResponse> {
-    let response = http_client().get(url).send().await.map_err(|_| {
-        ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error connecting to {url}"),
-        )
-    })?;
+async fn fetch_json<T: DeserializeOwned>(url: &str) -> Result<T, Error> {
+    let response = http_client()
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| Error::connection(format!("Error connecting to {url}")))?;
     if !response.status().is_success() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error connecting to {url}"),
-        ));
+        return Err(Error::connection(format!("Error connecting to {url}")));
     }
     Ok(response.json().await?)
 }
@@ -367,7 +332,7 @@ struct DidDocument {
 
 impl DidDocument {
     /// The `AtprotoPersonalDataServer` service endpoint of the document.
-    fn pds_endpoint(&self) -> Result<String, ErrorResponse> {
+    fn pds_endpoint(&self) -> Result<String, Error> {
         let full_id = format!("{}#atproto_pds", self.id);
         let endpoint = self
             .service
@@ -382,26 +347,23 @@ impl DidDocument {
                     .map(|service| service.service_endpoint.as_str())
             })
             .ok_or_else(|| {
-                ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!(
-                        "no valid `AtprotoPersonalDataServer` service found in `{}`",
-                        self.id
-                    ),
-                )
+                Error::bad_request(format!(
+                    "no valid `AtprotoPersonalDataServer` service found in `{}`",
+                    self.id
+                ))
             })?;
 
         let url = Url::parse(endpoint).map_err(|_| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("invalid PDS endpoint `{endpoint}` in `{}`", self.id),
-            )
+            Error::bad_request(format!(
+                "invalid PDS endpoint `{endpoint}` in `{}`",
+                self.id
+            ))
         })?;
         if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("invalid PDS endpoint `{endpoint}` in `{}`", self.id),
-            ));
+            return Err(Error::bad_request(format!(
+                "invalid PDS endpoint `{endpoint}` in `{}`",
+                self.id
+            )));
         }
         Ok(endpoint.to_string())
     }

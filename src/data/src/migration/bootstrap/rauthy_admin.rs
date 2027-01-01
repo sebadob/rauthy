@@ -4,10 +4,10 @@ use argon2::{Algorithm, Argon2, PasswordHasher, Version};
 use hiqlite::macros::params;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{get_rand, new_store_id};
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tracing::info;
 
-pub async fn bootstrap() -> Result<(), ErrorResponse> {
+pub async fn bootstrap() -> Result<(), Error> {
     // check if we should use manually provided bootstrap values
     let issuer = &RauthyConfig::get().issuer;
     let bootstrap = &RauthyConfig::get().vars.bootstrap;

@@ -3,7 +3,7 @@ use cryptr::utils::secure_random_alnum;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tracing::debug;
 
 #[derive(Debug, FromRow, FromPgRow)]
@@ -14,7 +14,7 @@ pub struct UserRevoke {
 
 impl UserRevoke {
     #[inline]
-    pub async fn find(user_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(user_id: String) -> Result<Self, Error> {
         let sql = sql_map!(UserRevoke, "SELECT * FROM user_revoke WHERE user_id = $1");
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(user_id)).await?
@@ -25,7 +25,7 @@ impl UserRevoke {
     }
 
     #[inline]
-    pub async fn find_or_upsert(user_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_or_upsert(user_id: String) -> Result<Self, Error> {
         match Self::find(user_id.clone()).await {
             Ok(slf) => Ok(slf),
             Err(err) => {
@@ -35,7 +35,7 @@ impl UserRevoke {
         }
     }
 
-    pub async fn delete(user_id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(user_id: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM user_revoke WHERE user_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
@@ -47,7 +47,7 @@ impl UserRevoke {
     }
 
     #[inline]
-    pub async fn upsert(user_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn upsert(user_id: String) -> Result<Self, Error> {
         let code = secure_random_alnum(48);
         let sql = sql!(
             r"

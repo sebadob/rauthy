@@ -30,7 +30,7 @@ use rauthy_data::entity::webauthn;
 use rauthy_data::entity::webauthn::auth_data::WebauthnAdditionalData;
 use rauthy_data::entity::webauthn::auth_req::WebauthnServiceReq;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::cmp::max;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -53,9 +53,7 @@ use zeroize::Zeroize;
     ),
 )]
 #[get("/pam/emails_unlinked")]
-pub async fn get_pam_emails_unlinked(
-    principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_pam_emails_unlinked(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Read)?;
 
     let emails = PamUser::find_emails_unlinked().await?;
@@ -79,9 +77,7 @@ pub async fn get_pam_emails_unlinked(
     ),
 )]
 #[post("/pam/getent")]
-pub async fn post_getent(
-    Json(payload): Json<PamGetentRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn post_getent(Json(payload): Json<PamGetentRequest>) -> Result<HttpResponse, Error> {
     debug!("getent {:?}", payload.getent);
     payload.validate()?;
 
@@ -241,7 +237,7 @@ pub async fn post_getent(
     ),
 )]
 #[get("/pam/groups")]
-pub async fn get_pam_groups(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_pam_groups(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Read)?;
 
     let groups = PamGroup::find_all()
@@ -272,7 +268,7 @@ pub async fn get_pam_groups(principal: ReqPrincipal) -> Result<HttpResponse, Err
 pub async fn post_pam_groups(
     principal: ReqPrincipal,
     Json(payload): Json<PamGroupCreateRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Create)?;
     payload.validate()?;
 
@@ -299,7 +295,7 @@ pub async fn post_pam_groups(
 pub async fn get_pam_group_hosts_count(
     id: Path<u32>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Read)?;
 
     let gid = id.into_inner();
@@ -326,7 +322,7 @@ pub async fn get_pam_group_hosts_count(
 pub async fn delete_pam_group(
     id: Path<u32>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Delete)?;
 
     PamGroup::delete(id.into_inner()).await?;
@@ -349,7 +345,7 @@ pub async fn delete_pam_group(
     ),
 )]
 #[get("/pam/hosts")]
-pub async fn get_hosts(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_hosts(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Read)?;
 
     let hosts = PamHost::find_all_simple()
@@ -380,7 +376,7 @@ pub async fn get_hosts(principal: ReqPrincipal) -> Result<HttpResponse, ErrorRes
 pub async fn post_hosts(
     principal: ReqPrincipal,
     Json(payload): Json<PamHostCreateRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Create)?;
     payload.validate()?;
 
@@ -409,7 +405,7 @@ pub async fn post_hosts(
     ),
 )]
 #[get("/pam/hosts/user_access")]
-pub async fn get_hosts_user_access(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_hosts_user_access(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
 
     let user = PamUser::find_by_user_id(principal.user_id()?.to_string()).await?;
@@ -453,7 +449,7 @@ pub async fn get_hosts_user_access(principal: ReqPrincipal) -> Result<HttpRespon
 pub async fn get_host_details(
     id: Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Read)?;
 
     let host = PamHost::find_by_id_full(id.into_inner()).await?;
@@ -479,7 +475,7 @@ pub async fn get_host_details(
 pub async fn post_host_secret(
     id: Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Read)?;
 
     let host = PamHost::find_simple(id.into_inner()).await?;
@@ -509,7 +505,7 @@ pub async fn post_host_secret(
 pub async fn put_host_secret(
     id: Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Update)?;
 
     let id = id.into_inner();
@@ -538,7 +534,7 @@ pub async fn put_host(
     id: Path<String>,
     principal: ReqPrincipal,
     Json(payload): Json<PamHostUpdateRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Update)?;
     payload.validate()?;
 
@@ -562,10 +558,7 @@ pub async fn put_host(
     ),
 )]
 #[delete("/pam/hosts/{id}")]
-pub async fn delete_host(
-    id: Path<String>,
-    principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn delete_host(id: Path<String>, principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Delete)?;
 
     PamHost::delete(id.into_inner()).await?;
@@ -591,7 +584,7 @@ pub async fn delete_host(
 pub async fn post_host_whoami(
     id: Path<String>,
     Json(payload): Json<PamHostWhoamiRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     let host = PamHost::find_by_id_full(id.into_inner()).await?;
@@ -618,11 +611,9 @@ pub async fn post_host_whoami(
     ),
 )]
 #[post("/pam/login")]
-pub async fn post_login(
-    Json(payload): Json<PamLoginRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn post_login(Json(payload): Json<PamLoginRequest>) -> Result<HttpResponse, Error> {
     #[inline]
-    async fn pwd_login_fail(user: &mut User, err: ErrorResponse) -> Result<(), ErrorResponse> {
+    async fn pwd_login_fail(user: &mut User, err: Error) -> Result<(), Error> {
         user.save_login_failure().await?;
 
         // Note: We don't want to increase the FailedLoginCounter for the IP here, because
@@ -642,8 +633,7 @@ pub async fn post_login(
         && payload.remote_password.is_none()
         && payload.danger_auth_checked_locally != Some(true)
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "at least one of password, remote_password or webauthn_code must be given",
         ));
     }
@@ -653,10 +643,7 @@ pub async fn post_login(
 
     let pam_user = PamUser::find_by_name(payload.username).await?;
     if !host.is_user_in_group(&pam_user).await {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Not allowed to log in to this host",
-        ));
+        return Err(Error::forbidden("Not allowed to log in to this host"));
     }
 
     let mut user = User::find_by_email(pam_user.email.clone()).await?;
@@ -673,10 +660,7 @@ pub async fn post_login(
         if !host.local_password_only && user.has_webauthn_enabled() {
             pwd_login_fail(
                 &mut user,
-                ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    "MFA User and local_password_only not set",
-                ),
+                Error::forbidden("MFA User and local_password_only not set"),
             )
             .await?;
         }
@@ -686,18 +670,11 @@ pub async fn post_login(
     } else if let Some(code) = payload.webauthn_code {
         let svc_req = WebauthnServiceReq::find_remove(code).await?;
         if user.id != svc_req.user_id {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "User ID mismatch",
-            ));
+            return Err(Error::forbidden("User ID mismatch"));
         }
     } else if let Some(password) = payload.remote_password {
         if host.force_mfa && !user.has_webauthn_enabled() {
-            pwd_login_fail(
-                &mut user,
-                ErrorResponse::new(ErrorResponseType::Forbidden, "This host requires MFA"),
-            )
-            .await?;
+            pwd_login_fail(&mut user, Error::forbidden("This host requires MFA")).await?;
         }
 
         if let Err(err) = PamRemotePassword::get(pam_user.name.clone())
@@ -743,7 +720,7 @@ pub async fn post_login(
 #[post("/pam/mfa/start")]
 pub async fn post_mfa_start(
     Json(payload): Json<PamMfaStartRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     let host = PamHost::find_simple(payload.host_id).await?;
@@ -775,7 +752,7 @@ pub async fn post_mfa_start(
 pub async fn post_mfa_finish(
     req: HttpRequest,
     Json(payload): Json<PamMfaFinishRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     let host = PamHost::find_simple(payload.host_id).await?;
@@ -800,7 +777,7 @@ pub async fn post_mfa_finish(
     ),
 )]
 #[post("/pam/password")]
-pub async fn post_pam_password(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn post_pam_password(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
 
     let pam_user = PamUser::find_by_user_id(principal.user_id()?.to_string()).await?;
@@ -830,7 +807,7 @@ pub async fn post_pam_password(principal: ReqPrincipal) -> Result<HttpResponse, 
 #[post("/pam/preflight")]
 pub async fn post_preflight(
     Json(payload): Json<PamPreflightRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     let host = PamHost::find_simple(payload.host_id).await?;
@@ -878,7 +855,7 @@ pub async fn post_preflight(
     ),
 )]
 #[get("/pam/users")]
-pub async fn get_pam_users(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_pam_users(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Read)?;
 
     let users = PamUser::find_all()
@@ -908,7 +885,7 @@ pub async fn get_pam_users(principal: ReqPrincipal) -> Result<HttpResponse, Erro
 pub async fn post_pam_users(
     principal: ReqPrincipal,
     Json(payload): Json<PamUserCreateRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Create)?;
     payload.validate()?;
 
@@ -946,7 +923,7 @@ pub async fn post_pam_users(
     ),
 )]
 #[get("/pam/users/self")]
-pub async fn get_pam_user_self(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_pam_user_self(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
 
     let pam_user = PamUser::find_by_user_id(principal.user_id()?.to_string()).await?;
@@ -976,7 +953,7 @@ pub async fn get_pam_user_self(principal: ReqPrincipal) -> Result<HttpResponse, 
 pub async fn post_pam_user_self_authorized_keys(
     principal: ReqPrincipal,
     payload: Json<PamSshAuthKeyRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
     validate_authorized_keys_enabled()?;
     payload.validate()?;
@@ -1004,7 +981,7 @@ pub async fn post_pam_user_self_authorized_keys(
 pub async fn delete_pam_user_self_authorized_keys(
     principal: ReqPrincipal,
     ts_added: Path<i64>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
     validate_authorized_keys_enabled()?;
 
@@ -1033,29 +1010,22 @@ pub async fn delete_pam_user_self_authorized_keys(
 pub async fn get_pam_users_authorized_keys(
     username: Path<String>,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     validate_authorized_keys_enabled()?;
 
     if RauthyConfig::get().vars.pam.authorized_keys.auth_required {
         let Some(head) = req.headers().get(AUTHORIZATION) else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "'Authorization' header missing",
-            ));
+            return Err(Error::unauthorized("'Authorization' header missing"));
         };
         let Some(b64) = head.to_str().unwrap_or_default().strip_prefix("Basic ") else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
+            return Err(Error::unauthorized(
                 "'Authorization' invalid - expected 'Basic' authentication",
             ));
         };
         let mut bytes = base64_decode(b64)?;
         let data = String::from_utf8_lossy(bytes.as_ref());
         let Some((host_id, host_secret)) = data.split_once(':') else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "'Authorization' invalid format",
-            ));
+            return Err(Error::unauthorized("'Authorization' invalid format"));
         };
 
         let host = PamHost::find_simple(host_id.to_string()).await?;
@@ -1084,10 +1054,7 @@ pub async fn get_pam_users_authorized_keys(
     ),
 )]
 #[get("/pam/users/{uid}")]
-pub async fn get_pam_user(
-    uid: Path<u32>,
-    principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_pam_user(uid: Path<u32>, principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Read)?;
 
     let uid = uid.into_inner();
@@ -1151,7 +1118,7 @@ pub async fn put_pam_user(
     uid: Path<u32>,
     principal: ReqPrincipal,
     Json(payload): Json<PamUserUpdateRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Update)?;
     payload.validate()?;
 
@@ -1183,7 +1150,7 @@ pub async fn put_pam_user(
 pub async fn delete_pam_user(
     uid: Path<u32>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Delete)?;
 
     PamUser::find_by_id(uid.into_inner())
@@ -1213,7 +1180,7 @@ pub async fn delete_pam_user(
 pub async fn delete_pam_user_authorized_key(
     path: Path<(u32, i64)>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Pam, AccessRights::Update)?;
 
     let (pam_uid, ts_added) = path.into_inner();
@@ -1243,34 +1210,22 @@ pub async fn delete_pam_user_authorized_key(
 pub async fn get_validate_user(
     user_id: Path<String>,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let user_id = user_id.into_inner();
 
     let Some(header) = req.headers().get(AUTHORIZATION) else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "Token missing",
-        ));
+        return Err(Error::unauthorized("Token missing"));
     };
     let s = header.to_str().unwrap_or_default();
     let Some(token_id) = s.strip_prefix("PamToken ") else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "Invalid Authorization header",
-        ));
+        return Err(Error::unauthorized("Invalid Authorization header"));
     };
     let token = PamToken::find(token_id.to_string()).await?;
     if token.user_id != user_id {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "User ID mismatch",
-        ));
+        return Err(Error::forbidden("User ID mismatch"));
     }
     if token.exp < Timestamp::now().as_second() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Token has expired",
-        ));
+        return Err(Error::forbidden("Token has expired"));
     }
 
     let user = User::find(user_id).await?;
@@ -1281,7 +1236,7 @@ pub async fn get_validate_user(
 }
 
 #[inline]
-fn validate_authorized_keys_enabled() -> Result<(), ErrorResponse> {
+fn validate_authorized_keys_enabled() -> Result<(), Error> {
     if RauthyConfig::get()
         .vars
         .pam
@@ -1290,9 +1245,6 @@ fn validate_authorized_keys_enabled() -> Result<(), ErrorResponse> {
     {
         Ok(())
     } else {
-        Err(ErrorResponse::new(
-            ErrorResponseType::NotFound,
-            "SSH authorized_keys disabled",
-        ))
+        Err(Error::not_found("SSH authorized_keys disabled"))
     }
 }

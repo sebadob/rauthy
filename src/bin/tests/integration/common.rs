@@ -16,13 +16,13 @@ use rauthy_common::utils::{
     base64_url_encode, base64_url_no_pad_decode, base64_url_no_pad_encode, new_store_id,
 };
 use rauthy_data::entity::consent_sources::LoginConsentContent;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_service::token_set::TokenSet;
 use reqwest::header::{HeaderMap, HeaderValue, SET_COOKIE};
 use reqwest::{Response, StatusCode, header};
 use serde_json::json;
 use spow::pow::Pow;
-use std::error::Error;
+use std::error::Error as StdError;
 use std::net::TcpStream;
 use std::sync::OnceLock;
 use std::thread;
@@ -113,7 +113,7 @@ pub fn decode_claims(access_token: &str) -> serde_json::Value {
 }
 
 #[allow(dead_code)]
-pub async fn get_auth_headers() -> Result<HeaderMap, Box<dyn Error>> {
+pub async fn get_auth_headers() -> Result<HeaderMap, Box<dyn StdError>> {
     Ok(session_headers().await.0)
 }
 
@@ -207,7 +207,7 @@ pub struct TestClient {
 }
 
 /// Creates a client with [`TestClientSetup`], configures it, and rotates its secret.
-pub async fn create_test_client(setup: &TestClientSetup) -> Result<TestClient, Box<dyn Error>> {
+pub async fn create_test_client(setup: &TestClientSetup) -> Result<TestClient, Box<dyn StdError>> {
     let id = format!("test_{}", new_store_id());
     let backend_url = get_backend_url();
     let admin = get_auth_headers().await?;
@@ -274,7 +274,7 @@ pub async fn rotate_client_secret(
     http: &reqwest::Client,
     admin: &HeaderMap,
     id: &str,
-) -> Result<String, Box<dyn Error>> {
+) -> Result<String, Box<dyn StdError>> {
     let res = http
         .post(format!("{}/clients/{}/secret", get_backend_url(), id))
         .headers(admin.clone())
@@ -285,7 +285,7 @@ pub async fn rotate_client_secret(
 }
 
 /// Deletes a client created with [`create_test_client`] again.
-pub async fn delete_test_client(id: &str) -> Result<(), Box<dyn Error>> {
+pub async fn delete_test_client(id: &str) -> Result<(), Box<dyn StdError>> {
     let res = reqwest::Client::new()
         .delete(format!("{}/clients/{id}", get_backend_url()))
         .headers(get_auth_headers().await?)
@@ -300,7 +300,7 @@ pub async fn create_client(
     http: &reqwest::Client,
     admin: &HeaderMap,
     req: &NewClientRequest,
-) -> Result<ClientResponse, Box<dyn Error>> {
+) -> Result<ClientResponse, Box<dyn StdError>> {
     let res = http
         .post(format!("{}/clients", get_backend_url()))
         .headers(admin.clone())
@@ -312,7 +312,7 @@ pub async fn create_client(
 }
 
 /// GET `/clients/{id}`.
-pub async fn get_client(admin: &HeaderMap, id: &str) -> Result<ClientResponse, Box<dyn Error>> {
+pub async fn get_client(admin: &HeaderMap, id: &str) -> Result<ClientResponse, Box<dyn StdError>> {
     let res = reqwest::Client::new()
         .get(format!("{}/clients/{}", get_backend_url(), id))
         .headers(admin.clone())
@@ -328,7 +328,7 @@ pub async fn put_client(
     admin: &HeaderMap,
     id: &str,
     req: &UpdateClientRequest,
-) -> Result<ClientResponse, Box<dyn Error>> {
+) -> Result<ClientResponse, Box<dyn StdError>> {
     let res = http
         .put(format!("{}/clients/{}", get_backend_url(), id))
         .headers(admin.clone())
@@ -340,7 +340,7 @@ pub async fn put_client(
 }
 
 /// DELETE `/clients/{id}`.
-pub async fn delete_client(admin: &HeaderMap, id: &str) -> Result<(), Box<dyn Error>> {
+pub async fn delete_client(admin: &HeaderMap, id: &str) -> Result<(), Box<dyn StdError>> {
     let res = reqwest::Client::new()
         .delete(format!("{}/clients/{id}", get_backend_url()))
         .headers(admin.clone())
@@ -404,7 +404,7 @@ pub async fn refresh(client: &reqwest::Client, refresh_token: String) -> Respons
 /// which rejection path answered.
 pub async fn assert_refresh_invalid_grant(res: Response, expected_messages: Option<&[&str]>) {
     let res = expect_status!(res, 400);
-    let err = res.json::<ErrorResponse>().await.unwrap();
+    let err = res.json::<Error>().await.unwrap();
     assert_eq!(err.error, ErrorResponseType::InvalidGrant);
     if let Some(expected) = expected_messages {
         assert!(
@@ -419,7 +419,7 @@ pub async fn assert_refresh_invalid_grant(res: Response, expected_messages: Opti
 /// message, to pin which rejection path answered.
 pub async fn assert_code_invalid_grant(res: Response, expected_message: &str) {
     let res = expect_status!(res, 400);
-    let err = res.json::<ErrorResponse>().await.unwrap();
+    let err = res.json::<Error>().await.unwrap();
     assert_eq!(
         (err.error, err.message.as_ref()),
         (ErrorResponseType::InvalidGrant, expected_message)
@@ -676,7 +676,7 @@ pub async fn send_login(
 /// On any other response.
 pub async fn consent_required(res: Response) -> LoginConsentContent {
     let res = expect_status!(res, 400);
-    let err = res.json::<ErrorResponse>().await.unwrap();
+    let err = res.json::<Error>().await.unwrap();
     assert_eq!(
         err.error,
         ErrorResponseType::ConsentRequired,
@@ -771,7 +771,7 @@ pub async fn prepare_login(email: &str, password: &str) -> PreparedLogin {
 /// extractor for the POST `/oidc/session` endpoint
 pub async fn cookie_csrf_headers_from_res_direct(
     res: Response,
-) -> Result<HeaderMap, Box<dyn Error>> {
+) -> Result<HeaderMap, Box<dyn StdError>> {
     assert!(res.status().is_success());
 
     let cookie = res
@@ -793,7 +793,7 @@ pub async fn cookie_csrf_headers_from_res_direct(
 }
 
 /// extractor from the `/oidc/authorize` html
-pub async fn cookie_csrf_headers_from_res(res: Response) -> Result<HeaderMap, Box<dyn Error>> {
+pub async fn cookie_csrf_headers_from_res(res: Response) -> Result<HeaderMap, Box<dyn StdError>> {
     for cookie in res.headers().get_all(header::SET_COOKIE) {
         let (cookie, _) = cookie.to_str()?.split_once(';').unwrap();
         if cookie.starts_with("__Host-RauthySession=") {
@@ -816,7 +816,7 @@ pub async fn cookie_csrf_headers_from_res(res: Response) -> Result<HeaderMap, Bo
     panic!("Error extracting session cookie");
 }
 
-fn location_url(res: &Response) -> Result<reqwest::Url, Box<dyn Error>> {
+fn location_url(res: &Response) -> Result<reqwest::Url, Box<dyn StdError>> {
     let loc_header = res
         .headers()
         .get(header::LOCATION)
@@ -834,7 +834,7 @@ fn location_url(res: &Response) -> Result<reqwest::Url, Box<dyn Error>> {
 /// Raw (undecoded) pairs of the parsed `Location` query; asserts exactly one correct `iss`.
 pub fn authorization_response_params(
     res: &Response,
-) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+) -> Result<Vec<(String, String)>, Box<dyn StdError>> {
     let url = location_url(res)?;
 
     for key in ["code", "state", "iss", "error"] {
@@ -872,14 +872,16 @@ pub fn authorization_response_params(
 /// Like `authorization_response_params`, but percent-decoded as a client sees them.
 pub fn authorization_response_params_decoded(
     res: &Response,
-) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+) -> Result<Vec<(String, String)>, Box<dyn StdError>> {
     Ok(location_url(res)?
         .query_pairs()
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect())
 }
 
-pub fn code_state_from_headers(res: &Response) -> Result<(String, Option<String>), Box<dyn Error>> {
+pub fn code_state_from_headers(
+    res: &Response,
+) -> Result<(String, Option<String>), Box<dyn StdError>> {
     let params = authorization_response_params(res)?;
     let get = |key: &str| {
         params
@@ -911,7 +913,7 @@ pub async fn create_login_user(
     email: &str,
     given_name: &str,
     password: &str,
-) -> Result<UserResponse, Box<dyn Error>> {
+) -> Result<UserResponse, Box<dyn StdError>> {
     let backend = get_backend_url();
 
     let res = client
@@ -971,7 +973,7 @@ pub async fn create_login_user(
 
 /// Deletes the user with this email, the counterpart of [`create_login_user`]. Deleting a user
 /// cascades to its sessions, devices and refresh tokens.
-pub async fn delete_user(admin: &HeaderMap, email: &str) -> Result<(), Box<dyn Error>> {
+pub async fn delete_user(admin: &HeaderMap, email: &str) -> Result<(), Box<dyn StdError>> {
     let backend = get_backend_url();
     let users = reqwest::Client::new()
         .get(format!("{backend}/users"))
@@ -1005,7 +1007,7 @@ pub struct TestUser {
 
 impl TestUser {
     /// Creates a user whose email is derived from `given_name` plus a random id, with `password`.
-    pub async fn new(given_name: &str, password: &str) -> Result<Self, Box<dyn Error>> {
+    pub async fn new(given_name: &str, password: &str) -> Result<Self, Box<dyn StdError>> {
         let email = format!(
             "{}-{}@localhost",
             given_name.to_lowercase().replace(' ', "-"),
@@ -1023,7 +1025,7 @@ impl TestUser {
     }
 
     /// Removes the user again, which cascades to its sessions, devices and refresh tokens.
-    pub async fn delete(&self) -> Result<(), Box<dyn Error>> {
+    pub async fn delete(&self) -> Result<(), Box<dyn StdError>> {
         delete_user(&get_auth_headers().await?, &self.user.email).await
     }
 }
@@ -1036,7 +1038,7 @@ pub async fn create_pwd_reset_link(
     admin: &HeaderMap,
     user_id: &str,
     email: &str,
-) -> Result<String, Box<dyn Error>> {
+) -> Result<String, Box<dyn StdError>> {
     let backend = get_backend_url();
 
     let res = client
@@ -1063,7 +1065,7 @@ pub async fn create_pwd_reset_link(
 
 /// Drops the cached rendered `/metrics` response, so the next scrape renders fresh data instead
 /// of serving the exposition cached for the last few seconds.
-pub async fn invalidate_metrics_cache() -> Result<(), Box<dyn Error>> {
+pub async fn invalidate_metrics_cache() -> Result<(), Box<dyn StdError>> {
     let res = reqwest::Client::new()
         .post(format!("{}/dev/metrics_cache", get_backend_url()))
         .send()
@@ -1075,7 +1077,7 @@ pub async fn invalidate_metrics_cache() -> Result<(), Box<dyn Error>> {
 /// The HTTP client for the device code tests. Those wait out the poll interval between requests,
 /// and a pooled connection can be closed by the backend exactly during that wait, which answers
 /// the next request with a connection reset. Without idle pooling every request connects fresh.
-pub fn device_http() -> Result<reqwest::Client, Box<dyn Error>> {
+pub fn device_http() -> Result<reqwest::Client, Box<dyn StdError>> {
     Ok(reqwest::Client::builder()
         .pool_max_idle_per_host(0)
         .build()?)
@@ -1089,7 +1091,7 @@ pub struct DeviceUser {
 }
 
 impl DeviceUser {
-    pub async fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+    pub async fn new(name: &str) -> Result<Self, Box<dyn StdError>> {
         let http = reqwest::Client::new();
         let admin = get_auth_headers().await?;
         let email = format!("{}-{}@localhost", name, new_store_id().to_lowercase());
@@ -1099,7 +1101,7 @@ impl DeviceUser {
     }
 
     /// Deletes the user again, which cascades to its devices and their refresh tokens.
-    pub async fn delete(&self) -> Result<(), Box<dyn Error>> {
+    pub async fn delete(&self) -> Result<(), Box<dyn StdError>> {
         delete_user(&get_auth_headers().await?, &self.email).await
     }
 }
@@ -1108,7 +1110,7 @@ impl DeviceUser {
 pub async fn device_auth(
     http: &reqwest::Client,
     form: &[(&str, &str)],
-) -> Result<Response, Box<dyn Error>> {
+) -> Result<Response, Box<dyn StdError>> {
     let url = format!("{}/oidc/device", get_backend_url());
     loop {
         let res = http.post(&url).form(form).send().await?;
@@ -1211,7 +1213,10 @@ pub struct UpstreamLogin {
 
 impl UpstreamLogin {
     /// Starts a login to the `rauthy` client in a new session.
-    pub async fn start(http: &reqwest::Client, provider_id: &str) -> Result<Self, Box<dyn Error>> {
+    pub async fn start(
+        http: &reqwest::Client,
+        provider_id: &str,
+    ) -> Result<Self, Box<dyn StdError>> {
         let url = get_backend_url();
         let res = http.post(format!("{url}/oidc/session")).send().await?;
         let headers = cookie_csrf_headers_from_res_direct(res).await?;
@@ -1254,7 +1259,7 @@ impl UpstreamLogin {
     pub async fn from_response(
         mut headers: HeaderMap,
         res: Response,
-    ) -> Result<Self, Box<dyn Error>> {
+    ) -> Result<Self, Box<dyn StdError>> {
         let res = expect_status!(res, 202);
         let callback_cookie = res
             .headers()

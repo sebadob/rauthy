@@ -8,7 +8,7 @@ use rauthy_api_types::kv::{
 };
 use rauthy_common::constants::APPLICATION_JSON;
 use rauthy_data::entity::kv::{KVAccess, KVNamespace, KVValue};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_service::oidc::helpers::get_bearer_token_from_header;
 use validator::Validate;
 
@@ -22,12 +22,12 @@ use validator::Validate;
     tag = "kv",
     responses(
         (status = 200, description = "Ok", body = [KVNamespaceResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/kv/ns")]
-pub async fn get_kv_ns(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_kv_ns(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
 
     let namespaces = KVNamespace::find_all()
@@ -49,15 +49,15 @@ pub async fn get_kv_ns(principal: ReqPrincipal) -> Result<HttpResponse, ErrorRes
     tag = "kv",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/kv/ns")]
 pub async fn post_kv_ns(
     principal: ReqPrincipal,
     Json(payload): Json<KVNamespaceRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
     principal.validate_admin_session()?;
 
@@ -75,8 +75,8 @@ pub async fn post_kv_ns(
     tag = "kv",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/kv/ns/{ns}")]
@@ -84,7 +84,7 @@ pub async fn put_kv_ns(
     principal: ReqPrincipal,
     ns: Path<String>,
     Json(payload): Json<KVNamespaceRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
     principal.validate_admin_session()?;
 
@@ -102,15 +102,15 @@ pub async fn put_kv_ns(
     tag = "kv",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/kv/ns/{ns}")]
 pub async fn delete_kv_ns(
     principal: ReqPrincipal,
     ns: Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
 
     KVNamespace::delete(ns.into_inner()).await?;
@@ -127,15 +127,15 @@ pub async fn delete_kv_ns(
     tag = "kv",
     responses(
         (status = 200, description = "Ok", body = [KVAccessResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/kv/ns/{ns}/access")]
 pub async fn get_kv_ns_access(
     principal: ReqPrincipal,
     ns: Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
 
     let keys = KVAccess::find_all(ns.into_inner()).await?;
@@ -157,8 +157,8 @@ pub async fn get_kv_ns_access(
     tag = "kv",
     responses(
         (status = 200, description = "Ok", body = KVAccessResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/kv/ns/{ns}/access")]
@@ -166,7 +166,7 @@ pub async fn post_kv_ns_access(
     principal: ReqPrincipal,
     ns: Path<String>,
     Json(payload): Json<KVAccessRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
     principal.validate_admin_session()?;
 
@@ -184,8 +184,8 @@ pub async fn post_kv_ns_access(
     tag = "kv",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/kv/ns/{ns}/access/{id}")]
@@ -193,17 +193,14 @@ pub async fn put_kv_ns_access(
     principal: ReqPrincipal,
     path: Path<(String, String)>,
     Json(payload): Json<KVAccessRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
     principal.validate_admin_session()?;
 
     let (ns, id) = path.into_inner();
     let key = KVAccess::find(id).await?;
     if key.ns != ns {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "invalid 'ns' for given key id",
-        ));
+        return Err(Error::bad_request("invalid 'ns' for given key id"));
     }
     KVAccess::update(key.id, payload.enabled, payload.name).await?;
 
@@ -220,24 +217,21 @@ pub async fn put_kv_ns_access(
     tag = "kv",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/kv/ns/{ns}/access/{id}")]
 pub async fn delete_kv_ns_access(
     principal: ReqPrincipal,
     path: Path<(String, String)>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
 
     let (ns, id) = path.into_inner();
     let key = KVAccess::find(id).await?;
     if key.ns != ns {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "invalid 'ns' for given key id",
-        ));
+        return Err(Error::bad_request("invalid 'ns' for given key id"));
     }
     KVAccess::delete(key.id).await?;
 
@@ -254,24 +248,21 @@ pub async fn delete_kv_ns_access(
     tag = "kv",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/kv/ns/{ns}/access/{id}/secret")]
 pub async fn post_kv_ns_access_secret(
     principal: ReqPrincipal,
     path: Path<(String, String)>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
 
     let (ns, id) = path.into_inner();
     let key = KVAccess::find(id).await?;
     if key.ns != ns {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "invalid 'ns' for given key id",
-        ));
+        return Err(Error::bad_request("invalid 'ns' for given key id"));
     }
     let resp = key.generate_new_secret().await?;
 
@@ -288,8 +279,8 @@ pub async fn post_kv_ns_access_secret(
     tag = "kv",
     responses(
         (status = 200, description = "Ok", body = [KVValueResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/kv/ns/{ns}/values")]
@@ -297,7 +288,7 @@ pub async fn get_kv_ns_values(
     principal: ReqPrincipal,
     ns: Path<String>,
     params: Query<KVParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
 
     let values = KVValue::find_all(ns.into_inner(), params.into_inner()).await?;
@@ -319,8 +310,8 @@ pub async fn get_kv_ns_values(
     tag = "kv",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/kv/ns/{ns}/values")]
@@ -328,7 +319,7 @@ pub async fn post_kv_ns_values(
     principal: ReqPrincipal,
     ns: Path<String>,
     Json(payload): Json<KVValueRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
     principal.validate_admin_session()?;
 
@@ -353,8 +344,8 @@ pub async fn post_kv_ns_values(
     tag = "kv",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/kv/ns/{ns}/values")]
@@ -362,7 +353,7 @@ pub async fn put_kv_ns_values(
     principal: ReqPrincipal,
     ns: Path<String>,
     Json(payload): Json<KVValueRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
     principal.validate_admin_session()?;
 
@@ -387,15 +378,15 @@ pub async fn put_kv_ns_values(
     tag = "kv",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/kv/ns/{ns}/values/{key}")]
 pub async fn delete_kv_ns_value(
     principal: ReqPrincipal,
     path: Path<(String, String)>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
 
     let (ns, key) = path.into_inner();
@@ -413,12 +404,12 @@ pub async fn delete_kv_ns_value(
     tag = "kv",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/kv/pub/{ns}/{key}")]
-pub async fn get_kv_pub_value(path: Path<(String, String)>) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_kv_pub_value(path: Path<(String, String)>) -> Result<HttpResponse, Error> {
     let (ns, key) = path.into_inner();
     let ns = KVNamespace::find(ns).await?;
     ns.validate_pub_access()?;
@@ -442,15 +433,15 @@ pub async fn get_kv_pub_value(path: Path<(String, String)>) -> Result<HttpRespon
     tag = "kv",
     responses(
         (status = 200, description = "Ok", body = [String]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/kv/keys")]
 pub async fn get_kv_keys_ext(
     req: HttpRequest,
     params: Query<KVParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let bearer = get_bearer_token_from_header(req.headers())?;
     let access = KVAccess::find_validated(&bearer).await?;
 
@@ -468,16 +459,16 @@ pub async fn get_kv_keys_ext(
     tag = "kv",
     responses(
         (status = 200, description = "Ok", body = [KVValueResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/kv/values")]
 pub async fn get_kv_values_ext(
     req: HttpRequest,
     params: Query<KVParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let bearer = get_bearer_token_from_header(req.headers())?;
     let access = KVAccess::find_validated(&bearer).await?;
 
@@ -500,16 +491,16 @@ pub async fn get_kv_values_ext(
     tag = "kv",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[put("/kv/keys")]
 pub async fn put_kv_value_ext(
     req: HttpRequest,
     Json(payload): Json<KVValueRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     let bearer = get_bearer_token_from_header(req.headers())?;
@@ -529,16 +520,13 @@ pub async fn put_kv_value_ext(
     tag = "kv",
     responses(
         (status = 200, description = "Ok", body = serde_json::Value),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/kv/keys/{key}")]
-pub async fn get_kv_value_ext(
-    req: HttpRequest,
-    key: Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_kv_value_ext(req: HttpRequest, key: Path<String>) -> Result<HttpResponse, Error> {
     let bearer = get_bearer_token_from_header(req.headers())?;
     let access = KVAccess::find_validated(&bearer).await?;
 
@@ -558,16 +546,16 @@ pub async fn get_kv_value_ext(
     tag = "kv",
     responses(
         (status = 200, description = "Ok", body = serde_json::Value),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[delete("/kv/keys/{key}")]
 pub async fn delete_kv_value_ext(
     req: HttpRequest,
     key: Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let bearer = get_bearer_token_from_header(req.headers())?;
     let access = KVAccess::find_validated(&bearer).await?;
 
@@ -585,13 +573,13 @@ pub async fn delete_kv_value_ext(
     tag = "kv",
     responses(
         (status = 200, description = "Ok", body = serde_json::Value),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/kv/test")]
-pub async fn get_kv_access_test_ext(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_kv_access_test_ext(req: HttpRequest) -> Result<HttpResponse, Error> {
     let bearer = get_bearer_token_from_header(req.headers())?;
     let access = KVAccess::find_validated(&bearer).await?;
 

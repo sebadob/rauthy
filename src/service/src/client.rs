@@ -4,14 +4,14 @@ use rauthy_api_types::oidc::GrantType;
 use rauthy_common::validation::validate_redirect_uri;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::clients_scim::ClientScim;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 
 /// Returns `true` inside `Option<(ClientScim, bool)>` if `ClientScim`
 /// has been updated and therefore needs a full sync.
 pub async fn update_client(
     id: String,
     client_req: UpdateClientRequest,
-) -> Result<(Client, Option<(ClientScim, bool)>), ErrorResponse> {
+) -> Result<(Client, Option<(ClientScim, bool)>), Error> {
     Client::validate_token_alg(&client_req.access_token_alg)?;
     Client::validate_token_alg(&client_req.id_token_alg)?;
 
@@ -140,14 +140,14 @@ pub async fn update_client(
 }
 
 /// Returns the clients secret in cleartext.
-pub async fn get_client_secret(id: String) -> Result<ClientSecretResponse, ErrorResponse> {
+pub async fn get_client_secret(id: String) -> Result<ClientSecretResponse, Error> {
     let client = Client::find(id).await?;
 
     if !client.confidential {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::NotFound,
-            format!("'{}' is a public client", client.id),
-        ));
+        return Err(Error::not_found(format!(
+            "'{}' is a public client",
+            client.id
+        )));
     }
     let secret = client.get_secret_cleartext()?;
 
@@ -162,7 +162,7 @@ pub async fn generate_new_secret(
     id: String,
     cache_current_hours: Option<u8>,
     plain_secret: Option<String>,
-) -> Result<ClientSecretResponse, ErrorResponse> {
+) -> Result<ClientSecretResponse, Error> {
     let mut client = Client::find(id).await?;
 
     client.cache_current_secret(cache_current_hours).await?;

@@ -1,10 +1,10 @@
-use actix_web::Error;
+use actix_web::Error as ActixError;
 use actix_web::dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready};
 use actix_web::http::Method;
 use futures::future::LocalBoxFuture;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_metrics::CSRF_REJECTED;
 use std::future::{Ready, ready};
 use std::rc::Rc;
@@ -17,12 +17,12 @@ pub struct CsrfProtectionMiddleware;
 // `B` - type of response's body
 impl<S, B> Transform<S, ServiceRequest> for CsrfProtectionMiddleware
 where
-    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
+    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = ActixError> + 'static,
     S::Future: 'static,
     B: 'static,
 {
     type Response = ServiceResponse<B>;
-    type Error = Error;
+    type Error = ActixError;
     type Transform = CsrfMiddlewareInner<S>;
     type InitError = ();
     type Future = Ready<Result<Self::Transform, Self::InitError>>;
@@ -40,12 +40,12 @@ pub struct CsrfMiddlewareInner<S> {
 
 impl<S, B> Service<ServiceRequest> for CsrfMiddlewareInner<S>
 where
-    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error> + 'static,
+    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = ActixError> + 'static,
     S::Future: 'static,
     B: 'static,
 {
     type Response = ServiceResponse<B>;
-    type Error = Error;
+    type Error = ActixError;
     type Future = LocalBoxFuture<'static, Result<Self::Response, Self::Error>>;
 
     forward_ready!(service);
@@ -107,8 +107,7 @@ where
                 );
                 if RauthyConfig::get().vars.access.sec_header_block {
                     CSRF_REJECTED.fetch_add(1, Ordering::Relaxed);
-                    Err(Error::from(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
+                    Err(ActixError::from(Error::bad_request(
                         "cross-origin request forbidden for this resource",
                     )))
                 } else {

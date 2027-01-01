@@ -4,7 +4,7 @@ use crate::entity::pam::groups::{PamGroup, PamGroupType};
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::pam::{PamGroupUserLink, PamSshAuthKeyResponse, PamUserResponse};
 use rauthy_common::is_hiqlite;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, FromRow)]
@@ -31,7 +31,7 @@ impl From<tokio_postgres::Row> for PamUser {
 }
 
 impl PamUser {
-    pub async fn count() -> Result<i64, ErrorResponse> {
+    pub async fn count() -> Result<i64, Error> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM pam_users");
         let count: i64 = if is_hiqlite() {
@@ -46,7 +46,7 @@ impl PamUser {
         Ok(count)
     }
 
-    pub async fn insert(username: String, email: String) -> Result<Self, ErrorResponse> {
+    pub async fn insert(username: String, email: String) -> Result<Self, Error> {
         let group = PamGroup::insert(username, PamGroupType::User).await?;
 
         let sql_user = sql_map!(
@@ -85,7 +85,7 @@ VALUES ($1, $2, false)
         Ok(slf)
     }
 
-    pub async fn find_by_name(username: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_by_name(username: String) -> Result<Self, Error> {
         let sql = sql_map!(PamUser, "SELECT * FROM pam_users WHERE name = $1");
 
         let slf = if is_hiqlite() {
@@ -97,7 +97,7 @@ VALUES ($1, $2, false)
         Ok(slf)
     }
 
-    pub async fn find_by_id(id: u32) -> Result<Self, ErrorResponse> {
+    pub async fn find_by_id(id: u32) -> Result<Self, Error> {
         let sql = sql_map!(PamUser, "SELECT * FROM pam_users WHERE id = $1");
 
         let slf = if is_hiqlite() {
@@ -109,7 +109,7 @@ VALUES ($1, $2, false)
         Ok(slf)
     }
 
-    pub async fn find_by_user_id(user_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_by_user_id(user_id: String) -> Result<Self, Error> {
         let sql = sql_map!(
             PamUser,
             r"
@@ -128,7 +128,7 @@ SELECT * FROM pam_users WHERE email = (
         Ok(slf)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(PamUser, "SELECT * FROM pam_users");
 
         let res = if is_hiqlite() {
@@ -140,7 +140,7 @@ SELECT * FROM pam_users WHERE email = (
         Ok(res)
     }
 
-    pub async fn find_emails_unlinked() -> Result<Vec<String>, ErrorResponse> {
+    pub async fn find_emails_unlinked() -> Result<Vec<String>, Error> {
         let sql = sql!(
             r"
 SELECT u.email AS email FROM users u
@@ -171,7 +171,7 @@ WHERE pu.id IS NULL
         uid: u32,
         shell: String,
         home_dir: Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let sql = sql!("UPDATE pam_users SET shell = $1, home_dir = $2 WHERE id = $3");
 
         if is_hiqlite() {
@@ -185,10 +185,7 @@ WHERE pu.id IS NULL
         Ok(())
     }
 
-    pub async fn update_groups(
-        uid: u32,
-        groups: Vec<PamGroupUserLink>,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn update_groups(uid: u32, groups: Vec<PamGroupUserLink>) -> Result<(), Error> {
         let sql_remove = sql!("DELETE FROM pam_rel_groups_users WHERE uid = $1");
         let sql_insert = sql!(
             r"
@@ -229,7 +226,7 @@ VALUES ($1, $2, $3)
     }
 
     /// Deletes this user and the linked user group.
-    pub async fn delete(self) -> Result<(), ErrorResponse> {
+    pub async fn delete(self) -> Result<(), Error> {
         let sql_user = sql!("DELETE FROM pam_users WHERE id = $1");
         let sql_group = sql!("DELETE FROM pam_groups WHERE name = $1 AND typ = $2");
 

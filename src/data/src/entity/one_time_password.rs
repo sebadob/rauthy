@@ -43,7 +43,7 @@ use rauthy_api_types::users::{
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{get_rand, new_store_id};
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
 use std::ops::Add;
@@ -100,7 +100,7 @@ impl OtpSecret {
     ///
     /// If the len is longer than the algorithm it will be compressed by the digest, if the len is
     /// shorter than the algorithm it will be padded with 0x30.
-    pub fn generate() -> Result<Self, ErrorResponse> {
+    pub fn generate() -> Result<Self, Error> {
         let secret: [u8; digest::SHA512_OUTPUT_LEN] =
             rand::generate(&rand::SystemRandom::new())?.expose();
         Ok(Self(secret.to_vec()))
@@ -109,12 +109,9 @@ impl OtpSecret {
     /// A stored secret, validated. Rows of `OtpKind::Email` created before this existed have an
     /// empty `secret`; [`crate::temp_migrations`] rotates them at startup, and a code is never
     /// derived from an empty one.
-    pub fn from_stored(raw: &[u8]) -> Result<Self, ErrorResponse> {
+    pub fn from_stored(raw: &[u8]) -> Result<Self, Error> {
         if raw.is_empty() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "OTP secret is empty",
-            ));
+            return Err(Error::internal("OTP secret is empty"));
         }
         Ok(Self(raw.to_vec()))
     }
@@ -126,7 +123,7 @@ impl OneTimePassword {
         user_id: String,
         name: Option<String>,
         kind: OtpKind,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let secret = OtpSecret::generate()?.0;
         let secret = if kind == OtpKind::Time {
             EncValue::encrypt(&secret)?.into_bytes().to_vec()
@@ -183,7 +180,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)"
         Ok(otp)
     }
 
-    pub async fn delete_all_otp_for_user(user_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete_all_otp_for_user(user_id: &str) -> Result<(), Error> {
         let sql = sql!("DELETE FROM one_time_password WHERE user_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
@@ -194,7 +191,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)"
         Ok(())
     }
 
-    pub async fn delete(id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete(id: &str) -> Result<(), Error> {
         let sql = sql!("DELETE FROM one_time_password WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
@@ -206,7 +203,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)"
     }
 
     /// Removes all TOTPs the user started to register, but never activated.
-    pub async fn delete_inactive_totp(user_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete_inactive_totp(user_id: &str) -> Result<(), Error> {
         let kind = OtpKind::Time.as_str();
         let sql = sql!(
             r"
@@ -221,7 +218,7 @@ DELETE FROM one_time_password WHERE user_id = $1 AND kind = $2 AND is_active = f
         Ok(())
     }
 
-    pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: &str) -> Result<Self, Error> {
         let sql = sql_map!(
             OneTimePassword,
             "SELECT * FROM one_time_password WHERE id = $1"
@@ -235,10 +232,7 @@ DELETE FROM one_time_password WHERE user_id = $1 AND kind = $2 AND is_active = f
         Ok(res)
     }
 
-    pub async fn find_by_id_for_user(
-        otp_id: &String,
-        user_id: &String,
-    ) -> Result<Self, ErrorResponse> {
+    pub async fn find_by_id_for_user(otp_id: &String, user_id: &String) -> Result<Self, Error> {
         let sql = sql_map!(
             OneTimePassword,
             r"
@@ -256,10 +250,7 @@ SELECT * FROM one_time_password WHERE id = $1 AND user_id = $2"
         Ok(res)
     }
 
-    pub async fn find_kind_for_user(
-        kind: &OtpKind,
-        user_id: &String,
-    ) -> Result<Self, ErrorResponse> {
+    pub async fn find_kind_for_user(kind: &OtpKind, user_id: &String) -> Result<Self, Error> {
         let sql = sql_map!(
             OneTimePassword,
             r"
@@ -280,7 +271,7 @@ SELECT * FROM one_time_password WHERE user_id = $1 AND kind = $2"
     pub async fn find_active_kind_for_user(
         kind: &OtpKind,
         user_id: &String,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let sql = sql_map!(
             OneTimePassword,
             r"
@@ -297,7 +288,7 @@ SELECT * FROM one_time_password WHERE user_id = $1 AND kind = $2 AND is_active =
         Ok(res)
     }
 
-    pub async fn find_for_user(user_id: &String) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_for_user(user_id: &String) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             OneTimePassword,
             "SELECT * FROM one_time_password WHERE user_id = $1"
@@ -311,7 +302,7 @@ SELECT * FROM one_time_password WHERE user_id = $1 AND kind = $2 AND is_active =
         Ok(res)
     }
 
-    pub async fn find_active_for_user(user_id: &String) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_active_for_user(user_id: &String) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             OneTimePassword,
             r"
@@ -327,7 +318,7 @@ SELECT * FROM one_time_password WHERE user_id = $1 AND is_active = true"
         Ok(res)
     }
 
-    pub async fn find_all_totp() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all_totp() -> Result<Vec<Self>, Error> {
         let kind = OtpKind::Time.as_str();
         let sql = sql_map!(
             OneTimePassword,
@@ -343,7 +334,7 @@ SELECT * FROM one_time_password WHERE user_id = $1 AND is_active = true"
     }
 
     /// Re-encrypts the secret of a TOTP with `new_kid`. Used for secret migration.
-    pub async fn save_re_encrypted(&self, new_kid: &str) -> Result<(), ErrorResponse> {
+    pub async fn save_re_encrypted(&self, new_kid: &str) -> Result<(), Error> {
         debug_assert!(self.kind == OtpKind::Time);
         let secret = EncValue::encrypt_with_key_id(&self.secret()?.0, new_kid.to_string())?
             .into_bytes()
@@ -359,7 +350,7 @@ SELECT * FROM one_time_password WHERE user_id = $1 AND is_active = true"
         Ok(())
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let sql = sql!(
             r"
 UPDATE one_time_password SET name = $1, last_used = $2, is_active = $3 WHERE id = $4"
@@ -428,7 +419,7 @@ impl OneTimePassword {
         format!("{:0width$}", otp, width = code_len as usize)
     }
 
-    fn secret(&self) -> Result<OtpSecret, ErrorResponse> {
+    fn secret(&self) -> Result<OtpSecret, Error> {
         if self.kind == OtpKind::Time {
             let dec = EncValue::try_from(self.secret.clone())?.decrypt()?;
             OtpSecret::from_stored(dec.as_ref())
@@ -438,7 +429,7 @@ impl OneTimePassword {
     }
 
     /// Everything an authenticator app needs to generate the codes.
-    pub fn totp_setup(&self, email: &str) -> Result<TotpSetupResponse, ErrorResponse> {
+    pub fn totp_setup(&self, email: &str) -> Result<TotpSetupResponse, Error> {
         debug_assert!(self.kind == OtpKind::Time);
         let vars = &RauthyConfig::get().vars;
         let secret = BASE32_NOPAD.encode(&self.secret()?.0);
@@ -450,12 +441,7 @@ impl OneTimePassword {
             vars.otp.length,
         );
         let qr_code_svg = QrCode::new(&uri)
-            .map_err(|err| {
-                ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    format!("Cannot create the TOTP QR code: {err}"),
-                )
-            })?
+            .map_err(|err| Error::internal(format!("Cannot create the TOTP QR code: {err}")))?
             .render::<svg::Color>()
             .build();
         // The XML declaration is not allowed for an inline SVG.
@@ -471,22 +457,19 @@ impl OneTimePassword {
         })
     }
 
-    pub async fn activate(&mut self) -> Result<(), ErrorResponse> {
+    pub async fn activate(&mut self) -> Result<(), Error> {
         self.is_active = true;
         self.save().await
     }
 
     /// Validates the `code`. A TOTP code is used up by this and will not be accepted again.
-    pub async fn validate(&mut self, code: &str) -> Result<(), ErrorResponse> {
+    pub async fn validate(&mut self, code: &str) -> Result<(), Error> {
         match self.kind {
             OtpKind::Email => {
                 if Timestamp::now().as_second() - self.last_used
                     >= RauthyConfig::get().vars.otp.exp.as_secs() as i64
                 {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        "otp code expired",
-                    ));
+                    return Err(Error::bad_request("otp code expired"));
                 }
                 let valid_code = Self::generate_otp(
                     &self.secret()?,
@@ -495,25 +478,19 @@ impl OneTimePassword {
                     RauthyConfig::get().vars.otp.length,
                 );
                 if !constant_time_eq::constant_time_eq(code.as_bytes(), valid_code.as_bytes()) {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        "code is incorrect",
-                    ));
+                    return Err(Error::bad_request("code is incorrect"));
                 }
             }
             OtpKind::Time => self.validate_totp(code).await?,
             OtpKind::Phone => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "unimplemented",
-                ));
+                return Err(Error::bad_request("unimplemented"));
             }
         }
 
         Ok(())
     }
 
-    async fn validate_totp(&mut self, code: &str) -> Result<(), ErrorResponse> {
+    async fn validate_totp(&mut self, code: &str) -> Result<(), Error> {
         let now = Timestamp::now().as_second();
         let vars = &RauthyConfig::get().vars.otp;
         // `last_used` is the start of the last accepted time step.
@@ -527,10 +504,7 @@ impl OneTimePassword {
         .map(|step| step * TOTP_PERIOD);
 
         if last_used.is_some_and(|ts| ts <= self.last_used) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "code has been used already",
-            ));
+            return Err(Error::bad_request("code has been used already"));
         }
 
         // Must happen before the result is revealed, so that parallel requests cannot exceed the
@@ -538,10 +512,7 @@ impl OneTimePassword {
         let attempt = self.claim_totp_attempt(now).await?;
 
         let Some(last_used) = last_used else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "code is incorrect",
-            ));
+            return Err(Error::bad_request("code is incorrect"));
         };
 
         // It can only ever move forward, which means each code is accepted once, even with parallel
@@ -554,10 +525,7 @@ impl OneTimePassword {
             DB::pg_execute(sql, &[&last_used, &self.id]).await?
         };
         if rows_affected != 1 {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "code has been used already",
-            ));
+            return Err(Error::bad_request("code has been used already"));
         }
         self.last_used = last_used;
 
@@ -569,7 +537,7 @@ impl OneTimePassword {
 
     /// Claims one of the [`TOTP_MAX_ATTEMPTS`] cache slots, each of which expires on its own, and
     /// returns its key.
-    async fn claim_totp_attempt(&self, now: i64) -> Result<String, ErrorResponse> {
+    async fn claim_totp_attempt(&self, now: i64) -> Result<String, Error> {
         let expires = now + TOTP_ATTEMPT_TTL;
         let mut retry_at = expires;
 
@@ -599,8 +567,8 @@ impl OneTimePassword {
             otp.id = self.id,
             "Too many TOTP attempts"
         );
-        Err(ErrorResponse::new(
-            ErrorResponseType::TooManyRequests(retry_at),
+        Err(Error::too_many_requests(
+            retry_at,
             "too many attempts, try again later",
         ))
     }
@@ -622,7 +590,7 @@ impl OneTimePassword {
     /// Dev-only test helper: returns the very code that `validate` accepts at this moment, which is
     /// normally only ever sent out via email. Compiled out of release builds entirely.
     #[cfg(debug_assertions)]
-    pub fn dev_current_code(&self) -> Result<String, ErrorResponse> {
+    pub fn dev_current_code(&self) -> Result<String, Error> {
         Ok(Self::generate_otp(
             &self.secret()?,
             self.last_used,
@@ -631,7 +599,7 @@ impl OneTimePassword {
         ))
     }
 
-    pub async fn request_otp(&mut self) -> Result<(), ErrorResponse> {
+    pub async fn request_otp(&mut self) -> Result<(), Error> {
         if self.kind == OtpKind::Time {
             // the user's authenticator app generates the code
             return Ok(());
@@ -656,21 +624,15 @@ impl OneTimePassword {
                 send_email_otp(&code, &user).await;
             }
             OtpKind::Time | OtpKind::Phone => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "unimplemented",
-                ));
+                return Err(Error::bad_request("unimplemented"));
             }
         }
         Ok(())
     }
 
-    pub async fn resend_otp(&self) -> Result<(), ErrorResponse> {
+    pub async fn resend_otp(&self) -> Result<(), Error> {
         if self.kind == OtpKind::Time {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "the code of a TOTP is never sent",
-            ));
+            return Err(Error::bad_request("the code of a TOTP is never sent"));
         }
 
         let user = User::find(self.user_id.clone()).await?;
@@ -689,10 +651,7 @@ impl OneTimePassword {
                 send_email_otp(&code, &user).await;
             }
             OtpKind::Time | OtpKind::Phone => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "unimplemented",
-                ));
+                return Err(Error::bad_request("unimplemented"));
             }
         }
         Ok(())
@@ -733,31 +692,25 @@ pub struct OtpData {
 
 // CRUD
 impl OtpData {
-    pub async fn find(code: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(code: String) -> Result<Self, Error> {
         let res = DB::hql().get(Cache::OneTimePassword, code).await?;
         match res {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "Otp Data not found",
-            )),
+            None => Err(Error::not_found("Otp Data not found")),
             Some(res) => Ok(res),
         }
     }
 
     /// Claims and removes the entry in a single raft log entry, so two concurrent `auth_finish`
     /// requests cannot both validate a guess against the same code.
-    pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_remove(code: String) -> Result<Self, Error> {
         let res: Option<Self> = DB::hql().get_remove(Cache::OneTimePassword, code).await?;
         match res {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "Otp Data not found",
-            )),
+            None => Err(Error::not_found("Otp Data not found")),
             Some(res) => Ok(res),
         }
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let ttl = Some(RauthyConfig::get().vars.otp.exp.as_secs() as i64);
         DB::hql()
             .put(Cache::OneTimePassword, self.code.clone(), &self, ttl)
@@ -858,21 +811,20 @@ pub struct OtpToSAwaitData {
 impl OtpLoginReq {
     /// Removes the whole login. If `optional_select_mfa` is enabled, this also removes the
     /// `WebauthnLoginReq` offered with the same `code`.
-    pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_remove(code: String) -> Result<Self, Error> {
         if RauthyConfig::get().vars.mfa.optional_select_mfa {
             DB::hql().delete(Cache::Webauthn, code.clone()).await?;
         }
         let res: Option<OtpCode> = DB::hql().get_remove(Cache::OneTimePassword, code).await?;
         match res {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
+            None => Err(Error::not_found(
                 "OneTimePassword Login Request Data not found",
             )),
             Some(res) => Self::try_from(res),
         }
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let ttl = Some(RauthyConfig::get().vars.otp.exp.as_secs() as i64);
         let code = self.code.clone();
         let value = OtpCodeRef::Login(self);
@@ -905,13 +857,12 @@ enum OtpCodeRef<'a> {
 }
 
 impl TryFrom<OtpCode> for OtpLoginReq {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(req: OtpCode) -> Result<Self, Self::Error> {
         match req {
             OtpCode::Login(req) => Ok(req),
-            OtpCode::Service(_) => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
+            OtpCode::Service(_) => Err(Error::not_found(
                 "OneTimePassword Login Request Data not found",
             )),
         }
@@ -919,15 +870,12 @@ impl TryFrom<OtpCode> for OtpLoginReq {
 }
 
 impl TryFrom<OtpCode> for OtpServiceReq {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(req: OtpCode) -> Result<Self, Self::Error> {
         match req {
             OtpCode::Service(req) => Ok(req),
-            OtpCode::Login(_) => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "OTP Service Request Data not found",
-            )),
+            OtpCode::Login(_) => Err(Error::not_found("OTP Service Request Data not found")),
         }
     }
 }
@@ -944,18 +892,15 @@ impl OtpServiceReq {
 
     /// Claims and removes the entry in a single raft log entry, so two concurrent requests
     /// cannot both consume the same service request.
-    pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_remove(code: String) -> Result<Self, Error> {
         let res: Option<OtpCode> = DB::hql().get_remove(Cache::OneTimePassword, code).await?;
         match res {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "OTP Service Request Data not found",
-            )),
+            None => Err(Error::not_found("OTP Service Request Data not found")),
             Some(res) => Self::try_from(res),
         }
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let ttl = Some(RauthyConfig::get().vars.otp.exp.as_secs() as i64);
         let code = self.code.clone();
         let value = OtpCodeRef::Service(self);
@@ -976,7 +921,7 @@ pub struct OtpLoginToSAwaitCode {
 pub async fn auth_start(
     user_id: Option<String>,
     payload: &OtpAuthStartRequest,
-) -> Result<OtpAuthStartResponse, ErrorResponse> {
+) -> Result<OtpAuthStartResponse, Error> {
     let (add_data, user_id) = match &payload.purpose {
         MfaPurpose::Login(code) => {
             debug_assert!(user_id.is_none());
@@ -985,10 +930,7 @@ pub async fn auth_start(
             (OtpAdditionalData::Login(d), user_id)
         }
         MfaPurpose::Discover => {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "User discovery does not exist for OTP",
-            ));
+            return Err(Error::bad_request("User discovery does not exist for OTP"));
         }
         MfaPurpose::MfaModToken
         | MfaPurpose::PamLogin
@@ -1007,10 +949,7 @@ pub async fn auth_start(
 
     let mut otp = OneTimePassword::find_by_id_for_user(&payload.otp_id, &user_id).await?;
     if !otp.is_active {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "otp is not active",
-        ));
+        return Err(Error::bad_request("otp is not active"));
     }
     otp.request_otp().await?;
 
@@ -1029,7 +968,7 @@ pub async fn auth_start(
     })
 }
 
-pub async fn auth_resend(payload: OtpAuthResendRequest) -> Result<(), ErrorResponse> {
+pub async fn auth_resend(payload: OtpAuthResendRequest) -> Result<(), Error> {
     let auth_data = OtpData::find(payload.code).await?;
 
     let otp = OneTimePassword::find(&auth_data.otp_id).await?;
@@ -1041,7 +980,7 @@ pub async fn auth_finish(
     browser_id: BrowserId,
     session: Option<Session>,
     payload: OtpAuthFinishRequest,
-) -> Result<OtpAdditionalData, ErrorResponse> {
+) -> Result<OtpAdditionalData, Error> {
     let auth_data = OtpData::find_remove(payload.code).await?;
 
     let (user_id, is_login) = match &auth_data.data {
@@ -1063,8 +1002,7 @@ pub async fn auth_finish(
                     unreachable!("is_login is only ever true for OtpAdditionalData::Login")
                 };
                 if data.session_id != session.id || &data.user_id != user_id {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Forbidden,
+                    return Err(Error::forbidden(
                         "Session / User ID mismatch for login ceremony",
                     ));
                 }
@@ -1113,6 +1051,7 @@ pub async fn auth_finish(
 mod tests {
     use super::*;
     use crate::entity::one_time_password::OneTimePassword;
+    use rauthy_error::ErrorResponseType;
 
     #[test]
     fn test_hotp_rfc_6238() {

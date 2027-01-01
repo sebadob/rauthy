@@ -2,7 +2,7 @@ use cryptr::utils::secure_random_alnum;
 use rauthy_api_types::auth_providers::ProviderFormPostRequest;
 use rauthy_common::regex::{RE_ALNUM, RE_URI, RE_USER_NAME};
 use rauthy_data::entity::auth_providers::apple::AppleFormPost;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::Deserialize;
 
 const CALLBACK_PATH: &str = "/auth/v1/providers/callback";
@@ -25,7 +25,7 @@ struct AppleUserName {
 ///
 /// This request is cross-site and has no session, so nobody is logged in here. The response is
 /// only stored for the login it names, and only the first one for it.
-pub async fn form_post(payload: ProviderFormPostRequest) -> Result<String, ErrorResponse> {
+pub async fn form_post(payload: ProviderFormPostRequest) -> Result<String, Error> {
     let code = payload.code.unwrap_or_default();
     let error = payload.error.unwrap_or_default();
     let is_valid = if error.is_empty() {
@@ -34,10 +34,7 @@ pub async fn form_post(payload: ProviderFormPostRequest) -> Result<String, Error
         error.len() <= 64 && error.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
     };
     if !is_valid || payload.state.len() != 32 || !RE_ALNUM.is_match(&payload.state) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "invalid form_post response",
-        ));
+        return Err(Error::bad_request("invalid form_post response"));
     }
 
     let Some(nonce) = AppleFormPost::accept(&payload.state).await? else {

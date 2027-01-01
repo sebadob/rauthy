@@ -15,7 +15,7 @@ use crate::rauthy_config::RauthyConfig;
 use hiqlite::{Params, params};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use tracing::{info, warn};
@@ -43,12 +43,12 @@ pub struct MdsCert {
 
 impl MdsDataset {
     #[inline]
-    pub fn serialize(&self) -> Result<Vec<u8>, ErrorResponse> {
+    pub fn serialize(&self) -> Result<Vec<u8>, Error> {
         serialize(self)
     }
 
     #[inline]
-    pub fn deserialize(bytes: &[u8]) -> Result<Self, ErrorResponse> {
+    pub fn deserialize(bytes: &[u8]) -> Result<Self, Error> {
         deserialize(bytes)
     }
 }
@@ -57,7 +57,7 @@ impl MdsDataset {
 ///
 /// The JWT signature is not verified here, see [`raw`] for what that does and does not buy us.
 impl FromStr for MdsDataset {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     #[inline]
     fn from_str(jwt: &str) -> Result<Self, Self::Err> {
@@ -68,7 +68,7 @@ impl FromStr for MdsDataset {
 impl MdsDataset {
     /// Seed the embedded dataset when the entries table is empty. A no-op otherwise, so it is safe
     /// to call on every startup. Only the primary node writes; followers receive it through Raft.
-    pub async fn seed_embedded() -> Result<(), ErrorResponse> {
+    pub async fn seed_embedded() -> Result<(), Error> {
         if !RauthyConfig::get().is_primary_node {
             return Ok(());
         }
@@ -95,7 +95,7 @@ impl MdsDataset {
         Ok(())
     }
 
-    async fn entries_count() -> Result<i64, ErrorResponse> {
+    async fn entries_count() -> Result<i64, Error> {
         let sql = "SELECT COUNT(*) AS count FROM fido_mds_entries";
 
         let count: i64 = if is_hiqlite() {
@@ -110,7 +110,7 @@ impl MdsDataset {
         Ok(count)
     }
 
-    pub async fn upsert(&self) -> Result<(), ErrorResponse> {
+    pub async fn upsert(&self) -> Result<(), Error> {
         // we always want to have a single row in metadata
         let sql_meta_delete = "DELETE FROM fido_mds_metadata";
         let sql_meta = r"

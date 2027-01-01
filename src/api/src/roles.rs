@@ -6,7 +6,7 @@ use rauthy_api_types::users::UserResponseSimple;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::roles::Role;
 use rauthy_data::entity::users::User;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use validator::Validate;
 
 /// Returns all existing roles
@@ -19,12 +19,12 @@ use validator::Validate;
     tag = "roles",
     responses(
         (status = 200, description = "Ok", body = [RoleResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/roles")]
-pub async fn get_roles(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_roles(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     // group admins need to read the role list so the user management UI works
     principal.validate_api_key_or_group_admin(AccessGroup::Roles, AccessRights::Read)?;
 
@@ -48,15 +48,15 @@ pub async fn get_roles(principal: ReqPrincipal) -> Result<HttpResponse, ErrorRes
     request_body = RoleRequest,
     responses(
         (status = 200, description = "Ok", body = RoleResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/roles")]
 pub async fn post_role(
     Json(payload): Json<RoleRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Roles, AccessRights::Create)?;
     payload.validate()?;
 
@@ -76,8 +76,8 @@ pub async fn post_role(
     request_body = RoleRequest,
     responses(
         (status = 200, description = "Ok", body = Role),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/roles/{id}")]
@@ -85,7 +85,7 @@ pub async fn put_role(
     id: web::Path<String>,
     Json(payload): Json<RoleRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Roles, AccessRights::Update)?;
     payload.validate()?;
 
@@ -106,15 +106,15 @@ pub async fn put_role(
     tag = "roles",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/roles/{id}")]
 pub async fn delete_role(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Roles, AccessRights::Delete)?;
 
     Role::delete(id.as_str())
@@ -132,16 +132,16 @@ pub async fn delete_role(
     tag = "roles",
     responses(
         (status = 200, description = "Ok", body = [UserResponseSimple]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/roles/{id}/users")]
 pub async fn get_role_users(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_group_admin(AccessGroup::Users, AccessRights::Read)?;
 
     let role = Role::find(&id.into_inner()).await?;

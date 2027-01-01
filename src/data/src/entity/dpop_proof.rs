@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use rauthy_common::constants::{DPOP_TOKEN_ENDPOINT, TOKEN_DPOP};
 use rauthy_common::regex::RE_TOKEN_68;
 use rauthy_common::utils::{base64_url_no_pad_decode, get_rand};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
 use std::ops::Add;
@@ -28,7 +28,7 @@ impl Debug for DPoPNonce {
 
 impl DPoPNonce {
     /// Creates a new DPoP nonce, inserts it into the cache and returns its value.
-    pub async fn new_value() -> Result<String, ErrorResponse> {
+    pub async fn new_value() -> Result<String, Error> {
         let nonce_exp = RauthyConfig::get().vars.dpop.nonce_exp;
         let exp = Timestamp::now().add(nonce_exp);
         let slf = Self {
@@ -88,7 +88,7 @@ impl DPoPNonce {
 
     /// Always returns the value of the latest valid DPoP nonce which is valid for at least
     /// 15 more seconds or longer.
-    pub async fn get_latest() -> Result<String, ErrorResponse> {
+    pub async fn get_latest() -> Result<String, Error> {
         let slf: Option<Self> = DB::hql().get(Cache::DPoPNonce, "latest").await?;
         match slf {
             None => Self::new_value().await,
@@ -166,10 +166,10 @@ pub struct DPoPClaims {
 }
 
 impl DPoPProof {
-    fn try_from_str(origin: Option<&str>, value: &str) -> Result<Self, ErrorResponse> {
+    fn try_from_str(origin: Option<&str>, value: &str) -> Result<Self, Error> {
         match value.split_once('.') {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::DPoP(origin.map(String::from)),
+            None => Err(Error::dpop(
+                origin.map(String::from),
                 "Invalid DPoP header format",
             )),
 
@@ -187,8 +187,8 @@ impl DPoPProof {
                 }
 
                 match rest.split_once('.') {
-                    None => Err(ErrorResponse::new(
-                        ErrorResponseType::DPoP(origin.map(String::from)),
+                    None => Err(Error::dpop(
+                        origin.map(String::from),
                         "Invalid DPoP claims format",
                     )),
                     Some((claims, signature)) => {
@@ -212,7 +212,7 @@ impl DPoPProof {
 
 impl DPoPProof {
     #[inline(always)]
-    pub fn jwk_fingerprint(&self) -> Result<String, ErrorResponse> {
+    pub fn jwk_fingerprint(&self) -> Result<String, Error> {
         self.header.jwk.fingerprint()
     }
 
@@ -221,9 +221,9 @@ impl DPoPProof {
     pub async fn opt_validated_from(
         req: &HttpRequest,
         header_origin: &Option<(HeaderName, HeaderValue)>,
-    ) -> Result<Option<Self>, ErrorResponse> {
+    ) -> Result<Option<Self>, Error> {
         // the String conversion is mandatory for to make it possible to build an automatic
-        // ErrorResponse from the value -> could maybe be optimized in the future
+        // Error from the value -> could maybe be optimized in the future
         let origin = header_origin
             .as_ref()
             .map(|(_, name)| name.to_str().unwrap_or_default().to_string());
@@ -233,19 +233,17 @@ impl DPoPProof {
             Some(v) => {
                 let b64 = v.to_str()?;
                 if !RE_TOKEN_68.is_match(b64) {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::DPoP(origin),
-                        "DPoP header must be in Token68 format",
-                    ))
+                    Err(Error::dpop(origin, "DPoP header must be in Token68 format"))
                 } else {
                     let slf = Self::try_from_str(origin.as_deref(), b64)?;
 
                     if let Err(msg) = slf.validate(b64) {
-                        return Err(ErrorResponse::new(ErrorResponseType::DPoP(origin), msg));
+                        return Err(Error::dpop(origin, msg));
                     }
                     if let Err(nonce) = slf.validate_nonce().await {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::UseDpopNonce((origin, nonce)),
+                        return Err(Error::use_dpop_nonce(
+                            origin,
+                            nonce,
                             "DPoP 'nonce' is required in DPoP proof",
                         ));
                     }

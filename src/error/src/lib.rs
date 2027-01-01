@@ -92,18 +92,18 @@ impl Display for ErrorResponseType {
     }
 }
 
-// This is the default `ErrorResponse` that could be the answer on almost every API endpoint in
+// This is the default `Error` that could be the answer on almost every API endpoint in
 // case something is wrong.<br>
 // Except for input validations, every error will have this format and every possible error in the
 // backend will be converted to this.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-pub struct ErrorResponse {
+pub struct Error {
     pub timestamp: i64,
     pub error: ErrorResponseType,
     pub message: Cow<'static, str>,
 }
 
-impl Display for ErrorResponse {
+impl Display for Error {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(
             f,

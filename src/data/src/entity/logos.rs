@@ -11,7 +11,7 @@ use rauthy_common::constants::{
 };
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use svg_hush::data_url_filter;
@@ -87,7 +87,7 @@ pub struct Logo {
 }
 
 impl Logo {
-    pub async fn delete(id: &str, typ: &LogoType, theme: LogoTheme) -> Result<(), ErrorResponse> {
+    pub async fn delete(id: &str, typ: &LogoType, theme: LogoTheme) -> Result<(), Error> {
         let theme_i32 = theme as i32;
         match typ {
             LogoType::Client => {
@@ -122,7 +122,7 @@ impl Logo {
         Ok(())
     }
 
-    pub async fn delete_client_logo(id: &str, theme: LogoTheme) -> Result<(), ErrorResponse> {
+    pub async fn delete_client_logo(id: &str, theme: LogoTheme) -> Result<(), Error> {
         let theme_i32 = theme as i32;
         let favicon = LogoRes::Favicon.as_str();
         let sql =
@@ -152,7 +152,7 @@ impl Logo {
     }
 
     /// The favicon is independent of any theme.
-    pub async fn delete_client_favicon(id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete_client_favicon(id: &str) -> Result<(), Error> {
         let res = LogoRes::Favicon.as_str();
         let sql = sql!("DELETE FROM client_logos WHERE client_id = $1 AND res = $2");
         if is_hiqlite() {
@@ -170,7 +170,7 @@ impl Logo {
         content_type: mime::Mime,
         typ: LogoType,
         theme: LogoTheme,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         // for an insert, we will do a few steps:
         // - if the content_type is not svg, try to parse it into a DynamicImage
         // - resize down to `RES_LATER_USE`px height and a smaller version depending on `typ`
@@ -193,10 +193,7 @@ impl Logo {
                 .await
             }
             "image/jpeg" | "image/png" => Self::upsert_jpg_png(id, logo, typ, theme).await,
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid mime type for image asset",
-            )),
+            _ => Err(Error::bad_request("Invalid mime type for image asset")),
         }
     }
 
@@ -204,7 +201,7 @@ impl Logo {
         id: String,
         logo: Vec<u8>,
         content_type: mime::Mime,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         match content_type.as_ref() {
             "image/svg+xml" => {
                 Self::upsert_svg(
@@ -218,10 +215,7 @@ impl Logo {
                 .await
             }
             "image/jpeg" | "image/png" => Self::upsert_favicon_jpg_png(id, logo).await,
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid mime type for client favicon",
-            )),
+            _ => Err(Error::bad_request("Invalid mime type for client favicon")),
         }
     }
 
@@ -232,7 +226,7 @@ impl Logo {
         typ: &LogoType,
         res: LogoRes,
         theme: LogoTheme,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         // SVG's don't have a resolution, sanitize and validate them before replacing an asset.
         let slf = Self {
             id,
@@ -262,7 +256,7 @@ impl Logo {
         logo: Vec<u8>,
         typ: LogoType,
         theme: LogoTheme,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         // we will save jpg / png in 2 downscaled and optimized resolutions:
         // - `RES_LATER_USE`px for possible later use
         // - smaller for the login page
@@ -291,10 +285,9 @@ impl Logo {
             );
 
             if img.height() < size_small {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("size must be at least {size_small} px"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "size must be at least {size_small} px"
+                )));
             }
 
             let (image_medium, logo_res) =
@@ -329,7 +322,7 @@ impl Logo {
                 updated: Timestamp::now().as_millisecond(),
             };
 
-            Ok::<(Self, Self), ErrorResponse>((slf_medium, slf_small))
+            Ok::<(Self, Self), Error>((slf_medium, slf_small))
         })
         .await??;
 
@@ -342,7 +335,7 @@ impl Logo {
         slf_small.upsert_self(&typ, true).await
     }
 
-    async fn upsert_favicon_jpg_png(id: String, logo: Vec<u8>) -> Result<(), ErrorResponse> {
+    async fn upsert_favicon_jpg_png(id: String, logo: Vec<u8>) -> Result<(), Error> {
         let slf = web::block(move || {
             let img = image::load_from_memory(&logo)?;
             let size_small = RES_CLIENT_FAVICON;
@@ -354,17 +347,16 @@ impl Logo {
             );
 
             if img.height() < size_small {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("size must be at least {size_small} px"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "size must be at least {size_small} px"
+                )));
             }
 
             let img_small = img.resize_to_fill(size_small, size_small, FilterType::Lanczos3);
             let mut buf = Cursor::new(Vec::with_capacity(8 * 1024));
             img_small.write_to(&mut buf, ImageFormat::WebP)?;
 
-            Ok::<Self, ErrorResponse>(Self {
+            Ok::<Self, Error>(Self {
                 id,
                 res: LogoRes::Favicon,
                 theme: LogoTheme::Light,
@@ -379,7 +371,7 @@ impl Logo {
         slf.upsert_self(&LogoType::Client, false).await
     }
 
-    async fn upsert_self(&self, typ: &LogoType, with_cache: bool) -> Result<(), ErrorResponse> {
+    async fn upsert_self(&self, typ: &LogoType, with_cache: bool) -> Result<(), Error> {
         let res = self.res.as_str();
         let theme = self.theme as i32;
 
@@ -463,7 +455,7 @@ SET content_type = $4, data = $5, updated = $6"
         Ok(())
     }
 
-    pub async fn find_client_favicon(id: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find_client_favicon(id: &str) -> Result<Self, Error> {
         let sql = sql_map!(
             Logo,
             r"
@@ -483,7 +475,7 @@ WHERE client_id = $1 AND res = $2"
     }
 
     /// Finds the small logo or the SVG for exactly this `theme`.
-    async fn find_small(id: &str, typ: &LogoType, theme: LogoTheme) -> Result<Self, ErrorResponse> {
+    async fn find_small(id: &str, typ: &LogoType, theme: LogoTheme) -> Result<Self, Error> {
         let sql = match typ {
             LogoType::Client => sql_map!(
                 Logo,
@@ -516,11 +508,7 @@ WHERE auth_provider_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
     }
 
     /// special fn because we only want to cache the small logos
-    async fn find_small_cached(
-        id: &str,
-        typ: &LogoType,
-        theme: LogoTheme,
-    ) -> Result<Self, ErrorResponse> {
+    async fn find_small_cached(id: &str, typ: &LogoType, theme: LogoTheme) -> Result<Self, Error> {
         let client = DB::hql();
         let idx = Self::cache_idx(typ, id, theme);
         if let Some(slf) = client.get(Cache::App, idx.clone()).await? {
@@ -534,11 +522,7 @@ WHERE auth_provider_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
     }
 
     /// Finds the small logo for this `theme`, and falls back to the `Light` one.
-    pub async fn find_cached(
-        id: &str,
-        typ: &LogoType,
-        theme: LogoTheme,
-    ) -> Result<Self, ErrorResponse> {
+    pub async fn find_cached(id: &str, typ: &LogoType, theme: LogoTheme) -> Result<Self, Error> {
         if theme != LogoTheme::Light {
             match Self::find_small_cached(id, typ, theme).await {
                 Err(err) if err.error == ErrorResponseType::NotFound => {}
@@ -553,7 +537,7 @@ WHERE auth_provider_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
         id: &str,
         typ: &LogoType,
         theme: LogoTheme,
-    ) -> Result<Option<i64>, ErrorResponse> {
+    ) -> Result<Option<i64>, Error> {
         let client = DB::hql();
         let idx = Self::cache_idx_updated(typ, id, theme);
         if let Some(updated) = client.get(Cache::App, idx.clone()).await? {
@@ -594,7 +578,7 @@ WHERE auth_provider_id = $1 AND theme = $2 AND (res = $3 OR res = $4)"
         Ok(updated)
     }
 
-    pub async fn find_client_favicon_updated(id: &str) -> Result<Option<i64>, ErrorResponse> {
+    pub async fn find_client_favicon_updated(id: &str) -> Result<Option<i64>, Error> {
         let sql = sql!("SELECT updated FROM client_logos WHERE client_id = $1 AND res = $2");
         let res = LogoRes::Favicon.as_str();
         let updated = if is_hiqlite() {
@@ -633,9 +617,9 @@ impl Logo {
         }
     }
 
-    pub fn sanitize_svg(source: &mut [u8]) -> Result<Vec<u8>, ErrorResponse> {
+    pub fn sanitize_svg(source: &mut [u8]) -> Result<Vec<u8>, Error> {
         if source.len() > MAX_SIZE_SVG {
-            return Err(ErrorResponse::bad_request(format!(
+            return Err(Error::bad_request(format!(
                 "SVG size limit is {MAX_SIZE_SVG}"
             )));
         }

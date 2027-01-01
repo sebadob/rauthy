@@ -6,7 +6,7 @@ use base64::engine::general_purpose;
 use base64::{Engine as _, engine};
 use gethostname::gethostname;
 use rand::RngExt;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::fmt::Debug;
 use std::net::{IpAddr, Ipv4Addr};
 use std::str::FromStr;
@@ -53,17 +53,17 @@ pub fn base64_encode(input: &[u8]) -> String {
 }
 
 #[inline(always)]
-pub fn base64_decode(b64: &str) -> Result<Vec<u8>, ErrorResponse> {
+pub fn base64_decode(b64: &str) -> Result<Vec<u8>, Error> {
     B64_STD
         .decode(b64)
-        .map_err(|_| ErrorResponse::new(ErrorResponseType::BadRequest, "B64 decoding error"))
+        .map_err(|_| Error::bad_request("B64 decoding error"))
 }
 
 #[inline(always)]
-pub fn base64_decode_buf(b64: &str, buf: &mut Vec<u8>) -> Result<(), ErrorResponse> {
+pub fn base64_decode_buf(b64: &str, buf: &mut Vec<u8>) -> Result<(), Error> {
     B64_STD
         .decode_vec(b64, buf)
-        .map_err(|_| ErrorResponse::new(ErrorResponseType::BadRequest, "B64 decoding error"))
+        .map_err(|_| Error::bad_request("B64 decoding error"))
 }
 
 // Returns the given input as a base64 URL Encoded String
@@ -93,27 +93,24 @@ pub fn base64_url_no_pad_encode_buf(input: &[u8], buf: &mut String) {
 }
 
 #[inline(always)]
-pub fn base64_url_decode(b64: &str) -> Result<Vec<u8>, ErrorResponse> {
+pub fn base64_url_decode(b64: &str) -> Result<Vec<u8>, Error> {
     B64_URL_SAFE
         .decode(b64)
-        .map_err(|_| ErrorResponse::new(ErrorResponseType::BadRequest, "B64 URL decoding error"))
+        .map_err(|_| Error::bad_request("B64 URL decoding error"))
 }
 
 #[inline(always)]
-pub fn base64_url_no_pad_decode(b64: &str) -> Result<Vec<u8>, ErrorResponse> {
-    B64_URL_SAFE_NO_PAD.decode(b64).map_err(|_| {
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "B64 URL NO PAD decoding error",
-        )
-    })
+pub fn base64_url_no_pad_decode(b64: &str) -> Result<Vec<u8>, Error> {
+    B64_URL_SAFE_NO_PAD
+        .decode(b64)
+        .map_err(|_| Error::bad_request("B64 URL NO PAD decoding error"))
 }
 
 #[inline(always)]
-pub fn base64_url_no_pad_decode_buf(b64: &str, buf: &mut Vec<u8>) -> Result<(), ErrorResponse> {
+pub fn base64_url_no_pad_decode_buf(b64: &str, buf: &mut Vec<u8>) -> Result<(), Error> {
     B64_URL_SAFE_NO_PAD
         .decode_vec(b64, buf)
-        .map_err(|_| ErrorResponse::new(ErrorResponseType::BadRequest, "B64 decoding error"))
+        .map_err(|_| Error::bad_request("B64 decoding error"))
 }
 
 #[inline(always)]
@@ -139,7 +136,7 @@ const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 
 #[inline(always)]
-pub fn real_ip_from_req<T: RealIpRequest>(req: &T) -> Result<IpAddr, ErrorResponse> {
+pub fn real_ip_from_req<T: RealIpRequest>(req: &T) -> Result<IpAddr, Error> {
     real_ip(
         *PROXY_MODE.get().unwrap(),
         TRUSTED_PROXIES.get().unwrap(),
@@ -154,13 +151,13 @@ pub fn real_ip_from_req<T: RealIpRequest>(req: &T) -> Result<IpAddr, ErrorRespon
 /// and middlewares alike. `HttpRequest::connection_info()` hands out a `Ref` guard, so the peer
 /// address is parsed inside the request type's method and returned as an owned value.
 pub trait RealIpRequest {
-    fn peer_ip(&self) -> Result<IpAddr, ErrorResponse>;
+    fn peer_ip(&self) -> Result<IpAddr, Error>;
     fn headers(&self) -> &HeaderMap;
     fn dummy_addr_enabled(&self) -> bool;
 }
 
 impl RealIpRequest for HttpRequest {
-    fn peer_ip(&self) -> Result<IpAddr, ErrorResponse> {
+    fn peer_ip(&self) -> Result<IpAddr, Error> {
         parse_peer_addr(
             self.connection_info().peer_addr(),
             self.dummy_addr_enabled(),
@@ -177,7 +174,7 @@ impl RealIpRequest for HttpRequest {
 }
 
 impl RealIpRequest for ServiceRequest {
-    fn peer_ip(&self) -> Result<IpAddr, ErrorResponse> {
+    fn peer_ip(&self) -> Result<IpAddr, Error> {
         parse_peer_addr(
             self.connection_info().peer_addr(),
             self.dummy_addr_enabled(),
@@ -204,7 +201,7 @@ fn real_ip(
     peer_ip: IpAddr,
     headers: &HeaderMap,
     use_dummy_addr: bool,
-) -> Result<IpAddr, ErrorResponse> {
+) -> Result<IpAddr, Error> {
     if !proxy_mode {
         return Ok(peer_ip);
     }
@@ -217,24 +214,22 @@ fn real_ip(
     Ok(from_hdr.unwrap_or(peer_ip))
 }
 
-fn parse_peer_addr(peer_addr: Option<&str>, use_dummy_addr: bool) -> Result<IpAddr, ErrorResponse> {
+fn parse_peer_addr(peer_addr: Option<&str>, use_dummy_addr: bool) -> Result<IpAddr, Error> {
     match peer_addr {
         None => {
             if use_dummy_addr {
                 Ok(DUMMY_ADDRESS)
             } else {
-                Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                Err(Error::bad_request(
                     "No IP Addr in Connection Info - this should only happen in tests",
                 ))
             }
         }
         Some(peer) => match IpAddr::from_str(peer) {
             Ok(ip) => Ok(ip),
-            Err(err) => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("Cannot parse peer IP address: {err}"),
-            )),
+            Err(err) => Err(Error::bad_request(format!(
+                "Cannot parse peer IP address: {err}"
+            ))),
         },
     }
 }
@@ -244,7 +239,7 @@ fn check_trusted_proxy(
     peer_ip: &IpAddr,
     trusted_proxies: &[cidr::IpCidr],
     use_dummy_addr: bool,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     if use_dummy_addr && *peer_ip == DUMMY_ADDRESS {
         return Ok(());
     }
@@ -258,10 +253,7 @@ fn check_trusted_proxy(
         "Invalid request from IP {} which is not a trusted proxy",
         peer_ip
     );
-    Err(ErrorResponse::new(
-        ErrorResponseType::BadRequest,
-        "Invalid IP Address",
-    ))
+    Err(Error::bad_request("Invalid IP Address"))
 }
 
 #[must_use]
@@ -333,30 +325,21 @@ fn ip_from_hdr_value(value: &str) -> Option<IpAddr> {
 }
 
 #[inline]
-pub fn serialize<T>(value: &T) -> Result<Vec<u8>, ErrorResponse>
+pub fn serialize<T>(value: &T) -> Result<Vec<u8>, Error>
 where
     T: Debug + serde::Serialize,
 {
-    bincode_next::serde::encode_to_vec(value, bincode_next::config::legacy()).map_err(|err| {
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("Cannot serialize value: {err:?}"),
-        )
-    })
+    bincode_next::serde::encode_to_vec(value, bincode_next::config::legacy())
+        .map_err(|err| Error::internal(format!("Cannot serialize value: {err:?}")))
 }
 
 #[inline]
-pub fn deserialize<T>(value: &[u8]) -> Result<T, ErrorResponse>
+pub fn deserialize<T>(value: &[u8]) -> Result<T, Error>
 where
     T: Debug + serde::de::DeserializeOwned,
 {
     let (bytes, _) = bincode_next::serde::decode_from_slice(value, bincode_next::config::legacy())
-        .map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("Cannot deserialize value: {err:?}"),
-            )
-        })?;
+        .map_err(|err| Error::internal(format!("Cannot deserialize value: {err:?}")))?;
     Ok(bytes)
 }
 

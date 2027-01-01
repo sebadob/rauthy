@@ -1,4 +1,4 @@
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
@@ -54,7 +54,7 @@ impl MdsCertLevel {
 /// Parses the certification-carrying MDS status values. Any other status, `NOT_FIDO_CERTIFIED`
 /// and the revocation statuses included, is not a level and is rejected here.
 impl FromStr for MdsCertLevel {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s {
@@ -66,10 +66,9 @@ impl FromStr for MdsCertLevel {
             "FIDO_CERTIFIED_L3" => Self::L3,
             "FIDO_CERTIFIED_L3plus" => Self::L3Plus,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("Not a FIDO MDS certification level: {s:?}"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "Not a FIDO MDS certification level: {s:?}"
+                )));
             }
         })
     }
@@ -206,7 +205,7 @@ mds_bitmask!(
 );
 
 impl FromStr for KeyProtection {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s {
@@ -216,10 +215,9 @@ impl FromStr for KeyProtection {
             "secure_element" => Self::SecureElement,
             "remote_handle" => Self::RemoteHandle,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("Unknown FIDO MDS keyProtection: {s:?}"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "Unknown FIDO MDS keyProtection: {s:?}"
+                )));
             }
         })
     }
@@ -258,7 +256,7 @@ mds_bitmask!(
 );
 
 impl FromStr for AttachmentHint {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s {
@@ -272,10 +270,9 @@ impl FromStr for AttachmentHint {
             "wifi_direct" => Self::WifiDirect,
             "smart-card" => Self::SmartCard,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("Unknown FIDO MDS attachmentHint: {s:?}"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "Unknown FIDO MDS attachmentHint: {s:?}"
+                )));
             }
         })
     }
@@ -306,7 +303,7 @@ mds_bitmask!(
 );
 
 impl FromStr for AttestationType {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s {
@@ -316,10 +313,9 @@ impl FromStr for AttestationType {
             "anonca" => Self::AnonCa,
             "ecdaa" => Self::Ecdaa,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("Unknown FIDO MDS attestationTypes: {s:?}"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "Unknown FIDO MDS attestationTypes: {s:?}"
+                )));
             }
         })
     }

@@ -15,7 +15,7 @@ use rauthy_api_types::generic::PasswordPolicyResponse;
 use rauthy_common::constants::{PROVIDER_ATPROTO, PWD_RESET_COOKIE};
 use rauthy_common::language::Language;
 use rauthy_common::utils::get_rand;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::cmp::max;
 use tracing::warn;
 
@@ -26,7 +26,7 @@ impl HtmlTemplate {
         s: &str,
         session: Option<Session>,
         client_id: Option<String>,
-    ) -> Result<(Self, Option<Cookie<'_>>), ErrorResponse> {
+    ) -> Result<(Self, Option<Cookie<'_>>), Error> {
         match s {
             "tpl_admin_btn_hide" => Ok((
                 Self::AdminButtonHide(RauthyConfig::get().vars.access.admin_button_hide),
@@ -37,10 +37,7 @@ impl HtmlTemplate {
                     let provider = AuthProvider::find_by_iss(PROVIDER_ATPROTO.to_string()).await?;
                     Ok((Self::AtprotoId(provider.id), None))
                 } else {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::NotFound,
-                        "atproto disabled",
-                    ))
+                    Err(Error::not_found("atproto disabled"))
                 }
             }
             "tpl_auth_providers" => {
@@ -49,10 +46,7 @@ impl HtmlTemplate {
             }
             "tpl_client_name" => {
                 let Some(client_id) = client_id else {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::NotFound,
-                        "no client_id",
-                    ));
+                    return Err(Error::not_found("no client_id"));
                 };
                 let client = Client::find_maybe_ephemeral(client_id).await?;
                 Ok((Self::ClientName(client.name.unwrap_or_default()), None))
@@ -75,18 +69,12 @@ impl HtmlTemplate {
             }
             "tpl_consent_content" => {
                 let Some(client_id) = client_id else {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::NotFound,
-                        "no client_id",
-                    ));
+                    return Err(Error::not_found("no client_id"));
                 };
                 let client = Client::find_maybe_ephemeral(client_id).await?;
                 let Some(docs) = ConsentDocs::find(&client, None, Language::default()).await?
                 else {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::NotFound,
-                        "consent disabled",
-                    ));
+                    return Err(Error::not_found("consent disabled"));
                 };
                 let content = ConsentContent::build(&docs, &client.sanitize_login_scopes(None));
                 let content = LoginConsentContent::new(content, &client, None);
@@ -100,10 +88,7 @@ impl HtmlTemplate {
                 if let Some(s) = session {
                     Ok((Self::CsrfToken(s.csrf_token), None))
                 } else {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        "no session",
-                    ))
+                    Err(Error::bad_request("no session"))
                 }
             }
             "tpl_device_user_code_length" => Ok((
@@ -212,10 +197,7 @@ impl HtmlTemplate {
                 None,
             )),
             "tpl_user_values_config" => Ok((Self::UserValues, None)),
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "invalid template id",
-            )),
+            _ => Err(Error::not_found("invalid template id")),
         }
     }
 }

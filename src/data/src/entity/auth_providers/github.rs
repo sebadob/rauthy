@@ -1,7 +1,7 @@
 use crate::entity::auth_providers::AuthProviderIdClaims;
 use rauthy_common::constants::APPLICATION_JSON;
 use rauthy_common::http_client;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::header::{ACCEPT, AUTHORIZATION};
 use serde::Deserialize;
 use tracing::debug;
@@ -29,7 +29,7 @@ struct GitHubEmailPrivateResponse {
 pub async fn get_github_private_email(
     access_token: &str,
     claims: &mut AuthProviderIdClaims<'_>,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     debug!("Trying to get User E-Mail via GitHub /user/emails endpoint");
 
     let res = http_client()
@@ -62,15 +62,13 @@ pub async fn get_github_private_email(
             }
         }
 
-        Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
+        Err(Error::internal(
             "Could not find a the primary user E-Mail in GitHub response",
         ))
     } else {
         let text = res.text().await?;
-        Err(ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error during User E-Mails lookup: {text}"),
-        ))
+        Err(Error::connection(format!(
+            "Error during User E-Mails lookup: {text}"
+        )))
     }
 }

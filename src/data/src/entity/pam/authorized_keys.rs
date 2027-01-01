@@ -6,7 +6,7 @@ use rauthy_api_types::pam::PamSshAuthKeyResponse;
 use rauthy_common::regex::RE_BASE64_NO_PAD;
 use rauthy_common::utils::base64_encode;
 use rauthy_common::{is_hiqlite, sha256};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::fmt::Write;
 use std::ops::{Add, Sub};
 use tokio_postgres::Row;
@@ -40,7 +40,7 @@ impl AuthorizedKey {
         pam_uid: u32,
         // The raw data string copied from a generated public key -> will be parsed into components
         data_raw: &str,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let (typ, data, comment) = Self::parse_raw_key(data_raw)?;
 
         let config = &RauthyConfig::get().vars.pam.authorized_keys;
@@ -57,10 +57,7 @@ impl AuthorizedKey {
                 DB::pg_query_rows(sql, &[&blacklist_hash], 0).await?.len()
             };
             if count > 0 {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "This key was used before",
-                ));
+                return Err(Error::bad_request("This key was used before"));
             }
         }
 
@@ -93,7 +90,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
     }
 
     /// Note: If you already know the `PamUser.id`, use `find_by_pam_uid()`
-    pub async fn find_by_username(username: String) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_by_username(username: String) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             AuthorizedKey,
             r"
@@ -112,7 +109,7 @@ SELECT * FROM ssh_auth_keys WHERE pam_uid = (
         Ok(res)
     }
 
-    pub async fn find_by_uid(pam_uid: u32) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_by_uid(pam_uid: u32) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             AuthorizedKey,
             "SELECT * FROM ssh_auth_keys WHERE pam_uid = $1"
@@ -127,7 +124,7 @@ SELECT * FROM ssh_auth_keys WHERE pam_uid = (
         Ok(res)
     }
 
-    pub async fn find_by_uid_ts(pam_uid: u32, ts_added: i64) -> Result<Self, ErrorResponse> {
+    pub async fn find_by_uid_ts(pam_uid: u32, ts_added: i64) -> Result<Self, Error> {
         let sql = sql_map!(
             AuthorizedKey,
             r"
@@ -145,7 +142,7 @@ SELECT * FROM ssh_auth_keys WHERE pam_uid = $1 AND ts_added = $2"
         Ok(slf)
     }
 
-    pub async fn find_expired(expired_days_ago: u16) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_expired(expired_days_ago: u16) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             AuthorizedKey,
             r"
@@ -166,7 +163,7 @@ SELECT * FROM ssh_auth_keys WHERE expires IS NOT NULL AND expires < $1"
         Ok(res)
     }
 
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
+    pub async fn delete(&self) -> Result<(), Error> {
         let blacklist = RauthyConfig::get()
             .vars
             .pam
@@ -217,7 +214,7 @@ ON CONFLICT (used_key_hash) DO NOTHING
         Ok(())
     }
 
-    pub async fn cleanup_blacklist() -> Result<(), ErrorResponse> {
+    pub async fn cleanup_blacklist() -> Result<(), Error> {
         let sql = sql!("DELETE FROM ssh_auth_keys_used WHERE ts_added < $1");
 
         let threshold = Timestamp::now()
@@ -239,7 +236,7 @@ ON CONFLICT (used_key_hash) DO NOTHING
         Ok(())
     }
 
-    pub async fn expire_all_keys_by_uid(pam_uid: u32) -> Result<(), ErrorResponse> {
+    pub async fn expire_all_keys_by_uid(pam_uid: u32) -> Result<(), Error> {
         let sql = sql!("UPDATE ssh_auth_keys SET expires = $1 WHERE pam_uid = $2");
 
         if is_hiqlite() {
@@ -260,7 +257,7 @@ impl AuthorizedKey {
 
     // TODO depending on how the connections will be made later on, maybe also an
     //  `append_*` fn would be nice and accept an existing String.
-    pub fn fmt_authorized_keys(keys: &[Self]) -> Result<String, ErrorResponse> {
+    pub fn fmt_authorized_keys(keys: &[Self]) -> Result<String, Error> {
         let include_comments = RauthyConfig::get()
             .vars
             .pam
@@ -286,11 +283,10 @@ impl AuthorizedKey {
     }
 
     /// Parses a raw SSH public key into `(typ, key, comment)`
-    fn parse_raw_key(data: &str) -> Result<(&str, &str, &str), ErrorResponse> {
+    fn parse_raw_key(data: &str) -> Result<(&str, &str, &str), Error> {
         let trimmed = data.trim();
         if trimmed.lines().count() > 1 {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Invalid SSH key format - must not contain line breaks",
             ));
         }
@@ -299,18 +295,12 @@ impl AuthorizedKey {
         if !(typ.starts_with("ssh-") || typ.starts_with("ecdsa-") || typ.starts_with("sk-"))
             || typ.len() > 40
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid SSH key format (key type)",
-            ));
+            return Err(Error::bad_request("Invalid SSH key format (key type)"));
         }
 
         let (data, comment) = rest.split_once(' ').unwrap_or((rest, ""));
         if data.len() < 48 || !RE_BASE64_NO_PAD.is_match(data) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid SSH key format (key data)",
-            ));
+            return Err(Error::bad_request("Invalid SSH key format (key data)"));
         }
 
         Ok((typ, data, comment))

@@ -3,7 +3,7 @@ use crate::email::{mailer, notification};
 use crate::events::event::{Event, EventLevel, EventType};
 use crate::rauthy_config::RauthyConfig;
 use async_trait::async_trait;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use rauthy_notify::matrix::NotifierMatrix;
 use rauthy_notify::slack::NotifierSlack;
 use rauthy_notify::{Notification, Notify};
@@ -19,7 +19,7 @@ pub struct EventNotifier;
 
 impl EventNotifier {
     /// Sends an `Event` to configured notifiers like for instance E-Mail or Matrix.
-    pub async fn send(event: &Event) -> Result<(), ErrorResponse> {
+    pub async fn send(event: &Event) -> Result<(), Error> {
         match event.level {
             EventLevel::Info | EventLevel::Notice => info!("{event}"),
             EventLevel::Warning => warn!("{event}"),
@@ -60,7 +60,7 @@ impl EventNotifier {
 
     pub async fn init_notifiers(
         tx_email: mpsc::Sender<(mailer::EMail, EMailCallback)>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let vars = &RauthyConfig::get().vars.events;
 
         // E-Mail
@@ -148,7 +148,7 @@ pub struct NotifierEmail {
 
 #[async_trait]
 impl Notify for NotifierEmail {
-    async fn notify(&self, notification: &Notification) -> Result<(), ErrorResponse> {
+    async fn notify(&self, notification: &Notification) -> Result<(), Error> {
         notification::send_email_notification(
             self.notification_recipient_name.clone(),
             self.notification_email.clone(),

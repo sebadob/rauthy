@@ -13,7 +13,7 @@ use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_jwt::claims::{JwtAccessClaims, JwtAmrValue, JwtIdClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
 use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
@@ -38,7 +38,7 @@ const ACT_CHAIN_MAX: usize = 32;
 pub async fn grant_type_token_exchange(
     req: HttpRequest,
     req_data: TokenRequest,
-) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), ErrorResponse> {
+) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), Error> {
     // RFC 8693 does not mandate a specific client authentication method, so the regular OAuth
     // rules apply and the secret may arrive either in the body or as an `Authorization: Basic`
     // header. `try_get_client_id_secret()` handles both, and the extracted secret is checked
@@ -49,22 +49,18 @@ pub async fn grant_type_token_exchange(
     // A dynamic client cannot manage `allowed_resources`, which every exchange is validated
     // against. Rejecting it as soon as the client is known prevents privilege escalation.
     if client.is_dynamic() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "the token exchange is not allowed for dynamic clients",
         ));
     }
 
     client.validate_enabled()?;
     if !client.confidential {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "the token exchange is allowed for confidential clients only",
         ));
     }
-    let secret = client_secret.ok_or_else(|| {
-        ErrorResponse::new(ErrorResponseType::BadRequest, "'client_secret' is missing")
-    })?;
+    let secret = client_secret.ok_or_else(|| Error::bad_request("'client_secret' is missing"))?;
     client.validate_secret(secret, &req).await?;
     // Deny-by-default: a client can never exchange unless it has been opted in explicitly.
     // The value inside `flows_enabled` is the grant type URN itself, like for the device code.
@@ -94,30 +90,21 @@ pub async fn grant_type_token_exchange(
                 return Ok((ts, headers));
             }
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!(
-                        "'requested_token_type' must be '{}' or '{}'",
-                        TokenType::AccessToken,
-                        TokenType::IdJag
-                    ),
-                ));
+                return Err(Error::bad_request(format!(
+                    "'requested_token_type' must be '{}' or '{}'",
+                    TokenType::AccessToken,
+                    TokenType::IdJag
+                )));
             }
         }
     }
 
     let Some(subject_token) = req_data.subject_token.as_deref() else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "'subject_token' is missing",
-        ));
+        return Err(Error::bad_request("'subject_token' is missing"));
     };
     // By RFC, `subject_token_type` is REQUIRED.
     let Some(subject_token_type) = req_data.subject_token_type.as_deref() else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "'subject_token_type' is missing",
-        ));
+        return Err(Error::bad_request("'subject_token_type' is missing"));
     };
     // The claims borrow from this buffer, so a single one is enough as long as the subject claims
     // are dropped before it is re-used for the `actor_token`. Everything needed afterwards is
@@ -158,9 +145,8 @@ pub async fn grant_type_token_exchange(
                 .common
                 .acr
                 .map(|value| {
-                    Acr::try_from(i32::from(value)).map_err(|err| {
-                        ErrorResponse::new(ErrorResponseType::BadRequest, format!("{err}"))
-                    })
+                    Acr::try_from(i32::from(value))
+                        .map_err(|err| Error::bad_request(format!("{err}")))
                 })
                 .transpose()?,
             act_chain_subs(subject_claims.act.as_ref()),
@@ -174,8 +160,7 @@ pub async fn grant_type_token_exchange(
     // soon as an `actor_token` is given.
     let act = if let Some(actor_token) = req_data.actor_token.as_deref() {
         let Some(actor_token_type) = req_data.actor_token_type.as_deref() else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "'actor_token_type' is required when an 'actor_token' is given",
             ));
         };
@@ -185,17 +170,13 @@ pub async fn grant_type_token_exchange(
             validate_exchange_token(actor_token, actor_token_type, "actor_token", &mut buf).await?;
 
         if client.actor_same_client && actor_claims.common.azp != client.id {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::InvalidRequest,
+            return Err(Error::invalid_request(
                 "the 'actor_token' was not issued to this client",
             ));
         }
 
         let Some(actor_sub) = actor_claims.common.sub else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::InvalidGrant,
-                "the 'actor_token' has no 'sub' claim",
-            ));
+            return Err(Error::invalid_grant("the 'actor_token' has no 'sub' claim"));
         };
 
         // A delegation chain is kept: if the actor was itself acting for someone, that history
@@ -204,8 +185,7 @@ pub async fn grant_type_token_exchange(
         // chains can be kept, so the exchange is rejected if both tokens carry one.
         let prior = match (act_chain_from_subs(&subject_act), actor_claims.act) {
             (Some(_), Some(_)) => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::InvalidRequest,
+                return Err(Error::invalid_request(
                     "the 'subject_token' and the 'actor_token' both carry an 'act' claim, which \
                     cannot be merged into a single delegation chain",
                 ));
@@ -222,10 +202,9 @@ pub async fn grant_type_token_exchange(
         act_chain_from_subs(&subject_act)
     };
     if iter::successors(act.as_ref(), |act| act.act.as_deref()).count() > ACT_CHAIN_MAX {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidRequest,
-            format!("the 'act' chain is limited to {ACT_CHAIN_MAX} actors"),
-        ));
+        return Err(Error::invalid_request(format!(
+            "the 'act' chain is limited to {ACT_CHAIN_MAX} actors"
+        )));
     }
 
     // RFC 8693 names the exchange target `audience`; `resource` does the same job here and is
@@ -233,8 +212,7 @@ pub async fn grant_type_token_exchange(
     // deny-by-default.
     let target = match (req_data.audience.as_deref(), req_data.resource.as_deref()) {
         (Some(_), Some(_)) => {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::InvalidTarget,
+            return Err(Error::invalid_target(
                 "'audience' and 'resource' must not be given at the same time",
             ));
         }
@@ -265,16 +243,14 @@ pub async fn grant_type_token_exchange(
         let mut narrowed = Vec::with_capacity(1);
         for s in requested.split_whitespace() {
             if !subject_scope.split_whitespace().any(|sub| sub == s) {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("the requested scope '{s}' is not granted to the 'subject_token'"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "the requested scope '{s}' is not granted to the 'subject_token'"
+                )));
             }
             if !client_allows(s) {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("the requested scope '{s}' is not allowed for this client"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "the requested scope '{s}' is not allowed for this client"
+                )));
             }
             narrowed.push(s);
         }
@@ -319,8 +295,7 @@ pub async fn grant_type_token_exchange(
         lifetime = lifetime.min(user_expires - now);
     }
     if lifetime < 1 {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
+        return Err(Error::invalid_grant(
             "the 'subject_token' or its user has expired",
         ));
     }
@@ -377,37 +352,30 @@ async fn exchange_id_jag(
     client: &Client,
     req_data: &TokenRequest,
     dpop_fingerprint: Option<DpopFingerprint>,
-) -> Result<TokenSet, ErrorResponse> {
+) -> Result<TokenSet, Error> {
     if req_data.actor_token.is_some() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "an 'actor_token' is not supported for an ID-JAG",
         ));
     }
 
     let Some(audience) = req_data.audience.as_deref() else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "'audience' is required for an ID-JAG",
-        ));
+        return Err(Error::bad_request("'audience' is required for an ID-JAG"));
     };
     let Some(policy) = RauthyConfig::get().vars.id_jag.audiences.get(audience) else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidTarget,
+        return Err(Error::invalid_target(
             "the 'audience' is not a configured ID-JAG audience",
         ));
     };
     if !policy.clients.iter().any(|c| c == &client.id) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidTarget,
+        return Err(Error::invalid_target(
             "this client may not request an ID-JAG for this 'audience'",
         ));
     }
     if let Some(resource) = req_data.resource.as_deref()
         && !policy.resources.iter().any(|r| r == resource)
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidTarget,
+        return Err(Error::invalid_target(
             "the 'resource' is not allowed for this 'audience'",
         ));
     }
@@ -416,26 +384,19 @@ async fn exchange_id_jag(
             .split_whitespace()
             .find(|s| !policy.scopes.iter().any(|allowed| allowed == s))
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidScope,
-            format!("the requested scope '{s}' is not allowed for this 'audience'"),
-        ));
+        return Err(Error::invalid_scope(format!(
+            "the requested scope '{s}' is not allowed for this 'audience'"
+        )));
     }
 
     let Some(subject_token) = req_data.subject_token.as_deref() else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "'subject_token' is missing",
-        ));
+        return Err(Error::bad_request("'subject_token' is missing"));
     };
     if req_data.subject_token_type.as_deref() != Some(TokenType::IdToken.as_str()) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!(
-                "the only supported 'subject_token_type' for an ID-JAG is '{}'",
-                TokenType::IdToken
-            ),
-        ));
+        return Err(Error::bad_request(format!(
+            "the only supported 'subject_token_type' for an ID-JAG is '{}'",
+            TokenType::IdToken
+        )));
     }
 
     let mut buf = Vec::with_capacity(512);
@@ -449,30 +410,26 @@ async fn exchange_id_jag(
     .await
     .is_err()
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
+        return Err(Error::invalid_grant(
             "the given 'subject_token' is not a valid id token",
         ));
     }
     let subject = serde_json::from_slice::<JwtIdClaims>(&buf)?;
     if subject.common.azp != client.id || !subject.common.aud.contains(&client.id) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
+        return Err(Error::invalid_grant(
             "the 'subject_token' was not issued to this client",
         ));
     }
     if let Some(cnf) = &subject.common.cnf
         && dpop_fingerprint.as_ref().map(|f| f.0.as_str()) != Some(cnf.jkt)
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
+        return Err(Error::invalid_grant(
             "the 'subject_token' is DPoP-bound and needs a DPoP proof with the same key",
         ));
     }
 
     let Some(sub) = subject.common.sub else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
+        return Err(Error::invalid_grant(
             "the 'subject_token' has no 'sub' claim",
         ));
     };
@@ -489,8 +446,7 @@ async fn exchange_id_jag(
     let Some(session) = session
         .filter(|s| s.user_id.as_deref() == Some(sub) && s.is_valid(session_timeout, None, ""))
     else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
+        return Err(Error::invalid_grant(
             "the 'subject_token' has no valid session",
         ));
     };
@@ -507,8 +463,7 @@ async fn exchange_id_jag(
         exp = exp.min(user_expires);
     }
     if exp - now < 1 {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
+        return Err(Error::invalid_grant(
             "the 'subject_token' or its user has expired",
         ));
     }
@@ -549,15 +504,12 @@ async fn validate_exchange_token<'a>(
     token_type: &str,
     name: &str,
     buf: &'a mut Vec<u8>,
-) -> Result<(JwtAccessClaims<'a>, Option<IssuedToken>), ErrorResponse> {
+) -> Result<(JwtAccessClaims<'a>, Option<IssuedToken>), Error> {
     if TokenType::from_str(token_type).ok() != Some(TokenType::AccessToken) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!(
-                "the only supported '{name}_type' is '{}'",
-                TokenType::AccessToken
-            ),
-        ));
+        return Err(Error::bad_request(format!(
+            "the only supported '{name}_type' is '{}'",
+            TokenType::AccessToken
+        )));
     }
 
     if JwtToken::validate_claims_into(
@@ -570,10 +522,9 @@ async fn validate_exchange_token<'a>(
     .await
     .is_err()
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
-            format!("the given '{name}' is not a valid access token"),
-        ));
+        return Err(Error::invalid_grant(format!(
+            "the given '{name}' is not a valid access token"
+        )));
     }
     let claims = serde_json::from_slice::<JwtAccessClaims>(buf)?;
 

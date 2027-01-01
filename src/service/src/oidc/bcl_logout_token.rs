@@ -5,7 +5,7 @@ use rauthy_common::utils::{base64_url_no_pad_decode, base64_url_no_pad_decode_bu
 use rauthy_data::entity::auth_providers::AuthProvider;
 use rauthy_data::entity::jwk::{JWKSPublicKey, JwkKeyPair, JwkKeyPairAlg, RemoteJwks};
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_jwt::claims::{JwtCommonClaims, JwtLogoutClaims, JwtTokenType};
 use rauthy_jwt::token::{JwtHeaderType, JwtToken};
 use serde::{Deserialize, Serialize};
@@ -73,13 +73,13 @@ impl LogoutToken<'_> {
     }
 
     #[inline]
-    pub async fn into_token(self, alg: JwkKeyPairAlg) -> Result<String, ErrorResponse> {
+    pub async fn into_token(self, alg: JwkKeyPairAlg) -> Result<String, Error> {
         let kp = JwkKeyPair::find_latest(alg).await?;
         self.into_token_with_kp(&kp)
     }
 
     #[inline]
-    pub fn into_token_with_kp(self, kp: &JwkKeyPair) -> Result<String, ErrorResponse> {
+    pub fn into_token_with_kp(self, kp: &JwkKeyPair) -> Result<String, Error> {
         let claims = JwtLogoutClaims {
             common: JwtCommonClaims {
                 iat: self.iat,
@@ -111,7 +111,7 @@ impl LogoutToken<'_> {
     pub async fn from_str_validated<'a>(
         logout_token: &'a str,
         buf: &'a mut Vec<u8>,
-    ) -> Result<LogoutToken<'a>, ErrorResponse> {
+    ) -> Result<LogoutToken<'a>, Error> {
         let (slf, kid, alg) = {
             let (header, slf) = LogoutToken::build_from_str(logout_token, buf)?;
             let (kid, alg) = slf.validate_claims(&header)?;
@@ -125,15 +125,11 @@ impl LogoutToken<'_> {
                     ?err,
                     "looking up AuthProvider by issuer during backchannel logout"
                 );
-                ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    "invalid / unknown `issuer` for the given `logout_token`",
-                )
+                Error::forbidden("invalid / unknown `issuer` for the given `logout_token`")
             })?;
 
         if slf.aud != provider.client_id {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "`aud` claim does not match our `client_id`",
             ));
         }
@@ -147,8 +143,7 @@ impl LogoutToken<'_> {
         // EdDSA (RFC 8812) and Ed25519 (RFC 9864) name the same OKP key family, so both
         // spellings must validate against JWKs of that family.
         if !jwk.alg.as_ref().is_some_and(|a| a.is_compatible_with(&alg)) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "`alg` mismatch between token header and fetched JWK",
             ));
         }
@@ -166,15 +161,14 @@ impl LogoutToken<'_> {
     pub fn build_from_str<'a>(
         logout_token: &'a str,
         buf: &'a mut Vec<u8>,
-    ) -> Result<(serde_json::Value, LogoutToken<'a>), ErrorResponse> {
+    ) -> Result<(serde_json::Value, LogoutToken<'a>), Error> {
         // Before we can actually validate the token, we need to decode it and take a peek at the
         // issuer, so we can validate that we do have the issuer configured as an upstream provider.
         let mut split = logout_token.split('.');
 
         let header = match split.next() {
             None => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "invalid logout token format - header is missing",
                 ));
             }
@@ -186,8 +180,7 @@ impl LogoutToken<'_> {
         };
 
         match split.next() {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            None => Err(Error::bad_request(
                 "invalid logout token format - claims are missing",
             )),
             Some(b64) => {
@@ -201,7 +194,7 @@ impl LogoutToken<'_> {
     fn validate_claims(
         &self,
         header: &serde_json::Value,
-    ) -> Result<(String, JwkKeyPairAlg), ErrorResponse> {
+    ) -> Result<(String, JwkKeyPairAlg), Error> {
         let lifetime = RauthyConfig::get()
             .vars
             .backchannel_logout
@@ -221,7 +214,7 @@ impl LogoutToken<'_> {
         header: &serde_json::Value,
         token_lifetime: i64,
         allow_clock_skew: i64,
-    ) -> Result<(String, JwkKeyPairAlg), ErrorResponse> {
+    ) -> Result<(String, JwkKeyPairAlg), Error> {
         let alg = JwkKeyPairAlg::from_str(
             header
                 .get("alg")
@@ -233,17 +226,11 @@ impl LogoutToken<'_> {
             .map_or_default(|a| a.as_str().unwrap_or_default())
             .to_string();
         if kid.is_empty() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "`kid` is missing in token header",
-            ));
+            return Err(Error::bad_request("`kid` is missing in token header"));
         }
 
         if self.typ.is_some() && self.typ != Some(JwtTokenType::Logout) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "invalid token `typ`",
-            ));
+            return Err(Error::bad_request("invalid token `typ`"));
         }
 
         let now = Timestamp::now().as_second();
@@ -252,57 +239,39 @@ impl LogoutToken<'_> {
         let exp_limit = now - allow_clock_skew;
 
         if self.iat < iat_limit {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "`iat` is too long ago",
-            ));
+            return Err(Error::bad_request("`iat` is too long ago"));
         }
         if self.iat > now + allow_clock_skew {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "`iat` is in the future",
-            ));
+            return Err(Error::bad_request("`iat` is in the future"));
         }
         if self.exp < exp_limit {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "token has expired",
-            ));
+            return Err(Error::bad_request("token has expired"));
         }
         if self.exp <= self.iat {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "`exp` must be greater than `iat`",
-            ));
+            return Err(Error::bad_request("`exp` must be greater than `iat`"));
         }
 
         if self.sub.is_none() && self.sid.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "at least one of `sub` or `sid` must be given",
             ));
         }
         match self.events.get(EVENT) {
             None => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "`events.http://schemas.openid.net/event/backchannel-logout` is missing",
                 ));
             }
             Some(value) => {
                 if value != &serde_json::Value::Object(serde_json::Map::new()) {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
+                    return Err(Error::bad_request(
                         "invalid value for `events.http://schemas.openid.net/event/backchannel-logout`",
                     ));
                 }
             }
         }
         if self.nonce.is_some() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "`nonce` MUST NOT be given",
-            ));
+            return Err(Error::bad_request("`nonce` MUST NOT be given"));
         }
 
         // We don't really need to care about `jti` caching and validation. Replay attacks can only

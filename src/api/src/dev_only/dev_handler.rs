@@ -12,7 +12,7 @@ use rauthy_data::entity::one_time_password::OneTimePassword;
 use rauthy_data::entity::principal::Principal;
 use rauthy_data::html::templates::HtmlTemplate;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_service::oidc::logout;
 use tokio::fs;
 use validator::Validate;
@@ -40,7 +40,7 @@ pub struct DevConsentQuery {
     pub lang: String,
 }
 
-pub fn get_consent(lang: &str) -> Result<HttpResponse, ErrorResponse> {
+pub fn get_consent(lang: &str) -> Result<HttpResponse, Error> {
     if !RauthyConfig::get().vars.dev.dev_mode {
         return Ok(HttpResponse::NotFound().finish());
     }
@@ -122,7 +122,7 @@ pub async fn get_template(
     id: web::Path<String>,
     query: web::Query<TemplateQuery>,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if !RauthyConfig::get().vars.dev.dev_mode {
         return Ok(HttpResponse::NotFound().finish());
     }
@@ -144,7 +144,7 @@ pub async fn post_dev_only_endpoints(
     req: HttpRequest,
     browser_id: BrowserId,
     mut payload: web::Payload,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if !RauthyConfig::get().vars.dev.dev_mode {
         return Ok(HttpResponse::NotFound().finish());
     }
@@ -154,10 +154,7 @@ pub async fn post_dev_only_endpoints(
     while let Some(chunk) = payload.next().await {
         let chunk = chunk?;
         if (body.len() + chunk.len()) > 262_144 {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "payload too large",
-            ));
+            return Err(Error::bad_request("payload too large"));
         }
         body.extend_from_slice(&chunk);
     }
@@ -176,10 +173,7 @@ pub async fn post_dev_only_endpoints(
             let params = serde_urlencoded::from_bytes::<LogoutRequest>(bytes)?;
             params.validate()?;
             if params.logout_token.is_none() {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "expected 'logout_token'",
-                ));
+                return Err(Error::bad_request("expected 'logout_token'"));
             }
 
             let dir = "src/bin/tests/test_data";
@@ -221,10 +215,7 @@ pub async fn post_dev_only_endpoints(
             let payload = serde_json::from_slice::<DevOtpCodeRequest>(bytes)?;
             let otps = OneTimePassword::find_for_user(&payload.user_id).await?;
             let Some(otp) = otps.first() else {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::NotFound,
-                    "No OTP for this user",
-                ));
+                return Err(Error::not_found("No OTP for this user"));
             };
 
             Ok(HttpResponse::Ok().body(otp.dev_current_code()?))

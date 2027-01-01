@@ -7,7 +7,7 @@ use rauthy_data::entity::refresh_tokens::RefreshToken;
 use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_service::oidc::logout;
 use std::time::Duration;
 use tokio::time;
@@ -45,7 +45,7 @@ pub async fn user_expiry_checker() {
     }
 }
 
-async fn execute(cleanup_after_secs: Option<u64>) -> Result<(), ErrorResponse> {
+async fn execute(cleanup_after_secs: Option<u64>) -> Result<(), Error> {
     let now = Timestamp::now().as_second();
     for mut user in User::find_expired().await? {
         debug!("Found expired user {}: {}", user.id, user.email);

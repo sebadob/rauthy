@@ -4,7 +4,7 @@ use rauthy_data::entity::clients_dyn::ClientDyn;
 use rauthy_data::entity::cred_stuff_detect::CredStuffDetect;
 use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::net::IpAddr;
 use tracing::{info, warn};
 use zeroize::Zeroize;
@@ -19,7 +19,7 @@ pub async fn password_login(
     ip: IpAddr,
     user_failed_logins: &mut Option<i64>,
     cred_stuff_detect: bool,
-) -> Result<User, ErrorResponse> {
+) -> Result<User, Error> {
     let mut user = match User::find_by_email(email.clone()).await {
         Ok(u) => u,
         Err(err) => {

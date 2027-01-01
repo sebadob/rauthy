@@ -8,9 +8,9 @@ use rauthy_api_types::clients::{NewClientRequest, UpdateClientRequest};
 use rauthy_api_types::oidc::{GrantType, JwkKeyPairAlg, LoginConsent};
 use rauthy_common::sha256;
 use rauthy_common::utils::{base64_url_encode, new_store_id};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use reqwest::header::{self, HeaderValue, LOCATION};
-use std::error::Error;
+use std::error::Error as StdError;
 
 const PKCE_VERIFIER: &str = "Ajk3hfdVsDu8DpYuZeYbUfNIWSYdq5sKjpDcTWgM7RBsXQEkSmTNXV6wLvHUmJYQ";
 const RESOURCE: &str = "https://consent-test.example.com";
@@ -18,7 +18,7 @@ const RESOURCE: &str = "https://consent-test.example.com";
 /// The upstream callback is single-use: once a callback request has been made, any further one
 /// with the same callback fails, whatever the outcome of the first one was.
 #[tokio::test]
-async fn test_provider_callback_single_use() -> Result<(), Box<dyn Error>> {
+async fn test_provider_callback_single_use() -> Result<(), Box<dyn StdError>> {
     let auth_headers = get_auth_headers().await?;
     let backend_url = get_backend_url();
     let http = reqwest::Client::new();
@@ -132,7 +132,7 @@ async fn test_provider_callback_single_use() -> Result<(), Box<dyn Error>> {
     let res = expect_status!(res, 400);
     assert!(res.headers().get(LOCATION).is_none());
     assert_eq!(
-        res.json::<ErrorResponse>().await?.error,
+        res.json::<Error>().await?.error,
         ErrorResponseType::InvalidTarget
     );
 

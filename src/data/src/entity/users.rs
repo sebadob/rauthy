@@ -46,7 +46,7 @@ use rauthy_common::password_hasher::{compare_passwords, hash_password};
 use rauthy_common::time_zones::find_time_zone;
 use rauthy_common::utils::{csv_remove, csv_rename, new_store_id, real_ip_from_req};
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_metrics::PASSWORD_INVALID;
 use serde::{Deserialize, Serialize};
 use std::cmp::max;
@@ -116,11 +116,7 @@ pub(crate) const PG_DELETE_STEPS: [PgDeleteStep; 7] = [
 /// before the delete saw the user, and `gone` is the answer of a read on the leader after it: a
 /// user that was there before and is gone after was deleted by this call. A user that was gone
 /// before was not, so its original error, or `Ok(false)` for no user row, stands.
-fn hql_delete_recovered(
-    res: Result<usize, ErrorResponse>,
-    found: bool,
-    gone: bool,
-) -> Result<bool, ErrorResponse> {
+fn hql_delete_recovered(res: Result<usize, Error>, found: bool, gone: bool) -> Result<bool, Error> {
     if found && gone {
         return Ok(true);
     }
@@ -141,7 +137,7 @@ impl PgDelete {
         txn: &deadpool_postgres::Transaction<'_>,
         step: PgDeleteStep,
         user_id: &str,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         match step {
             PgDeleteStep::Rows(sql) => self.jtis.delete(txn, sql, &[&user_id]).await?,
             PgDeleteStep::User => {
@@ -180,7 +176,7 @@ pub(crate) fn is_any_admin_role(role: &str) -> bool {
 }
 
 /// Drops the sessions and refresh tokens of the disabled user `id`.
-async fn drop_tokens_of_disabled(id: &str) -> Result<(), ErrorResponse> {
+async fn drop_tokens_of_disabled(id: &str) -> Result<(), Error> {
     Session::invalidate_for_user(id).await?;
     RefreshToken::invalidate_for_user(id).await?;
     // TODO trigger backchannel logout and SCIM updates as well?
@@ -299,7 +295,7 @@ ORDER BY u.created_at ASC, u.id ASC
 LIMIT $3";
 
 impl User {
-    pub async fn invalidate_cache(user_id: &str, email: &str) -> Result<(), ErrorResponse> {
+    pub async fn invalidate_cache(user_id: &str, email: &str) -> Result<(), Error> {
         DB::cache_delete_delayed([
             (Cache::User, Some(format!("{IDX_USERS}_{user_id}"))),
             (Cache::User, Some(format!("{IDX_USERS}_{email}"))),
@@ -307,7 +303,7 @@ impl User {
         .await
     }
 
-    pub async fn count() -> Result<i64, ErrorResponse> {
+    pub async fn count() -> Result<i64, Error> {
         let client = DB::hql();
 
         if let Some(count) = client.counter_get(Cache::App, IDX_USER_COUNT).await? {
@@ -356,7 +352,7 @@ impl User {
         new_user: User,
         post_reset_redirect_uri: Option<String>,
         user_tz: Option<&str>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let slf = Self::insert(new_user).await?;
 
         // The Magic Link is the only mechanism that grants control over an E-Mail address, so it is
@@ -376,20 +372,17 @@ impl User {
         Ok(slf)
     }
 
-    pub async fn create_federated(new_user: User) -> Result<Self, ErrorResponse> {
+    pub async fn create_federated(new_user: User) -> Result<Self, Error> {
         Self::insert(new_user).await
     }
 
-    pub async fn create_from_new(mut new_user_req: NewUserRequest) -> Result<User, ErrorResponse> {
+    pub async fn create_from_new(mut new_user_req: NewUserRequest) -> Result<User, Error> {
         // The UserValuesValidator is intentionally not used on this path (see post_users), but a
         // broken tz would otherwise be stored as-is, so validate the format here.
         if let Some(tz) = &new_user_req.tz
             && find_time_zone(tz).is_none()
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'tz' cannot be parsed",
-            ));
+            return Err(Error::bad_request("'tz' cannot be parsed"));
         }
 
         // pre-uniqueness check for better UX and error handling; the DB unique index on
@@ -436,7 +429,7 @@ impl User {
         req_data: NewUserRegistrationRequest,
         language: Language,
         init_pwd: Option<String>,
-    ) -> Result<User, ErrorResponse> {
+    ) -> Result<User, Error> {
         // pre-uniqueness checks for better UX and error handling
         User::validate_email_free(req_data.email.clone()).await?;
         if let Some(preferred_username) = &req_data.preferred_username {
@@ -489,7 +482,7 @@ impl User {
         Ok(user)
     }
 
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
+    pub async fn delete(&self) -> Result<(), Error> {
         // We are cleaning up PAM data manually instead of using FKs because
         // of a chicken-and-egg problem in some cases.
         if let Ok(user) = PamUser::find_by_user_id(self.id.clone()).await {
@@ -534,10 +527,10 @@ WHERE user_id = $1
                     (sql!("DELETE FROM users WHERE id = $1"), params!(&self.id)),
                 ])
                 .await
-                .map_err(ErrorResponse::from)
+                .map_err(Error::from)
                 .and_then(|res| {
                     res.into_iter()
-                        .try_fold(0, |_, rows| rows.map_err(ErrorResponse::from))
+                        .try_fold(0, |_, rows| rows.map_err(Error::from))
                 });
             let user_deleted = match res {
                 Ok(rows) if rows > 0 => true,
@@ -595,10 +588,7 @@ WHERE user_id = $1
                     "Error clearing the cache of a user deleted by another delete"
                 );
             }
-            return Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "user does not exist",
-            ));
+            return Err(Error::not_found("user does not exist"));
         };
 
         // The user is gone, so the delete succeeded. What follows only cleans up after it, and
@@ -643,7 +633,7 @@ WHERE user_id = $1
         Ok(())
     }
 
-    pub async fn exists(id: String) -> Result<(), ErrorResponse> {
+    pub async fn exists(id: String) -> Result<(), Error> {
         let idx = format!("{IDX_USERS}_{id}");
 
         let opt: Option<Self> = DB::hql().get(Cache::User, idx).await?;
@@ -659,16 +649,13 @@ WHERE user_id = $1
         };
 
         if !user_exists {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "user does not exist",
-            ));
+            return Err(Error::not_found("user does not exist"));
         }
 
         Ok(())
     }
 
-    pub async fn find(id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: String) -> Result<Self, Error> {
         let idx = format!("{IDX_USERS}_{id}");
         let client = DB::hql();
 
@@ -687,7 +674,7 @@ WHERE user_id = $1
         Ok(slf)
     }
 
-    pub async fn find_by_email(email: String) -> Result<User, ErrorResponse> {
+    pub async fn find_by_email(email: String) -> Result<User, Error> {
         let email = email.to_lowercase();
 
         let idx = format!("{IDX_USERS}_{email}");
@@ -711,7 +698,7 @@ WHERE user_id = $1
     pub async fn find_by_federation(
         auth_provider_id: &str,
         federation_uid: &str,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let sql = sql_map!(
             User,
             r"
@@ -729,7 +716,7 @@ SELECT * FROM users WHERE auth_provider_id = $1 AND federation_uid = $2"
         Ok(slf)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(User, "SELECT * FROM users ORDER BY created_at ASC");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -743,7 +730,7 @@ SELECT * FROM users WHERE auth_provider_id = $1 AND federation_uid = $2"
         Ok(res)
     }
 
-    pub async fn find_all_simple() -> Result<Vec<UserResponseSimple>, ErrorResponse> {
+    pub async fn find_all_simple() -> Result<Vec<UserResponseSimple>, Error> {
         let sql = sql_map!(
             UserResponseSimple,
             r"
@@ -768,7 +755,7 @@ ORDER BY created_at ASC"
         after_email: &str,
         from_created_at: i64,
         batch_size: u16,
-    ) -> Result<Vec<Self>, ErrorResponse> {
+    ) -> Result<Vec<Self>, Error> {
         let batch_size = i64::from(batch_size);
         let res = if is_hiqlite() {
             DB::hql()
@@ -790,7 +777,7 @@ ORDER BY created_at ASC"
     }
 
     /// This is a very expensive query using `LIKE`, use only when necessary.
-    pub async fn find_with_group(group_name: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_with_group(group_name: &str) -> Result<Vec<Self>, Error> {
         let like = format!("%{group_name}%");
         let sql = sql_map!(User, "SELECT * FROM users WHERE groups LIKE $1");
 
@@ -807,7 +794,7 @@ ORDER BY created_at ASC"
     }
 
     /// This is a very expensive query using `LIKE`, use only when necessary.
-    pub async fn find_with_role(role_name: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_with_role(role_name: &str) -> Result<Vec<Self>, Error> {
         let like = format!("%{role_name}%");
         let sql = sql_map!(User, "SELECT * FROM users WHERE roles LIKE $1");
 
@@ -823,7 +810,7 @@ ORDER BY created_at ASC"
         Ok(res)
     }
 
-    pub async fn find_expired() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_expired() -> Result<Vec<Self>, Error> {
         let now = Timestamp::now()
             .add(jiff::SignedDuration::from_secs(10))
             .as_second();
@@ -839,23 +826,20 @@ ORDER BY created_at ASC"
         Ok(res)
     }
 
-    pub async fn find_for_fed_cm_validated(user_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_for_fed_cm_validated(user_id: String) -> Result<Self, Error> {
         // We will stick to the WWW-Authenticate header for now and use duplicated code from
         // some OAuth2 api for now until the spec has settled on an error behavior.
         debug!("Looking up FedCM user_id {user_id}");
         let slf = Self::find(user_id).await.map_err(|_| {
             debug!("FedCM user not found");
-            ErrorResponse::new(
-                ErrorResponseType::WWWAuthenticate("user-not-found".to_string()),
-                "The user has not been found",
-            )
+            Error::www_authenticate("user-not-found".to_string(), "The user has not been found")
         })?;
 
         // reject the request if user has been disabled, even when the token is still valid
         if !slf.enabled || slf.check_expired().is_err() {
             debug!("FedCM user is disabled");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::WWWAuthenticate("user-disabled".to_string()),
+            return Err(Error::www_authenticate(
+                "user-disabled".to_string(),
                 "The user has been disabled",
             ));
         }
@@ -869,7 +853,7 @@ ORDER BY created_at ASC"
         page_size: i64,
         offset: i64,
         backwards: bool,
-    ) -> Result<(Vec<UserResponseSimple>, Option<ContinuationToken>), ErrorResponse> {
+    ) -> Result<(Vec<UserResponseSimple>, Option<ContinuationToken>), Error> {
         let size_hint = page_size as usize;
 
         let res = if let Some(token) = continuation_token {
@@ -964,7 +948,7 @@ OFFSET $2"
         Ok((res, token))
     }
 
-    pub async fn insert(new_user: User) -> Result<Self, ErrorResponse> {
+    pub async fn insert(new_user: User) -> Result<Self, Error> {
         let lang = new_user.language.as_str();
         let sql = sql!(
             r"
@@ -1001,12 +985,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
                 )
                 .await
                 .map_err(|err| {
-                    let err = ErrorResponse::from(err);
+                    let err = Error::from(err);
                     if err.message.contains("UNIQUE") {
-                        ErrorResponse::new(
-                            ErrorResponseType::NotAccepted,
-                            "UNIQUE constraint on: 'email'",
-                        )
+                        Error::not_accepted("UNIQUE constraint on: 'email'")
                     } else {
                         err
                     }
@@ -1037,10 +1018,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
             .await
             .map_err(|err| {
                 if err.message.contains("UNIQUE") {
-                    ErrorResponse::new(
-                        ErrorResponseType::NotAccepted,
-                        "UNIQUE constraint on: 'email'",
-                    )
+                    Error::not_accepted("UNIQUE constraint on: 'email'")
                 } else {
                     err
                 }
@@ -1058,7 +1036,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
         last_created_ts: i64,
         last_user_id: &str,
         limit: u16,
-    ) -> Result<Vec<(Self, UserValues)>, ErrorResponse> {
+    ) -> Result<Vec<(Self, UserValues)>, Error> {
         let mut res = Vec::with_capacity(limit as usize);
 
         if is_hiqlite() {
@@ -1152,13 +1130,12 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
         Ok(res)
     }
 
-    pub async fn provider_unlink(user_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn provider_unlink(user_id: String) -> Result<Self, Error> {
         // we need to find the user first and validate that it has been set up properly
         // to work without a provider
         let mut slf = Self::find(user_id).await?;
         if slf.password.is_none() && !slf.has_webauthn_enabled() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "You must have at least a password or passkey set up before you can \
                 remove a provider link",
             ));
@@ -1212,10 +1189,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
     ///
     /// CAUTION:
     /// DO NOT use this function to update a user's `email` or `enabled` state!
-    pub async fn save_txn(
-        &self,
-        txn: &deadpool_postgres::Transaction<'_>,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn save_txn(&self, txn: &deadpool_postgres::Transaction<'_>) -> Result<(), Error> {
         let lang = self.language.as_str();
 
         DB::pg_txn_append(
@@ -1249,20 +1223,17 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
 
     /// Writes every column of this copy but `id`, `created_at` and `picture_id`, which only
     /// [`Self::set_picture_id`] updates, then drops the cached user, also under `old_email`.
-    pub async fn save(&self, old_email: Option<String>) -> Result<(), ErrorResponse> {
+    pub async fn save(&self, old_email: Option<String>) -> Result<(), Error> {
         match self.save_checked(old_email).await? {
             SaveOutcome::Saved => Ok(()),
-            SaveOutcome::EmailAlreadyInUse => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "E-Mail is already in use",
-            )),
+            SaveOutcome::EmailAlreadyInUse => Err(Error::bad_request("E-Mail is already in use")),
         }
     }
 
     pub(crate) async fn save_checked(
         &self,
         old_email: Option<String>,
-    ) -> Result<SaveOutcome, ErrorResponse> {
+    ) -> Result<SaveOutcome, Error> {
         if old_email.is_some() {
             match Self::find_by_email(self.email.clone()).await {
                 Ok(existing) if existing.id != self.id => {
@@ -1344,7 +1315,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
     /// Writes only the columns a user may change without an admin: the names, the language, and
     /// the password with its expiry, from this copy. A concurrent admin change of `enabled`,
     /// roles, groups, or of anything else this does not write, survives this save.
-    pub async fn save_self_service(&self) -> Result<(), ErrorResponse> {
+    pub async fn save_self_service(&self) -> Result<(), Error> {
         let sql = sql!(
             r"
 UPDATE users
@@ -1397,7 +1368,7 @@ RETURNING email"
     /// the cached user, under the email of this copy and under the stored one, if a concurrent
     /// update changed it. A full-row [`Self::save`] never writes `picture_id`: it works on a copy
     /// that may predate a concurrent picture change.
-    pub async fn set_picture_id(&mut self, picture_id: Option<&str>) -> Result<(), ErrorResponse> {
+    pub async fn set_picture_id(&mut self, picture_id: Option<&str>) -> Result<(), Error> {
         let sql = sql!("UPDATE users SET picture_id = $1 WHERE id = $2 RETURNING email");
 
         let stored_email: Option<String> = if is_hiqlite() {
@@ -1426,7 +1397,7 @@ RETURNING email"
     /// a concurrent change of the user (a picture upload, an admin update) is kept. The cached
     /// user is dropped under the email of this copy, and under the stored one, if a concurrent
     /// update changed it.
-    pub async fn save_login_success(&mut self) -> Result<(), ErrorResponse> {
+    pub async fn save_login_success(&mut self) -> Result<(), Error> {
         self.last_login = Some(Timestamp::now().as_second());
         self.last_failed_login = None;
         self.failed_login_attempts = None;
@@ -1461,10 +1432,7 @@ RETURNING email"
     /// `new_hash`, in the database only, and only while the stored hash is still the one this
     /// copy holds, the one the login validated: a password changed meanwhile is kept. This copy
     /// keeps the validated hash.
-    pub async fn save_login_success_with_rehash(
-        &mut self,
-        new_hash: &str,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn save_login_success_with_rehash(&mut self, new_hash: &str) -> Result<(), Error> {
         self.last_login = Some(Timestamp::now().as_second());
         self.last_failed_login = None;
         self.failed_login_attempts = None;
@@ -1508,7 +1476,7 @@ RETURNING email"
     /// stored one. Like [`Self::save_login_success`], it writes no other column, and the counter
     /// counts every failed login, also those that run at the same time. For a user deleted
     /// meanwhile, the counter of this copy is incremented instead.
-    pub async fn save_login_failure(&mut self) -> Result<(), ErrorResponse> {
+    pub async fn save_login_failure(&mut self) -> Result<(), Error> {
         self.last_failed_login = Some(Timestamp::now().as_second());
 
         let sql = sql!(
@@ -1552,7 +1520,7 @@ RETURNING email, failed_login_attempts"
     /// cached user is dropped under the email of this copy, and under the stored one, if a
     /// concurrent update changed it. Like [`Self::save`], it drops the sessions and refresh
     /// tokens of a user the stored row has disabled.
-    pub async fn save_password_reset(&mut self) -> Result<(), ErrorResponse> {
+    pub async fn save_password_reset(&mut self) -> Result<(), Error> {
         /// The columns the reset returns from the stored row.
         struct StoredReset {
             email: String,
@@ -1623,7 +1591,7 @@ RETURNING email, email_verified, enabled"
     /// Drops the cached user under its id and the email of this copy, and under `other_email`
     /// too, if it differs: the email before a change, or the stored one a write returned, which
     /// a concurrent update may have changed.
-    async fn invalidate_cache_also(&self, other_email: Option<&str>) -> Result<(), ErrorResponse> {
+    async fn invalidate_cache_also(&self, other_email: Option<&str>) -> Result<(), Error> {
         let id = self.id.as_str();
         let email = self.email.as_str();
         let mut keys: Vec<String> =
@@ -1640,7 +1608,7 @@ RETURNING email, email_verified, enabled"
         idx: &SearchParamsIdx,
         q: &str,
         limit: i64,
-    ) -> Result<Vec<UserResponseSimple>, ErrorResponse> {
+    ) -> Result<Vec<UserResponseSimple>, Error> {
         let q = format!("%{q}%");
         let size_hint = max(limit, 1) as usize;
         // SQLite has no `ILIKE` and its `LIKE` is case-insensitive for ASCII already
@@ -1714,8 +1682,7 @@ LIMIT $2"
                 }
             }
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "supported search idx for users: id / user_id, email, name, username",
                 ));
             }
@@ -1726,10 +1693,7 @@ LIMIT $2"
 
     /// Sets the `email_verified` flag. The stored email is returned and the cached user is
     /// dropped under id and email, because the flag is minted into ID tokens from that cache.
-    pub async fn set_email_verified(
-        user_id: String,
-        email_verified: bool,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn set_email_verified(user_id: String, email_verified: bool) -> Result<(), Error> {
         let sql = sql!("UPDATE users SET email_verified = $1 WHERE id = $2 RETURNING email");
         let email: Option<String> = if is_hiqlite() {
             DB::hql()
@@ -1760,7 +1724,7 @@ LIMIT $2"
     /// Returns `(UpdateUserRequest, preferred_username)`
     pub async fn upd_req_from_db(
         user_id: String,
-    ) -> Result<(UpdateUserRequest, Option<String>), ErrorResponse> {
+    ) -> Result<(UpdateUserRequest, Option<String>), Error> {
         let u = Self::find(user_id).await?;
 
         let roles = u.get_roles();
@@ -1813,7 +1777,7 @@ LIMIT $2"
     pub async fn patch(
         user_id: String,
         payload: PatchOp,
-    ) -> Result<(UpdateUserRequest, Option<String>), ErrorResponse> {
+    ) -> Result<(UpdateUserRequest, Option<String>), Error> {
         let (mut upd_req, preferred_username) = User::upd_req_from_db(user_id).await?;
         let mut uv = upd_req.user_values.unwrap_or_default();
 
@@ -1858,17 +1822,15 @@ LIMIT $2"
                             "country" => uv.country = put.value.as_str().map(String::from),
                             "tz" => uv.tz = put.value.as_str().map(String::from),
                             v => {
-                                return Err(ErrorResponse::new(
-                                    ErrorResponseType::BadRequest,
-                                    format!("Invalid patch op put value for user: user_values.{v}"),
-                                ));
+                                return Err(Error::bad_request(format!(
+                                    "Invalid patch op put value for user: user_values.{v}"
+                                )));
                             }
                         }
                     } else {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::BadRequest,
-                            format!("Invalid patch op put value for user: {key}"),
-                        ));
+                        return Err(Error::bad_request(format!(
+                            "Invalid patch op put value for user: {key}"
+                        )));
                     }
                 }
             }
@@ -1894,17 +1856,15 @@ LIMIT $2"
                             "country" => uv.country = None,
                             "tz" => uv.tz = None,
                             v => {
-                                return Err(ErrorResponse::new(
-                                    ErrorResponseType::BadRequest,
-                                    format!("Invalid patch op del value for user: user_values.{v}"),
-                                ));
+                                return Err(Error::bad_request(format!(
+                                    "Invalid patch op del value for user: user_values.{v}"
+                                )));
                             }
                         }
                     } else {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::BadRequest,
-                            format!("Invalid patch op del value for user: {key}"),
-                        ));
+                        return Err(Error::bad_request(format!(
+                            "Invalid patch op del value for user: {key}"
+                        )));
                     }
                 }
             }
@@ -1951,7 +1911,7 @@ LIMIT $2"
         preferred_username: Option<String>,
         is_self_update: bool,
         password_reset_by: Option<&str>,
-    ) -> Result<(User, Option<UserValues>, bool), ErrorResponse> {
+    ) -> Result<(User, Option<UserValues>, bool), Error> {
         let mut user = match user {
             None => User::find(id).await?,
             Some(user) => user,
@@ -1967,8 +1927,7 @@ LIMIT $2"
         // upstream claim on every login, so any local change would be silently reverted by
         // the next login and can lock the account out of both logins.
         if user.federation_uid.is_some() && old_email.is_some() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Cannot change the E-Mail address of a federated user, it is managed by the \
                  auth provider",
             ));
@@ -2064,7 +2023,7 @@ LIMIT $2"
         Ok((user, user_values, is_new_admin))
     }
 
-    pub async fn update_language(&self) -> Result<(), ErrorResponse> {
+    pub async fn update_language(&self) -> Result<(), Error> {
         let lang = self.language.as_str();
         let sql = sql!("UPDATE users SET language = $1 WHERE id = $2");
 
@@ -2082,7 +2041,7 @@ LIMIT $2"
     pub async fn update_self_req(
         id: String,
         upd_user: UpdateUserSelfRequest,
-    ) -> Result<(User, Option<UserValues>, bool), ErrorResponse> {
+    ) -> Result<(User, Option<UserValues>, bool), Error> {
         let mut user = User::find(id.clone()).await?;
 
         let email_updated = if let Some(email) = upd_user.email.map(|email| email.to_lowercase()) {
@@ -2092,8 +2051,7 @@ LIMIT $2"
                 // the request-side gate of the federated email lock in `User::update`, so no
                 // useless confirmation mail is sent out for an account the provider owns
                 if user.federation_uid.is_some() {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
+                    return Err(Error::bad_request(
                         "Cannot change the E-Mail address of a federated user, it is managed \
                          by the auth provider",
                     ));
@@ -2106,8 +2064,7 @@ LIMIT $2"
                     .user_values
                     .self_service_email_change_deny
                 {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
+                    return Err(Error::bad_request(
                         "Self-service E-Mail change is denied by the configuration",
                     ));
                 }
@@ -2150,14 +2107,10 @@ LIMIT $2"
             } else if let Some(mfa_code) = upd_user.mfa_code {
                 let svc_req = WebauthnServiceReq::find_remove(mfa_code).await?;
                 if svc_req.user_id != user.id {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Forbidden,
-                        "User ID does not match",
-                    ));
+                    return Err(Error::forbidden("User ID does not match"));
                 }
             } else {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "Cannot set a new password without the current one",
                 ));
             }
@@ -2201,27 +2154,24 @@ LIMIT $2"
 
     /// Converts a user account from as password account type to passkey only with all necessary
     /// checks included.
-    pub async fn convert_to_passkey(id: String) -> Result<(), ErrorResponse> {
+    pub async fn convert_to_passkey(id: String) -> Result<(), Error> {
         let mut user = User::find(id.clone()).await?;
 
         if user.account_type() != AccountType::Password {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Only AccountType::Password can be converted",
             ));
         }
 
         if !user.has_webauthn_enabled() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Account type conversion can only happen with at least one active Passkey",
             ));
         }
 
         let pks = PasskeyEntity::find_for_user_with_uv(&user.id).await?;
         if pks.is_empty() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
+            return Err(Error::not_found(
                 "Could not find any passkeys with active User Verification".to_string(),
             ));
         }
@@ -2233,7 +2183,7 @@ LIMIT $2"
         Ok(())
     }
 
-    pub async fn validate_email_free(email: String) -> Result<(), ErrorResponse> {
+    pub async fn validate_email_free(email: String) -> Result<(), Error> {
         let sql = sql!("SELECT 1 FROM users WHERE email = $1");
 
         // emails are stored lowercased (see from_new_user_req / create_from_reg), so the
@@ -2249,10 +2199,7 @@ LIMIT $2"
         if is_free {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::NotAccepted,
-                "UNIQUE constraint on: 'email'",
-            ))
+            Err(Error::not_accepted("UNIQUE constraint on: 'email'"))
         }
     }
 }
@@ -2278,7 +2225,7 @@ impl User {
         }
     }
 
-    pub async fn apply_password_rules(&mut self, plain_pwd: &str) -> Result<(), ErrorResponse> {
+    pub async fn apply_password_rules(&mut self, plain_pwd: &str) -> Result<(), Error> {
         let rules = PasswordPolicy::find().await?;
         Self::validate_password_policy(plain_pwd, &rules)?;
 
@@ -2293,13 +2240,10 @@ impl User {
                     let mut compared = 0;
                     for old_hash in most_recent.passwords.split('\n') {
                         if compare_passwords(plain_pwd.to_string(), old_hash.to_string()).await? {
-                            return Err(ErrorResponse::new(
-                                ErrorResponseType::BadRequest,
-                                format!(
-                                    "The new password must not be one of the last {recent_req} used \
+                            return Err(Error::bad_request(format!(
+                                "The new password must not be one of the last {recent_req} used \
                                     passwords"
-                                ),
-                            ));
+                            )));
                         }
 
                         compared += 1;
@@ -2336,21 +2280,18 @@ impl User {
         Ok(())
     }
 
-    fn validate_password_policy(
-        plain_pwd: &str,
-        rules: &PasswordPolicy,
-    ) -> Result<(), ErrorResponse> {
+    fn validate_password_policy(plain_pwd: &str, rules: &PasswordPolicy) -> Result<(), Error> {
         if plain_pwd.len() < rules.length_min as usize {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("Minimum password length is {}", rules.length_min),
-            ));
+            return Err(Error::bad_request(format!(
+                "Minimum password length is {}",
+                rules.length_min
+            )));
         }
         if plain_pwd.len() > rules.length_max as usize {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("Maximum password length is {}", rules.length_max),
-            ));
+            return Err(Error::bad_request(format!(
+                "Maximum password length is {}",
+                rules.length_max
+            )));
         }
 
         let mut count_lower = 0;
@@ -2372,67 +2313,51 @@ impl User {
 
         let lower_req = rules.include_lower_case.unwrap_or(0);
         if lower_req > count_lower {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!(
-                    "New password does not include the minimum lower character count: {lower_req}"
-                ),
-            ));
+            return Err(Error::bad_request(format!(
+                "New password does not include the minimum lower character count: {lower_req}"
+            )));
         }
 
         let upper_req = rules.include_upper_case.unwrap_or(0);
         if upper_req > count_upper {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!(
-                    "New password does not include the minimum upper character count: {upper_req}"
-                ),
-            ));
+            return Err(Error::bad_request(format!(
+                "New password does not include the minimum upper character count: {upper_req}"
+            )));
         }
 
         let digit_req = rules.include_digits.unwrap_or(0);
         if digit_req > count_digit {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("New password does not include the minimum digit count: {digit_req}"),
-            ));
+            return Err(Error::bad_request(format!(
+                "New password does not include the minimum digit count: {digit_req}"
+            )));
         }
 
         let special_req = rules.include_special.unwrap_or(0);
         if special_req > count_special {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!(
-                    "New password does not include the minimum special character count: {special_req}"
-                ),
-            ));
+            return Err(Error::bad_request(format!(
+                "New password does not include the minimum special character count: {special_req}"
+            )));
         }
 
         Ok(())
     }
 
     #[inline]
-    pub fn check_enabled(&self) -> Result<(), ErrorResponse> {
+    pub fn check_enabled(&self) -> Result<(), Error> {
         if !self.enabled {
             trace!("The user is not enabled");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Disabled,
-                "User is not enabled",
-            ));
+            return Err(Error::disabled("User is not enabled"));
         }
         Ok(())
     }
 
     #[inline]
-    pub fn check_expired(&self) -> Result<(), ErrorResponse> {
+    pub fn check_expired(&self) -> Result<(), Error> {
         if let Some(ts) = self.user_expires
             && Timestamp::now().as_second() > ts
         {
             trace!("User has expired");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Disabled,
-                "User has expired",
-            ));
+            return Err(Error::disabled("User has expired"));
         }
         Ok(())
     }
@@ -2441,15 +2366,14 @@ impl User {
         req: HttpRequest,
         user_id: String,
         confirm_id: String,
-    ) -> Result<String, ErrorResponse> {
+    ) -> Result<String, Error> {
         let ml = MagicLink::find(&confirm_id).await?;
         ml.validate(&user_id, &req, false)?;
 
         let usage = MagicLinkUsage::try_from(&ml.usage)?;
         let new_email = match usage {
             MagicLinkUsage::NewUser(_) | MagicLinkUsage::PasswordReset(_) => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "The Magic Link is not meant to be used to confirm an E-Mail address",
                 ));
             }
@@ -2458,8 +2382,7 @@ impl User {
 
         let vars = &RauthyConfig::get().vars;
         if vars.user_values.self_service_email_change_deny {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Self-service E-Mail change is denied by the configuration",
             ));
         }
@@ -2471,8 +2394,7 @@ impl User {
         // A link created while the account was still local, or before the lock existed, must
         // not overwrite the address the auth provider owns and syncs on every login.
         if user.federation_uid.is_some() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Cannot change the E-Mail address of a federated user, it is managed by the \
                  auth provider",
             ));
@@ -2562,7 +2484,7 @@ impl User {
             .join(" ")
     }
 
-    pub async fn from_new_user_req(new_user: NewUserRequest) -> Result<Self, ErrorResponse> {
+    pub async fn from_new_user_req(new_user: NewUserRequest) -> Result<Self, Error> {
         let roles = Role::sanitize(new_user.roles).await?;
         let groups = Group::sanitize(new_user.groups).await?;
 
@@ -2614,7 +2536,7 @@ impl User {
         self.roles.as_str().split(',')
     }
 
-    pub async fn get_otp_kind(&self) -> Result<Vec<ActiveOtp>, ErrorResponse> {
+    pub async fn get_otp_kind(&self) -> Result<Vec<ActiveOtp>, Error> {
         Ok(OneTimePassword::find_active_for_user(&self.id)
             .await?
             .into_iter()
@@ -2700,14 +2622,13 @@ impl User {
         }
     }
 
-    pub fn is_argon2_uptodate(&self, params: &argon2::Params) -> Result<bool, ErrorResponse> {
+    pub fn is_argon2_uptodate(&self, params: &argon2::Params) -> Result<bool, Error> {
         if self.password.is_none() {
             error!(
                 user_id = self.id,
                 "Trying to validate argon2 params with not set password"
             );
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
+            return Err(Error::internal(
                 "Cannot validate argon2 param - password is not set",
             ));
         }
@@ -2728,11 +2649,10 @@ impl User {
     }
 
     /// Returns `true` if the passwords match and `false` if they don't.
-    /// It only returns an Err(ErrorResponse) in case of a hash parsing issue or corrupted data.
-    async fn match_passwords(&self, plain: String) -> Result<bool, ErrorResponse> {
+    /// It only returns an Err(Error) in case of a hash parsing issue or corrupted data.
+    async fn match_passwords(&self, plain: String) -> Result<bool, Error> {
         if self.password.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "The password to validate is not set yet",
             ));
         }
@@ -2746,7 +2666,7 @@ impl User {
 
     /// Checks if this user needs to accept a updated ToS
     #[inline(always)]
-    pub async fn needs_tos_update(&self) -> Result<bool, ErrorResponse> {
+    pub async fn needs_tos_update(&self) -> Result<bool, Error> {
         let needs_update = if let Some(latest) = ToS::find_latest().await.expect("TosLatest") {
             if let Some(accepted) = ToSUserAccept::find_latest(self.id.clone())
                 .await
@@ -2791,10 +2711,7 @@ impl User {
         }
     }
 
-    pub async fn request_password_reset(
-        &self,
-        redirect_uri: Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn request_password_reset(&self, redirect_uri: Option<String>) -> Result<(), Error> {
         // deny for passkey only accounts
         if self.account_type() == AccountType::Passkey {
             return Ok(());
@@ -2823,22 +2740,16 @@ impl User {
         Ok(())
     }
 
-    pub async fn validate_password(&self, plain_password: String) -> Result<(), ErrorResponse> {
+    pub async fn validate_password(&self, plain_password: String) -> Result<(), Error> {
         if self.password.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::PasswordExpired,
-                "No password set",
-            ));
+            return Err(Error::password_expired("No password set"));
         }
 
         if let Some(exp) = self.password_expires
             && exp < Timestamp::now().as_second()
         {
             if !self.enabled {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::PasswordExpired,
-                    "The password has expired",
-                ));
+                return Err(Error::password_expired("The password has expired"));
             }
 
             // If the given password does match, send out a reset link to set a new one.
@@ -2859,25 +2770,18 @@ impl User {
 
                 send_pwd_reset(&magic_link, self, tz).await;
 
-                Err(ErrorResponse::new(
-                    ErrorResponseType::PasswordRefresh,
+                Err(Error::password_refresh(
                     "The password has expired. A reset E-Mail was sent.",
                 ))
             } else {
-                Err(ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
-                    "Invalid user credentials",
-                ))
+                Err(Error::unauthorized("Invalid user credentials"))
             };
         }
 
         if self.match_passwords(plain_password).await? {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid user credentials",
-            ))
+            Err(Error::unauthorized("Invalid user credentials"))
         }
     }
 }
@@ -2985,20 +2889,17 @@ mod tests {
         );
     }
 
-    fn check_password_expired(user: &User) -> Result<(), ErrorResponse> {
+    fn check_password_expired(user: &User) -> Result<(), Error> {
         if let Some(exp) = user.password_expires
             && exp < Timestamp::now().as_second()
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::PasswordExpired,
-                "The password has expired",
-            ));
+            return Err(Error::password_expired("The password has expired"));
         }
         Ok(())
     }
 
     #[test]
-    fn test_user_impl() -> Result<(), ErrorResponse> {
+    fn test_user_impl() -> Result<(), Error> {
         let mut user = User {
             id: "123".to_string(),
             email: "admin@localhost".to_string(),
@@ -3155,17 +3056,15 @@ mod tests {
     /// NotFound stands.
     #[test]
     fn test_hql_delete_recovered() {
-        let lost = || ErrorResponse::new(ErrorResponseType::Connection, "lost");
-
-        assert!(hql_delete_recovered(Err(lost()), true, true).unwrap());
+        assert!(hql_delete_recovered(Err(Error::connection("lost")), true, true).unwrap());
         assert!(hql_delete_recovered(Ok(0), true, true).unwrap());
 
-        let err = hql_delete_recovered(Err(lost()), true, false).unwrap_err();
+        let err = hql_delete_recovered(Err(Error::connection("lost")), true, false).unwrap_err();
         assert_eq!(err.error, ErrorResponseType::Connection);
         assert!(!hql_delete_recovered(Ok(0), true, false).unwrap());
 
         // A user that was gone before the delete was not deleted by it, whatever the leader says.
-        let err = hql_delete_recovered(Err(lost()), false, true).unwrap_err();
+        let err = hql_delete_recovered(Err(Error::connection("lost")), false, true).unwrap_err();
         assert_eq!(err.error, ErrorResponseType::Connection);
         assert!(!hql_delete_recovered(Ok(0), false, true).unwrap());
     }

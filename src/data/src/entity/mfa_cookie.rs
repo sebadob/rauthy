@@ -6,7 +6,7 @@ use cryptr::EncValue;
 use jiff::Timestamp;
 use rauthy_common::constants::COOKIE_MFA;
 use rauthy_common::utils::{base64_decode, base64_encode, deserialize, serialize};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::ops::Add;
 use time::OffsetDateTime;
@@ -33,7 +33,7 @@ impl MfaCookie {
         Self { email, exp }
     }
 
-    pub fn build(&self) -> Result<Cookie<'_>, ErrorResponse> {
+    pub fn build(&self) -> Result<Cookie<'_>, Error> {
         let set = serialize(self)?;
         let enc = EncValue::encrypt(&set)?.into_bytes();
         let b64 = base64_encode(&enc);
@@ -42,12 +42,9 @@ impl MfaCookie {
         Ok(ApiCookie::build(COOKIE_MFA, b64, max_age))
     }
 
-    pub fn parse_validate(cookie: &Option<String>) -> Result<Self, ErrorResponse> {
+    pub fn parse_validate(cookie: &Option<String>) -> Result<Self, Error> {
         if cookie.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "MFA Cookie is missing",
-            ));
+            return Err(Error::bad_request("MFA Cookie is missing"));
         }
         let cookie = cookie.as_ref().unwrap();
         let bytes = base64_decode(cookie)?;
@@ -55,10 +52,7 @@ impl MfaCookie {
         let slf = deserialize::<Self>(&dec)?;
 
         if slf.exp < OffsetDateTime::now_utc() {
-            Err(ErrorResponse::new(
-                ErrorResponseType::SessionExpired,
-                "MFA Cookie has expired",
-            ))
+            Err(Error::session_expired("MFA Cookie has expired"))
         } else {
             Ok(slf)
         }

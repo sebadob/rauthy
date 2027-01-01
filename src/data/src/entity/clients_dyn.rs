@@ -5,7 +5,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
@@ -21,14 +21,14 @@ pub struct ClientDyn {
 impl ClientDyn {
     /// This only deletes a `ClientDyn` from the cache.
     /// The deletion at database level happens via the foreign key cascade.
-    pub async fn delete_from_cache(id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete_from_cache(id: &str) -> Result<(), Error> {
         DB::hql()
             .delete(Cache::App, ClientDyn::get_cache_entry(id))
             .await?;
         Ok(())
     }
 
-    pub async fn find(id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: String) -> Result<Self, Error> {
         let client = DB::hql();
 
         if let Some(slf) = client
@@ -62,7 +62,7 @@ impl ClientDyn {
         Ok(slf)
     }
 
-    pub async fn update_used(id: &str) -> Result<(), ErrorResponse> {
+    pub async fn update_used(id: &str) -> Result<(), Error> {
         let now = Timestamp::now().as_second();
         let sql = sql!("UPDATE clients_dyn SET last_used = $1 WHERE id = $2");
         if is_hiqlite() {
@@ -84,7 +84,7 @@ impl ClientDyn {
 
     /// Returns an Err(_) if the IP is currently existing inside the cache.
     /// If not, the IP will be cached with an Ok(()).
-    pub async fn rate_limit_ip(ip: IpAddr) -> Result<(), ErrorResponse> {
+    pub async fn rate_limit_ip(ip: IpAddr) -> Result<(), Error> {
         let client = DB::hql();
 
         let ttl = RauthyConfig::get()
@@ -96,8 +96,8 @@ impl ClientDyn {
 
         if let Some(ts) = ts {
             let retry_at = ts + ttl;
-            return Err(ErrorResponse::new(
-                ErrorResponseType::TooManyRequests(retry_at),
+            return Err(Error::too_many_requests(
+                retry_at,
                 format!("You hit a rate limit. You may try again at: {retry_at}"),
             ));
         }
@@ -114,18 +114,18 @@ impl ClientDyn {
         format!("{}clients_dyn/{}", RauthyConfig::get().issuer, id)
     }
 
-    pub fn registration_token_plain(&self) -> Result<String, ErrorResponse> {
+    pub fn registration_token_plain(&self) -> Result<String, Error> {
         let bytes = EncValue::try_from(self.registration_token.clone())?.decrypt()?;
         Ok(String::from_utf8_lossy(bytes.as_ref()).to_string())
     }
 
-    pub fn validate_token(&self, bearer: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_token(&self, bearer: &str) -> Result<(), Error> {
         if !constant_time_eq::constant_time_eq(
             self.registration_token_plain()?.as_bytes(),
             bearer.as_bytes(),
         ) {
-            Err(ErrorResponse::new(
-                ErrorResponseType::WWWAuthenticate("invalid_token".to_string()),
+            Err(Error::www_authenticate(
+                "invalid_token".to_string(),
                 "Invalid registration_token",
             ))
         } else {

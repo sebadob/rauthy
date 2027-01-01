@@ -3,7 +3,7 @@ use hiqlite::macros::FromRow;
 use hiqlite::params;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::Deserialize;
 
 #[derive(Debug, Default, Deserialize, FromRow, FromPgRow)]
@@ -13,7 +13,7 @@ pub struct MdsMetadata {
 }
 
 impl MdsMetadata {
-    pub async fn find() -> Result<Self, ErrorResponse> {
+    pub async fn find() -> Result<Self, Error> {
         let sql = "SELECT * FROM fido_mds_metadata";
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!()).await?

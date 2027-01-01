@@ -32,7 +32,7 @@ use rauthy_common::regex::{RE_GROUPS, RE_ROLES_SCOPES};
 use rauthy_common::utils::{base64_url_no_pad_decode, new_store_id};
 use rauthy_common::{http_client, is_hiqlite};
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use reqwest::header::{ACCEPT, AUTHORIZATION};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -73,7 +73,7 @@ impl AuthProviderType {
 }
 
 impl FromStr for AuthProviderType {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let slf = match value {
@@ -83,10 +83,7 @@ impl FromStr for AuthProviderType {
             "google" => Self::Google,
             "oidc" => Self::OIDC,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "Invalid AuthProviderType",
-                ));
+                return Err(Error::bad_request("Invalid AuthProviderType"));
             }
         };
         Ok(slf)
@@ -194,7 +191,7 @@ static FP_HASHER: LazyLock<ahash::RandomState> = LazyLock::new(ahash::RandomStat
 impl ClaimRule {
     /// Parses the path and compiles the matcher of one rule. Both are the expensive parts of a
     /// claim rule, and neither of them happens on a federated login.
-    fn compile(path: &str, value: &str) -> Result<Self, ErrorResponse> {
+    fn compile(path: &str, value: &str) -> Result<Self, Error> {
         Ok(Self {
             path: JsonPath::parse(path)?,
             matcher: Matcher::from_claim_value(value)?,
@@ -209,7 +206,7 @@ impl ClaimRule {
 }
 
 impl CompiledMappings {
-    fn compile(provider: &AuthProvider) -> Result<Self, ErrorResponse> {
+    fn compile(provider: &AuthProvider) -> Result<Self, Error> {
         let admin = provider
             .admin_claim_path
             .as_deref()
@@ -285,7 +282,7 @@ pub struct AuthProvider {
 }
 
 impl AuthProvider {
-    pub async fn create(payload: ProviderRequest) -> Result<Self, ErrorResponse> {
+    pub async fn create(payload: ProviderRequest) -> Result<Self, Error> {
         Self::validate_claim_targets(&payload).await?;
         let mut slf = Self::try_from_id_req(new_store_id(), payload, None)?;
         if slf.typ == AuthProviderType::Apple {
@@ -376,7 +373,7 @@ $21, $22)"
         Ok(slf)
     }
 
-    pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: &str) -> Result<Self, Error> {
         let client = DB::hql();
         if let Some(slf) = client.get(Cache::App, Self::cache_idx(id)).await? {
             return Ok(slf);
@@ -397,7 +394,7 @@ $21, $22)"
     }
 
     /// Tries to find an Auth Provider by the given `iss`. This function does not use any caching.
-    pub async fn find_by_iss(iss: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_by_iss(iss: String) -> Result<Self, Error> {
         let sql = sql_map!(
             AuthProvider,
             "SELECT * FROM auth_providers WHERE issuer = $1"
@@ -411,7 +408,7 @@ $21, $22)"
         Ok(slf)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let client = DB::hql();
         if let Some(res) = client.get(Cache::App, Self::cache_idx("all")).await? {
             return Ok(res);
@@ -438,9 +435,7 @@ $21, $22)"
         Ok(res)
     }
 
-    pub async fn find_linked_users(
-        id: &str,
-    ) -> Result<Vec<ProviderLinkedUserResponse>, ErrorResponse> {
+    pub async fn find_linked_users(id: &str) -> Result<Vec<ProviderLinkedUserResponse>, Error> {
         let sql = sql_map!(
             ProviderLinkedUserResponse,
             "SELECT id, email FROM users WHERE auth_provider_id = $1"
@@ -455,7 +450,7 @@ $21, $22)"
         Ok(users)
     }
 
-    pub async fn delete(id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete(id: &str) -> Result<(), Error> {
         let sql = sql!("DELETE FROM auth_providers WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
@@ -469,7 +464,7 @@ $21, $22)"
         Ok(())
     }
 
-    pub async fn update(id: String, payload: ProviderRequest) -> Result<(), ErrorResponse> {
+    pub async fn update(id: String, payload: ProviderRequest) -> Result<(), Error> {
         Self::validate_claim_targets(&payload).await?;
         let current = Self::find(&id).await?;
         let mut slf = Self::try_from_id_req(id, payload, Some(&current))?;
@@ -482,16 +477,13 @@ $21, $22)"
         let current_team_id = current.apple_data()?.map(|data| data.team_id);
         let team_id = slf.apple_data()?.map(|data| data.team_id);
         if current_team_id != team_id && !Self::find_linked_users(&slf.id).await?.is_empty() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "This provider has linked users",
-            ));
+            return Err(Error::bad_request("This provider has linked users"));
         }
 
         slf.save().await
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let typ = self.typ.as_str();
 
         let sql = sql!(
@@ -595,15 +587,15 @@ impl AuthProvider {
 
     /// The provider's claim mapping rules, deserialized from the JSON column. Empty when
     /// the provider has no rules. A corrupt row is an `Err`, never a panic.
-    pub fn claim_mappings(&self) -> Result<Vec<ClaimMapping>, ErrorResponse> {
+    pub fn claim_mappings(&self) -> Result<Vec<ClaimMapping>, Error> {
         self.claim_mappings.as_deref().map_or_else(
             || Ok(Vec::new()),
             |json| {
                 serde_json::from_str::<Vec<ClaimMapping>>(json).map_err(|err| {
-                    ErrorResponse::new(
-                        ErrorResponseType::Internal,
-                        format!("Cannot deserialize claim_mappings of {}: {err}", self.id),
-                    )
+                    Error::internal(format!(
+                        "Cannot deserialize claim_mappings of {}: {err}",
+                        self.id
+                    ))
                 })
             },
         )
@@ -616,7 +608,7 @@ impl AuthProvider {
     ///
     /// The login path holds a fresh provider row from `find_by_iss`, so comparing the fingerprint
     /// of that row is what makes the cache self-correcting across cluster nodes without a TTL.
-    pub fn compiled_mappings(&self) -> Result<Arc<CompiledMappings>, ErrorResponse> {
+    pub fn compiled_mappings(&self) -> Result<Arc<CompiledMappings>, Error> {
         let key = Self::cache_idx(&self.id);
         let fingerprint = self.fingerprint();
 
@@ -635,7 +627,7 @@ impl AuthProvider {
 
     /// Compiles and caches the provider's claim rules. Called from the write seams next to
     /// `invalidate_cache_all`, so a config change is live on the very next login.
-    fn cache_compiled_mappings(&self) -> Result<(), ErrorResponse> {
+    fn cache_compiled_mappings(&self) -> Result<(), Error> {
         let compiled = CompiledMappings::compile(self)?;
         CLAIM_MAPPINGS.insert(Self::cache_idx(&self.id), Arc::new(compiled));
         Ok(())
@@ -656,7 +648,7 @@ impl AuthProvider {
     /// role or a group on a login path. A `rauthy_admin:<group>` target needs the group behind it,
     /// any other target needs its role or group. The error names the missing name.
     /// Both lookups are cached.
-    async fn validate_claim_targets(req: &ProviderRequest) -> Result<(), ErrorResponse> {
+    async fn validate_claim_targets(req: &ProviderRequest) -> Result<(), Error> {
         let mappings = req.claim_mappings.as_deref().unwrap_or_default();
         if mappings.is_empty() {
             return Ok(());
@@ -680,13 +672,10 @@ impl AuthProvider {
                         .iter()
                         .any(|name| group_admin_matches_group(name, group))
                 {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        format!(
-                            "Claim mapping target has no group behind it: {}",
-                            mapping.target
-                        ),
-                    ));
+                    return Err(Error::bad_request(format!(
+                        "Claim mapping target has no group behind it: {}",
+                        mapping.target
+                    )));
                 }
             } else {
                 let known = match mapping.typ {
@@ -694,10 +683,10 @@ impl AuthProvider {
                     ClaimMappingTyp::Group => &groups,
                 };
                 if !known.contains(&mapping.target) {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        format!("Claim mapping target does not exist: {}", mapping.target),
-                    ));
+                    return Err(Error::bad_request(format!(
+                        "Claim mapping target does not exist: {}",
+                        mapping.target
+                    )));
                 }
             }
         }
@@ -710,7 +699,7 @@ impl AuthProvider {
     /// Every path is parsed and every matcher is compiled here, so an unparseable path and an
     /// invalid regex both fail the config save, naming the rule. A `path` and its `value` must
     /// always be set together.
-    fn validate_claim_mappings(req: &ProviderRequest) -> Result<Option<String>, ErrorResponse> {
+    fn validate_claim_mappings(req: &ProviderRequest) -> Result<Option<String>, Error> {
         let name = "admin_claim";
         let path = &req.admin_claim_path;
         let value = &req.admin_claim_value;
@@ -719,10 +708,9 @@ impl AuthProvider {
             value.as_deref().unwrap_or_default(),
         );
         if pair.0.is_empty() != pair.1.is_empty() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("`{name}` path and value must be set together"),
-            ));
+            return Err(Error::bad_request(format!(
+                "`{name}` path and value must be set together"
+            )));
         }
         if let (Some(path), Some(value)) = (path, value) {
             ClaimRule::compile(path, value).map_err(|err| Self::claim_rule_err(name, &err))?;
@@ -730,47 +718,35 @@ impl AuthProvider {
 
         let mappings = req.claim_mappings.as_deref().unwrap_or_default();
         if mappings.len() > CLAIM_MAPPINGS_MAX_RULES {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!(
-                    "An auth provider supports at most {CLAIM_MAPPINGS_MAX_RULES} claim mappings"
-                ),
-            ));
+            return Err(Error::bad_request(format!(
+                "An auth provider supports at most {CLAIM_MAPPINGS_MAX_RULES} claim mappings"
+            )));
         }
 
         for mapping in mappings {
             // The full admin role is only ever granted by the dedicated admin claim mapping. Its
             // group-admin delegates are valid generic targets, and they always are role names.
             if mapping.target == RAUTHY_ADMIN_ROLE {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!(
-                        "`{RAUTHY_ADMIN_ROLE}` can only be mapped by the dedicated admin claim"
-                    ),
-                ));
+                return Err(Error::bad_request(format!(
+                    "`{RAUTHY_ADMIN_ROLE}` can only be mapped by the dedicated admin claim"
+                )));
             }
             if mapping.target.starts_with(RAUTHY_ADMIN_GROUP_PREFIX)
                 && mapping.typ == ClaimMappingTyp::Group
             {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!(
-                        "A group admin target `{}` is a role, it cannot be a group mapping",
-                        mapping.target
-                    ),
-                ));
+                return Err(Error::bad_request(format!(
+                    "A group admin target `{}` is a role, it cannot be a group mapping",
+                    mapping.target
+                )));
             }
 
             // Targets are written into the comma-separated `roles` / `groups` columns of a user, so
             // a name containing a `,` would come back as several members. Both name rules allow it.
             if mapping.target.contains(',') {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!(
-                        "Claim mapping targets must not contain a `,`: {}",
-                        mapping.target
-                    ),
-                ));
+                return Err(Error::bad_request(format!(
+                    "Claim mapping targets must not contain a `,`: {}",
+                    mapping.target
+                )));
             }
 
             let name_rule = match mapping.typ {
@@ -778,17 +754,14 @@ impl AuthProvider {
                 ClaimMappingTyp::Group => &*RE_GROUPS,
             };
             if !name_rule.is_match(&mapping.target) {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!(
-                        "Invalid {} target `{}`",
-                        match mapping.typ {
-                            ClaimMappingTyp::Role => "role",
-                            ClaimMappingTyp::Group => "group",
-                        },
-                        mapping.target
-                    ),
-                ));
+                return Err(Error::bad_request(format!(
+                    "Invalid {} target `{}`",
+                    match mapping.typ {
+                        ClaimMappingTyp::Role => "role",
+                        ClaimMappingTyp::Group => "group",
+                    },
+                    mapping.target
+                )));
             }
 
             // The path is parsed and the matcher compiled here, exactly as on the login path, so
@@ -800,19 +773,13 @@ impl AuthProvider {
         if mappings.is_empty() {
             return Ok(None);
         }
-        serde_json::to_string(mappings).map(Some).map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("Cannot serialize claim_mappings: {err}"),
-            )
-        })
+        serde_json::to_string(mappings)
+            .map(Some)
+            .map_err(|err| Error::internal(format!("Cannot serialize claim_mappings: {err}")))
     }
 
-    fn claim_rule_err(target: &str, err: &ErrorResponse) -> ErrorResponse {
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Claim mapping for `{target}`: {}", err.message),
-        )
+    fn claim_rule_err(target: &str, err: &Error) -> Error {
+        Error::bad_request(format!("Claim mapping for `{target}`: {}", err.message))
     }
 
     /// `current` is the stored provider of an update.
@@ -820,20 +787,16 @@ impl AuthProvider {
         id: String,
         req: ProviderRequest,
         current: Option<&Self>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let claim_mappings = Self::validate_claim_mappings(&req)?;
 
         let typ = AuthProviderType::from(req.typ);
         // GitHub is plain OAuth 2.0 without an `id_token`: the user can only come from userinfo.
         if typ == AuthProviderType::GitHub && req.userinfo_endpoint.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "GitHub needs a userinfo endpoint",
-            ));
+            return Err(Error::bad_request("GitHub needs a userinfo endpoint"));
         }
         if (typ == AuthProviderType::Apple) != req.apple.is_some() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Invalid credentials for this provider type",
             ));
         }
@@ -879,7 +842,7 @@ impl AuthProvider {
     /// Invalidates every auth providers cache, plus the config of `affected_id`, and rebuilds
     /// the template. The template rebuild must stay after the delay, it is what makes the
     /// fresh template win over a fill that raced with this write.
-    async fn invalidate_cache_all(affected_id: Option<&str>) -> Result<(), ErrorResponse> {
+    async fn invalidate_cache_all(affected_id: Option<&str>) -> Result<(), Error> {
         let affected = affected_id
             .map(|id| (Cache::App, Some(Cow::from(Self::cache_idx(id)))))
             .into_iter();
@@ -910,28 +873,26 @@ impl AuthProvider {
         }
     }
 
-    async fn fetch_well_known(config_url: &str) -> Result<WellKnownLookup, ErrorResponse> {
+    async fn fetch_well_known(config_url: &str) -> Result<WellKnownLookup, Error> {
         debug!("AuthProvider lookup to {}", config_url);
         let res = http_client().get(config_url).send().await?;
         let status = res.status();
         if !status.is_success() {
             let body = res.text().await?;
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Connection,
-                format!("HTTP {config_url} when trying provider config lookup to {status}: {body}"),
-            ));
+            return Err(Error::connection(format!(
+                "HTTP {config_url} when trying provider config lookup to {status}: {body}"
+            )));
         }
 
         res.json::<WellKnownLookup>().await.map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("The provider does not support the mandatory openid-configuration: {err}"),
-            )
+            Error::bad_request(format!(
+                "The provider does not support the mandatory openid-configuration: {err}"
+            ))
         })
     }
 
     /// The cached OpenID configuration of an issuer.
-    async fn find_well_known(issuer: &str) -> Result<WellKnownLookup, ErrorResponse> {
+    async fn find_well_known(issuer: &str) -> Result<WellKnownLookup, Error> {
         let client = DB::hql();
         let idx = Self::cache_idx(&format!("well_known_{issuer}"));
         if let Some(config) = client.get(Cache::App, idx.clone()).await? {
@@ -945,14 +906,13 @@ impl AuthProvider {
 
     pub async fn lookup_config(
         payload: &ProviderLookupRequest,
-    ) -> Result<ProviderLookupResponse, ErrorResponse> {
+    ) -> Result<ProviderLookupResponse, Error> {
         let url = if let Some(url) = &payload.metadata_url {
             Cow::from(url)
         } else if let Some(iss) = &payload.issuer {
             Cow::from(Self::well_known_url(iss))
         } else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "either `metadata_url` or `issuer` must be given",
             ));
         };
@@ -1010,7 +970,7 @@ impl AuthProvider {
         })
     }
 
-    fn secret_encrypted(secret: Option<&str>) -> Result<Option<Vec<u8>>, ErrorResponse> {
+    fn secret_encrypted(secret: Option<&str>) -> Result<Option<Vec<u8>>, Error> {
         if let Some(secret) = secret {
             Ok(Some(
                 EncValue::encrypt(secret.as_bytes())?.into_bytes().to_vec(),
@@ -1020,7 +980,7 @@ impl AuthProvider {
         }
     }
 
-    pub fn secret_cleartext(secret: &Option<Vec<u8>>) -> Result<Option<String>, ErrorResponse> {
+    pub fn secret_cleartext(secret: &Option<Vec<u8>>) -> Result<Option<String>, Error> {
         if let Some(secret) = &secret {
             let bytes = EncValue::try_from(secret.clone())?.decrypt()?;
             let cleartext = String::from_utf8_lossy(bytes.as_ref()).to_string();
@@ -1031,20 +991,17 @@ impl AuthProvider {
     }
 
     #[inline]
-    pub fn validate_enabled(&self) -> Result<(), ErrorResponse> {
+    pub fn validate_enabled(&self) -> Result<(), Error> {
         if self.enabled {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "providder is disabled",
-            ))
+            Err(Error::forbidden("providder is disabled"))
         }
     }
 }
 
 impl TryFrom<AuthProvider> for ProviderResponse {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(value: AuthProvider) -> Result<Self, Self::Error> {
         // The private key of an Apple provider is write-only.
@@ -1124,21 +1081,20 @@ pub struct AuthProviderCallback {
 impl AuthProviderCallback {
     /// Atomically takes the callback out of the cache, so that it can only ever be used once,
     /// even with concurrent requests.
-    pub async fn find_remove(callback_id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_remove(callback_id: String) -> Result<Self, Error> {
         let opt: Option<Self> = DB::hql()
             .get_remove(Cache::AuthProviderCallback, callback_id)
             .await?;
 
         match opt {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
+            None => Err(Error::not_found(
                 "Callback Code not found - timeout reached?",
             )),
             Some(slf) => Ok(slf),
         }
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         DB::hql()
             .put(
                 Cache::AuthProviderCallback,
@@ -1176,7 +1132,7 @@ impl AuthProviderCallback {
         &self,
         provider: &AuthProvider,
         payload: &ProviderCallbackRequest,
-    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), ErrorResponse> {
+    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), Error> {
         let mut payload = OidcCodeRequestParams {
             // a client MAY add the `client_id`, but it MUST add it when it's public
             client_id: &provider.client_id,
@@ -1224,7 +1180,7 @@ impl AuthProviderCallback {
                 ),
             };
             error!("{}", err);
-            return Err(ErrorResponse::new(ErrorResponseType::Internal, err));
+            return Err(Error::internal(err));
         }
 
         let ts = match res.json::<AuthProviderTokenSet>().await {
@@ -1235,7 +1191,7 @@ impl AuthProviderCallback {
                     provider.client_id
                 );
                 error!("{err}");
-                return Err(ErrorResponse::new(ErrorResponseType::Internal, err));
+                return Err(Error::internal(err));
             }
         };
 
@@ -1245,7 +1201,7 @@ impl AuthProviderCallback {
                 ts.error_description.unwrap_or_default()
             );
             error!("{msg}");
-            return Err(ErrorResponse::new(ErrorResponseType::Internal, msg));
+            return Err(Error::internal(msg));
         }
 
         let mut id_token_err = None;
@@ -1304,7 +1260,7 @@ impl AuthProviderCallback {
         } else {
             let err = "No usable `id_token`, and no `access_token` with a userinfo endpoint";
             error!("{err}");
-            Err(ErrorResponse::new(ErrorResponseType::BadRequest, err))
+            Err(Error::bad_request(err))
         }
     }
 
@@ -1312,7 +1268,7 @@ impl AuthProviderCallback {
         &self,
         provider: &AuthProvider,
         payload: &ProviderCallbackRequest,
-    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), ErrorResponse> {
+    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), Error> {
         let params = CallbackParams {
             code: payload.code.clone(),
             state: payload.state.clone(),
@@ -1329,29 +1285,20 @@ impl AuthProviderCallback {
                 if matches!(error.error, ErrorResponseType::Forbidden) {
                     error
                 } else {
-                    ErrorResponse::new(
-                        ErrorResponseType::Internal,
-                        "failed to complete authorization callback for ATProto",
-                    )
+                    Error::internal("failed to complete authorization callback for ATProto")
                 }
             })?;
 
         let session = atproto::find_session(&did).await.map_err(|error| {
             error!(%error, "failed to get session for ATProto callback");
 
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "failed to get session for ATProto callback",
-            )
+            Error::internal("failed to get session for ATProto callback")
         })?;
 
         let data = atproto::get_session(&session).await.map_err(|error| {
             error!(%error, "failed to get session data for ATProto callback");
 
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "failed to get session data for ATProto callback",
-            )
+            Error::internal("failed to get session data for ATProto callback")
         })?;
 
         let claims = AuthProviderIdClaims {
@@ -1380,7 +1327,7 @@ pub struct AuthProviderTemplate {
 }
 
 impl AuthProviderTemplate {
-    pub async fn get_all_json_template() -> Result<String, ErrorResponse> {
+    pub async fn get_all_json_template() -> Result<String, Error> {
         let client = DB::hql();
         if let Some(slf) = client.get(Cache::App, IDX_AUTH_PROVIDER_TEMPLATE).await? {
             return Ok(slf);
@@ -1417,13 +1364,13 @@ impl AuthProviderTemplate {
         Ok(json)
     }
 
-    async fn invalidate_cache() -> Result<(), ErrorResponse> {
+    async fn invalidate_cache() -> Result<(), Error> {
         DB::cache_delete_delayed([(Cache::App, Some(Cow::from(IDX_AUTH_PROVIDER_TEMPLATE)))])
             .await?;
         Ok(())
     }
 
-    pub async fn update_cache() -> Result<(), ErrorResponse> {
+    pub async fn update_cache() -> Result<(), Error> {
         Self::invalidate_cache().await?;
         Self::get_all_json_template().await?;
         Ok(())
@@ -1482,7 +1429,7 @@ pub struct AuthProviderIdClaims<'a> {
 }
 
 impl<'a> TryFrom<&'a [u8]> for AuthProviderIdClaims<'a> {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(value: &'a [u8]) -> Result<Self, Self::Error> {
         let mut slf = serde_json::from_slice::<AuthProviderIdClaims>(value)?;
@@ -1520,16 +1467,15 @@ impl AuthProviderIdClaims<'_> {
     /// The claims JSON a login carries, parsed only when the provider has claim rules to evaluate.
     /// A callback that carries no claims payload at all, like ATProto, is no claims and not an
     /// error.
-    fn claims_json(&self, has_rules: bool) -> Result<Option<Value>, ErrorResponse> {
+    fn claims_json(&self, has_rules: bool) -> Result<Option<Value>, Error> {
         match self.json_bytes {
             Some(bytes) if has_rules => {
                 serde_json::from_slice::<Value>(bytes)
                     .map(Some)
                     .map_err(|err| {
-                        ErrorResponse::new(
-                            ErrorResponseType::BadRequest,
-                            format!("Cannot parse JSON response from upstream: {err}"),
-                        )
+                        Error::bad_request(format!(
+                            "Cannot parse JSON response from upstream: {err}"
+                        ))
                     })
             }
             _ => Ok(None),
@@ -1551,17 +1497,14 @@ impl AuthProviderIdClaims<'_> {
         }
     }
 
-    pub fn self_as_bytes_from_token(token: &str) -> Result<Vec<u8>, ErrorResponse> {
+    pub fn self_as_bytes_from_token(token: &str) -> Result<Vec<u8>, Error> {
         let mut parts = token.split('.');
-        let _header = parts.next().ok_or_else(|| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "incorrect ID did not contain claims",
-            )
-        })?;
-        let claims = parts.next().ok_or_else(|| {
-            ErrorResponse::new(ErrorResponseType::BadRequest, "ID token was unsigned")
-        })?;
+        let _header = parts
+            .next()
+            .ok_or_else(|| Error::bad_request("incorrect ID did not contain claims"))?;
+        let claims = parts
+            .next()
+            .ok_or_else(|| Error::bad_request("ID token was unsigned"))?;
         debug!("upstream ID token claims: {claims}");
         let json_bytes = base64_url_no_pad_decode(claims)?;
         Ok(json_bytes)
@@ -1571,11 +1514,11 @@ impl AuthProviderIdClaims<'_> {
         &self,
         provider: &AuthProvider,
         link: Option<&AuthProviderCallbackLink>,
-    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), ErrorResponse> {
+    ) -> Result<(User, Option<Acr>, NewFederatedUserCreated), Error> {
         let no_email = || {
             let err = "No `email` in ID token claims. This is a mandatory claim";
             error!("{err}");
-            ErrorResponse::new(ErrorResponseType::BadRequest, err)
+            Error::bad_request(err)
         };
         // Apple may omit the email of a user that is linked already.
         let is_apple = provider.typ == AuthProviderType::Apple;
@@ -1597,10 +1540,7 @@ impl AuthProviderIdClaims<'_> {
         } else {
             let err = "Cannot find any user id in the response";
             error!("{}", err);
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                err.to_string(),
-            ));
+            return Err(Error::bad_request(err.to_string()));
         };
 
         // We need to create a real string here, since we don't know what json type we get.
@@ -1609,10 +1549,7 @@ impl AuthProviderIdClaims<'_> {
             Value::Number(num) => num.to_string(),
             Value::String(s) => s.clone(),
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    "Invalid value for the Upstream User ID",
-                ));
+                return Err(Error::forbidden("Invalid value for the Upstream User ID"));
             }
         };
 
@@ -1634,23 +1571,16 @@ impl AuthProviderIdClaims<'_> {
             // Attaches the upstream account to exactly the user that started the link. It never
             // logs in as someone else and never onboards.
             if federated.is_some() {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "this upstream account is already linked",
                 ));
             }
             let mut user = User::find(link.user_id.clone()).await?;
             if user.auth_provider_id.is_some() {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "user is already federated",
-                ));
+                return Err(Error::bad_request("user is already federated"));
             }
             if Some(&user.email) != email.as_ref() {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "Invalid E-Mail",
-                ));
+                return Err(Error::bad_request("Invalid E-Mail"));
             }
 
             user.auth_provider_id = Some(provider.id.clone());
@@ -1669,8 +1599,7 @@ impl AuthProviderIdClaims<'_> {
                     // register an address upstream without controlling it, and the local match
                     // would become an account takeover.
                     if provider.auto_link && self.email_verified == Some(false) {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::Forbidden,
+                        return Err(Error::forbidden(
                             "The upstream email is not verified, cannot auto-link the account",
                         ));
                     }
@@ -1690,21 +1619,15 @@ impl AuthProviderIdClaims<'_> {
 
                         (Some(user), NewFederatedUserCreated::No)
                     } else {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::Forbidden,
-                            format!(
-                                "User with email '{}' already exists but is not linked to this provider.",
-                                user.email
-                            ),
-                        ));
+                        return Err(Error::forbidden(format!(
+                            "User with email '{}' already exists but is not linked to this provider.",
+                            user.email
+                        )));
                     }
                 }
                 Err(err) if err.error == ErrorResponseType::NotFound => {
                     if !provider.auto_onboarding {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::NotFound,
-                            "User not found",
-                        ));
+                        return Err(Error::not_found("User not found"));
                     }
                     // a new user will be created further down
                     (None, NewFederatedUserCreated::Yes)
@@ -1805,10 +1728,7 @@ impl AuthProviderIdClaims<'_> {
             if let Some(err) = forbidden_error {
                 user.save_login_failure().await?;
 
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    err.to_string(),
-                ));
+                return Err(Error::forbidden(err.to_string()));
             }
 
             let old_email = match email {
@@ -1854,8 +1774,7 @@ impl AuthProviderIdClaims<'_> {
                         provider_id = provider.id,
                         "Cannot sync email from auth provider because another account already uses it"
                     );
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
+                    return Err(Error::bad_request(
                         "Cannot sync email from auth provider because another account already uses it",
                     ));
                 }
@@ -2000,7 +1919,7 @@ mod tests {
     /// Both a login without a claims payload (ATProto) and a provider without claim rules mean "no
     /// claims": no parse, no error, and never an unwrap on `None`.
     #[test]
-    fn claims_json_needs_both_rules_and_payload() -> Result<(), ErrorResponse> {
+    fn claims_json_needs_both_rules_and_payload() -> Result<(), Error> {
         let json: &[u8] = br#"{"sub": "1", "roles": ["admin"]}"#;
 
         let with_payload = AuthProviderIdClaims {

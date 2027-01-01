@@ -8,7 +8,7 @@ use rauthy_common::constants::DEVICE_KEY_LENGTH;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::get_rand;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::ops::{Add, Sub};
 use tracing::info;
@@ -42,7 +42,7 @@ pub struct DeviceEntity {
 }
 
 impl DeviceEntity {
-    pub async fn count() -> Result<i64, ErrorResponse> {
+    pub async fn count() -> Result<i64, Error> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM devices");
         let count: i64 = if is_hiqlite() {
@@ -79,7 +79,7 @@ impl DeviceEntity {
         (access_exp.as_second(), refresh_exp)
     }
 
-    pub async fn insert(self) -> Result<(), ErrorResponse> {
+    pub async fn insert(self) -> Result<(), Error> {
         let sql = sql!(
             r"
 INSERT INTO devices
@@ -126,7 +126,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
         Ok(())
     }
 
-    pub async fn find(id: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: &str) -> Result<Self, Error> {
         let sql = sql_map!(DeviceEntity, "SELECT * FROM devices WHERE id = $1");
         let slf = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -136,7 +136,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
         Ok(slf)
     }
 
-    pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(DeviceEntity, "SELECT * FROM devices WHERE user_id = $1");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!(user_id)).await?
@@ -147,7 +147,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
     }
 
     /// Deletes all devices where access and refresh token expirations are in the past
-    pub async fn delete_expired() -> Result<(), ErrorResponse> {
+    pub async fn delete_expired() -> Result<(), Error> {
         let exp = Timestamp::now()
             .sub(jiff::SignedDuration::from_hours(1))
             .as_second();
@@ -168,7 +168,7 @@ WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)"
         Ok(())
     }
 
-    pub async fn invalidate(id: &str) -> Result<(), ErrorResponse> {
+    pub async fn invalidate(id: &str) -> Result<(), Error> {
         let sql = sql!("DELETE FROM devices WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(id)).await?;
@@ -201,7 +201,7 @@ WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)"
     /// ```
     ///
     /// In (B) and (C) the expiry update already ran, so the reset is never overwritten.
-    pub async fn delete_refresh_tokens(device_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete_refresh_tokens(device_id: &str) -> Result<(), Error> {
         let [sql_tokens, sql_reset] = SQL_DEVICE_DELETE_REFRESH_TOKENS;
 
         if is_hiqlite() {
@@ -236,7 +236,7 @@ WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)"
         device_id: &str,
         access_exp: i64,
         refresh_exp: Option<i64>,
-    ) -> Result<bool, ErrorResponse> {
+    ) -> Result<bool, Error> {
         let rows_affected = if is_hiqlite() {
             DB::hql()
                 .execute(
@@ -255,11 +255,7 @@ WHERE access_exp < $1 AND (refresh_exp < $1 OR refresh_exp is null)"
         Ok(rows_affected > 0)
     }
 
-    pub async fn update_name(
-        device_id: &str,
-        user_id: &str,
-        name: &str,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn update_name(device_id: &str, user_id: &str, name: &str) -> Result<(), Error> {
         let sql = sql!("UPDATE devices SET name = $1 WHERE id = $2 AND user_id = $3");
         if is_hiqlite() {
             DB::hql()
@@ -333,7 +329,7 @@ impl DeviceAuthCode {
         nonce: Option<String>,
         resource: Option<String>,
         device_name: Option<String>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let now = Timestamp::now();
         let ttl = RauthyConfig::get().vars.device_grant.code_lifetime;
         let exp = now.add(ttl);
@@ -364,7 +360,7 @@ impl DeviceAuthCode {
         Ok(slf)
     }
 
-    pub async fn find_by_device_code(device_code: &str) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_by_device_code(device_code: &str) -> Result<Option<Self>, Error> {
         let len = RauthyConfig::get().vars.device_grant.user_code_length as usize;
         match device_code.get(..len) {
             Some(key) => Self::find_pending(key.to_string()).await,
@@ -372,17 +368,17 @@ impl DeviceAuthCode {
         }
     }
 
-    pub async fn find(user_code: String) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find(user_code: String) -> Result<Option<Self>, Error> {
         let slf = DB::hql().get_remove(Cache::DeviceCode, user_code).await?;
         Self::validate_expiry(slf).await
     }
 
-    pub async fn find_pending(user_code: String) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_pending(user_code: String) -> Result<Option<Self>, Error> {
         let slf = DB::hql().get(Cache::DeviceCode, user_code).await?;
         Self::validate_expiry(slf).await
     }
 
-    async fn validate_expiry(slf: Option<Self>) -> Result<Option<Self>, ErrorResponse> {
+    async fn validate_expiry(slf: Option<Self>) -> Result<Option<Self>, Error> {
         match slf {
             Some(slf) => {
                 if slf.exp < Timestamp::now() {
@@ -396,14 +392,14 @@ impl DeviceAuthCode {
         }
     }
 
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
+    pub async fn delete(&self) -> Result<(), Error> {
         DB::hql()
             .delete(Cache::DeviceCode, self.user_code().to_string())
             .await?;
         Ok(())
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let ttl = RauthyConfig::get()
             .vars
             .device_grant
@@ -446,11 +442,11 @@ impl DeviceAuthCode {
     /// and the accepting user must hold this lock while reading, modifying and writing back
     /// the cache entry, so a stale read from the polling device can never overwrite a
     /// concurrent approval from the user.
-    pub async fn acquire_lock(code: &str) -> Result<hiqlite::Lock, ErrorResponse> {
+    pub async fn acquire_lock(code: &str) -> Result<hiqlite::Lock, Error> {
         let len = RauthyConfig::get().vars.device_grant.user_code_length as usize;
-        let user_code = code.get(..len).ok_or_else(|| {
-            ErrorResponse::new(ErrorResponseType::BadRequest, "invalid code length")
-        })?;
+        let user_code = code
+            .get(..len)
+            .ok_or_else(|| Error::bad_request("invalid code length"))?;
         let key = format!("device_auth_{user_code}");
         Ok(DB::hql().lock(key).await?)
     }

@@ -6,7 +6,7 @@ use rauthy_data::entity::scim_types::ScimGroup;
 use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::time;
@@ -32,7 +32,7 @@ pub async fn scim_task_retry() {
 async fn execute(
     clients_scim: &mut Vec<ClientScim>,
     groups_remote: &mut HashMap<String, ScimGroup>,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     let failures = FailedScimTask::find_all().await?;
     if failures.is_empty() {
         return Ok(());
@@ -139,7 +139,7 @@ async fn execute(
 async fn find_or_delete_group(
     group_id: String,
     failed_scim_task: &FailedScimTask,
-) -> Result<Option<Group>, ErrorResponse> {
+) -> Result<Option<Group>, Error> {
     match Group::find(group_id).await {
         Ok(g) => Ok(Some(g)),
         Err(err) => {
@@ -156,7 +156,7 @@ async fn find_or_delete_group(
 async fn find_or_delete_user(
     user_id: String,
     failed_scim_task: &FailedScimTask,
-) -> Result<Option<User>, ErrorResponse> {
+) -> Result<Option<User>, Error> {
     match User::find(user_id).await {
         Ok(u) => Ok(Some(u)),
         Err(err) => {

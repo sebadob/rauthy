@@ -1,7 +1,7 @@
 use crate::entity::theme::ThemeCssFull;
 use crate::entity::users::User;
 use crate::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::Serialize;
 use std::sync::OnceLock;
 use utoipa::ToSchema;
@@ -111,7 +111,7 @@ pub struct FedCMIdPBranding {
 }
 
 impl FedCMIdPBranding {
-    async fn new() -> Result<Self, ErrorResponse> {
+    async fn new() -> Result<Self, Error> {
         let rauthy_icon = FedCMIdPIcon::rauthy_logo();
 
         // this is pretty inefficient, but FedCM is in experimental testing only anyway
@@ -148,7 +148,7 @@ pub struct FedCMIdPConfig {
 }
 
 impl FedCMIdPConfig {
-    pub async fn get() -> Result<&'static Self, ErrorResponse> {
+    pub async fn get() -> Result<&'static Self, Error> {
         if let Some(slf) = IDP_CONFIG.get() {
             return Ok(slf);
         }

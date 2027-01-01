@@ -7,7 +7,7 @@ use rauthy_common::constants::{API_KEY_LENGTH, CACHE_TTL_APP};
 use rauthy_common::utils::{deserialize, get_rand, serialize};
 use rauthy_common::{is_hiqlite, sha256};
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
 use tracing::debug;
@@ -34,7 +34,7 @@ impl Debug for ApiKeyEntity {
 }
 
 impl ApiKeyEntity {
-    pub async fn insert(self) -> Result<(), ErrorResponse> {
+    pub async fn insert(self) -> Result<(), Error> {
         let sql = sql!(
             r"
 INSERT INTO
@@ -78,7 +78,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         name: String,
         expires: Option<i64>,
         access: Vec<ApiKeyAccess>,
-    ) -> Result<String, ErrorResponse> {
+    ) -> Result<String, Error> {
         let mut secret_plain = get_rand(API_KEY_LENGTH);
         let token = format!("{name}${secret_plain}");
 
@@ -107,7 +107,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         Ok(token)
     }
 
-    pub async fn delete(name: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete(name: &str) -> Result<(), Error> {
         let sql = sql!("DELETE FROM api_keys WHERE name = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(name)).await?;
@@ -119,7 +119,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         Ok(())
     }
 
-    pub async fn find(name: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find(name: &str) -> Result<Self, Error> {
         let sql = sql_map!(ApiKeyEntity, "SELECT * FROM api_keys WHERE name = $1");
         let res = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(name)).await?
@@ -130,7 +130,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         Ok(res)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(ApiKeyEntity, "SELECT * FROM api_keys");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -141,7 +141,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         Ok(res)
     }
 
-    pub async fn generate_secret(name: &str) -> Result<String, ErrorResponse> {
+    pub async fn generate_secret(name: &str) -> Result<String, Error> {
         let entity = ApiKeyEntity::find(name).await?;
         let api_key = entity.into_api_key()?;
 
@@ -190,7 +190,7 @@ UPDATE api_keys SET secret = $1, enc_key_id = $2, access = $3 WHERE name = $4"
         name: &str,
         expires: Option<i64>,
         access: Vec<ApiKeyAccess>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let entity = ApiKeyEntity::find(name).await?;
         let mut api_key = entity.into_api_key()?;
 
@@ -235,7 +235,7 @@ WHERE name = $5"
         Ok(())
     }
 
-    pub async fn save(self) -> Result<(), ErrorResponse> {
+    pub async fn save(self) -> Result<(), Error> {
         let name = self.name.clone();
 
         let sql = sql!(
@@ -284,7 +284,7 @@ WHERE name = $5"
         access: Vec<u8>,
         new_kid: String,
         old_kid: &str,
-    ) -> Result<bool, ErrorResponse> {
+    ) -> Result<bool, Error> {
         let name = self.name.clone();
 
         let sql = sql!(
@@ -313,16 +313,16 @@ impl ApiKeyEntity {
         format!("api_key_{name}")
     }
 
-    async fn cache_invalidate(name: &str) -> Result<(), ErrorResponse> {
+    async fn cache_invalidate(name: &str) -> Result<(), Error> {
         DB::cache_delete_delayed([(Cache::App, Some(Self::cache_idx(name)))]).await?;
         Ok(())
     }
 
     #[inline(always)]
-    pub async fn api_key_from_token_validated(token: &str) -> Result<ApiKey, ErrorResponse> {
-        let (name, secret) = token.split_once('$').ok_or_else(|| {
-            ErrorResponse::new(ErrorResponseType::BadRequest, "Malformed API-Key in Cache")
-        })?;
+    pub async fn api_key_from_token_validated(token: &str) -> Result<ApiKey, Error> {
+        let (name, secret) = token
+            .split_once('$')
+            .ok_or_else(|| Error::bad_request("Malformed API-Key in Cache"))?;
 
         let client = DB::hql();
         let idx = Self::cache_idx(name);
@@ -331,10 +331,7 @@ impl ApiKeyEntity {
         } else {
             let key = Self::find(name).await?.into_api_key().map_err(|_| {
                 debug!("No API Key found with name: '{name}'");
-                ErrorResponse::new(
-                    ErrorResponseType::NotFound,
-                    "Invalid API Key name - no data found",
-                )
+                Error::not_found("Invalid API Key name - no data found")
             })?;
             client.put(Cache::App, idx, &key, CACHE_TTL_APP).await?;
             key
@@ -345,7 +342,7 @@ impl ApiKeyEntity {
         Ok(api_key)
     }
 
-    pub fn into_api_key(self) -> Result<ApiKey, ErrorResponse> {
+    pub fn into_api_key(self) -> Result<ApiKey, Error> {
         let secret = EncValue::try_from(self.secret)?.decrypt()?.to_vec();
         let access_dec = EncValue::try_from(self.access)?.decrypt()?.to_vec();
         let access = deserialize::<Vec<ApiKeyAccess>>(&access_dec)?;
@@ -421,43 +418,31 @@ impl ApiKey {
         &self,
         group: &AccessGroup,
         access_rights: &AccessRights,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         for a in &self.access {
             if &a.group == group {
                 return if a.access_rights.contains(access_rights) {
                     Ok(())
                 } else {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::Forbidden,
-                        "Access denied",
-                    ))
+                    Err(Error::forbidden("Access denied"))
                 };
             }
         }
-        Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Access denied",
-        ))
+        Err(Error::forbidden("Access denied"))
     }
 
     #[inline(always)]
-    pub fn validate_secret(&self, secret: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_secret(&self, secret: &str) -> Result<(), Error> {
         if let Some(exp) = self.expires
             && Timestamp::now().as_second() > exp
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "API Key has expired",
-            ));
+            return Err(Error::unauthorized("API Key has expired"));
         }
 
         if constant_time_eq::constant_time_eq(self.secret.as_slice(), sha256!(secret.as_bytes())) {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid API-Key",
-            ))
+            Err(Error::unauthorized("Invalid API-Key"))
         }
     }
 }

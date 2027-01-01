@@ -9,7 +9,7 @@ use actix_web::http::header::{HeaderName, HeaderValue};
 pub use grant_types::device_code::grant_type_device_code;
 use rauthy_api_types::oidc::{GrantType, TokenRequest};
 use rauthy_data::entity::browser_id::BrowserId;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 
 pub mod auth_providers;
 pub mod authorize;
@@ -29,7 +29,7 @@ pub async fn get_token_set(
     browser_id: BrowserId,
     req: HttpRequest,
     user_failed_logins: &mut Option<i64>,
-) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), ErrorResponse> {
+) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), Error> {
     match req_data.grant_type {
         GrantType::AuthorizationCode => grant_type_authorization_code(req, req_data).await,
         GrantType::ClientCredentials => grant_type_credentials(req, req_data).await,
@@ -39,9 +39,6 @@ pub async fn get_token_set(
         GrantType::RefreshToken => grant_type_refresh(req, req_data).await,
         GrantType::TokenExchange => grant_type_token_exchange(req, req_data).await,
         // the device code grant is intercepted earlier, before the request even gets here
-        GrantType::DeviceCode => Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Invalid 'grant_type'",
-        )),
+        GrantType::DeviceCode => Err(Error::bad_request("Invalid 'grant_type'")),
     }
 }

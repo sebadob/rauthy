@@ -25,7 +25,7 @@ use rauthy_common::constants::{
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::get_rand;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cmp::max;
@@ -84,7 +84,7 @@ pub enum SessionState {
 }
 
 impl FromStr for SessionState {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let res = match s {
@@ -133,7 +133,7 @@ impl SessionState {
 
 // CRUD
 impl Session {
-    pub async fn find_active_count() -> Result<i64, ErrorResponse> {
+    pub async fn find_active_count() -> Result<i64, Error> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM sessions WHERE state = 'auth' AND exp > $1");
         let now = Timestamp::now().as_second();
@@ -152,7 +152,7 @@ impl Session {
         Ok(count)
     }
 
-    pub async fn delete(self) -> Result<(), ErrorResponse> {
+    pub async fn delete(self) -> Result<(), Error> {
         let sql = sql!("DELETE FROM sessions WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(&self.id)).await?;
@@ -165,7 +165,7 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) async fn delete_for_user(user_id: &str) -> Result<(), ErrorResponse> {
+    pub(crate) async fn delete_for_user(user_id: &str) -> Result<(), Error> {
         let sql = sql!("DELETE FROM sessions WHERE user_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
@@ -178,7 +178,7 @@ impl Session {
         Ok(())
     }
 
-    pub async fn find(id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: String) -> Result<Self, Error> {
         let client = DB::hql();
 
         if let Some(slf) = client.get(Cache::Session, id.clone()).await? {
@@ -200,7 +200,7 @@ impl Session {
     }
 
     // not cached -> only used in the admin ui and can get very big
-    pub async fn find_all(state: SessionState) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all(state: SessionState) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             Session,
             "SELECT * FROM sessions WHERE state = $1 ORDER BY exp DESC"
@@ -219,7 +219,7 @@ impl Session {
         offset: i64,
         backwards: bool,
         state: SessionState,
-    ) -> Result<(Vec<Self>, Option<ContinuationToken>), ErrorResponse> {
+    ) -> Result<(Vec<Self>, Option<ContinuationToken>), Error> {
         let state = state.as_str();
 
         // Allowing this unused assignment here makes the type conflicts
@@ -353,7 +353,7 @@ OFFSET $3"
     }
 
     /// Invalidates all sessions by setting the expiry to `now()`
-    pub async fn invalidate_all() -> Result<(), ErrorResponse> {
+    pub async fn invalidate_all() -> Result<(), Error> {
         let now = Timestamp::now().as_second() - 1;
         let sql = sql!("UPDATE sessions SET exp = $1 WHERE exp > $1");
 
@@ -371,7 +371,7 @@ OFFSET $3"
     }
 
     /// Returns `Vec<SessionId>`
-    pub async fn invalidate_for_user(uid: &str) -> Result<Vec<String>, ErrorResponse> {
+    pub async fn invalidate_for_user(uid: &str) -> Result<Vec<String>, Error> {
         let sql = sql!("DELETE FROM sessions WHERE user_id = $1 RETURNING id");
         let sids: Vec<String> = if is_hiqlite() {
             let rows = DB::hql().execute_returning(sql, params!(uid)).await?;
@@ -405,13 +405,10 @@ OFFSET $3"
     }
 
     /// Inserts or updates a live session; expired sessions are rejected.
-    pub async fn upsert(&self) -> Result<(), ErrorResponse> {
+    pub async fn upsert(&self) -> Result<(), Error> {
         let now = Timestamp::now().as_second();
         if self.exp <= now {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Session has expired",
-            ));
+            return Err(Error::forbidden("Session has expired"));
         }
 
         let sql = sql!(
@@ -465,10 +462,7 @@ WHERE sessions.exp > $11"
         };
 
         if rows_affected == 0 {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Session has expired",
-            ));
+            return Err(Error::forbidden("Session has expired"));
         }
 
         DB::hql()
@@ -479,7 +473,7 @@ WHERE sessions.exp > $11"
     }
 
     /// Refreshes `last_seen` without inserting or resurrecting a session.
-    pub async fn touch_last_seen(&mut self) -> Result<(), ErrorResponse> {
+    pub async fn touch_last_seen(&mut self) -> Result<(), Error> {
         let now = Timestamp::now().as_second();
         let sql = sql!("UPDATE sessions SET last_seen = $1 WHERE id = $2 AND exp > $1");
 
@@ -500,11 +494,7 @@ WHERE sessions.exp > $11"
     }
 
     /// Caution: Uses regex / LIKE on the database -> very costly query
-    pub async fn search(
-        idx: &SearchParamsIdx,
-        q: &str,
-        limit: i64,
-    ) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn search(idx: &SearchParamsIdx, q: &str, limit: i64) -> Result<Vec<Self>, Error> {
         let q = format!("%{q}%");
 
         let size_hint = max(limit as usize, 1);
@@ -524,8 +514,7 @@ WHERE sessions.exp > $11"
                 )
             }
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "supported search idx for users: id / session_id, user_id, ip",
                 ));
             }
@@ -541,21 +530,15 @@ WHERE sessions.exp > $11"
     }
 
     #[inline]
-    pub async fn set_authenticated(&mut self, user: &User, acr: Acr) -> Result<(), ErrorResponse> {
+    pub async fn set_authenticated(&mut self, user: &User, acr: Acr) -> Result<(), Error> {
         let now = Timestamp::now().as_second();
         // An expired session must never be resurrected
         if self.exp <= now {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Session has expired",
-            ));
+            return Err(Error::forbidden("Session has expired"));
         }
         // A logged-out session must never be resurrected
         if self.state == SessionState::LoggedOut {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::SessionExpired,
-                "Session has been logged out",
-            ));
+            return Err(Error::session_expired("Session has been logged out"));
         }
         self.last_seen = now;
         self.state = SessionState::Auth;
@@ -615,8 +598,7 @@ WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
         };
 
         if rows_affected == 0 {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
+            return Err(Error::forbidden(
                 "Session has expired, was logged-out, or removed",
             ));
         }
@@ -652,11 +634,7 @@ impl Session {
     }
 
     /// exp_in will be the time in seconds when the session will expire
-    pub fn try_new(
-        user: &User,
-        exp_in: u32,
-        remote_ip: Option<String>,
-    ) -> Result<Self, ErrorResponse> {
+    pub fn try_new(user: &User, exp_in: u32, remote_ip: Option<String>) -> Result<Self, Error> {
         let id = get_rand(32);
         let csrf_token = get_rand(32);
         let user_id = Some(user.id.clone());
@@ -668,10 +646,7 @@ impl Session {
         // make sure to check the max session lifetime for expiring users
         let exp = if let Some(ts) = user.user_expires {
             if now.as_second() > ts {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    "User has expired",
-                ));
+                return Err(Error::forbidden("User has expired"));
             }
             let target = now
                 .add(jiff::SignedDuration::from_secs(i64::from(exp_in)))
@@ -712,14 +687,9 @@ impl Session {
         )
     }
 
-    pub fn extract_from_req(
-        session_req: web::ReqData<Option<Session>>,
-    ) -> Result<Session, ErrorResponse> {
+    pub fn extract_from_req(session_req: web::ReqData<Option<Session>>) -> Result<Session, Error> {
         if session_req.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Session cookie is missing",
-            ));
+            return Err(Error::bad_request("Session cookie is missing"));
         }
         Ok(session_req.into_inner().unwrap())
     }
@@ -729,7 +699,7 @@ impl Session {
     pub fn extract_validate_csrf(
         session_req: web::ReqData<Option<Session>>,
         req: &HttpRequest,
-    ) -> Result<Session, ErrorResponse> {
+    ) -> Result<Session, Error> {
         let s = Session::extract_from_req(session_req)?;
         s.validate_csrf(req)?;
         Ok(s)
@@ -743,7 +713,7 @@ impl Session {
         )
     }
 
-    pub async fn invalidate(self) -> Result<(), ErrorResponse> {
+    pub async fn invalidate(self) -> Result<(), Error> {
         let now = Timestamp::now().as_second() - 1;
         let state = SessionState::LoggedOut.as_str().to_string();
 
@@ -762,9 +732,9 @@ impl Session {
     }
 
     #[inline(always)]
-    pub fn state(&self) -> Result<SessionState, ErrorResponse> {
+    pub fn state(&self) -> Result<SessionState, Error> {
         SessionState::from_str(self.state.as_str())
-            .map_err(|_| ErrorResponse::new(ErrorResponseType::Internal, "invalid SessionState"))
+            .map_err(|_| Error::internal("invalid SessionState"))
     }
 
     /// Checks expiry, timeout, state, and the optional remote IP.
@@ -859,7 +829,7 @@ impl Session {
         init_allowed
     }
 
-    pub fn groups_as_vec(&self) -> Result<Vec<&str>, ErrorResponse> {
+    pub fn groups_as_vec(&self) -> Result<Vec<&str>, Error> {
         if self.groups.is_none() {
             return Ok(Vec::default());
         }
@@ -873,12 +843,12 @@ impl Session {
         Ok(res)
     }
 
-    pub fn roles_as_vec(&self) -> Result<Vec<String>, ErrorResponse> {
+    pub fn roles_as_vec(&self) -> Result<Vec<String>, Error> {
         if self.roles.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                format!("User '{}' is not assigned to any roles", self.id),
-            ));
+            return Err(Error::not_found(format!(
+                "User '{}' is not assigned to any roles",
+                self.id
+            )));
         }
         Ok(self
             .roles
@@ -904,7 +874,7 @@ impl Session {
     }
 
     #[inline]
-    pub async fn set_acr(&mut self, acr: Acr) -> Result<(), ErrorResponse> {
+    pub async fn set_acr(&mut self, acr: Acr) -> Result<(), Error> {
         self.acr = acr.as_i32();
         self.upsert().await
     }
@@ -917,11 +887,10 @@ impl Session {
     }
 
     #[inline(always)]
-    pub fn validate_csrf(&self, req: &HttpRequest) -> Result<(), ErrorResponse> {
+    pub fn validate_csrf(&self, req: &HttpRequest) -> Result<(), Error> {
         let csrf = get_header_value(req, CSRF_HEADER);
         if csrf.is_err() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::CSRFTokenError,
+            return Err(Error::csrf_token_error(
                 "CSRF Token not present in HTTP Header",
             ));
         }
@@ -929,31 +898,22 @@ impl Session {
             return Ok(());
         }
 
-        Err(ErrorResponse::new(
-            ErrorResponseType::CSRFTokenError,
-            "CSRF Token is not correct",
-        ))
+        Err(Error::csrf_token_error("CSRF Token is not correct"))
     }
 
     #[inline]
-    pub fn validate_user(&self, user_id: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_user(&self, user_id: &str) -> Result<(), Error> {
         if self.user_id.as_deref() == Some(user_id) {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid session <-> user_id link",
-            ))
+            Err(Error::unauthorized("Invalid session <-> user_id link"))
         }
     }
 
-    pub fn validate_user_expiry(&mut self, user: &User) -> Result<(), ErrorResponse> {
+    pub fn validate_user_expiry(&mut self, user: &User) -> Result<(), Error> {
         if let Some(ts) = user.user_expires {
             if Timestamp::now().as_second() > ts {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    "User has expired",
-                ));
+                return Err(Error::forbidden("User has expired"));
             } else if ts < self.exp {
                 self.exp = ts;
             }
@@ -963,16 +923,11 @@ impl Session {
     }
 }
 
-pub fn get_header_value<'a>(
-    req: &'a HttpRequest,
-    val: &'a str,
-) -> Result<&'a HeaderValue, ErrorResponse> {
-    let res = req.headers().get(val).ok_or_else(|| {
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Missing header value '{val}'"),
-        )
-    })?;
+pub fn get_header_value<'a>(req: &'a HttpRequest, val: &'a str) -> Result<&'a HeaderValue, Error> {
+    let res = req
+        .headers()
+        .get(val)
+        .ok_or_else(|| Error::bad_request(format!("Missing header value '{val}'")))?;
     Ok(res)
 }
 

@@ -47,10 +47,10 @@ use cryptr::EncValue;
 use hiqlite::macros::params;
 use rauthy_api_types::users::UserAttrConfigTyp;
 use rauthy_common::is_hiqlite;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::cmp::max;
 
-pub async fn api_keys(data_before: Vec<ApiKeyEntity>) -> Result<(), ErrorResponse> {
+pub async fn api_keys(data_before: Vec<ApiKeyEntity>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM api_keys";
     let sql_2 = r"
 INSERT INTO
@@ -94,7 +94,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     Ok(())
 }
 
-pub async fn auth_provider_logos(data_before: Vec<Logo>) -> Result<(), ErrorResponse> {
+pub async fn auth_provider_logos(data_before: Vec<Logo>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM auth_provider_logos";
     let sql_2 = r"
 INSERT INTO auth_provider_logos (auth_provider_id, res, theme, content_type, data, updated)
@@ -139,7 +139,7 @@ SET content_type = $4, data = $5, updated = $6";
     Ok(())
 }
 
-pub async fn auth_providers(data_before: Vec<AuthProvider>) -> Result<(), ErrorResponse> {
+pub async fn auth_providers(data_before: Vec<AuthProvider>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM auth_providers";
     let sql_2 = r"
 INSERT INTO
@@ -221,7 +221,7 @@ $21, $22
     Ok(())
 }
 
-pub async fn client_logos(data_before: Vec<Logo>) -> Result<(), ErrorResponse> {
+pub async fn client_logos(data_before: Vec<Logo>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM client_logos";
     let sql_2 = r"
 INSERT INTO client_logos (client_id, res, theme, content_type, data, updated)
@@ -264,7 +264,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     Ok(())
 }
 
-pub async fn clients(data_before: Vec<Client>) -> Result<(), ErrorResponse> {
+pub async fn clients(data_before: Vec<Client>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM clients";
     let sql_2 = r"
 INSERT INTO clients
@@ -361,7 +361,7 @@ $22, $23, $24, $25, $26, $27, $28, $29)";
     Ok(())
 }
 
-pub async fn clients_dyn(data_before: Vec<ClientDyn>) -> Result<(), ErrorResponse> {
+pub async fn clients_dyn(data_before: Vec<ClientDyn>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM clients_dyn";
     let sql_2 = r"
 INSERT INTO
@@ -403,7 +403,7 @@ VALUES ($1, $2, $3, $4, $5)";
     Ok(())
 }
 
-pub async fn clients_scim(data_before: Vec<ClientScim>) -> Result<(), ErrorResponse> {
+pub async fn clients_scim(data_before: Vec<ClientScim>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM clients_scim";
     let sql_2 = r"
 INSERT INTO clients_scim (client_id, bearer_token, base_endpoint, sync_groups, group_sync_prefix)
@@ -446,7 +446,7 @@ VALUES ($1, $2, $3, $4, $5)";
     Ok(())
 }
 
-pub async fn config(data_before: Vec<ConfigEntity>) -> Result<(), ErrorResponse> {
+pub async fn config(data_before: Vec<ConfigEntity>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM config";
     let sql_2 = "INSERT INTO config (id, data) VALUES ($1, $2)";
 
@@ -464,7 +464,7 @@ pub async fn config(data_before: Vec<ConfigEntity>) -> Result<(), ErrorResponse>
     Ok(())
 }
 
-pub async fn devices(data_before: Vec<DeviceEntity>) -> Result<(), ErrorResponse> {
+pub async fn devices(data_before: Vec<DeviceEntity>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM devices";
     let sql_2 = r"
 INSERT INTO devices
@@ -515,7 +515,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
     Ok(())
 }
 
-pub async fn email_jobs(data_before: Vec<EmailJob>) -> Result<(), ErrorResponse> {
+pub async fn email_jobs(data_before: Vec<EmailJob>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM email_jobs";
     let sql_2 = r"
 INSERT INTO email_jobs (id, scheduled, status, updated, filter, content_type, subject, body)
@@ -562,7 +562,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
     Ok(())
 }
 
-pub async fn events(data_before: Vec<Event>) -> Result<(), ErrorResponse> {
+pub async fn events(data_before: Vec<Event>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM events";
     let sql_2 = r"
 INSERT INTO events (id, timestamp, level, typ, ip, data, text)
@@ -609,7 +609,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
 
 pub async fn failed_backchannel_logouts(
     data_before: Vec<FailedBackchannelLogout>,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     let sql_1 = "DELETE FROM failed_backchannel_logouts";
     let sql_2 = r"
 INSERT INTO failed_backchannel_logouts (client_id, sub, sid, retry_count)
@@ -632,7 +632,7 @@ VALUES ($1, $2, $3, $4)";
     Ok(())
 }
 
-pub async fn failed_scim_tasks(data_before: Vec<FailedScimTask>) -> Result<(), ErrorResponse> {
+pub async fn failed_scim_tasks(data_before: Vec<FailedScimTask>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM failed_scim_tasks";
     let sql_2 = r"
 INSERT INTO failed_scim_tasks (client_id, action, retry_count)
@@ -662,7 +662,7 @@ VALUES ($1, $2, $3)";
     Ok(())
 }
 
-pub async fn fido_mds_certs(data_before: Vec<(Vec<u8>, Vec<u8>)>) -> Result<(), ErrorResponse> {
+pub async fn fido_mds_certs(data_before: Vec<(Vec<u8>, Vec<u8>)>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM fido_mds_certs";
     let sql_2 = r"
 INSERT INTO fido_mds_certs (hash, cert_der)
@@ -682,7 +682,7 @@ VALUES ($1, $2)";
     Ok(())
 }
 
-pub async fn fido_mds_entries(data_before: Vec<MdsEntrySimple>) -> Result<(), ErrorResponse> {
+pub async fn fido_mds_entries(data_before: Vec<MdsEntrySimple>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM fido_mds_entries";
     let sql_2 = r"
 INSERT INTO fido_mds_entries
@@ -730,9 +730,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     Ok(())
 }
 
-pub async fn fido_mds_entry_certs(
-    data_before: Vec<(Vec<u8>, Vec<u8>)>,
-) -> Result<(), ErrorResponse> {
+pub async fn fido_mds_entry_certs(data_before: Vec<(Vec<u8>, Vec<u8>)>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM fido_mds_entry_certs";
     let sql_2 = r"
 INSERT INTO fido_mds_entry_certs (aaguid, cert_hash)
@@ -752,7 +750,7 @@ VALUES ($1, $2)";
     Ok(())
 }
 
-pub async fn fido_mds_metadata(data_before: Vec<MdsMetadata>) -> Result<(), ErrorResponse> {
+pub async fn fido_mds_metadata(data_before: Vec<MdsMetadata>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM fido_mds_metadata";
     let sql_2 = r"
 INSERT INTO fido_mds_metadata (current_blob_no, next_update)
@@ -774,7 +772,7 @@ VALUES ($1, $2)";
     Ok(())
 }
 
-pub async fn groups(data_before: Vec<Group>) -> Result<(), ErrorResponse> {
+pub async fn groups(data_before: Vec<Group>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM groups";
     let sql_2 = "INSERT INTO groups (id, name, meta) VALUES ($1, $2, $3)";
 
@@ -794,7 +792,7 @@ pub async fn groups(data_before: Vec<Group>) -> Result<(), ErrorResponse> {
     Ok(())
 }
 
-pub async fn issued_tokens(data_before: Vec<IssuedToken>) -> Result<(), ErrorResponse> {
+pub async fn issued_tokens(data_before: Vec<IssuedToken>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM issued_tokens";
     let sql_2 = r"
 INSERT INTO issued_tokens (jti, user_id, did, sid, exp, revoked)
@@ -823,7 +821,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     Ok(())
 }
 
-pub async fn jwks(data_before: Vec<Jwk>) -> Result<(), ErrorResponse> {
+pub async fn jwks(data_before: Vec<Jwk>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM jwks";
     let sql_2 = r"
 INSERT INTO jwks (kid, created_at, signature, enc_key_id, jwk)
@@ -864,7 +862,7 @@ VALUES ($1, $2, $3, $4, $5)";
     Ok(())
 }
 
-pub async fn kv_access(data_before: Vec<KVAccess>) -> Result<(), ErrorResponse> {
+pub async fn kv_access(data_before: Vec<KVAccess>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM kv_access";
     let sql_2 = r"
 INSERT INTO kv_access (id, ns, secret, enabled, name)
@@ -886,7 +884,7 @@ VALUES ($1, $2, $3, $4, $5)";
     Ok(())
 }
 
-pub async fn kv_ns(data_before: Vec<KVNamespace>) -> Result<(), ErrorResponse> {
+pub async fn kv_ns(data_before: Vec<KVNamespace>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM kv_ns";
     let sql_2 = r"
 INSERT INTO kv_ns (ns, public)
@@ -906,7 +904,7 @@ VALUES ($1, $2)";
     Ok(())
 }
 
-pub async fn kv_values(data_before: Vec<KVValue>) -> Result<(), ErrorResponse> {
+pub async fn kv_values(data_before: Vec<KVValue>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM kv_values";
     let sql_2 = r"
 INSERT INTO kv_values (ns, key, encrypted, value)
@@ -928,7 +926,7 @@ VALUES ($1, $2, $3, $4)";
     Ok(())
 }
 
-pub async fn login_locations(data_before: Vec<LoginLocation>) -> Result<(), ErrorResponse> {
+pub async fn login_locations(data_before: Vec<LoginLocation>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM login_locations";
     let sql_2 = r"
 INSERT INTO login_locations (user_id, browser_id, ip, last_seen, user_agent, location)
@@ -972,7 +970,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     Ok(())
 }
 
-pub async fn magic_links(data_before: Vec<MagicLink>) -> Result<(), ErrorResponse> {
+pub async fn magic_links(data_before: Vec<MagicLink>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM magic_links";
     let sql_2 = r"
 INSERT INTO magic_links
@@ -1018,7 +1016,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
     Ok(())
 }
 
-pub async fn one_time_password(data_before: Vec<OneTimePassword>) -> Result<(), ErrorResponse> {
+pub async fn one_time_password(data_before: Vec<OneTimePassword>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM one_time_password";
     let sql_2 = r"
 INSERT INTO one_time_password
@@ -1064,7 +1062,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
     Ok(())
 }
 
-pub async fn pam_groups(data_before: Vec<PamGroup>) -> Result<(), ErrorResponse> {
+pub async fn pam_groups(data_before: Vec<PamGroup>) -> Result<(), Error> {
     // To resolve FK issues, we will delete all pam tables here, since this will be the
     // first inserts that will be done.
 
@@ -1137,7 +1135,7 @@ VALUES ($1, $2, $3)";
     Ok(())
 }
 
-pub async fn pam_hosts(data_before: Vec<PamHost>) -> Result<(), ErrorResponse> {
+pub async fn pam_hosts(data_before: Vec<PamHost>) -> Result<(), Error> {
     let sql_1 = r"
 INSERT INTO pam_hosts (id, hostname, gid, secret, force_mfa, local_password_only, notes)
 VALUES ($1, $2, $3, $4, $5, $6, $7)";
@@ -1179,7 +1177,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
     Ok(())
 }
 
-pub async fn pam_hosts_aliases(data_before: Vec<(String, String)>) -> Result<(), ErrorResponse> {
+pub async fn pam_hosts_aliases(data_before: Vec<(String, String)>) -> Result<(), Error> {
     let sql_1 = r"
 INSERT INTO pam_hosts_aliases (host_id, alias)
 VALUES ($1, $2)";
@@ -1196,7 +1194,7 @@ VALUES ($1, $2)";
     Ok(())
 }
 
-pub async fn pam_hosts_ips(data_before: Vec<(String, String)>) -> Result<(), ErrorResponse> {
+pub async fn pam_hosts_ips(data_before: Vec<(String, String)>) -> Result<(), Error> {
     let sql_1 = r"
 INSERT INTO pam_hosts_ips (host_id, ip)
 VALUES ($1, $2)";
@@ -1213,7 +1211,7 @@ VALUES ($1, $2)";
     Ok(())
 }
 
-pub async fn pam_users(data_before: Vec<PamUser>) -> Result<(), ErrorResponse> {
+pub async fn pam_users(data_before: Vec<PamUser>) -> Result<(), Error> {
     let sql_1 = r"
 INSERT INTO pam_users (id, name, gid, email, shell, home_dir)
 VALUES ($1, $2, $3, $4, $5, $6)";
@@ -1276,7 +1274,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     Ok(())
 }
 
-pub async fn pam_rel_groups_users(data_before: Vec<(i64, i64, bool)>) -> Result<(), ErrorResponse> {
+pub async fn pam_rel_groups_users(data_before: Vec<(i64, i64, bool)>) -> Result<(), Error> {
     let sql_1 = r"
 INSERT INTO pam_rel_groups_users (gid, uid, wheel)
 VALUES ($1, $2, $3)";
@@ -1293,7 +1291,7 @@ VALUES ($1, $2, $3)";
     Ok(())
 }
 
-pub async fn passkeys(data_before: Vec<PasskeyEntity>) -> Result<(), ErrorResponse> {
+pub async fn passkeys(data_before: Vec<PasskeyEntity>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM passkeys";
     let sql_2 = r"
 INSERT INTO passkeys
@@ -1346,7 +1344,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
     Ok(())
 }
 
-pub async fn pictures(data_before: Vec<UserPicture>) -> Result<(), ErrorResponse> {
+pub async fn pictures(data_before: Vec<UserPicture>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM pictures";
     let sql_2 = r"
 INSERT INTO pictures (id, content_type, storage, data)
@@ -1370,7 +1368,7 @@ VALUES ($1, $2, $3, $4)";
     Ok(())
 }
 
-pub async fn pwd_exp_mails(data_before: Vec<PasswordExpMail>) -> Result<(), ErrorResponse> {
+pub async fn pwd_exp_mails(data_before: Vec<PasswordExpMail>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM pwd_exp_mails";
     let sql_2 = r"
 INSERT INTO pwd_exp_mails (user_id, mail_sent_ts)
@@ -1392,9 +1390,7 @@ VALUES ($1, $2)";
     Ok(())
 }
 
-pub async fn recent_passwords(
-    data_before: Vec<RecentPasswordsEntity>,
-) -> Result<(), ErrorResponse> {
+pub async fn recent_passwords(data_before: Vec<RecentPasswordsEntity>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM recent_passwords";
     let sql_2 = "INSERT INTO recent_passwords (user_id, passwords) VALUES ($1, $2)";
 
@@ -1414,7 +1410,7 @@ pub async fn recent_passwords(
     Ok(())
 }
 
-pub async fn refresh_tokens(data_before: Vec<RefreshToken>) -> Result<(), ErrorResponse> {
+pub async fn refresh_tokens(data_before: Vec<RefreshToken>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM refresh_tokens";
     let sql_2 = r"
 INSERT INTO refresh_tokens
@@ -1467,9 +1463,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
     Ok(())
 }
 
-pub async fn refresh_tokens_devices(
-    data_before: Vec<RefreshTokenDevice>,
-) -> Result<(), ErrorResponse> {
+pub async fn refresh_tokens_devices(data_before: Vec<RefreshTokenDevice>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM refresh_tokens_devices";
     let sql_2 = r"
 INSERT INTO refresh_tokens_devices
@@ -1515,7 +1509,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
     Ok(())
 }
 
-pub async fn roles(data_before: Vec<Role>) -> Result<(), ErrorResponse> {
+pub async fn roles(data_before: Vec<Role>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM roles";
     let sql_2 = "INSERT INTO roles (id, name, meta) VALUES ($1, $2, $3)";
 
@@ -1535,7 +1529,7 @@ pub async fn roles(data_before: Vec<Role>) -> Result<(), ErrorResponse> {
     Ok(())
 }
 
-pub async fn scopes(data_before: Vec<Scope>) -> Result<(), ErrorResponse> {
+pub async fn scopes(data_before: Vec<Scope>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM scopes";
     let sql_2 = r"
 INSERT INTO scopes (id, name, attr_include_access, attr_include_id, claims_at_root)
@@ -1576,7 +1570,7 @@ VALUES ($1, $2, $3, $4, $5)";
     Ok(())
 }
 
-pub async fn sessions(data_before: Vec<Session>) -> Result<(), ErrorResponse> {
+pub async fn sessions(data_before: Vec<Session>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM sessions";
     let sql_2 = r"
 INSERT INTO
@@ -1626,7 +1620,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
     Ok(())
 }
 
-pub async fn ssh_auth_keys(data_before: Vec<AuthorizedKey>) -> Result<(), ErrorResponse> {
+pub async fn ssh_auth_keys(data_before: Vec<AuthorizedKey>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM ssh_auth_keys";
     let sql_2 = r"
 INSERT INTO ssh_auth_keys (pam_uid, ts_added, expires, typ, data, comment)
@@ -1662,7 +1656,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     Ok(())
 }
 
-pub async fn ssh_auth_keys_used(data_before: Vec<(String, i64)>) -> Result<(), ErrorResponse> {
+pub async fn ssh_auth_keys_used(data_before: Vec<(String, i64)>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM ssh_auth_keys_used";
     let sql_2 = r"
 INSERT INTO ssh_auth_keys_used (used_key_hash, ts_added)
@@ -1683,7 +1677,7 @@ VALUES ($1, $2)
     Ok(())
 }
 
-pub async fn themes(data_before: Vec<ThemeCssFull>) -> Result<(), ErrorResponse> {
+pub async fn themes(data_before: Vec<ThemeCssFull>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM themes";
     let sql_2 = r"
 INSERT INTO themes (client_id, last_update, version, light, dark, border_radius)
@@ -1726,7 +1720,7 @@ VALUES ($1, $2, $3, $4, $5, $6)";
     Ok(())
 }
 
-pub async fn tos(data_before: Vec<ToS>) -> Result<(), ErrorResponse> {
+pub async fn tos(data_before: Vec<ToS>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM tos";
     let sql_2 = r"
 INSERT INTO tos (ts, author, is_html, opt_until, content)
@@ -1755,7 +1749,7 @@ VALUES ($1, $2, $3, $4, $5)";
     Ok(())
 }
 
-pub async fn tos_user_accept(data_before: Vec<ToSUserAccept>) -> Result<(), ErrorResponse> {
+pub async fn tos_user_accept(data_before: Vec<ToSUserAccept>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM tos_user_accept";
     let sql_2 = r"
 INSERT INTO tos_user_accept (user_id, tos_ts, accept_ts, location)
@@ -1777,7 +1771,7 @@ VALUES ($1, $2, $3, $4)";
     Ok(())
 }
 
-pub async fn user_attr_config(data_before: Vec<UserAttrConfigEntity>) -> Result<(), ErrorResponse> {
+pub async fn user_attr_config(data_before: Vec<UserAttrConfigEntity>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM user_attr_config";
     let sql_2 = r#"
 INSERT INTO user_attr_config (name, "desc", default_value, typ, user_editable)
@@ -1808,7 +1802,7 @@ VALUES ($1, $2, $3, $4, $5)"#;
     Ok(())
 }
 
-pub async fn user_attr_values(data_before: Vec<UserAttrValueEntity>) -> Result<(), ErrorResponse> {
+pub async fn user_attr_values(data_before: Vec<UserAttrValueEntity>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM user_attr_values";
     let sql_2 = "INSERT INTO user_attr_values (user_id, key, value) VALUES ($1, $2, $3)";
 
@@ -1828,7 +1822,7 @@ pub async fn user_attr_values(data_before: Vec<UserAttrValueEntity>) -> Result<(
     Ok(())
 }
 
-pub async fn user_consents(data_before: Vec<UserConsent>) -> Result<(), ErrorResponse> {
+pub async fn user_consents(data_before: Vec<UserConsent>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM user_consents";
     let sql_2 = r"
 INSERT INTO user_consents
@@ -1878,7 +1872,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
     Ok(())
 }
 
-pub async fn user_login_states(data_before: Vec<UserLoginState>) -> Result<(), ErrorResponse> {
+pub async fn user_login_states(data_before: Vec<UserLoginState>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM user_login_states";
     let sql_2 = r"
 INSERT INTO user_login_states(timestamp, user_id, client_id, session_id)
@@ -1910,7 +1904,7 @@ DO NOTHING";
     Ok(())
 }
 
-pub async fn users(data_before: Vec<User>) -> Result<(), ErrorResponse> {
+pub async fn users(data_before: Vec<User>) -> Result<(), Error> {
     // the user_login_states restrict a deletion to prevent logic errors, which we can ignore
     // during a migration
     let sql_1 = "DELETE FROM user_login_states";
@@ -1989,7 +1983,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
     Ok(())
 }
 
-pub async fn users_values(data_before: Vec<UserValues>) -> Result<(), ErrorResponse> {
+pub async fn users_values(data_before: Vec<UserValues>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM users_values";
     let sql_2 = r"
 INSERT INTO
@@ -2039,7 +2033,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
     Ok(())
 }
 
-pub async fn user_revoke(data_before: Vec<UserRevoke>) -> Result<(), ErrorResponse> {
+pub async fn user_revoke(data_before: Vec<UserRevoke>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM user_revoke";
     let sql_2 = r"
 INSERT INTO user_revoke (user_id, code)
@@ -2059,7 +2053,7 @@ VALUES ($1, $2)";
     Ok(())
 }
 
-pub async fn webids(data_before: Vec<WebId>) -> Result<(), ErrorResponse> {
+pub async fn webids(data_before: Vec<WebId>) -> Result<(), Error> {
     let sql_1 = "DELETE FROM webids";
     let sql_2 = "INSERT INTO webids (user_id, custom_triples, expose_email) VALUES ($1, $2, $3)";
 

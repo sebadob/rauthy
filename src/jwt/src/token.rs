@@ -3,7 +3,7 @@ use jiff::Timestamp;
 use rauthy_common::utils::{base64_url_no_pad_decode_buf, base64_url_no_pad_encode_buf};
 use rauthy_data::entity::jwk::{JwkKeyPair, JwkKeyPairAlg};
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
 use std::time::Duration;
@@ -48,7 +48,7 @@ impl JwtToken {
         jwk: &JwkKeyPair,
         claims: &C,
         typ: JwtHeaderType,
-    ) -> Result<String, ErrorResponse> {
+    ) -> Result<String, Error> {
         let mut token = String::with_capacity(1024);
 
         let header = format!(
@@ -78,7 +78,7 @@ impl JwtToken {
         allowed_clock_skew_seconds: Duration,
         buf: &mut Vec<u8>,
         ignore_nbf: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         Self::validate_into(
             token,
             expected_type,
@@ -102,7 +102,7 @@ impl JwtToken {
         token: &str,
         allowed_clock_skew_seconds: Duration,
         buf: &mut Vec<u8>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         Self::validate_into(
             token,
             Some(JwtTokenType::Id),
@@ -121,7 +121,7 @@ impl JwtToken {
         buf: &mut Vec<u8>,
         ignore_nbf: bool,
         ignore_exp: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         debug_assert!(buf.is_empty());
 
         if token.len() > RauthyConfig::get().vars.access.token_len_limit as usize {
@@ -130,37 +130,22 @@ impl JwtToken {
                 exhaustion attack, or you create very big tokens and might need to increase the \
                 limit"
             );
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "JWT token input too long",
-            ));
+            return Err(Error::bad_request("JWT token input too long"));
         }
 
         let mut split = token.split('.');
 
         let Some(header) = split.next() else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Cannot deserialize JWT Token header",
-            ));
+            return Err(Error::bad_request("Cannot deserialize JWT Token header"));
         };
         let Some(claims) = split.next() else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Cannot deserialize JWT Token claims",
-            ));
+            return Err(Error::bad_request("Cannot deserialize JWT Token claims"));
         };
         if split.next().is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Cannot deserialize JWT Token signature",
-            ));
+            return Err(Error::bad_request("Cannot deserialize JWT Token signature"));
         }
         if split.next().is_some() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid JWT token format",
-            ));
+            return Err(Error::bad_request("Invalid JWT token format"));
         }
 
         base64_url_no_pad_decode_buf(header, buf)?;
@@ -170,17 +155,13 @@ impl JwtToken {
         // still valid until they expire.
         if header.typ != JwtHeaderType::Jwt.as_str() && header.typ != JwtHeaderType::AtJwt.as_str()
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid JWT Header `typ`",
-            ));
+            return Err(Error::bad_request("Invalid JWT Header `typ`"));
         }
         let jwk = JwkKeyPair::find(header.kid.to_string()).await?;
         // EdDSA (RFC 8812) and Ed25519 (RFC 9864) name the same OKP key family, so both
         // spellings must validate against keys of that family.
         if !jwk.typ.is_compatible_with(&header.alg) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Invalid JWT Header `alg` does not match `kid`",
             ));
         }
@@ -222,21 +203,15 @@ impl ValidationClaims<'_> {
         allowed_clock_skew: Duration,
         ignore_nbf: bool,
         ignore_exp: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let now = Timestamp::now().as_second();
         let skew = allowed_clock_skew.as_secs() as i64;
 
         if self.iat - skew > now {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Token was issued in the future",
-            ));
+            return Err(Error::jwt_token("Token was issued in the future"));
         }
         if !ignore_exp && self.exp + skew < now {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Token has expired",
-            ));
+            return Err(Error::jwt_token("Token has expired"));
         }
         // Important for refresh tokens during revocation which have an `nbf` from the linked access
         // token's `exp`, and a revocation must accept them before that. There is no security issue
@@ -246,24 +221,15 @@ impl ValidationClaims<'_> {
             debug_assert!(!ignore_nbf);
         }
         if !ignore_nbf && self.nbf - skew > now {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::JwtTokenNotValidYet,
-                "Token is not valid yet",
-            ));
+            return Err(Error::jwt_token_not_valid_yet("Token is not valid yet"));
         }
         if let Some(typ) = expected_type
             && self.typ != typ
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Invalid `typ`",
-            ));
+            return Err(Error::jwt_token("Invalid `typ`"));
         }
         if self.iss != issuer {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Invalid `iss`",
-            ));
+            return Err(Error::jwt_token("Invalid `iss`"));
         }
 
         Ok(())
@@ -277,7 +243,7 @@ mod tests {
     use jiff::Timestamp;
     use rauthy_common::utils::base64_url_no_pad_decode_buf;
     use rauthy_data::entity::jwk::{JwkKeyPair, JwkKeyPairAlg};
-    use rauthy_error::{ErrorResponse, ErrorResponseType};
+    use rauthy_error::Error;
     use std::time::Duration;
 
     #[test]
@@ -289,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn test_ed25519_header_validates_against_stored_edsa_key() -> Result<(), ErrorResponse> {
+    fn test_ed25519_header_validates_against_stored_edsa_key() -> Result<(), Error> {
         // Regression test for the EdDSA/Ed25519 alg mismatch: OKP keys are always stored in
         // the DB as `EdDSA`, while clients configured with `Ed25519` get tokens carrying
         // `"alg":"Ed25519"` (RFC 9864). Validation must accept both spellings for the same
@@ -344,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn test_mldsa_bearer_token_roundtrip() -> Result<(), ErrorResponse> {
+    fn test_mldsa_bearer_token_roundtrip() -> Result<(), Error> {
         // RFC 9964 signs with `"alg":"ML-DSA-65"` and a raw FIPS 204 signature. Each parameter
         // set is its own key, so no other set may validate the token.
         let kp = JwkKeyPair {
@@ -383,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn test_validation_claims() -> Result<(), ErrorResponse> {
+    fn test_validation_claims() -> Result<(), Error> {
         let now = Timestamp::now().as_second();
         let iss = "http://localhost:8080/auth/v1";
 
@@ -435,10 +401,7 @@ mod tests {
         // expiry and the rest stay the plain `JwtToken` type.
         assert_eq!(
             res,
-            Err(ErrorResponse::new(
-                ErrorResponseType::JwtTokenNotValidYet,
-                "Token is not valid yet"
-            ))
+            Err(Error::jwt_token_not_valid_yet("Token is not valid yet"))
         );
 
         let res = ValidationClaims {
@@ -455,13 +418,7 @@ mod tests {
             false,
             false,
         );
-        assert_eq!(
-            res,
-            Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Token was issued in the future"
-            ))
-        );
+        assert_eq!(res, Err(Error::jwt_token("Token was issued in the future")));
 
         let res = ValidationClaims {
             iat: now - 60,
@@ -477,13 +434,7 @@ mod tests {
             false,
             false,
         );
-        assert_eq!(
-            res,
-            Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Token has expired"
-            ))
-        );
+        assert_eq!(res, Err(Error::jwt_token("Token has expired")));
 
         let res = ValidationClaims {
             iat: now - 60,
@@ -515,13 +466,7 @@ mod tests {
             false,
             false,
         );
-        assert_eq!(
-            res,
-            Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Invalid `typ`"
-            ))
-        );
+        assert_eq!(res, Err(Error::jwt_token("Invalid `typ`")));
 
         let res = ValidationClaims {
             iat: now,
@@ -537,13 +482,7 @@ mod tests {
             false,
             false,
         );
-        assert_eq!(
-            res,
-            Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Invalid `iss`"
-            ))
-        );
+        assert_eq!(res, Err(Error::jwt_token("Invalid `iss`")));
 
         // The refresh path validates with `expected_type = Refresh` and `ignore_nbf = false`,
         // so the outcome matrix for that exact call: a valid token passes, the `nbf` violation
@@ -568,24 +507,18 @@ mod tests {
         assert_eq!(refresh(now - 120, now + 3600), Ok(()));
         assert_eq!(
             refresh(now + 600, now + 3600),
-            Err(ErrorResponse::new(
-                ErrorResponseType::JwtTokenNotValidYet,
-                "Token is not valid yet"
-            ))
+            Err(Error::jwt_token_not_valid_yet("Token is not valid yet"))
         );
         assert_eq!(
             refresh(now - 120, now - 3),
-            Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Token has expired"
-            ))
+            Err(Error::jwt_token("Token has expired"))
         );
 
         Ok(())
     }
 
     #[test]
-    fn test_validation_claims_expired_id_token_hint() -> Result<(), ErrorResponse> {
+    fn test_validation_claims_expired_id_token_hint() -> Result<(), Error> {
         // An expired ID token is still a valid `id_token_hint` for an RP Initiated Logout, as
         // long as it was issued by us. Everything apart from `exp` must still be checked.
         let now = Timestamp::now().as_second();
@@ -601,10 +534,7 @@ mod tests {
         };
         assert_eq!(
             expired.validate(iss, Some(JwtTokenType::Id), skew, false, false),
-            Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Token has expired"
-            ))
+            Err(Error::jwt_token("Token has expired"))
         );
         expired.validate(iss, Some(JwtTokenType::Id), skew, false, true)?;
 
@@ -616,10 +546,7 @@ mod tests {
                 false,
                 true
             ),
-            Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Invalid `iss`"
-            ))
+            Err(Error::jwt_token("Invalid `iss`"))
         );
 
         let expired_bearer = ValidationClaims {
@@ -628,10 +555,7 @@ mod tests {
         };
         assert_eq!(
             expired_bearer.validate(iss, Some(JwtTokenType::Id), skew, false, true),
-            Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Invalid `typ`"
-            ))
+            Err(Error::jwt_token("Invalid `typ`"))
         );
 
         let future = ValidationClaims {
@@ -643,10 +567,7 @@ mod tests {
         };
         assert_eq!(
             future.validate(iss, Some(JwtTokenType::Id), skew, false, true),
-            Err(ErrorResponse::new(
-                ErrorResponseType::JwtToken,
-                "Token was issued in the future"
-            ))
+            Err(Error::jwt_token("Token was issued in the future"))
         );
 
         // The signature is checked before the claims, so a forged or tampered hint is still

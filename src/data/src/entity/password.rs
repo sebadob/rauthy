@@ -11,7 +11,7 @@ use rauthy_common::constants::{
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::cmp::max;
 use tokio::time;
@@ -27,7 +27,7 @@ impl PasswordHashTimes {
     // If only `target_time` is given, it will use default values for `m_cost` and `p_cost`.
     //
     // `target_time`: The time in ms it should take approximately to compute an argon2id hash
-    pub async fn compute(req_data: PasswordHashTimesRequest) -> Result<Self, ErrorResponse> {
+    pub async fn compute(req_data: PasswordHashTimesRequest) -> Result<Self, Error> {
         let target = req_data.target_time;
         let m_cost = req_data.m_cost.unwrap_or(ARGON2ID_M_COST_MIN);
         let p_cost = req_data.p_cost.unwrap_or(num_cpus::get() as u32);
@@ -78,10 +78,7 @@ impl PasswordHashTimes {
     }
 
     // Generates a new Argon2id hash from the given cleartext password and returns the hash.
-    pub async fn new_password_hash(
-        plain: &str,
-        params: &argon2::Params,
-    ) -> Result<String, ErrorResponse> {
+    pub async fn new_password_hash(plain: &str, params: &argon2::Params) -> Result<String, Error> {
         let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params.to_owned());
         let plain_pwd = plain.to_owned();
 
@@ -93,7 +90,7 @@ impl PasswordHashTimes {
                 .to_string()
         })
         .await
-        .map_err(ErrorResponse::from)?;
+        .map_err(Error::from)?;
 
         Ok(hash)
     }
@@ -122,7 +119,7 @@ pub struct PasswordPolicy {
 
 // CRUD
 impl PasswordPolicy {
-    pub async fn find() -> Result<Self, ErrorResponse> {
+    pub async fn find() -> Result<Self, Error> {
         let client = DB::hql();
         if let Some(slf) = client.get(Cache::App, IDX_PASSWORD_RULES).await? {
             return Ok(slf);
@@ -143,7 +140,7 @@ impl PasswordPolicy {
         Ok(policy)
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let data = serialize(&self)?;
 
         let sql = sql!("UPDATE config SET data = $1 WHERE id = 'password_policy'");
@@ -197,7 +194,7 @@ pub struct RecentPasswordsEntity {
 }
 
 impl RecentPasswordsEntity {
-    pub async fn create(user_id: &str, passwords: String) -> Result<(), ErrorResponse> {
+    pub async fn create(user_id: &str, passwords: String) -> Result<(), Error> {
         let sql = sql!("INSERT INTO recent_passwords (user_id, passwords) VALUES ($1, $2)");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id, passwords)).await?;
@@ -208,7 +205,7 @@ impl RecentPasswordsEntity {
         Ok(())
     }
 
-    pub async fn find(user_id: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find(user_id: &str) -> Result<Self, Error> {
         let sql = sql_map!(
             RecentPasswordsEntity,
             "SELECT * FROM recent_passwords WHERE user_id = $1"
@@ -221,7 +218,7 @@ impl RecentPasswordsEntity {
         Ok(res)
     }
 
-    pub async fn save(self) -> Result<(), ErrorResponse> {
+    pub async fn save(self) -> Result<(), Error> {
         let sql = sql!("UPDATE recent_passwords SET passwords = $1 WHERE user_id = $2");
         if is_hiqlite() {
             DB::hql()

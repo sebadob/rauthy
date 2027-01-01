@@ -3,7 +3,7 @@ use crate::entity::browser_id::BrowserId;
 use crate::entity::sessions::Session;
 use jiff::Timestamp;
 use rauthy_common::utils::get_rand;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::ops::Add;
 
@@ -25,7 +25,7 @@ impl ResidentKeyToken {
         format!("rk_tok_{code}")
     }
 
-    pub async fn new(session_id: String, browser_id: BrowserId) -> Result<Self, ErrorResponse> {
+    pub async fn new(session_id: String, browser_id: BrowserId) -> Result<Self, Error> {
         let slf = Self {
             code: get_rand(Self::LEN),
             exp: Timestamp::now()
@@ -51,50 +51,34 @@ impl ResidentKeyToken {
         code: &str,
         session: &Session,
         browser_id: &BrowserId,
-    ) -> Result<String, ErrorResponse> {
+    ) -> Result<String, Error> {
         if code.len() != Self::LEN {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid Resident Key Token",
-            ));
+            return Err(Error::bad_request("Invalid Resident Key Token"));
         }
 
         let Some(slf) = DB::hql()
             .get_remove::<_, _, Self>(Cache::Webauthn, Self::cache_idx(code))
             .await?
         else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "Resident Key Token not found",
-            ));
+            return Err(Error::not_found("Resident Key Token not found"));
         };
 
         if slf.exp < Timestamp::now().as_second() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Resident Key has expired",
-            ));
+            return Err(Error::forbidden("Resident Key has expired"));
         }
         if slf.session_id != session.id {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Resident Key session ID mismatch",
-            ));
+            return Err(Error::forbidden("Resident Key session ID mismatch"));
         }
         // A user can only have a resident key token if the session is authenticated and
         // MFA already. This is set during `auth_finish_discover()` in the step before.
         if !session.is_mfa_completed() || session.user_id.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
+            return Err(Error::unauthorized(
                 "Invalid Session / Resident Key token combination",
             ));
         }
 
         if slf.browser_id != browser_id.as_str().unwrap_or_default() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Resident Key browser ID mismatch",
-            ));
+            return Err(Error::forbidden("Resident Key browser ID mismatch"));
         }
 
         Ok(session.user_id.clone().unwrap())

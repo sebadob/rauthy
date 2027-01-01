@@ -2,11 +2,11 @@ use crate::sleep_schedule_next;
 use rauthy_data::database::DB;
 use rauthy_data::entity::pam::authorized_keys::AuthorizedKey;
 use rauthy_data::rauthy_config::{RauthyConfig, parse_cron};
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tracing::{debug, error};
 
 pub async fn cleanup_authorized_keys() {
-    async fn exec() -> Result<(), ErrorResponse> {
+    async fn exec() -> Result<(), Error> {
         AuthorizedKey::cleanup_blacklist().await?;
 
         let expired = AuthorizedKey::find_expired(30).await?;

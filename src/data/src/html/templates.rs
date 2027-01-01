@@ -8,7 +8,7 @@ use askama::Template;
 use rauthy_api_types::generic::PasswordPolicyResponse;
 use rauthy_common::constants::{HEADER_HTML, VARY_LOCALE};
 use rauthy_common::language::Language;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use rauthy_i18n::{I18nAdmin, I18nCommon};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -185,7 +185,7 @@ impl HtmlTemplate {
     /// The registration page renders password fields only with
     /// `user_registration.danger_reg_acc_init_immediate`, and then it needs the `[passwords]`
     /// policy, because the policy endpoint requires an authenticated session.
-    pub async fn reg_acc_init_immediate() -> Result<Self, ErrorResponse> {
+    pub async fn reg_acc_init_immediate() -> Result<Self, Error> {
         let enabled = RauthyConfig::get()
             .vars
             .user_registration

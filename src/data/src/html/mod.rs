@@ -18,7 +18,7 @@ use rauthy_api_types::generic::LogoTheme;
 use rauthy_common::compression::{compress_br, compress_br_dyn, compress_gzip, compress_gzip_dyn};
 use rauthy_common::constants::{HEADER_HTML, VARY_LOCALE_ENCODING};
 use rauthy_common::language::Language;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::Deserialize;
 use templates::AdminDocsHtml;
 use tracing::debug;
@@ -110,7 +110,7 @@ impl HtmlCached {
         req: HttpRequest,
         theme_ts: i64,
         with_cache: bool,
-    ) -> Result<HttpResponse, ErrorResponse> {
+    ) -> Result<HttpResponse, Error> {
         // TODO refactor the `AcceptEncoding` from `api` into `common` and re-use it here.
         let encoding = if let Some(enc) = req.headers().get(ACCEPT_ENCODING) {
             let accept = enc.to_str().unwrap_or("none");

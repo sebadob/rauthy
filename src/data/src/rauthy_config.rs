@@ -23,13 +23,13 @@ use rauthy_common::logging::LogLevelAccess;
 use rauthy_common::regex::{RE_LINUX_USERNAME, RE_PREFERRED_USERNAME, RE_RESOURCE};
 use rauthy_common::time_zones::find_time_zone;
 use rauthy_common::utils::{base64_encode, get_rand};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use regex::Regex;
 use serde::Serialize;
 use spow::pow::Pow;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet, btree_map};
-use std::error::Error;
+use std::error::Error as StdError;
 use std::fmt::{Display, Formatter};
 use std::ops::{Add, Sub};
 use std::path::PathBuf;
@@ -109,7 +109,7 @@ impl RauthyConfig {
         tx_email: mpsc::Sender<(EMail, EMailCallback)>,
         tx_events: flume::Sender<Event>,
         tx_events_router: flume::Sender<EventRouterMsg>,
-    ) -> Result<(Self, hiqlite::NodeConfig), Box<dyn Error>> {
+    ) -> Result<(Self, hiqlite::NodeConfig), Box<dyn StdError>> {
         let (vars, node_config) = Box::pin(Vars::load(&path_config, path_secrets)).await;
         vars.validate();
         if let Err(err) = node_config.is_valid() {
@@ -6266,16 +6266,13 @@ pub struct VarsUserRegistration {
 }
 
 impl VarsUserRegistration {
-    pub fn validate_email_domain(&self, email: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_email_domain(&self, email: &str) -> Result<(), Error> {
         if self.domain_restriction.is_empty() && self.domain_blacklist.is_empty() {
             return Ok(());
         }
 
         let Some((_, domain)) = email.rsplit_once('@') else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid E-Mail address",
-            ));
+            return Err(Error::bad_request("Invalid E-Mail address"));
         };
 
         if !self.domain_restriction.is_empty() {
@@ -6292,40 +6289,32 @@ impl VarsUserRegistration {
                     .map(|d| format!("@{d}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("Domains are restricted to '{restricted}'"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "Domains are restricted to '{restricted}'"
+                )));
             }
         } else if self
             .domain_blacklist
             .iter()
             .any(|blacklisted| domain.eq_ignore_ascii_case(blacklisted))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Domain is blacklisted",
-            ));
+            return Err(Error::bad_request("Domain is blacklisted"));
         }
 
         Ok(())
     }
 
-    pub fn validate_email_name(&self, email: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_email_name(&self, email: &str) -> Result<(), Error> {
         if !self.reject_plus_subaddressing && self.reserved_names.is_empty() {
             return Ok(());
         }
 
         let Some((local, _)) = email.split_once('@') else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid E-Mail address",
-            ));
+            return Err(Error::bad_request("Invalid E-Mail address"));
         };
 
         if self.reject_plus_subaddressing && local.contains('+') {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Subaddressed E-Mail addresses are not allowed",
             ));
         }
@@ -6333,10 +6322,9 @@ impl VarsUserRegistration {
         let local = local.to_lowercase();
         for reserved in &self.reserved_names {
             if local == *reserved {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::NotAccepted,
-                    format!("The E-Mail address '{local}' is reserved"),
-                ));
+                return Err(Error::not_accepted(format!(
+                    "The E-Mail address '{local}' is reserved"
+                )));
             }
         }
 
