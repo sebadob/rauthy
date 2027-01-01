@@ -6,6 +6,7 @@ use crate::entity::jwk::JwkKeyPairAlg;
 use crate::events::event::{Event, EventLevel};
 use crate::events::listener::EventRouterMsg;
 use crate::fido_mds::masks::{AttachmentHintMask, KeyProtectionMask, MdsCertLevel};
+use crate::ipgeo::country_code_from_alpha_2;
 use crate::migration::bootstrap::generated_secrets;
 use crate::secrets::RauthySecrets;
 use crate::vault_config::VaultConfig;
@@ -411,6 +412,8 @@ impl Default for Vars {
                 redirect_root_to_account: false,
                 admin: VarsAccessAdmin {
                     cidr_allowlist: CidrLookup::default(),
+                    country_allowlist: ahash::HashSet::default(),
+                    country_block_unknown: false,
                 },
             },
             clients_dashboard: VarsClientsDashboard {
@@ -645,7 +648,7 @@ impl Default for Vars {
                 block_is_whitelist: None,
                 block_unknown: false,
                 country_header: None,
-                country_list: Vec::default(),
+                country_list: ahash::HashSet::default(),
                 maxmind_account_id: None,
                 maxmind_license_key: None,
                 maxmind_db_dir: "data".into(),
@@ -2017,6 +2020,23 @@ impl Vars {
                     panic!("Cannot parse access.admin.cidr_allowlist entry '{range}': {err}")
                 })
             }));
+        }
+        if let Some(codes) = t_str_vec(
+            &mut admin,
+            "access.admin",
+            "country_allowlist",
+            "ADMIN_COUNTRY_ALLOWLIST",
+        ) {
+            self.access.admin.country_allowlist =
+                parse_country_code_set(&codes, "access.admin.country_allowlist");
+        }
+        if let Some(v) = t_bool(
+            &mut admin,
+            "access.admin",
+            "country_block_unknown",
+            "ADMIN_COUNTRY_BLOCK_UNKNOWN",
+        ) {
+            self.access.admin.country_block_unknown = v;
         }
         check_table_empty(&admin, "access.admin");
 
@@ -3543,7 +3563,7 @@ impl Vars {
             }
 
             if let Some(v) = t_str_vec(&mut table, "geolocation", "country_list", "") {
-                self.geo.country_list = v;
+                self.geo.country_list = parse_country_code_set(&v, "geolocation.country_list");
             }
         }
 
@@ -5488,9 +5508,22 @@ pub struct VarsAccess {
     pub admin: VarsAccessAdmin,
 }
 
+fn parse_country_code_set(values: &[String], parent: &str) -> ahash::HashSet<[u8; 2]> {
+    values
+        .iter()
+        .map(|value| {
+            country_code_from_alpha_2(value).unwrap_or_else(|| {
+                panic!("Cannot parse {parent} entry '{value}': expected two ASCII letters")
+            })
+        })
+        .collect()
+}
+
 #[derive(Debug)]
 pub struct VarsAccessAdmin {
     pub cidr_allowlist: CidrLookup,
+    pub country_allowlist: ahash::HashSet<[u8; 2]>,
+    pub country_block_unknown: bool,
 }
 
 #[derive(Debug)]
@@ -5974,7 +6007,7 @@ pub struct ConfigVarsGeo {
     pub block_is_whitelist: Option<bool>,
     pub block_unknown: bool,
     pub country_header: Option<String>,
-    pub country_list: Vec<String>,
+    pub country_list: ahash::HashSet<[u8; 2]>,
     pub maxmind_account_id: Option<String>,
     pub maxmind_license_key: Option<String>,
     pub maxmind_db_dir: Cow<'static, str>,
@@ -6914,6 +6947,35 @@ mod tests {
                 .cidr_allowlist
                 .contains("192.168.2.1".parse().unwrap())
         );
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn access_admin_country_allowlist() {
+        let mut vars = Vars::default();
+        let mut table: toml::Table = toml::from_str(
+            "[access.admin]\ncountry_allowlist = ['de', 'FR']\ncountry_block_unknown = true",
+        )
+        .unwrap();
+        vars.parse_access(&mut table);
+
+        assert!(vars.access.admin.country_allowlist.contains(b"DE"));
+        assert!(vars.access.admin.country_allowlist.contains(b"FR"));
+        assert!(!vars.access.admin.country_allowlist.contains(b"US"));
+        assert!(vars.access.admin.country_block_unknown);
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn geo_country_list_uses_uppercase_hash_set() {
+        let mut vars = Vars::default();
+        let mut table: toml::Table =
+            toml::from_str("[geolocation]\ncountry_list_type = 'whitelist'\ncountry_list = ['de']")
+                .unwrap();
+        vars.parse_geo(&mut table, &mut RauthySecrets::default());
+
+        assert!(vars.geo.country_list.contains(b"DE"));
+        assert!(!vars.geo.country_list.contains(b"US"));
         assert!(table.is_empty());
     }
 

@@ -361,6 +361,19 @@ admin_button_hide = false
 # overwritten by: ADMIN_CIDR_ALLOWLIST - single String, \n separated values
 cidr_allowlist = []
 
+# Alpha-2 country codes allowed to access the Admin API. If empty, no country restriction is applied.
+# Codes are normalized to uppercase.
+#
+# default: []
+# overwritten by: ADMIN_COUNTRY_ALLOWLIST - single String, \n separated values
+country_allowlist = []
+
+# If true, admin and API-key access is denied for unknown geolocation when country_allowlist is non-empty.
+#
+# default: false
+# overwritten by: ADMIN_COUNTRY_BLOCK_UNKNOWN
+country_block_unknown = false
+
 [clients_dashboard]
 # Set to `true` to disable the client dashboard and its data endpoint.
 # The dedicated page at `/auth/v1/dashboard` and the data endpoint return 404.

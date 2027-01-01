@@ -515,7 +515,7 @@ fn lookup(rdr: &maxminddb::Reader<Vec<u8>>, ip: IpAddr) -> Result<Option<LookupR
         };
 
         return Ok(Some(LookupResponse {
-            alpha_2_code: alpha_2_code.to_string(),
+            alpha_2_code: alpha_2_code.to_uppercase(),
             country: city.country.names.english.unwrap_or_default().to_string(),
             city: city.city.names.english.map(String::from),
         }));

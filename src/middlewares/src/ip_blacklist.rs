@@ -81,10 +81,7 @@ where
                 //  - measure time taken for the lookup vs memory overhead
                 //  - maybe caching a looked up IP is the better approach with less overhead
                 if let Some(alpha_2) = geo.alpha_2() {
-                    let listed = config
-                        .country_list
-                        .iter()
-                        .any(|code| code.as_bytes() == alpha_2.as_slice());
+                    let listed = config.country_list.contains(alpha_2);
                     if is_whitelist && !listed {
                         info!(
                             "Denying access from non-whitelisted country '{}'",

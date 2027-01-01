@@ -27,6 +27,16 @@ impl Display for LookupResponse {
     }
 }
 
+#[must_use]
+pub fn country_code_from_alpha_2(value: &str) -> Option<[u8; 2]> {
+    let bytes = value.as_bytes();
+    if bytes.len() == 2 && bytes.iter().all(u8::is_ascii_alphabetic) {
+        Some([bytes[0].to_ascii_uppercase(), bytes[1].to_ascii_uppercase()])
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Geolocation {
     alpha_2: Option<[u8; 2]>,
@@ -35,13 +45,8 @@ pub struct Geolocation {
 impl Geolocation {
     #[must_use]
     pub fn from_alpha_2(value: &str) -> Self {
-        let bytes = value.as_bytes();
-        if bytes.len() == 2 && bytes.iter().all(u8::is_ascii_alphabetic) {
-            Self {
-                alpha_2: Some([bytes[0], bytes[1]]),
-            }
-        } else {
-            Self::default()
+        Self {
+            alpha_2: country_code_from_alpha_2(value),
         }
     }
 
@@ -89,7 +94,10 @@ pub fn get_location(req: &HttpRequest, ip: IpAddr) -> Result<Option<String>, Err
     // TODO maybe check upfront if it's a private IP and skip the lookup?
 
     if let Some(loc) = location_from_header(req.headers()) {
-        return Ok(Some(loc));
+        return Ok(Some(match country_code_from_alpha_2(&loc) {
+            Some(code) => String::from_utf8(code.to_vec()).expect("validated ASCII country code"),
+            None => loc,
+        }));
     }
 
     if maxmind::is_configured() {
@@ -101,14 +109,14 @@ pub fn get_location(req: &HttpRequest, ip: IpAddr) -> Result<Option<String>, Err
     Ok(data.map(|d| d.to_string()))
 }
 
-/// Returns only the Alpha2-ISO code for the country, or the raw value from the configured
-/// `country_header`.
+/// Returns only the Alpha2-ISO code for the country, normalized to uppercase.
 #[inline]
 pub fn get_location_alpha2(headers: &HeaderMap, ip: IpAddr) -> Result<Option<String>, Error> {
     // TODO maybe check upfront if it's a private IP and skip the lookup?
 
     if let Some(loc) = location_from_header(headers) {
-        return Ok(Some(loc));
+        return Ok(country_code_from_alpha_2(&loc)
+            .map(|code| String::from_utf8(code.to_vec()).expect("validated ASCII country code")));
     }
 
     if maxmind::is_configured() {
@@ -165,7 +173,7 @@ mod tests {
 
     #[test]
     fn geolocation_alpha2_is_validated() {
-        let geo = Geolocation::from_alpha_2("DE");
+        let geo = Geolocation::from_alpha_2("de");
         assert_eq!(geo.alpha_2().copied(), Some(*b"DE"));
         assert_eq!(geo.to_string(), "DE");
 

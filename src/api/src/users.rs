@@ -3213,6 +3213,7 @@ mod tests {
             api_key: None,
             roles: roles.iter().map(ToString::to_string).collect(),
             real_ip: None,
+            geolocation: rauthy_data::ipgeo::Geolocation::default(),
         }
     }
 

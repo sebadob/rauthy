@@ -71,6 +71,8 @@ of an suspicious request flag by accident.
 # default: []
 # overwritten by: ADMIN_CIDR_ALLOWLIST - single String, \n separated values
 cidr_allowlist = ['192.168.0.0/24']
+country_allowlist = ['DE', 'FR']
+country_block_unknown = false
 
 [suspicious_requests]
 # CIDR ranges exempt from suspicious request checks and preemptive blacklisting.

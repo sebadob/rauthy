@@ -8,6 +8,7 @@ use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::api_keys::{ApiKey, ApiKeyEntity};
 use rauthy_data::entity::principal::Principal;
 use rauthy_data::entity::sessions::Session;
+use rauthy_data::ipgeo::{self, Geolocation};
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::Error;
 use std::future::{Ready, ready};
@@ -66,11 +67,22 @@ where
                 Some(real_ip) => Some(real_ip.0),
                 None => real_ip_from_req(&req).ok(),
             };
+            let geolocation = match req.extensions().get::<Geolocation>() {
+                Some(geo) => *geo,
+                None => match real_ip {
+                    Some(ip) => {
+                        let code = ipgeo::get_location_alpha2(req.headers(), ip).ok().flatten();
+                        Geolocation::from_alpha_2(code.as_deref().unwrap_or_default())
+                    }
+                    None => Geolocation::default(),
+                },
+            };
             let mut principal = Principal {
                 session: None,
                 api_key: get_api_key_from_headers(&req).await?,
                 roles: vec![],
                 real_ip,
+                geolocation,
             };
 
             if let Some(s) = get_session_from_cookie(&req, real_ip).await? {

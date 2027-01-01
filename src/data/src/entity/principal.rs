@@ -1,5 +1,6 @@
 use crate::entity::api_keys::{AccessGroup, AccessRights, ApiKey};
 use crate::entity::sessions::{Session, SessionState};
+use crate::ipgeo::Geolocation;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::{HttpRequest, web};
 use rauthy_common::constants::{RAUTHY_ADMIN_GROUP_PREFIX, RAUTHY_ADMIN_ROLE};
@@ -15,6 +16,7 @@ pub struct Principal {
     pub api_key: Option<ApiKey>,
     pub roles: Vec<String>,
     pub real_ip: Option<IpAddr>,
+    pub geolocation: Geolocation,
 }
 
 /// Outcome of classifying whether a delegated group admin may manage a given target user.
@@ -176,7 +178,7 @@ impl Principal {
             ));
         }
 
-        self.validate_admin_cidr()
+        self.validate_admin_cidr_geo()
     }
 
     /// Cheap authorization gate for endpoints a full admin or a delegated group admin may
@@ -472,7 +474,7 @@ impl Principal {
     ) -> Result<(), Error> {
         if let Some(api_key) = &self.api_key {
             match api_key.validate_access(&access_group, &access_rights) {
-                Ok(()) => self.validate_admin_cidr(),
+                Ok(()) => self.validate_admin_cidr_geo(),
                 Err(_) => Err(Error::forbidden(format!(
                     "Bad permissions for given ApiKey. Needed: {access_group:?} / \
                         {access_rights:?}"
@@ -494,7 +496,7 @@ impl Principal {
             return Ok(());
         }
         if self.is_admin() {
-            self.validate_admin_cidr()
+            self.validate_admin_cidr_geo()
         } else {
             Err(Error::forbidden("You are not allowed to modify this user"))
         }
@@ -515,28 +517,38 @@ impl Principal {
             ));
         }
 
-        self.validate_admin_cidr()
+        self.validate_admin_cidr_geo()
     }
 
     #[inline(always)]
-    fn validate_admin_cidr(&self) -> Result<(), Error> {
-        let allowlist = &RauthyConfig::get().vars.access.admin.cidr_allowlist;
-        if allowlist.is_empty() {
-            return Ok(());
+    fn validate_admin_cidr_geo(&self) -> Result<(), Error> {
+        let admin = &RauthyConfig::get().vars.access.admin;
+        if !admin.cidr_allowlist.is_empty() {
+            let Some(real_ip) = self.real_ip else {
+                return Err(Error::forbidden(
+                    "Admin access requires a valid peer IP address",
+                ));
+            };
+            if !admin.cidr_allowlist.contains(real_ip) {
+                return Err(Error::forbidden(
+                    "Admin access is not allowed from this IP address",
+                ));
+            }
         }
 
-        let Some(real_ip) = self.real_ip else {
-            return Err(Error::forbidden(
-                "Admin access requires a valid peer IP address",
-            ));
-        };
-        if allowlist.contains(real_ip) {
-            Ok(())
-        } else {
-            Err(Error::forbidden(
-                "Admin access is not allowed from this IP address",
-            ))
+        if !admin.country_allowlist.is_empty() {
+            if let Some(code) = self.geolocation.alpha_2() {
+                if !admin.country_allowlist.contains(code) {
+                    return Err(Error::forbidden(
+                        "Admin access is not allowed from this country",
+                    ));
+                }
+            } else if admin.country_block_unknown {
+                return Err(Error::forbidden("Admin access requires a known country"));
+            }
         }
+
+        Ok(())
     }
 
     /// Validates an ApiKey OR a valid admin session.
@@ -574,7 +586,7 @@ impl Principal {
             return Ok(());
         }
         if self.is_admin() {
-            self.validate_admin_cidr()
+            self.validate_admin_cidr_geo()
         } else {
             Err(Error::forbidden("Access is forbidden with this user"))
         }
