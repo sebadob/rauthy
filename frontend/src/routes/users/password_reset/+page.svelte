@@ -1,9 +1,10 @@
 <script lang="ts">
     import Button from '#lib/button/Button.svelte';
-    import { TPL_CLIENT_LOGO_UPDATED } from '#utils/constants.ts';
+    import { TPL_CLIENT_LOGO_UPDATED, TPL_CLIENT_LOGO_UPDATED_DARK } from '#utils/constants.ts';
     import Input from '#lib/form/Input.svelte';
     import PublicPage from '#lib/PublicPage.svelte';
     import { useI18n } from '#state/i18n.svelte.js';
+    import { useTheme } from '#state/theme.svelte.ts';
     import Template from '#lib/Template.svelte';
     import { useParam } from '#state/param.svelte.js';
     import Form from '#lib/form/Form.svelte';
@@ -13,10 +14,15 @@
     import { fetchPost } from '#api/fetch.ts';
 
     let t = useI18n();
+    let theme = useTheme();
 
     let email_hint = useParam('email_hint');
 
     let clientLogoUpdated = $state(-1);
+    let clientLogoUpdatedDark = $state(-1);
+    let hasLogo = $derived(
+        clientLogoUpdated >= 0 || (theme.isDark() && clientLogoUpdatedDark >= 0),
+    );
     let isLoading = $state(false);
     let err = $state('');
     let success = $state(false);
@@ -53,13 +59,15 @@
 </svelte:head>
 
 <Template id={TPL_CLIENT_LOGO_UPDATED} bind:value={clientLogoUpdated} />
+<Template id={TPL_CLIENT_LOGO_UPDATED_DARK} bind:value={clientLogoUpdatedDark} />
 
 <PublicPage>
     <div class="public-card">
         <div class="brand">
             <ClientLogo
-                clientId={clientLogoUpdated >= 0 ? 'rauthy' : undefined}
+                clientId={hasLogo ? 'rauthy' : undefined}
                 updated={clientLogoUpdated >= 0 ? clientLogoUpdated : undefined}
+                updatedDark={clientLogoUpdatedDark >= 0 ? clientLogoUpdatedDark : undefined}
             />
         </div>
 

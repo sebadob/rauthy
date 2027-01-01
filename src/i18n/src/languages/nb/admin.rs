@@ -52,6 +52,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 preview: "Forhåndsvisning",
                 assets: "Logo og favicon",
                 logo: "Logo",
+                logo_dark_desc: "Valgfritt. Uten den brukes den vanlige logoen også for det mørke temaet.",
                 advanced: "Avansert CSS",
                 reset_theme: "Tilbakestill tema",
                 reset_theme_confirm: "Gjenopprette standardfargene og hjørneradiusen?",

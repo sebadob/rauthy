@@ -20,7 +20,7 @@ use rauthy_data::entity::clients::{Client, DashboardClient, validate_dyn_client_
 use rauthy_data::entity::clients_dyn::ClientDyn;
 use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::failed_backchannel_logout::FailedBackchannelLogout;
-use rauthy_data::entity::logos::{Logo, LogoRes, LogoType};
+use rauthy_data::entity::logos::{Logo, LogoType};
 use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
@@ -395,10 +395,10 @@ pub async fn get_client_logo(
 ) -> Result<HttpResponse, ErrorResponse> {
     let id = id.into_inner();
 
-    let logo = if let Ok(logo) = Logo::find_cached(&id, &LogoType::Client).await {
+    let logo = if let Ok(logo) = Logo::find_cached(&id, &LogoType::Client, params.theme).await {
         logo
     } else if id != "rauthy"
-        && let Ok(logo) = Logo::find_cached("rauthy", &LogoType::Client).await
+        && let Ok(logo) = Logo::find_cached("rauthy", &LogoType::Client, params.theme).await
     {
         // use the rauthy logo as fallback
         logo
@@ -463,6 +463,7 @@ async fn extract_multipart_data(
     put,
     path = "/clients/{id}/logo",
     tag = "clients",
+    params(LogoParams),
     responses(
         (status = 200, description = "Ok"),
         (status = 400, description = "BadRequest", body = ErrorResponse),
@@ -473,6 +474,7 @@ async fn extract_multipart_data(
 #[put("/clients/{id}/logo")]
 pub async fn put_client_logo(
     id: web::Path<String>,
+    params: Query<LogoParams>,
     req: HttpRequest,
     principal: ReqPrincipal,
     payload: actix_multipart::Multipart,
@@ -481,7 +483,14 @@ pub async fn put_client_logo(
     content_len_limit(&req, 10)?;
 
     let (data, content_type) = extract_multipart_data(payload).await?;
-    Logo::upsert(id.into_inner(), data, content_type, LogoType::Client).await?;
+    Logo::upsert(
+        id.into_inner(),
+        data,
+        content_type,
+        LogoType::Client,
+        params.theme,
+    )
+    .await?;
 
     Ok(HttpResponse::Ok()
         .insert_header(("Clear-Site-Data", "cache"))
@@ -496,6 +505,7 @@ pub async fn put_client_logo(
 delete,
     path = "/clients/{id}/logo",
     tag = "clients",
+    params(LogoParams),
     responses(
         (status = 200, description = "Ok"),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
@@ -505,11 +515,12 @@ delete,
 #[delete("/clients/{id}/logo")]
 pub async fn delete_client_logo(
     id: web::Path<String>,
+    params: Query<LogoParams>,
     principal: ReqPrincipal,
 ) -> Result<HttpResponse, ErrorResponse> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Update)?;
 
-    Logo::delete_client_logo(id.as_str()).await?;
+    Logo::delete_client_logo(id.as_str(), params.theme).await?;
 
     Ok(HttpResponse::Ok().finish())
 }
@@ -530,7 +541,7 @@ pub async fn get_client_favicon(
     id: web::Path<String>,
     params: Query<LogoParams>,
 ) -> Result<HttpResponse, ErrorResponse> {
-    match Logo::find(id.as_str(), LogoRes::Favicon, &LogoType::Client).await {
+    match Logo::find_client_favicon(id.as_str()).await {
         Ok(favicon) => Ok(client_image_response(favicon, params.updated)),
         Err(err) if err.error == ErrorResponseType::NotFound => {
             Ok(HttpResponse::NotFound().finish())
@@ -565,14 +576,7 @@ pub async fn put_client_favicon(
     content_len_limit(&req, 10)?;
 
     let (data, content_type) = extract_multipart_data(payload).await?;
-    Logo::upsert_with_res(
-        id.into_inner(),
-        data,
-        content_type,
-        LogoType::Client,
-        LogoRes::Favicon,
-    )
-    .await?;
+    Logo::upsert_client_favicon(id.into_inner(), data, content_type).await?;
 
     Ok(HttpResponse::Ok()
         .insert_header(("Clear-Site-Data", "cache"))
@@ -599,7 +603,7 @@ pub async fn delete_client_favicon(
     principal: ReqPrincipal,
 ) -> Result<HttpResponse, ErrorResponse> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Update)?;
-    Logo::delete_res(id.as_str(), &LogoType::Client, LogoRes::Favicon).await?;
+    Logo::delete_client_favicon(id.as_str()).await?;
 
     Ok(HttpResponse::Ok().finish())
 }

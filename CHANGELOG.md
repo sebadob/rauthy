@@ -155,6 +155,18 @@ Rauthy validates all formats now and does not start with an invalid one.
 
 ### Changes
 
+#### Logos for the Dark Theme
+
+You can upload an additional logo for the dark theme, for clients as well as for upstream auth
+providers. It is optional: without it, the normal logo is used for both themes, which means that
+nothing changes for existing logos.
+
+On the API, `GET`, `PUT` and `DELETE` for `/clients/{id}/logo` and `/providers/{id}/img` accept the
+new query parameter `theme=light|dark`. The default is `light`, and a `GET` for a missing `dark`
+logo returns the `light` one.
+
+[#2171](https://github.com/sebadob/rauthy/pull/2171)
+
 #### TOTP
 
 Time-based one-time passwords (RFC 6238) with an authenticator app are now supported as a 2nd

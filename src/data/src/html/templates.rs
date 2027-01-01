@@ -73,6 +73,7 @@ pub enum HtmlTemplate {
     ClientUrl(String),
     ClientFaviconUpdated(Option<i64>),
     ClientLogoUpdated(Option<i64>),
+    ClientLogoUpdatedDark(Option<i64>),
     ConsentContent(LoginConsentContent),
     CsrfToken(String),
     DashboardEnabled(bool),
@@ -107,6 +108,7 @@ impl HtmlTemplate {
             Self::ClientUrl(_) => "tpl_client_url",
             Self::ClientFaviconUpdated(_) => "tpl_client_favicon_updated",
             Self::ClientLogoUpdated(_) => "tpl_client_logo_updated",
+            Self::ClientLogoUpdatedDark(_) => "tpl_client_logo_updated_dark",
             Self::ConsentContent(_) => "tpl_consent_content",
             Self::CsrfToken(_) => "tpl_csrf_token",
             Self::DashboardEnabled(_) => "tpl_dashboard_enabled",
@@ -149,7 +151,9 @@ impl HtmlTemplate {
             | Self::EmailOld(i)
             | Self::EmailNew(i) => i.clone(),
             Self::ClientFaviconUpdated(i) => i.map_or_default(|i| i.to_string()),
-            Self::ClientLogoUpdated(i) => i.map_or_default(|i| i.to_string()),
+            Self::ClientLogoUpdated(i) | Self::ClientLogoUpdatedDark(i) => {
+                i.map_or_default(|i| i.to_string())
+            }
             Self::ConsentContent(i) => i.to_json_escaped(),
             Self::ErrorDetails(i) | Self::ErrorText(i) => i.to_string(),
             Self::DeviceUserCodeLength(i) | Self::OtpLength(i) => i.to_string(),
@@ -1454,7 +1458,7 @@ pub struct UserPasswordResetHtml<'a> {
 
 impl UserPasswordResetHtml<'_> {
     #[must_use]
-    pub fn build(lang: &Language, theme_ts: i64, logo_updated: Option<i64>) -> String {
+    pub fn build(lang: &Language, theme_ts: i64, templates: &[HtmlTemplate]) -> String {
         UserPasswordResetHtml {
             lang: lang.html_lang(),
             i18n_lang: i18n_code(*lang),
@@ -1462,7 +1466,7 @@ impl UserPasswordResetHtml<'_> {
             i18n_admin_link: String::new(),
             client_id: "rauthy",
             theme_ts,
-            templates: &[HtmlTemplate::ClientLogoUpdated(logo_updated)],
+            templates,
         }
         .render()
         .expect("rendering password_reset.html")

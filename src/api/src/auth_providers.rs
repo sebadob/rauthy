@@ -448,7 +448,7 @@ pub async fn get_provider_img(
     params: Query<LogoParams>,
 ) -> Result<HttpResponse, ErrorResponse> {
     let id = id.into_inner();
-    let logo = Logo::find_cached(&id, &LogoType::AuthProvider).await?;
+    let logo = Logo::find_cached(&id, &LogoType::AuthProvider, params.theme).await?;
 
     // we only cache the response if the client properly used the updated param
     // to never run into issues otherwise
@@ -477,6 +477,7 @@ pub async fn get_provider_img(
     put,
     path = "/providers/{id}/img",
     tag = "providers",
+    params(LogoParams),
     responses(
         (status = 400, description = "BadRequest", body = ErrorResponse),
         (status = 404, description = "NotFound", body = ErrorResponse),
@@ -485,6 +486,7 @@ pub async fn get_provider_img(
 #[put("/providers/{id}/img")]
 pub async fn put_provider_img(
     id: web::Path<String>,
+    params: Query<LogoParams>,
     req: HttpRequest,
     principal: ReqPrincipal,
     mut payload: actix_multipart::Multipart,
@@ -532,6 +534,7 @@ pub async fn put_provider_img(
         buf,
         content_type.unwrap(),
         LogoType::AuthProvider,
+        params.theme,
     )
     .await?;
 
@@ -546,6 +549,7 @@ pub async fn put_provider_img(
     delete,
     path = "/providers/{id}/img",
     tag = "providers",
+    params(LogoParams),
     responses(
         (status = 400, description = "BadRequest", body = ErrorResponse),
         (status = 404, description = "NotFound", body = ErrorResponse),
@@ -554,6 +558,7 @@ pub async fn put_provider_img(
 #[delete("/providers/{id}/img")]
 pub async fn delete_provider_img(
     id: web::Path<String>,
+    params: Query<LogoParams>,
     principal: ReqPrincipal,
 ) -> Result<HttpResponse, ErrorResponse> {
     // Clearing the logo only mutates the provider's image, it does not remove the
@@ -562,7 +567,8 @@ pub async fn delete_provider_img(
     principal
         .validate_api_key_or_admin_session(AccessGroup::AuthProviders, AccessRights::Update)?;
 
-    Logo::delete(&id.into_inner(), &LogoType::AuthProvider).await?;
+    Logo::delete(&id.into_inner(), &LogoType::AuthProvider, params.theme).await?;
+    AuthProviderTemplate::update_cache().await?;
     Ok(HttpResponse::Ok().finish())
 }
 

@@ -52,6 +52,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 preview: "预览",
                 assets: "徽标和网站图标",
                 logo: "徽标",
+                logo_dark_desc: "可选。如未设置,深色主题也会使用普通徽标。",
                 advanced: "高级 CSS",
                 reset_theme: "重置主题",
                 reset_theme_confirm: "恢复默认颜色和圆角半径？",

@@ -138,7 +138,7 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
     debug!("Migrating table: auth_provider_logos");
     let before = query_sqlite::<Logo>(
         &conn,
-        "SELECT auth_provider_id AS id, res, content_type, data, updated FROM auth_provider_logos",
+        "SELECT auth_provider_id AS id, res, theme, content_type, data, updated FROM auth_provider_logos",
     )?;
     inserts::auth_provider_logos(before).await?;
 
@@ -204,7 +204,7 @@ pub async fn migrate_from_sqlite(db_from: &str) -> Result<(), ErrorResponse> {
     debug!("Migrating table: client_logos");
     let before = query_sqlite::<Logo>(
         &conn,
-        "SELECT client_id AS id, res, content_type, data, updated FROM client_logos",
+        "SELECT client_id AS id, res, theme, content_type, data, updated FROM client_logos",
     )?;
     inserts::client_logos(before).await?;
 
@@ -715,7 +715,7 @@ pub async fn migrate_from_postgres() -> Result<(), ErrorResponse> {
     debug!("Migrating table: auth_provider_logos");
     let before = DB::pg_query_map_with(
         &cl,
-        "SELECT auth_provider_id AS id, res, content_type, data, updated FROM auth_provider_logos",
+        "SELECT auth_provider_id AS id, res, theme, content_type, data, updated FROM auth_provider_logos",
         &[],
         0,
     )
@@ -796,7 +796,7 @@ pub async fn migrate_from_postgres() -> Result<(), ErrorResponse> {
     debug!("Migrating table: client_logos");
     let before = DB::pg_query_map_with(
         &cl,
-        "SELECT client_id AS id, res, content_type, data, updated FROM client_logos",
+        "SELECT client_id AS id, res, theme, content_type, data, updated FROM client_logos",
         &[],
         0,
     )

@@ -23,6 +23,7 @@ use rauthy_api_types::clients::{
     ClientResponse, DashboardClientResponse, DynamicClientRequest, DynamicClientResponse,
     EphemeralClientRequest, NewClientRequest, ScimClientRequestResponse,
 };
+use rauthy_api_types::generic::LogoTheme;
 use rauthy_api_types::oidc::GrantType;
 use rauthy_common::constants::{
     CACHE_TTL_APP, CACHE_TTL_CLIENT_DASHBOARD, IDX_CLIENT_DASHBOARD, SECRET_LEN_CLIENTS,
@@ -1891,6 +1892,7 @@ pub struct DashboardClient {
     pub client_uri: String,
     pub restrict_group_prefix: Option<String>,
     pub logo_updated: Option<i64>,
+    pub logo_updated_dark: Option<i64>,
 }
 
 impl DashboardClient {
@@ -1911,22 +1913,31 @@ SELECT
     c.name,
     c.client_uri,
     c.restrict_group_prefix,
-    COALESCE(l_small.updated, l_svg.updated) AS logo_updated
+    (
+        SELECT l.updated FROM client_logos AS l
+        WHERE l.client_id = c.id AND l.theme = $1 AND (l.res = $3 OR l.res = $4)
+        LIMIT 1
+    ) AS logo_updated,
+    (
+        SELECT l.updated FROM client_logos AS l
+        WHERE l.client_id = c.id AND l.theme = $2 AND (l.res = $3 OR l.res = $4)
+        LIMIT 1
+    ) AS logo_updated_dark
 FROM clients AS c
-LEFT JOIN client_logos AS l_small
-    ON l_small.client_id = c.id AND l_small.res = $1
-LEFT JOIN client_logos AS l_svg
-    ON l_svg.client_id = c.id AND l_svg.res = $2
 WHERE c.enabled = true
   AND c.client_uri IS NOT NULL
   AND c.id != 'rauthy'"
         );
+        let light = LogoTheme::Light as i32;
+        let dark = LogoTheme::Dark as i32;
         let small = LogoRes::Small.as_str();
         let svg = LogoRes::Svg.as_str();
         let mut clients: Vec<DashboardClient> = if is_hiqlite() {
-            DB::hql().query_map(sql, params!(small, svg)).await?
+            DB::hql()
+                .query_map(sql, params!(light, dark, small, svg))
+                .await?
         } else {
-            DB::pg_query(sql, &[&small, &svg], 2).await?
+            DB::pg_query(sql, &[&light, &dark, &small, &svg], 2).await?
         };
 
         // With an open DCR, any client could inject a URI into the page for every user, which must
@@ -1955,6 +1966,7 @@ impl From<DashboardClient> for DashboardClientResponse {
             name: c.name,
             client_uri: c.client_uri,
             logo_updated: c.logo_updated,
+            logo_updated_dark: c.logo_updated_dark,
         }
     }
 }

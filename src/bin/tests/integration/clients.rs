@@ -667,6 +667,180 @@ async fn test_client_favicon_is_independent_from_logo() -> Result<(), Box<dyn Er
     Ok(())
 }
 
+/// A `dark` logo is optional, independent of the default one, and falls back to it.
+#[tokio::test]
+async fn test_themed_logos() -> Result<(), Box<dyn Error>> {
+    let auth_headers = get_auth_headers().await?;
+    let backend_url = get_backend_url();
+    let http = reqwest::Client::new();
+
+    let client_id = format!("test_{}", new_store_id());
+    create_client(
+        &http,
+        &auth_headers,
+        &NewClientRequest {
+            id: client_id.clone(),
+            secret: None,
+            name: Some("Themed Logo Client".to_string()),
+            confidential: false,
+            redirect_uris: vec!["http://logo.client.io/callback".to_string()],
+            post_logout_redirect_uris: None,
+            consent: None,
+        },
+    )
+    .await?;
+    let authorize_url = format!(
+        "{backend_url}/oidc/authorize?client_id={client_id}\
+         &redirect_uri=http://logo.client.io/callback\
+         &response_type=code&code_challenge=test&code_challenge_method=S256"
+    );
+
+    let issuer = format!("https://{}.example.com", new_store_id().to_lowercase());
+    let res = http
+        .post(format!("{backend_url}/providers/create"))
+        .headers(auth_headers.clone())
+        .json(&json!({
+            "name": "Themed Logo Provider",
+            "typ": "custom",
+            "enabled": true,
+            "issuer": issuer,
+            "authorization_endpoint": format!("{issuer}/authorize"),
+            "token_endpoint": format!("{issuer}/token"),
+            "userinfo_endpoint": format!("{issuer}/userinfo"),
+            "use_pkce": true,
+            "client_secret_basic": false,
+            "client_secret_post": false,
+            "auto_onboarding": false,
+            "auto_link": false,
+            "hide_login": false,
+            "client_id": "rauthy",
+            "scope": "openid",
+        }))
+        .send()
+        .await?;
+    let provider = expect_status_json!(res, 200, Value);
+    let provider_id = provider["id"].as_str().unwrap().to_string();
+
+    // what the login page uses for cache-busting
+    let client_updated = async || -> Result<(i64, Option<i64>), Box<dyn Error>> {
+        let res = http.get(&authorize_url).send().await?;
+        let html = expect_status!(res, 200).text().await?;
+        Ok((
+            template_value(&html, "tpl_client_logo_updated")
+                .parse()
+                .unwrap_or_default(),
+            template_value(&html, "tpl_client_logo_updated_dark")
+                .parse()
+                .ok(),
+        ))
+    };
+    let provider_updated = async || -> Result<(i64, Option<i64>), Box<dyn Error>> {
+        let res = http.get(&authorize_url).send().await?;
+        let html = expect_status!(res, 200).text().await?;
+        let providers: Vec<Value> =
+            serde_json::from_str(template_value(&html, "tpl_auth_providers"))?;
+        let provider = providers
+            .iter()
+            .find(|p| p["id"].as_str() == Some(&provider_id))
+            .expect("the provider in the template");
+        Ok((
+            provider["updated"].as_i64().expect("the light timestamp"),
+            provider["updated_dark"].as_i64(),
+        ))
+    };
+
+    for url in [
+        format!("{backend_url}/clients/{client_id}/logo"),
+        format!("{backend_url}/providers/{provider_id}/img"),
+    ] {
+        let is_client = url.ends_with("/logo");
+        let updated = async || {
+            if is_client {
+                client_updated().await
+            } else {
+                provider_updated().await
+            }
+        };
+        let url_dark = format!("{url}?theme=dark");
+        let get = async |url: &str| -> Result<Vec<u8>, Box<dyn Error>> {
+            let res = http.get(url).send().await?;
+            Ok(expect_status!(res, 200, "{url}").bytes().await?.to_vec())
+        };
+        let upload = async |url: &str, image: &'static [u8]| -> Result<(), Box<dyn Error>> {
+            let res = http
+                .put(url)
+                .headers(auth_headers.clone())
+                .multipart(image_form(image, "logo.png", "image/png"))
+                .send()
+                .await?;
+            expect_status!(res, 200, "{url}");
+            Ok(())
+        };
+        let delete = async |url: &str| -> Result<(), Box<dyn Error>> {
+            let res = http
+                .delete(url)
+                .headers(auth_headers.clone())
+                .send()
+                .await?;
+            expect_status!(res, 200, "{url}");
+            Ok(())
+        };
+
+        upload(&url, LOGO).await?;
+        let light = get(&url).await?;
+        assert_eq!(get(&url_dark).await?, light, "{url}");
+        assert_eq!(get(&format!("{url}?theme=light")).await?, light, "{url}");
+        let (updated_light, updated_dark) = updated().await?;
+        assert!(updated_light > 0, "{url}");
+        assert_eq!(updated_dark, None, "{url}");
+
+        // must be another millisecond for a new timestamp
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        upload(&url_dark, FAVICON).await?;
+        let dark = get(&url_dark).await?;
+        assert_ne!(dark, light, "{url}");
+        assert_eq!(get(&url).await?, light, "{url}");
+        // each theme has its own timestamp
+        let (light_ts, dark_ts) = updated().await?;
+        assert_eq!(light_ts, updated_light, "{url}");
+        assert!(dark_ts.is_some_and(|ts| ts > updated_light), "{url}");
+
+        // replacing or deleting one of them does not touch the other one
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        upload(&url, LOGO).await?;
+        assert_eq!(get(&url_dark).await?, dark, "{url}");
+        let (updated_light, updated_dark) = updated().await?;
+        assert_eq!(updated_dark, dark_ts, "{url}");
+        assert!(Some(updated_light) > updated_dark, "{url}");
+
+        let res = http.delete(&url_dark).send().await?;
+        expect_status!(res, 401);
+        delete(&url_dark).await?;
+        assert_eq!(get(&url_dark).await?, light, "{url}");
+        assert_eq!(updated().await?, (updated_light, None), "{url}");
+
+        upload(&url_dark, FAVICON).await?;
+        delete(&url).await?;
+        assert_eq!(get(&url_dark).await?, dark, "{url}");
+        let (light_ts, dark_ts) = updated().await?;
+        assert_eq!(light_ts, 0, "{url}");
+        assert!(dark_ts.is_some(), "{url}");
+
+        let res = http.get(format!("{url}?theme=blue")).send().await?;
+        expect_status!(res, 400);
+    }
+
+    let res = http
+        .delete(format!("{backend_url}/providers/{provider_id}"))
+        .headers(auth_headers.clone())
+        .send()
+        .await?;
+    expect_status!(res, 200);
+    delete_client(&auth_headers, &client_id).await?;
+
+    Ok(())
+}
+
 /// `POST /clients/{id}/secret` returns the cleartext secret and is idempotent, `PUT` rotates it.
 ///
 /// The rotation happens on a client this test creates and deletes: the seeded `init_client` keeps
