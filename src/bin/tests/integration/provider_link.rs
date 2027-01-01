@@ -118,7 +118,7 @@ async fn test_provider_link_multiple() -> Result<(), Box<dyn Error>> {
     let session = session_headers_with(email, USER_PASSWORD).await;
     let link = first.start_link(session.clone()).await?;
     expect_status!(link.callback(http, &code_first).await?, 204);
-    // `created_at` has a resolution of 1 second, and the oldest link owns the profile data
+    // `created_at` has a resolution of 1 second
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     let link = second.start_link(session.clone()).await?;
     expect_status!(link.callback(http, &code_second).await?, 204);
@@ -141,13 +141,29 @@ async fn test_provider_link_multiple() -> Result<(), Box<dyn Error>> {
         expect_status!(login.callback(http, code).await?, 202);
     }
 
-    // another address at the second provider must not change the one of the account
+    // the address always follows the provider of the last login
     let other_email = format!("link-{}@localhost", new_store_id().to_lowercase());
-    let login = UpstreamLogin::start(http, &second.id).await?;
     let code = upstream_code(&sub_second, &other_email);
+    let login = UpstreamLogin::start(http, &second.id).await?;
     expect_status!(login.callback(http, &code).await?, 202);
+    assert!(first.user(email).await?.is_none());
+    let switched = first.user(&other_email).await?.expect("the user");
+    assert_eq!(switched["id"], linked["id"]);
+    assert_eq!(switched["federations"], linked["federations"]);
+
+    let login = UpstreamLogin::start(http, &first.id).await?;
+    expect_status!(login.callback(http, &code_first).await?, 202);
     assert!(first.user(&other_email).await?.is_none());
     assert!(first.user(email).await?.is_some());
+
+    // but never to the one of another account
+    let other = TestUser::new("Link Other", USER_PASSWORD).await?;
+    let code = upstream_code(&sub_second, &other.user.email);
+    let login = UpstreamLogin::start(http, &second.id).await?;
+    expect_status!(login.callback(http, &code).await?, 400);
+    let unchanged = first.user(email).await?.expect("the user");
+    assert_eq!(unchanged["id"], linked["id"]);
+    other.delete().await?;
 
     expect_status!(second.unlink(session.clone()).await?, 200);
     expect_status!(second.unlink(session.clone()).await?, 404);

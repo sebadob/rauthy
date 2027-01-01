@@ -1,5 +1,5 @@
 use crate::database::{Cache, DB};
-use crate::email::email_change_confirm::send_email_confirm_change;
+use crate::email::email_change_confirm::{EmailChangeSource, send_email_confirm_change};
 use crate::email::email_change_info::send_email_change_info_new;
 use crate::email::password_reset::send_pwd_reset;
 use crate::entity::continuation_token::ContinuationToken;
@@ -2080,8 +2080,10 @@ LIMIT $2"
             Session::invalidate_for_user(&user.id).await?;
 
             // send out confirmation E-Mails to both addresses
-            send_email_confirm_change(&user, &user.email, &user.email, true).await;
-            send_email_confirm_change(&user, old_email, &user.email, true).await;
+            send_email_confirm_change(&user, &user.email, &user.email, EmailChangeSource::Admin)
+                .await;
+            send_email_confirm_change(&user, old_email, &user.email, EmailChangeSource::Admin)
+                .await;
 
             let event_text = format!("Change by admin: {old_email} -> {}", user.email);
             RauthyConfig::get()
@@ -2545,8 +2547,8 @@ impl User {
         Session::invalidate_for_user(&user.id).await?;
 
         // send out confirmation E-Mails to both addresses
-        send_email_confirm_change(&user, &user.email, &user.email, false).await;
-        send_email_confirm_change(&user, &old_email, &user.email, false).await;
+        send_email_confirm_change(&user, &user.email, &user.email, EmailChangeSource::User).await;
+        send_email_confirm_change(&user, &old_email, &user.email, EmailChangeSource::User).await;
 
         let event_text = format!("{old_email} -> {}", user.email);
         let ip = real_ip_from_req(&req).ok();

@@ -799,7 +799,7 @@ pub struct UserResponse {
     pub webauthn_user_id: Option<String>, /* TODO get rid of the webauthn user id ? Not needed
                                            * at all? */
     pub user_values: UserValuesResponse,
-    /// The links to upstream auth providers, oldest first. The first one owns the profile data.
+    /// The links to upstream auth providers, oldest first
     pub federations: Vec<UserFederationResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture_id: Option<String>,

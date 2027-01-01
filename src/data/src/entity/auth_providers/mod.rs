@@ -1,5 +1,6 @@
 use crate::acr::Acr;
 use crate::database::{Cache, DB};
+use crate::email::email_change_confirm::{EmailChangeSource, send_email_confirm_change};
 use crate::entity::atproto;
 use crate::entity::groups::Group;
 use crate::entity::logos::{Logo, LogoType};
@@ -1785,22 +1786,14 @@ impl AuthProviderIdClaims<'_> {
         }
 
         let now = Timestamp::now().as_second();
-        let mut owns_profile = true;
         let user = if let Some(mut user) = user_opt {
             if link_new {
                 UserFederation::new(user.id.clone(), provider.id.clone(), claims_user_id)
                     .insert()
                     .await?;
             }
-            // Only the oldest link owns the profile data. Otherwise, it would change back and forth
-            // with each login, if the providers do not agree.
-            owns_profile = UserFederation::find_for_user(&user.id)
-                .await?
-                .first()
-                .is_some_and(|l| l.auth_provider_id == provider.id);
 
             let old_email = match email {
-                _ if !owns_profile => None,
                 // Apple: only a verified address may replace the stored one
                 Some(email)
                     if !is_apple || user.email == email || self.email_verified == Some(true) =>
@@ -1813,17 +1806,11 @@ impl AuthProviderIdClaims<'_> {
             // check other existing values and possibly update them
             // Apple only sends the name once, a missing part must not erase the stored one
             let given_name = self.given_name();
-            if owns_profile
-                && user.given_name.as_str() != given_name
-                && (!is_apple || self.given_name.is_some())
-            {
+            if user.given_name.as_str() != given_name && (!is_apple || self.given_name.is_some()) {
                 user.given_name = given_name.to_string();
             }
             let family_name = self.family_name();
-            if owns_profile
-                && user.family_name.as_deref() != family_name
-                && (!is_apple || family_name.is_some())
-            {
+            if user.family_name.as_deref() != family_name && (!is_apple || family_name.is_some()) {
                 user.family_name = family_name.map(String::from);
             }
 
@@ -1841,8 +1828,14 @@ impl AuthProviderIdClaims<'_> {
             user.last_failed_login = None;
             user.failed_login_attempts = None;
 
-            match user.save_checked(old_email).await? {
-                SaveOutcome::Saved => {}
+            match user.save_checked(old_email.clone()).await? {
+                SaveOutcome::Saved => {
+                    if let Some(old_email) = old_email {
+                        let source = EmailChangeSource::Provider(&provider.name);
+                        send_email_confirm_change(&user, &user.email, &user.email, source).await;
+                        send_email_confirm_change(&user, &old_email, &user.email, source).await;
+                    }
+                }
                 SaveOutcome::EmailAlreadyInUse => {
                     warn!(
                         user_id = user.id,
@@ -1881,10 +1874,6 @@ impl AuthProviderIdClaims<'_> {
             };
             User::create_federated(new_user, provider.id.clone(), claims_user_id).await?
         };
-
-        if !owns_profile {
-            return Ok((user, acr, new_federated_user));
-        }
 
         // check if we got additional values from the token
         let mut found_values = false;

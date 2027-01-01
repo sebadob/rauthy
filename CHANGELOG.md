@@ -35,8 +35,10 @@ in to the same account. All existing links are migrated automatically.
 
 - The account dashboard shows all links, and new ones can be added even if there is one already.
   The last link can only be removed if there is a password or a passkey.
-- The E-Mail, name and other profile data are only synced from the oldest link. The claim mappings
-  for roles and groups are still applied for each provider.
+- The E-Mail, name, other profile data, and the claim mappings for roles and groups are synced with
+  each login from the provider that was used. The last login wins if the providers do not agree.
+- If a provider login changes the E-Mail of an account, a mail is sent to both the old and the new
+  address. This is also the case for accounts with a single link.
 - Links are still only created by the user from an active session, or via `auto_link` for accounts
   that have no link at all.
 
