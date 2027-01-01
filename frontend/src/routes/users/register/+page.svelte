@@ -82,6 +82,7 @@
 
     let values: NewUserRegistrationRequest = $state({
         email: '',
+        password: '',
         pow: '',
     });
     let valuesActive = $state(1);
@@ -365,33 +366,6 @@
                     bind:value={values.email}
                     required
                 />
-                {#if accInitImmediate && passwordPolicy}
-                    <InputPassword
-                        name="password"
-                        autocomplete="new-password"
-                        label={t.account.passwordNew}
-                        placeholder={t.account.passwordNew}
-                        bind:value={values.password}
-                        maxLength={passwordPolicy.length_max}
-                        bind:reportValidity={reportValidityNew}
-                        showCopy={(values.password ?? '').length >= passwordPolicy.length_min}
-                        required
-                    />
-                    <InputPassword
-                        autocomplete="new-password"
-                        label={t.account.passwordConfirm}
-                        placeholder={t.account.passwordConfirm}
-                        bind:value={passwordConfirm}
-                        maxLength={passwordPolicy.length_max}
-                        bind:reportValidity={reportValidityConfirm}
-                        required
-                    />
-                    <div class="generate">
-                        <Button level={2} onclick={generate}>
-                            {t.passwordReset.generate}
-                        </Button>
-                    </div>
-                {/if}
                 {#if values.preferred_username !== undefined}
                     <Input
                         name="preferred_username"
@@ -504,6 +478,36 @@
                     />
                 {/if}
             </div>
+
+            {#if accInitImmediate && passwordPolicy}
+                <InputPassword
+                    name="password"
+                    autocomplete="new-password"
+                    label={t.account.passwordNew}
+                    placeholder={t.account.passwordNew}
+                    bind:value={values.password}
+                    maxLength={passwordPolicy.length_max}
+                    bind:reportValidity={reportValidityNew}
+                    showCopy={(values.password ?? '').length >= passwordPolicy.length_min}
+                    width="100%"
+                    required
+                />
+                <InputPassword
+                    autocomplete="new-password"
+                    label={t.account.passwordConfirm}
+                    placeholder={t.account.passwordConfirm}
+                    bind:value={passwordConfirm}
+                    maxLength={passwordPolicy.length_max}
+                    bind:reportValidity={reportValidityConfirm}
+                    width="100%"
+                    required
+                />
+                <div class="generate">
+                    <Button level={2} onclick={generate}>
+                        {t.passwordReset.generate}
+                    </Button>
+                </div>
+            {/if}
 
             <div class="submit">
                 <Button type="submit" {isLoading}>{t.register.register}</Button>

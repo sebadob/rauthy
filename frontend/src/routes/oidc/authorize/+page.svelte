@@ -727,7 +727,7 @@
 
 <Template id={TPL_AUTH_PROVIDERS} bind:value={providers} />
 <Template id={TPL_ATPROTO_ID} bind:value={atprotoId} />
-<Template id={TPL_CLIENT_NAME} bind:value={clientName} />
+<Template id={TPL_CLIENT_NAME} {clientId} bind:value={clientName} />
 <Template id={TPL_CLIENT_URL} bind:value={clientUri} />
 <Template id={TPL_CONSENT_CONTENT} bind:value={consent} />
 <Template id={TPL_CLIENT_FAVICON_UPDATED} {clientId} bind:value={clientFaviconUpdated} />

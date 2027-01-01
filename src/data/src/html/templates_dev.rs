@@ -47,6 +47,16 @@ impl HtmlTemplate {
                 let json = AuthProviderTemplate::get_all_json_template().await?;
                 Ok((Self::AuthProviders(json), None))
             }
+            "tpl_client_name" => {
+                let Some(client_id) = client_id else {
+                    return Err(ErrorResponse::new(
+                        ErrorResponseType::NotFound,
+                        "no client_id",
+                    ));
+                };
+                let client = Client::find_maybe_ephemeral(client_id).await?;
+                Ok((Self::ClientName(client.name.unwrap_or_default()), None))
+            }
             "tpl_client_logo_updated" => Ok((
                 Self::ClientLogoUpdated(Some(Timestamp::now().as_millisecond())),
                 None,
@@ -114,7 +124,6 @@ impl HtmlTemplate {
             // the LoginAction requires a complex logic + validation.
             // Simply always return None during local dev.
             "tpl_login_action" => Ok((Self::LoginAction(FrontendAction::None), None)),
-            // "tpl_client_name" => todo!("extract info from referrer?"),
             // "tpl_client_url" => todo!("extract info from referrer?"),
             "tpl_otp_length" => Ok((Self::OtpLength(RauthyConfig::get().vars.otp.length), None)),
             "tpl_passkey_reg_type" => Ok((Self::PasskeyRegType, None)),
