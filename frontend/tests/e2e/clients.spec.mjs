@@ -481,7 +481,18 @@ test.describe('client config', () => {
         await expect(checkbox(page, 'Force MFA')).not.toBeChecked();
 
         await checkbox(page, 'Enabled').uncheck();
+        const strength = page.getByRole('combobox', { name: 'Minimum login strength' });
+        const cert = page.getByRole('combobox', { name: 'Minimum attestation level' });
+        await expect(strength).toHaveCount(0);
         await checkbox(page, 'Force MFA').check();
+        // the weakest MFA is preselected, and only a Passkey can have an attestation level
+        await expect(strength).toHaveText(/^2 - /);
+        await expect(cert).toHaveCount(0);
+        await strength.click();
+        await expect(page.getByRole('button', { name: /^1 - / })).toHaveCount(0);
+        await page.getByRole('button', { name: /^6 - / }).click();
+        await cert.click();
+        await page.getByRole('button', { name: 'FIDO Certified L2', exact: true }).click();
 
         // `password` together with `Force MFA` shows a warning
         await tab(page, 'Login').click();
@@ -500,12 +511,15 @@ test.describe('client config', () => {
 
         let c = await api(page, 'GET', `clients/${id}`);
         expect(c.enabled).toBe(false);
-        expect(c.force_mfa).toBe(true);
+        expect(c.min_acr).toBe(6);
+        expect(c.min_cert_level).toBe(4);
         expect(c.restrict_group_prefix).toBe('e2e:group');
 
         await page.reload();
         await expect(checkbox(page, 'Enabled')).not.toBeChecked();
         await expect(checkbox(page, 'Force MFA')).toBeChecked();
+        await expect(strength).toHaveText(/^6 - /);
+        await expect(cert).toHaveText('FIDO Certified L2');
         await expect(prefix).toHaveValue('e2e:group');
 
         // a public client needs PKCE: without any challenge an error is shown
@@ -528,7 +542,8 @@ test.describe('client config', () => {
         c = await api(page, 'GET', `clients/${id}`);
         expect(c.confidential).toBe(false);
         expect(c.enabled).toBe(true);
-        expect(c.force_mfa).toBe(false);
+        expect(c.min_acr).toBe(1);
+        expect(c.min_cert_level).toBe(0);
         expect(c.restrict_group_prefix ?? null).toBeNull();
     });
 

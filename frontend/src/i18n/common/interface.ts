@@ -123,6 +123,7 @@ export interface I18n {
         busy: string;
         clientForceMfa: string;
         clientGroupPrefixForbidden: string;
+        clientStrongerLogin: string;
         consent: {
             agree: string;
             changed: string;

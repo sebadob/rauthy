@@ -161,6 +161,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
         authorize: Authorize {
             busy: "サーバーが混み合っています。しばらくしてからもう一度お試しください。",
             client_force_mfa: "このログインでは、安全性を高めるため多要素認証が必須です。\nアクセスするには、アカウントにログインして Passkey を少なくとも1つ追加してください".into(),
+            client_stronger_login: "このログインには、使用済みまたは登録済みのものより強力な Passkey が必要です。\nアクセスするには、アカウントにログインして要件を満たす Passkey を追加してください".into(),
             client_group_prefix_forbidden: "このログインに必要なグループに所属していません",
             consent: Consent {
                 agree: "[データの送信]に同意します",

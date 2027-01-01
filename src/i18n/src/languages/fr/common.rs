@@ -161,6 +161,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
         authorize: Authorize {
             busy: "Le serveur est actuellement occupé. Veuillez réessayer dans un instant.",
             client_force_mfa: "Cette connexion nécessite la double authentification (MFA) pour une sécurité renforcée.\nPour y accéder, vous devez vous connecter à votre compte et ajouter au moins une clé d'accès supplémentaire".into(),
+            client_stronger_login: "Cette connexion nécessite une clé d'accès plus sûre que celles utilisées ou enregistrées.\nPour y accéder, connectez-vous à votre compte et ajoutez une clé d'accès qui remplit les conditions.".into(),
             client_group_prefix_forbidden: "Attribution de groupe manquante pour cette connexion",
             consent: Consent {
                 agree: "Je consens à la [transmission de mes données]",

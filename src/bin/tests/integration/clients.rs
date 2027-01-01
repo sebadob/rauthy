@@ -270,7 +270,8 @@ async fn test_clients() -> Result<(), Box<dyn Error>> {
             "doestnotexist".to_string(),
         ],
         challenges: Some(vec!["S256".to_string(), "plain".to_string()]),
-        force_mfa: false,
+        min_acr: 1,
+        min_cert_level: None,
         client_uri: Some("rauthy.io".to_string()),
         contacts: Some(vec![
             "batman@localhost.de".to_string(),

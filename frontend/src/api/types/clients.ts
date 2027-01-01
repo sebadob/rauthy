@@ -63,7 +63,10 @@ export interface UpdateClientRequest {
     default_scopes: string[];
     /// Validation: `Vec<^(plain|S256)$>`
     challenges?: CodeChallengeMethod[];
-    force_mfa: boolean;
+    /// Validation: `1 <= min_acr <= 6`
+    min_acr: number;
+    /// Validation: `0 <= min_cert_level <= 7`, needs `min_acr >= 3` if not 0
+    min_cert_level?: number;
     /// Validation: PATTERN_CLIENT_URI
     client_uri?: string;
     /// Validation: PATTERN_CONTACT
@@ -112,7 +115,8 @@ export interface ClientResponse {
     scopes: string[];
     default_scopes: string[];
     challenges?: string[];
-    force_mfa: boolean;
+    min_acr: number;
+    min_cert_level: number;
     client_uri?: string;
     contacts?: string[];
     backchannel_logout_uri?: string;

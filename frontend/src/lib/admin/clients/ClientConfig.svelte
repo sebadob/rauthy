@@ -190,7 +190,24 @@
         s256: initialClient.challenges?.includes('S256') || false,
     });
 
-    let forceMfa = $state(initialClient.force_mfa);
+    // `acr` 1 is a password-only login, which is what an unchecked `Force MFA` means
+    let forceMfa = $state(initialClient.min_acr > 1);
+    let minAcr = $state(Math.max(initialClient.min_acr, 2));
+    let minCertLevel = $state(initialClient.min_cert_level);
+    let acrOptions = $derived(ta.clients.minAcrLevels.map((desc, i) => `${i + 2} - ${desc}`));
+    let certOptions = $derived([
+        ta.clients.minCertLevelNone,
+        'FIDO Certified',
+        'FIDO Certified L1',
+        'FIDO Certified L1+',
+        'FIDO Certified L2',
+        'FIDO Certified L2+',
+        'FIDO Certified L3',
+        'FIDO Certified L3+',
+    ]);
+    let minAcrSelected = $derived(forceMfa ? minAcr : 1);
+    // only a Passkey can be certified
+    let minCertLevelSelected = $derived(minAcrSelected >= 3 ? minCertLevel : 0);
 
     let jsonClaims = $state(untrack(() => stringifyJsonValue(initialClient.claims) || ''));
     let claimsAtRoot = $state(untrack(() => initialClient.claims_at_root));
@@ -237,7 +254,9 @@
     function resetForm() {
         name = client.name || '';
         enabled = client.enabled;
-        forceMfa = client.force_mfa;
+        forceMfa = client.min_acr > 1;
+        minAcr = Math.max(client.min_acr, 2);
+        minCertLevel = client.min_cert_level;
         confidential = client.confidential;
         uri = client.client_uri || '';
         backchannel_logout_uri = client.backchannel_logout_uri || '';
@@ -300,7 +319,8 @@
             { value: name, original: client.name || '' },
             { value: enabled, original: client.enabled },
             { value: confidential, original: client.confidential },
-            { value: forceMfa, original: client.force_mfa },
+            { value: minAcrSelected, original: client.min_acr },
+            { value: minCertLevelSelected, original: client.min_cert_level },
             { value: uri, original: client.client_uri || '' },
             { value: backchannel_logout_uri, original: client.backchannel_logout_uri || '' },
             { value: restrict_group_prefix, original: client.restrict_group_prefix || '' },
@@ -397,7 +417,8 @@
             default_scopes: defaultScopes.filter(s => s.selected).map(s => s.name),
             challenges: undefined,
 
-            force_mfa: forceMfa,
+            min_acr: minAcrSelected,
+            min_cert_level: minCertLevelSelected,
             client_uri: uri || undefined,
             contacts: contacts.length > 0 ? contacts : undefined,
             backchannel_logout_uri: backchannel_logout_uri || undefined,
@@ -530,6 +551,37 @@
                         {ta.clients.forceMfa}
                     </InputCheckbox>
                 </div>
+                {#if forceMfa}
+                    <div transition:slide={{ duration: 150 }}>
+                        <LabeledValue label={ta.clients.minAcr}>
+                            <Options
+                                ariaLabel={ta.clients.minAcr}
+                                options={acrOptions}
+                                bind:value={
+                                    () => acrOptions[minAcr - 2],
+                                    v => (minAcr = acrOptions.indexOf(v) + 2)
+                                }
+                                borderless
+                            />
+                        </LabeledValue>
+                        {#if minAcr >= 3}
+                            <div transition:slide={{ duration: 150 }}>
+                                <LabeledValue label={ta.clients.minCertLevel}>
+                                    <Options
+                                        ariaLabel={ta.clients.minCertLevel}
+                                        options={certOptions}
+                                        bind:value={
+                                            () => certOptions[minCertLevel],
+                                            v => (minCertLevel = certOptions.indexOf(v))
+                                        }
+                                        borderless
+                                    />
+                                </LabeledValue>
+                                <p class="settings-hint">{ta.clients.minCertLevelDesc}</p>
+                            </div>
+                        {/if}
+                    </div>
+                {/if}
                 <Input
                     bind:value={restrict_group_prefix}
                     autocomplete="off"

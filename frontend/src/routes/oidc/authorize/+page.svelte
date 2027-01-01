@@ -482,8 +482,10 @@
                 err = res.error?.message || '';
             }
         } else if (res.status === 406) {
-            // 406 -> client forces MFA while the user has none
-            err = t.authorize.clientForceMfa;
+            // 406 -> client forces MFA while the user has none, or none that is strong enough
+            err = res.error?.message.includes('stronger login')
+                ? t.authorize.clientStrongerLogin
+                : t.authorize.clientForceMfa;
             clientMfaForce = true;
         } else if (res.status === 429) {
             // 429 -> too many failed logins
@@ -642,6 +644,8 @@
         if (isAttErr) {
             console.error(error);
             err = t.account.passkeys.missingAttestation;
+        } else if (error.includes('stronger login')) {
+            err = t.authorize.clientStrongerLogin;
         } else {
             err = error;
             // The browser found no Resident Key, or the user cancelled. Both look the same here.

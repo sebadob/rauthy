@@ -1,0 +1,8 @@
+ALTER TABLE clients ADD COLUMN min_acr INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE clients ADD COLUMN min_cert_level INTEGER NOT NULL DEFAULT 0;
+
+UPDATE clients SET min_acr = 2 WHERE force_mfa = TRUE;
+
+ALTER TABLE clients DROP COLUMN force_mfa;
+
+ALTER TABLE sessions ADD COLUMN cert_level INTEGER NOT NULL DEFAULT 0;

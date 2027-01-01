@@ -1,5 +1,6 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
+use crate::acr::Assurance;
 use crate::entity::sessions::Session;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use rauthy_api_types::users::ActiveOtp;
@@ -76,6 +77,16 @@ impl MfaMethods {
     #[must_use]
     pub const fn contains(self, method: MfaMethod) -> bool {
         self.0 & method as u8 != 0
+    }
+
+    /// Removes the methods that can never meet the `required` assurance.
+    #[must_use]
+    pub fn filter_for(self, required: Assurance) -> Self {
+        if required.requires_passkey() {
+            Self(self.0 & MfaMethod::Webauthn as u8)
+        } else {
+            self
+        }
     }
 
     /// The contained methods, always in the same order: Webauthn first.

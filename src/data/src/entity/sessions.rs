@@ -7,7 +7,7 @@
 //! re-authentication of the session's own principal keeps what the session has earned.
 //! Lifetime and state rules live in [`Session::is_valid`] and [`Session::set_authenticated`].
 
-use crate::acr::Acr;
+use crate::acr::{Acr, Assurance};
 use crate::api_cookie::ApiCookie;
 use crate::database::{Cache, DB};
 use crate::entity::continuation_token::ContinuationToken;
@@ -48,6 +48,9 @@ pub struct Session {
     /// an [`Acr`] via [`Session::acr`]. Only [`Session::set_mfa`] and the level of a
     /// [`Session::set_authenticated`] ever write it.
     pub acr: i32,
+    /// The FIDO certification level of the passkey this session was authenticated with, 0 for
+    /// everything else. Always written together with `acr`, see [`Session::assurance`].
+    pub cert_level: i32,
     #[column(parse)]
     pub state: SessionState,
     pub exp: i64,
@@ -60,13 +63,14 @@ impl Debug for Session {
         write!(
             f,
             "Session {{ id: {}(...), csrf_token: {}(...), user_id: {:?}, roles: {:?}, groups: {:?}, \
-        acr: {}, state: {}, exp: {}, last_seen: {}, remote_ip: {:?} }}",
+        acr: {}, cert_level: {}, state: {}, exp: {}, last_seen: {}, remote_ip: {:?} }}",
             &self.id[..5],
             &self.csrf_token[..5],
             self.user_id,
             self.roles,
             self.groups,
             self.acr,
+            self.cert_level,
             self.state.as_str(),
             self.exp,
             self.last_seen,
@@ -417,12 +421,12 @@ OFFSET $3"
         let sql = sql!(
             r"
 INSERT INTO
-sessions (id, csrf_token, user_id, roles, groups, acr, state, exp, last_seen, remote_ip)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+sessions (id, csrf_token, user_id, roles, groups, acr, cert_level, state, exp, last_seen, remote_ip)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 ON CONFLICT(id) DO UPDATE
-SET user_id = $3, roles = $4, groups = $5, acr = $6, state = $7, exp = $8, last_seen = $9,
-    remote_ip = $10
-WHERE sessions.exp > $11"
+SET user_id = $3, roles = $4, groups = $5, acr = $6, cert_level = $7, state = $8, exp = $9,
+    last_seen = $10, remote_ip = $11
+WHERE sessions.exp > $12"
         );
 
         let rows_affected = if is_hiqlite() {
@@ -436,6 +440,7 @@ WHERE sessions.exp > $11"
                         &self.roles,
                         &self.groups,
                         self.acr,
+                        self.cert_level,
                         self.state.as_str(),
                         self.exp,
                         self.last_seen,
@@ -454,6 +459,7 @@ WHERE sessions.exp > $11"
                     &self.roles,
                     &self.groups,
                     &self.acr,
+                    &self.cert_level,
                     &self.state.as_str(),
                     &self.exp,
                     &self.last_seen,
@@ -541,7 +547,11 @@ WHERE sessions.exp > $11"
     }
 
     #[inline]
-    pub async fn set_authenticated(&mut self, user: &User, acr: Acr) -> Result<(), ErrorResponse> {
+    pub async fn set_authenticated(
+        &mut self,
+        user: &User,
+        assurance: Assurance,
+    ) -> Result<(), ErrorResponse> {
         let now = Timestamp::now().as_second();
         // An expired session must never be resurrected
         if self.exp <= now {
@@ -566,15 +576,16 @@ WHERE sessions.exp > $11"
         // The level is overwritten, never raised to what the session earned before: a re-auth
         // with a weaker authentication MUST downgrade `acr`, because the tokens have to reflect
         // the strength of this authentication, not the strongest one this session ever proved.
-        self.acr = acr.as_i32();
+        self.acr = assurance.acr.as_i32();
+        self.cert_level = i32::from(assurance.cert_level.as_u8());
 
         // This function MUST NOT use `self.upsert()`, because it might insert
         // a new session during a race-condition.
         let sql = sql!(
             r"
 UPDATE sessions
-SET last_seen = $1, state = $2, user_id = $3, roles = $4, groups = $5, acr = $6
-WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
+SET last_seen = $1, state = $2, user_id = $3, roles = $4, groups = $5, acr = $6, cert_level = $7
+WHERE id = $8 AND exp > $9 AND (state = $10 OR state = $11)"
         );
 
         let rows_affected = if is_hiqlite() {
@@ -588,6 +599,7 @@ WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
                         &self.roles,
                         &self.groups,
                         self.acr,
+                        self.cert_level,
                         &self.id,
                         self.last_seen,
                         SessionState::Init.as_str(),
@@ -605,6 +617,7 @@ WHERE id = $7 AND exp > $8 AND (state = $9 OR state = $10)"
                     &self.roles,
                     &self.groups,
                     &self.acr,
+                    &self.cert_level,
                     &self.id,
                     &self.last_seen,
                     &SessionState::Init.as_str(),
@@ -644,6 +657,7 @@ impl Session {
             roles: None,
             groups: None,
             acr: 0, // no level until a ceremony authenticates the session
+            cert_level: 0,
             state: SessionState::Init,
             exp: now.add(exp_in).as_second(),
             last_seen: now.as_second(),
@@ -689,6 +703,7 @@ impl Session {
             roles,
             groups,
             acr: 0, // no level until a ceremony authenticates the session
+            cert_level: 0,
             state: SessionState::Init,
             exp,
             last_seen: now.as_second(),
@@ -903,9 +918,20 @@ impl Session {
         level
     }
 
+    /// The `acr` together with the certification level of the used passkey. `None` for an
+    /// unauthenticated init session.
+    #[must_use]
+    pub fn assurance(&self) -> Option<Assurance> {
+        self.acr().map(|acr| Assurance {
+            acr,
+            cert_level: i64::from(self.cert_level).into(),
+        })
+    }
+
     #[inline]
-    pub async fn set_acr(&mut self, acr: Acr) -> Result<(), ErrorResponse> {
-        self.acr = acr.as_i32();
+    pub async fn set_assurance(&mut self, assurance: Assurance) -> Result<(), ErrorResponse> {
+        self.acr = assurance.acr.as_i32();
+        self.cert_level = i32::from(assurance.cert_level.as_u8());
         self.upsert().await
     }
 

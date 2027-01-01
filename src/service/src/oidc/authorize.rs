@@ -8,7 +8,7 @@ use rauthy_common::constants::COOKIE_MFA;
 use rauthy_common::language::Language;
 use rauthy_common::sha256;
 use rauthy_common::utils::{get_rand, real_ip_from_req};
-use rauthy_data::acr::Acr;
+use rauthy_data::acr::{Acr, Assurance};
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::auth_codes::{AuthCode, AuthCodeToSAwait};
 use rauthy_data::entity::browser_id::BrowserId;
@@ -368,30 +368,43 @@ pub(crate) async fn finish_authorize(
     user_needs_mfa: Option<&mut bool>,
     acr: Option<Acr>,
 ) -> Result<AuthStep, ErrorResponse> {
-    // The assurance level this login proves, computed before `provider_level` is consumed by the
-    // client validation below.
-    let acr = if let Some(acr) = acr {
-        acr
+    // The assurance this login has proven so far. If there is a 2nd factor, its ceremony replaces
+    // it.
+    let assurance = if let Some(acr) = acr {
+        acr.into()
     } else if session.user_id.as_deref() == Some(user.id.as_str()) {
         // a session bound to this user has completed a ceremony, so it carries its level
         session
-            .acr()
+            .assurance()
             .expect("a session bound to this user always carries its assurance level")
     } else {
-        Acr::password()
+        Assurance::from(Acr::password())
     };
 
     client.validate_enabled()?;
-    client
-        .validate_mfa(&user, Some(acr))
-        .await
-        .inspect_err(|_| {
+    let required = client.required_assurance();
+    let mfa_methods = if data.mfa_methods.is_empty() {
+        if assurance.meets(required) {
+            MfaMethods::empty()
+        } else {
+            // e.g. an existing session from a weaker login -> step up
+            user.allowed_mfa_methods().await.filter_for(required)
+        }
+    } else {
+        data.mfa_methods.filter_for(required)
+    };
+    // Without a ceremony, the login must be good enough already. If all methods the user has are
+    // too weak, there would be no way to complete the 2nd factor.
+    if mfa_methods.is_empty() {
+        let proven = data.mfa_methods.is_empty().then_some(assurance);
+        required.validate(proven).inspect_err(|_| {
             // in this case, we do not want to add a login delay
             // the user password was correct, we only need an mfa being added to the account
             if let Some(needs_mfa) = user_needs_mfa {
                 *needs_mfa = true;
             }
         })?;
+    }
     client.validate_user_groups(&user)?;
     client.validate_redirect_uri(&data.redirect_uri)?;
     client.validate_code_challenge(&data.code_challenge, &data.code_challenge_method)?;
@@ -482,8 +495,7 @@ pub(crate) async fn finish_authorize(
     let config = RauthyConfig::get();
     let mut code_lifetime = Duration::from_secs(client.auth_code_lifetime as u64);
     // Use max TTL to allow time for either method when both are available
-    let mfa_exp = data
-        .mfa_methods
+    let mfa_exp = mfa_methods
         .iter()
         .map(|m| match m {
             MfaMethod::Webauthn => config.vars.webauthn.req_exp,
@@ -550,7 +562,7 @@ pub(crate) async fn finish_authorize(
 
     // a ceremony may be the only factor, the grant waits for the last one
     let pending_consent = match pending_consent {
-        Some(pending) if data.mfa_methods.is_empty() => {
+        Some(pending) if mfa_methods.is_empty() => {
             pending.upsert(&user, req).await?;
             None
         }
@@ -563,7 +575,7 @@ pub(crate) async fn finish_authorize(
     let header_loc = code.build_location_header(data.state.as_deref());
 
     // check if we need to validate the 2nd factor
-    if !data.mfa_methods.is_empty() {
+    if !mfa_methods.is_empty() {
         // MFA is required. Each allowed method gets its own login request in its own cache, all
         // under the same code. Starting any of them removes all of them.
         let step = AuthStepAwaitMfa {
@@ -571,8 +583,8 @@ pub(crate) async fn finish_authorize(
             header_csrf: Session::get_csrf_header(&session.csrf_token),
             header_origin: data.header_origin,
             email: user.email.clone(),
-            mfa_methods: data.mfa_methods,
-            active_otps: if data.mfa_methods.contains(MfaMethod::Otp) {
+            mfa_methods,
+            active_otps: if mfa_methods.contains(MfaMethod::Otp) {
                 user.get_otp_kind().await?
             } else {
                 Vec::new()
@@ -585,7 +597,7 @@ pub(crate) async fn finish_authorize(
             .as_ref()
             .map(|h| h.1.to_str().unwrap().to_string());
 
-        for method in data.mfa_methods.iter() {
+        for method in mfa_methods.iter() {
             match method {
                 MfaMethod::Webauthn => {
                     WebauthnLoginReq {
@@ -600,6 +612,7 @@ pub(crate) async fn finish_authorize(
                         needs_user_update,
                         session_id: session.id.clone(),
                         pending_consent: pending_consent.clone(),
+                        required,
                     }
                     .save()
                     .await?;
@@ -617,6 +630,7 @@ pub(crate) async fn finish_authorize(
                         needs_user_update,
                         session_id: session.id.clone(),
                         pending_consent: pending_consent.clone(),
+                        required,
                     }
                     .save()
                     .await?;
@@ -627,7 +641,7 @@ pub(crate) async fn finish_authorize(
         Ok(AuthStep::AwaitMfa(step))
     } else {
         // password only account
-        session.set_authenticated(&user, acr).await?;
+        session.set_authenticated(&user, assurance).await?;
 
         if need_tos_accept {
             let code_await = AuthCodeToSAwait {

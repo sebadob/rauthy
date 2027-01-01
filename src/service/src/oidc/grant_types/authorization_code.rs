@@ -225,11 +225,11 @@ pub async fn grant_type_authorization_code(
     // update session metadata
     if let Some(mut slf) = session {
         // The auth code was issued for this exact user, so this is a re-auth of the same
-        // principal: the session keeps the assurance level it has.
-        let acr = slf
-            .acr()
+        // principal: the session keeps the assurance it has.
+        let assurance = slf
+            .assurance()
             .expect("the session of an issued auth code always carries its assurance level");
-        slf.set_authenticated(&user, acr).await?;
+        slf.set_authenticated(&user, assurance).await?;
     }
 
     if client.is_dynamic() {

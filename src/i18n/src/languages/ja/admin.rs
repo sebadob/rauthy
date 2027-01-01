@@ -92,6 +92,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             err_confidential_pkce: "Client はコンフィデンシャルにするか、少なくとも1つの PKCE Challenge を有効にする必要があります。".into(),
             force_mfa: "多要素認証を必須にする",
             group_login_prefix: "ログインを許可するグループの接頭辞",
+            min_acr: "ログインの最低強度",
+            min_acr_levels: [
+                "パスワード + ワンタイムコード、または任意の Passkey",
+                "任意の Passkey",
+                "PIN または生体認証付きの Passkey、またはアテステーション済みのハードウェア Passkey",
+                "アテステーション済みのハードウェア Passkey",
+                "PIN または生体認証付きのアテステーション済みハードウェア Passkey",
+            ],
+            min_cert_level: "アテステーションの最低レベル",
+            min_cert_level_desc: "最後の2つの強度や認定レベルに達するのは、登録時にアテステーションを送信した Passkey だけです。それ以外の Passkey は、設定でアテステーションを有効にした後に再登録が必要です。".into(),
+            min_cert_level_none: "認定は不要",
             name: "Client の名前",
             password_flow_mfa_warn: "注意: 「多要素認証を必須にする」と「password」Flow が同時に有効になっています。OIDC の RFC に反するため、Rauthy はこの Flow で多要素認証を強制できません。つまり、多要素認証を厳密に求めるなら、Client 側で確かめる必要があります。そのためには「amr」Claim を使えます。".into(),
             scim: ClientsScim {

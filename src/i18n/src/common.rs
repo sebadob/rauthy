@@ -195,6 +195,7 @@ pub struct AccountPreferredUsername<'a> {
 pub struct Authorize<'a> {
     pub busy: &'a str,
     pub client_force_mfa: Cow<'a, str>,
+    pub client_stronger_login: Cow<'a, str>,
     pub client_group_prefix_forbidden: &'a str,
     pub consent: Consent<'a>,
     pub email: &'a str,

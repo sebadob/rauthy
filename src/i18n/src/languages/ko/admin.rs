@@ -92,6 +92,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             err_confidential_pkce: "클라이언트는 기밀 또는 PKCE 챌린지 중 하나 이상 활성화되어야 합니다.".into(),
             force_mfa: "강제 MFA",
             group_login_prefix: "Login Group Prefix",
+            min_acr: "최소 로그인 강도",
+            min_acr_levels: [
+                "비밀번호 + 일회용 코드 또는 모든 패스키",
+                "모든 패스키",
+                "PIN 또는 생체 인증을 사용하는 패스키 또는 증명된 하드웨어 패스키",
+                "증명된 하드웨어 패스키",
+                "PIN 또는 생체 인증을 사용하는 증명된 하드웨어 패스키",
+            ],
+            min_cert_level: "최소 증명 수준",
+            min_cert_level_desc: "등록할 때 증명을 전송한 패스키만 마지막 두 강도나 인증 등급에 도달합니다. 그 외의 패스키는 설정에서 증명을 활성화한 후 다시 등록해야 합니다.".into(),
+            min_cert_level_none: "인증 등급 필요 없음",
             name: "클라이언트 이름",
             password_flow_mfa_warn: "CAUTION: 'Force MFA' and the 'password' flow are enabled at the same time. Rauthy can NOT enforce MFA via this authentication flow because it would violate the OIDC RFC. This means if you strictly require MFA, you need to validate it on the client side. You can use the 'amr' claim to do this.".into(),
             scim: ClientsScim {

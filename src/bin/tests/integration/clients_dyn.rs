@@ -65,7 +65,8 @@ async fn admin_update_client(
         scopes: c.scopes,
         default_scopes: c.default_scopes,
         challenges: c.challenges,
-        force_mfa: c.force_mfa,
+        min_acr: c.min_acr,
+        min_cert_level: Some(c.min_cert_level),
         client_uri: c.client_uri,
         contacts: c.contacts,
         backchannel_logout_uri: c.backchannel_logout_uri,
@@ -335,7 +336,8 @@ async fn test_dynamic_client() -> Result<(), Box<dyn Error>> {
     admin_update_client(&client_id, |req| {
         req.auth_code_lifetime = 17;
         req.access_token_lifetime = 42;
-        req.force_mfa = true;
+        req.min_acr = 5;
+        req.min_cert_level = Some(4);
         req.restrict_group_prefix = Some("dyn_test".to_string());
         req.claims = Some(serde_json::json!({ "tenant": "dyn" }));
         req.default_aud = Some(vec!["https://aud.dyn.rauthy.io".to_string()]);
@@ -381,7 +383,8 @@ async fn test_dynamic_client() -> Result<(), Box<dyn Error>> {
     assert!(after.enabled);
     assert_eq!(after.auth_code_lifetime, 17);
     assert_eq!(after.access_token_lifetime, 42);
-    assert!(after.force_mfa);
+    assert_eq!(after.min_acr, 5);
+    assert_eq!(after.min_cert_level, 4);
     assert_eq!(after.restrict_group_prefix.as_deref(), Some("dyn_test"));
     assert_eq!(after.claims, before.claims);
     assert!(after.claims.is_some());

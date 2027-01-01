@@ -1,4 +1,4 @@
-use crate::acr::Acr;
+use crate::acr::Assurance;
 use crate::database::{Cache, DB};
 use crate::entity::users::User;
 use crate::entity::webauthn::aaguid::attested_aaguid;
@@ -99,12 +99,12 @@ pub async fn reg_start(
     }
 }
 
-/// Finishes the registration ceremony and returns the [`Acr`] level of the registered key.
+/// Finishes the registration ceremony and returns the [`Assurance`] of the registered key.
 pub async fn reg_finish(
     id: String,
     payload: WebauthnRegFinishRequest,
     is_new_user: bool,
-) -> Result<Acr, ErrorResponse> {
+) -> Result<Assurance, ErrorResponse> {
     let mut user = User::find(id).await?;
 
     let idx = format!("reg_{:?}_{}", payload.passkey_name, user.id);
@@ -263,7 +263,7 @@ pub async fn reg_finish(
 
             info!(user_id, "New PasskeyEntity saved successfully");
 
-            Acr::from_webauthn(cred.user_verified, aaguid.as_ref().map(|a| &a[..])).await
+            Assurance::from_webauthn(cred.user_verified, aaguid.as_ref().map(|a| &a[..])).await
         }
         Err(err) => {
             error!(?err, "Webauthn Reg Finish");

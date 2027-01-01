@@ -92,6 +92,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             err_confidential_pkce: "Klienten må enten være følsom eller ha minst én PKCE Challenge aktivert.".into(),
             force_mfa: "Tving MFA",
             group_login_prefix: "Gruppepåloggingsprefiks",
+            min_acr: "Minste innloggingsstyrke",
+            min_acr_levels: [
+                "Passord + engangskode, eller en hvilken som helst passkey",
+                "En hvilken som helst passkey",
+                "Passkey med PIN eller biometri, eller attestert maskinvare-passkey",
+                "Attestert maskinvare-passkey",
+                "Attestert maskinvare-passkey med PIN eller biometri",
+            ],
+            min_cert_level: "Minste attesteringsnivå",
+            min_cert_level_desc: "Bare passkeys som sendte en attestering under registreringen, når de to siste nivåene eller en sertifisering. Alle andre må registreres på nytt etter at attestering er aktivert i konfigurasjonen.".into(),
+            min_cert_level_none: "Ingen sertifisering kreves",
             name: "Klientnavn",
             password_flow_mfa_warn: "CAUTION: 'Force MFA' and the 'password' flow are enabled at the same time. Rauthy can NOT enforce MFA via this authentication flow because it would violate the OIDC RFC. This means if you strictly require MFA, you need to validate it on the client side. You can use the 'amr' claim to do this.".into(),
             scim: ClientsScim {

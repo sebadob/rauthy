@@ -340,7 +340,7 @@ Clients can request a generated confidential-client secret with `"secret": "gene
       "profile",
       "email"
     ],
-    "force_mfa": false
+    "min_acr": 1
   }
 ]
 ```

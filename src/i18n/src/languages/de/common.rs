@@ -161,6 +161,7 @@ pub(crate) fn build() -> I18nCommon<'static> {
         authorize: Authorize {
             busy: "Der Server ist gerade ausgelastet. Bitte gleich noch einmal versuchen.",
             client_force_mfa: "Dieser Login setzt MFA voraus für eine erhöhte Sicherheit.\nUm Zugang zu bekommen, ist ein Login in den Account notwendig und mindestens ein Passkey\n muss hinzugefügt werden.".into(),
+            client_stronger_login: "Dieser Login setzt einen stärkeren Passkey voraus als die bisher verwendeten oder registrierten.\nUm Zugang zu bekommen, ist ein Login in den Account notwendig und ein Passkey, der die Anforderungen erfüllt, muss hinzugefügt werden.".into(),
             client_group_prefix_forbidden: "Fehlende Gruppenzugehörigkeit für diesen Login",
             consent: Consent {
                 agree: "Ich stimme der [Übermittlung meiner Daten] zu",

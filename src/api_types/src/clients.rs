@@ -235,7 +235,20 @@ pub struct UpdateClientRequest {
     /// Validation: `Vec<^(plain|S256)$>`
     #[validate(custom(function = "validate_vec_challenge"))]
     pub challenges: Option<Vec<String>>,
-    pub force_mfa: bool,
+    /// The minimum `acr` a login to this client must have, with the same levels as the `acr`
+    /// claim.
+    ///
+    /// Validation: `1 <= min_acr <= 6`
+    #[validate(range(min = 1, max = 6))]
+    pub min_acr: i32,
+    /// The minimum FIDO certification level of the passkey used for a login to this client. Unset
+    /// or 0 does not require any, 1 is `FIDO_CERTIFIED`, and 2 - 7 are `FIDO_CERTIFIED_L1`,
+    /// `L1plus`, `L2`, `L2plus`, `L3` and `L3plus`. Any other value than 0 needs a `min_acr` of at
+    /// least 3.
+    ///
+    /// Validation: `0 <= min_cert_level <= 7`
+    #[validate(range(min = 0, max = 7))]
+    pub min_cert_level: Option<i32>,
     /// Validation: URI with a non-empty host part, e.g. `https://app.example.com`, without `#`
     /// or `,` (RE_CLIENT_URI)
     #[validate(regex(
@@ -360,7 +373,8 @@ pub struct ClientResponse {
     pub default_scopes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub challenges: Option<Vec<String>>,
-    pub force_mfa: bool,
+    pub min_acr: i32,
+    pub min_cert_level: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_uri: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -495,7 +509,7 @@ mod tests {
             "access_token_lifetime": 1800,
             "scopes": ["openid"],
             "default_scopes": ["openid"],
-            "force_mfa": false,
+            "min_acr": 1,
             "consent": CONSENT_WITH_SECRET,
         }))
         .unwrap();
@@ -527,7 +541,7 @@ mod tests {
                 "access_token_lifetime": 1800,
                 "scopes": ["openid"],
                 "default_scopes": ["openid"],
-                "force_mfa": false,
+                "min_acr": 1,
                 "client_uri": client_uri,
                 "scim": scim,
             }))

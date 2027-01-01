@@ -123,6 +123,12 @@ pub struct Clients<'a> {
     pub err_confidential_pkce: Cow<'a, str>,
     pub force_mfa: &'a str,
     pub group_login_prefix: &'a str,
+    pub min_acr: &'a str,
+    /// The descriptions of `acr` 2 - 6. Level 1 does not force any MFA.
+    pub min_acr_levels: [&'a str; 5],
+    pub min_cert_level: &'a str,
+    pub min_cert_level_desc: Cow<'a, str>,
+    pub min_cert_level_none: &'a str,
     pub name: &'a str,
     pub password_flow_mfa_warn: Cow<'a, str>,
     pub scim: ClientsScim<'a>,

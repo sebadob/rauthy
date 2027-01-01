@@ -221,6 +221,9 @@ async fn to_entity(
         }
     };
 
+    let min_cert_level = client.min_cert_level.unwrap_or_default();
+    ClientEntity::validate_min_assurance(client.min_acr, min_cert_level)?;
+
     for uri in &client.redirect_uris {
         if let Err(err) = validate_redirect_uri(uri, true, true) {
             return Err(ErrorResponse::new(
@@ -290,7 +293,8 @@ async fn to_entity(
         scopes,
         default_scopes,
         challenge,
-        force_mfa: client.force_mfa,
+        min_acr: client.min_acr,
+        min_cert_level,
         client_uri: client.client_uri.clone(),
         contacts,
         backchannel_logout_uri: client
@@ -335,7 +339,8 @@ async fn insert(c: &ClientEntity) -> Result<(), ErrorResponse> {
                     c.scopes.clone(),
                     c.default_scopes.clone(),
                     c.challenge.clone(),
-                    c.force_mfa,
+                    c.min_acr,
+                    c.min_cert_level,
                     c.client_uri.clone(),
                     c.contacts.clone(),
                     c.backchannel_logout_uri.clone(),
@@ -368,7 +373,8 @@ async fn insert(c: &ClientEntity) -> Result<(), ErrorResponse> {
                 &c.scopes,
                 &c.default_scopes,
                 &c.challenge,
-                &c.force_mfa,
+                &c.min_acr,
+                &c.min_cert_level,
                 &c.client_uri,
                 &c.contacts,
                 &c.backchannel_logout_uri,
@@ -419,7 +425,7 @@ mod tests {
             "access_token_lifetime": 900,
             "scopes": ["openid"],
             "default_scopes": ["openid"],
-            "force_mfa": false
+            "min_acr": 1
         }))
         .unwrap()
     }

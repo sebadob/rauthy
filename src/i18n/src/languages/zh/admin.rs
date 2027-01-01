@@ -92,6 +92,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             err_confidential_pkce: "客户端必须是机密客户端或至少激活一个PKCE 挑战。".into(),
             force_mfa: "强制MFA",
             group_login_prefix: "登录组前缀",
+            min_acr: "最低登录强度",
+            min_acr_levels: [
+                "密码 + 一次性验证码，或任意登录密钥",
+                "任意登录密钥",
+                "带 PIN 或生物识别的登录密钥，或经过认证的硬件登录密钥",
+                "经过认证的硬件登录密钥",
+                "经过认证且带 PIN 或生物识别的硬件登录密钥",
+            ],
+            min_cert_level: "最低证明级别",
+            min_cert_level_desc: "只有在注册时发送过证明的登录密钥才能达到最后两个强度或任何认证级别。其他密钥需要在配置中启用证明后重新注册。".into(),
+            min_cert_level_none: "不要求认证级别",
             name: "客户端名称",
             password_flow_mfa_warn: "CAUTION: 'Force MFA' and the 'password' flow are enabled at the same time. Rauthy can NOT enforce MFA via this authentication flow because it would violate the OIDC RFC. This means if you strictly require MFA, you need to validate it on the client side. You can use the 'amr' claim to do this.".into(),
             scim: ClientsScim {

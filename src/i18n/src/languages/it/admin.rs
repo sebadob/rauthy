@@ -92,6 +92,17 @@ pub(crate) fn build() -> I18nAdmin<'static> {
             err_confidential_pkce: "Rendi il client confidenziale oppure attiva almeno un metodo PKCE.".into(),
             force_mfa: "Richiedi MFA",
             group_login_prefix: "Prefisso del gruppo di accesso",
+            min_acr: "Livello minimo di accesso",
+            min_acr_levels: [
+                "Password + codice monouso, o qualsiasi passkey",
+                "Qualsiasi passkey",
+                "Passkey con PIN o biometria, o Passkey hardware attestata",
+                "Passkey hardware attestata",
+                "Passkey hardware attestata con PIN o biometria",
+            ],
+            min_cert_level: "Livello minimo di attestazione",
+            min_cert_level_desc: "Solo le passkey che hanno inviato un'attestazione durante la registrazione raggiungono gli ultimi due livelli o una certificazione. Le altre vanno registrate di nuovo dopo aver attivato l'attestazione nella configurazione.".into(),
+            min_cert_level_none: "Nessuna certificazione richiesta",
             name: "Nome del client",
             password_flow_mfa_warn: "Sono attivi sia il requisito MFA sia il flusso password. Lo standard OIDC impedisce a Rauthy di applicare la MFA a questo flusso. Se il client deve imporla, può verificare il claim amr.".into(),
             scim: ClientsScim {

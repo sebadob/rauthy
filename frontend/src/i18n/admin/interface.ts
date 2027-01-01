@@ -86,6 +86,11 @@ export interface I18nAdmin {
         errConfidentialPKCE: string;
         forceMfa: string;
         groupLoginPrefix: string;
+        minAcr: string;
+        minAcrLevels: string[];
+        minCertLevel: string;
+        minCertLevelDesc: string;
+        minCertLevelNone: string;
         name: string;
         passwordFlowMfaWarn: string;
         scim: {

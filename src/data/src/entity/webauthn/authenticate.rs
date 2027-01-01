@@ -1,4 +1,4 @@
-use crate::acr::Acr;
+use crate::acr::Assurance;
 use crate::entity::auth_codes::AuthCodeToSAwait;
 use crate::entity::browser_id::BrowserId;
 use crate::entity::login_locations::LoginLocation;
@@ -209,10 +209,13 @@ pub async fn auth_finish(
                     ));
                 }
 
-                let acr =
-                    Acr::from_webauthn(auth_result.user_verified(), pk_entity.aaguid.as_deref())
-                        .await?;
-                session.set_authenticated(&user, acr).await?;
+                let assurance = Assurance::from_webauthn(
+                    auth_result.user_verified(),
+                    pk_entity.aaguid.as_deref(),
+                )
+                .await?;
+                data.required.validate(Some(assurance))?;
+                session.set_authenticated(&user, assurance).await?;
                 user.save_login_success().await?;
                 if let Some(pending) = &data.pending_consent {
                     pending.upsert_for_unchanged_client(&user, req).await?;

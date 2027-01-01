@@ -7,18 +7,21 @@
 use crate::common::{
     LoginTarget, TestClient, TestClientSetup, TestUser, USER_PASSWORD, code_state_from_headers,
     cookie_csrf_headers_from_res_direct, create_client, create_test_client, decode_claims,
-    delete_test_client, get_auth_headers, get_backend_url, get_solved_pow, login_session,
-    password_token_set_for, put_client, rotate_client_secret, send_login,
+    delete_test_client, device_auth, get_auth_headers, get_backend_url, get_solved_pow,
+    login_session, password_token_set_for, put_client, rotate_client_secret, send_login,
 };
 use crate::{expect_status, expect_status_json};
-use rauthy_api_types::clients::{NewClientRequest, UpdateClientRequest};
-use rauthy_api_types::oidc::{GrantType, JwkKeyPairAlg, LoginRequest, TokenRequest, TokenType};
+use rauthy_api_types::clients::{ClientResponse, NewClientRequest, UpdateClientRequest};
+use rauthy_api_types::oidc::{
+    GrantType, JwkKeyPairAlg, LoginRefreshRequest, LoginRequest, TokenRequest, TokenType,
+};
 use rauthy_api_types::users::{
     MfaModTokenRequest, MfaModTokenResponse, MfaPurpose, OtpActivateRequest, OtpAuthFinishRequest,
     OtpAuthStartRequest, OtpCreateRequest, OtpGetResponse, OtpKind,
 };
 use rauthy_common::sha256;
 use rauthy_common::utils::{base64_url_encode, new_store_id};
+use rauthy_error::ErrorResponse;
 use rauthy_service::token_set::TokenSet;
 use reqwest::header::HeaderMap;
 use reqwest::{Client, Response};
@@ -53,9 +56,21 @@ async fn init_session() -> Result<HeaderMap, Box<dyn Error>> {
     cookie_csrf_headers_from_res_direct(res).await
 }
 
-/// The password login of `email` on the `rauthy` client, as the raw response, with the consent it
-/// asks for handled by `send_login`.
+/// The password login of `email` on the `rauthy` client, see [`login_to`].
 async fn login(email: &str, password: &str, session: &HeaderMap) -> Response {
+    let redirect_uri = format!("{}/oidc/callback", get_backend_url());
+    login_to("rauthy", &redirect_uri, email, password, session).await
+}
+
+/// The password login of `email` on the given client, as the raw response, with the consent it asks
+/// for handled by `send_login`.
+async fn login_to(
+    client_id: &str,
+    redirect_uri: &str,
+    email: &str,
+    password: &str,
+    session: &HeaderMap,
+) -> Response {
     let backend = get_backend_url();
     let challenge = base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes()));
     let req = LoginRequest {
@@ -63,8 +78,8 @@ async fn login(email: &str, password: &str, session: &HeaderMap) -> Response {
         password: Some(password.to_string()),
         pow: get_solved_pow().await,
         pow_solve_dur_ms: None,
-        client_id: "rauthy".to_string(),
-        redirect_uri: format!("{backend}/oidc/callback"),
+        client_id: client_id.to_string(),
+        redirect_uri: redirect_uri.to_string(),
         scopes: None,
         state: None,
         nonce: Some("AcrOtpNonce".to_string()),
@@ -77,7 +92,7 @@ async fn login(email: &str, password: &str, session: &HeaderMap) -> Response {
     };
 
     let url_auth = format!(
-        "{backend}/oidc/authorize?client_id=rauthy&redirect_uri={backend}/oidc/callback\
+        "{backend}/oidc/authorize?client_id={client_id}&redirect_uri={redirect_uri}\
         &response_type=code&code_challenge={challenge}&code_challenge_method=S256"
     );
     send_login(&Client::new(), &url_auth, session, req).await
@@ -495,7 +510,8 @@ async fn test_token_exchange_carries_acr_forward() -> Result<(), Box<dyn Error>>
             scopes: vec!["openid".to_string()],
             default_scopes: vec!["openid".to_string()],
             challenges: Some(vec!["S256".to_string()]),
-            force_mfa: false,
+            min_acr: 1,
+            min_cert_level: None,
             client_uri: None,
             contacts: None,
             backchannel_logout_uri: None,
@@ -555,6 +571,259 @@ async fn test_token_exchange_carries_acr_forward() -> Result<(), Box<dyn Error>>
     );
 
     delete_test_client(&id).await?;
+    user.delete().await?;
+    Ok(())
+}
+
+/// Updates the given fields of the client and returns the raw response.
+async fn patch_client(
+    client_id: &str,
+    fields: serde_json::Value,
+) -> Result<Response, Box<dyn Error>> {
+    let http = Client::new();
+    let url = format!("{}/clients/{client_id}", get_backend_url());
+    let admin = get_auth_headers().await?;
+
+    let res = http.get(&url).headers(admin.clone()).send().await?;
+    let mut client = expect_status_json!(res, 200, serde_json::Value);
+    for (key, value) in fields.as_object().unwrap() {
+        client[key] = value.clone();
+    }
+
+    Ok(http.put(&url).headers(admin).json(&client).send().await?)
+}
+
+/// Sets the minimum levels of the client and returns the raw response.
+async fn put_min_levels(
+    client_id: &str,
+    min_acr: i32,
+    min_cert_level: i32,
+) -> Result<Response, Box<dyn Error>> {
+    let fields = json!({ "min_acr": min_acr, "min_cert_level": min_cert_level });
+    patch_client(client_id, fields).await
+}
+
+/// A silent re-login to the client with the existing session.
+async fn login_refresh(client_id: &str, session: &HeaderMap) -> Result<Response, Box<dyn Error>> {
+    Ok(Client::new()
+        .post(format!("{}/oidc/authorize/refresh", get_backend_url()))
+        .headers(session.clone())
+        .json(&LoginRefreshRequest {
+            client_id: client_id.to_string(),
+            redirect_uri: REDIRECT_URI.to_string(),
+            scopes: None,
+            state: None,
+            nonce: Some("AcrOtpNonce".to_string()),
+            code_challenge: Some(base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes()))),
+            code_challenge_method: Some("S256".to_string()),
+            resource: None,
+            fwda: None,
+            consent: None,
+        })
+        .send()
+        .await?)
+}
+
+/// `min_acr` and `min_cert_level` are validated against the login itself. A session from a weaker
+/// login must step up, and a login that can never be strong enough is rejected.
+#[tokio::test]
+async fn test_client_min_acr_is_enforced() -> Result<(), Box<dyn Error>> {
+    let user = TestUser::new("Acr Minimum", USER_PASSWORD).await?;
+    let email = &user.user.email;
+    let client = create_test_client(&TestClientSetup {
+        name: "min acr test".to_string(),
+        flows: vec![GrantType::AuthorizationCode],
+        redirect_uri: REDIRECT_URI.to_string(),
+        post_logout_redirect_uris: vec![],
+        backchannel_logout_uri: None,
+    })
+    .await?;
+
+    // out of range, and a certification level without a passkey
+    for (min_acr, min_cert_level) in [(0, 0), (7, 0), (3, -1), (3, 8), (1, 1), (2, 1)] {
+        let res = put_min_levels(&client.id, min_acr, min_cert_level).await?;
+        expect_status!(res, 400, format!("{min_acr} / {min_cert_level}"));
+    }
+
+    // a password login is good enough without any minimum, which also saves the user's consent
+    let session = init_session().await?;
+    let res = login_to(&client.id, REDIRECT_URI, email, USER_PASSWORD, &session).await;
+    expect_status!(res, 202);
+    let res = login_refresh(&client.id, &session).await?;
+    expect_status!(res, 202);
+
+    let res = put_min_levels(&client.id, 2, 0).await?;
+    let updated = expect_status_json!(res, 200, ClientResponse);
+    assert_eq!(updated.min_acr, 2);
+    assert_eq!(updated.min_cert_level, 0);
+
+    // neither the existing session nor a new login can do any MFA
+    let res = login_refresh(&client.id, &session).await?;
+    let err = expect_status_json!(res, 406, ErrorResponse);
+    assert_eq!(err.message, "MFA is required for this client");
+    let session_new = init_session().await?;
+    let res = login_to(&client.id, REDIRECT_URI, email, USER_PASSWORD, &session_new).await;
+    expect_status!(res, 406);
+
+    // the account has MFA now, but the session is still from the password login -> step up
+    ensure_otp(&user.user.id, email).await?;
+    let res = login_refresh(&client.id, &session).await?;
+    let [challenge] = expect_status_json!(res, 200, [OtpChallenge; 1]);
+    let start_code = otp_start(&session, &challenge).await?;
+    otp_finish(&session, &user.user.id, &start_code).await?;
+
+    // the upgraded session is good enough from now on
+    let res = login_refresh(&client.id, &session).await?;
+    expect_status!(res, 202);
+
+    // an OTP can never reach these
+    for (min_acr, min_cert_level) in [(3, 0), (3, 4), (6, 0)] {
+        let res = put_min_levels(&client.id, min_acr, min_cert_level).await?;
+        expect_status!(res, 200);
+
+        let res = login_refresh(&client.id, &session).await?;
+        let err = expect_status_json!(res, 406, ErrorResponse);
+        assert_eq!(err.message, "A stronger login is required for this client");
+        let session_new = init_session().await?;
+        let res = login_to(&client.id, REDIRECT_URI, email, USER_PASSWORD, &session_new).await;
+        expect_status!(res, 406);
+    }
+
+    delete_test_client(&client.id).await?;
+    user.delete().await?;
+    Ok(())
+}
+
+/// A device can only be approved from a session that is strong enough for its client.
+#[tokio::test]
+async fn test_client_min_acr_device_code() -> Result<(), Box<dyn Error>> {
+    let user = TestUser::new("Acr Device", USER_PASSWORD).await?;
+    let client = create_test_client(&TestClientSetup {
+        name: "min acr device test".to_string(),
+        flows: vec![GrantType::DeviceCode],
+        redirect_uri: REDIRECT_URI.to_string(),
+        post_logout_redirect_uris: vec![],
+        backchannel_logout_uri: None,
+    })
+    .await?;
+    let http = Client::new();
+    let (session, _) = login_session(&LoginTarget {
+        email: user.user.email.clone(),
+        password: USER_PASSWORD.to_string(),
+        client_id: "rauthy".to_string(),
+        client_secret: None,
+        redirect_uri: format!("{}/oidc/callback", get_backend_url()),
+    })
+    .await;
+    let form = [
+        ("client_id", client.id.as_str()),
+        ("client_secret", client.secret.as_str()),
+    ];
+    let res = device_auth(&http, &form).await?;
+    let auth = expect_status_json!(res, 200, serde_json::Value);
+
+    for (min_acr, status) in [(2, 406), (1, 202)] {
+        let res = put_min_levels(&client.id, min_acr, 0).await?;
+        expect_status!(res, 200);
+        let res = http
+            .post(format!("{}/oidc/device/verify", get_backend_url()))
+            .headers(session.clone())
+            .json(&json!({
+                "user_code": auth["user_code"],
+                "pow": get_solved_pow().await,
+                "device_accepted": "accept",
+            }))
+            .send()
+            .await?;
+        expect_status!(res, status, format!("min_acr {min_acr}"));
+    }
+
+    delete_test_client(&client.id).await?;
+    user.delete().await?;
+    Ok(())
+}
+
+/// A `forward_auth` session from a weaker login is sent to the login page again.
+#[tokio::test]
+async fn test_client_min_acr_forward_auth() -> Result<(), Box<dyn Error>> {
+    let origin = "http://localhost:3000";
+    let user = TestUser::new("Acr Forward Auth", USER_PASSWORD).await?;
+    let client = create_test_client(&TestClientSetup {
+        name: "min acr forward auth test".to_string(),
+        flows: vec![GrantType::AuthorizationCode],
+        redirect_uri: REDIRECT_URI.to_string(),
+        post_logout_redirect_uris: vec![],
+        backchannel_logout_uri: None,
+    })
+    .await?;
+    let fields = json!({ "allowed_origins": [origin], "challenges": null });
+    expect_status!(patch_client(&client.id, fields).await?, 200);
+
+    let url_fwda = format!("{}/clients/{}/forward_auth", get_backend_url(), client.id);
+    let http = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let forward_auth = async |cookies: &str| {
+        http.get(format!("{url_fwda}?danger_cookie_insecure=true"))
+            .header("X-Forwarded-Proto", "http")
+            .header("X-Forwarded-Host", "localhost:3000")
+            .header("X-Forwarded-URI", "/")
+            .header("X-Forwarded-Method", "GET")
+            .header("Cookie", cookies)
+            .send()
+            .await
+    };
+
+    // without a session, the response carries the `state` for the login
+    let res = expect_status!(forward_auth("").await?, 401);
+    let location = res.headers()["location"].to_str()?;
+    let (_, state) = location.split_once("&state=").unwrap();
+    let state = state.trim_end_matches("&fwda=true");
+
+    let session = init_session().await?;
+    let req = LoginRequest {
+        email: Some(user.user.email.clone()),
+        password: Some(USER_PASSWORD.to_string()),
+        pow: get_solved_pow().await,
+        pow_solve_dur_ms: None,
+        client_id: client.id.clone(),
+        redirect_uri: REDIRECT_URI.to_string(),
+        scopes: None,
+        state: Some(state.to_string()),
+        nonce: None,
+        code_challenge: None,
+        code_challenge_method: None,
+        resource: None,
+        resident_key_token: None,
+        fwda: Some(true),
+        consent: None,
+    };
+    let url_auth = format!("{}/oidc/authorize", get_backend_url());
+    let res = send_login(&http, &url_auth, &session, req).await;
+    let (code, _) = code_state_from_headers(&expect_status!(res, 202))?;
+
+    let res = http
+        .get(format!("{url_fwda}/callback?code={code}&state={state}"))
+        .header("X-Forwarded-Proto", "http")
+        .header("X-Forwarded-Host", "localhost:3000")
+        .send()
+        .await?;
+    let res = expect_status!(res, 302);
+    let cookies = res
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|c| c.to_str().unwrap().split(';').next().unwrap())
+        .collect::<Vec<_>>()
+        .join("; ");
+
+    for (min_acr, status) in [(1, 200), (2, 401), (1, 200)] {
+        expect_status!(put_min_levels(&client.id, min_acr, 0).await?, 200);
+        let res = forward_auth(&cookies).await?;
+        expect_status!(res, status, format!("min_acr {min_acr}"));
+    }
+
+    delete_test_client(&client.id).await?;
     user.delete().await?;
     Ok(())
 }
