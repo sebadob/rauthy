@@ -207,6 +207,9 @@ user. A revoke via the API when there is no consent does not log out the user an
 - When switching between light and dark mode, buttons, links and inputs briefly kept the old
   colors. They now change at the same time as the page background.
   [#2163](https://github.com/sebadob/rauthy/pull/2163)
+- When using the `danger_reg_acc_init_immediate = true`, the registration UI always errored with an
+  HTTP 500 because of a missing `<template>` block.
+  [#2186](https://github.com/sebadob/rauthy/pull/2186)
 
 #### Custom `/metrics` Endpoint
 
