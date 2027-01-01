@@ -97,10 +97,10 @@ VALUES ($1, $2, $3, $4, $5, $6)";
 pub async fn auth_provider_logos(data_before: Vec<Logo>) -> Result<(), ErrorResponse> {
     let sql_1 = "DELETE FROM auth_provider_logos";
     let sql_2 = r"
-INSERT INTO auth_provider_logos (auth_provider_id, res, content_type, data, updated)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT(auth_provider_id, res) DO UPDATE
-SET content_type = $3, data = $4, updated = $5";
+INSERT INTO auth_provider_logos (auth_provider_id, res, theme, content_type, data, updated)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT(auth_provider_id, res, theme) DO UPDATE
+SET content_type = $4, data = $5, updated = $6";
 
     if is_hiqlite() {
         DB::hql().execute(sql_1, params!()).await?;
@@ -108,7 +108,14 @@ SET content_type = $3, data = $4, updated = $5";
             DB::hql()
                 .execute(
                     sql_2,
-                    params!(b.id, b.res.as_str(), b.content_type, b.data, b.updated),
+                    params!(
+                        b.id,
+                        b.res.as_str(),
+                        b.theme as i32,
+                        b.content_type,
+                        b.data,
+                        b.updated
+                    ),
                 )
                 .await?;
         }
@@ -117,7 +124,14 @@ SET content_type = $3, data = $4, updated = $5";
         for b in data_before {
             DB::pg_execute(
                 sql_2,
-                &[&b.id, &b.res.as_str(), &b.content_type, &b.data, &b.updated],
+                &[
+                    &b.id,
+                    &b.res.as_str(),
+                    &(b.theme as i32),
+                    &b.content_type,
+                    &b.data,
+                    &b.updated,
+                ],
             )
             .await?;
         }
@@ -210,8 +224,8 @@ $21, $22
 pub async fn client_logos(data_before: Vec<Logo>) -> Result<(), ErrorResponse> {
     let sql_1 = "DELETE FROM client_logos";
     let sql_2 = r"
-INSERT INTO client_logos (client_id, res, content_type, data, updated)
-VALUES ($1, $2, $3, $4, $5)";
+INSERT INTO client_logos (client_id, res, theme, content_type, data, updated)
+VALUES ($1, $2, $3, $4, $5, $6)";
 
     if is_hiqlite() {
         DB::hql().execute(sql_1, params!()).await?;
@@ -219,7 +233,14 @@ VALUES ($1, $2, $3, $4, $5)";
             DB::hql()
                 .execute(
                     sql_2,
-                    params!(b.id, b.res.as_str(), b.content_type, b.data, b.updated),
+                    params!(
+                        b.id,
+                        b.res.as_str(),
+                        b.theme as i32,
+                        b.content_type,
+                        b.data,
+                        b.updated
+                    ),
                 )
                 .await?;
         }
@@ -228,7 +249,14 @@ VALUES ($1, $2, $3, $4, $5)";
         for b in data_before {
             DB::pg_execute(
                 sql_2,
-                &[&b.id, &b.res.as_str(), &b.content_type, &b.data, &b.updated],
+                &[
+                    &b.id,
+                    &b.res.as_str(),
+                    &(b.theme as i32),
+                    &b.content_type,
+                    &b.data,
+                    &b.updated,
+                ],
             )
             .await?;
         }

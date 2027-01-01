@@ -66,6 +66,43 @@ for (const logo of ['default', 'custom', 'unavailable']) {
     });
 }
 
+test('password reset request: the logo follows the theme', async t => {
+    const context = await browser.newContext({ colorScheme: 'dark' });
+    t.after(() => context.close());
+    const documentPath = '/auth/v1/users/password_reset';
+    /** @type {string[]} */
+    const logoRequests = [];
+    const svg = fileURLToPath(new URL('../../assets/logo/rauthy_dark.svg', import.meta.url));
+
+    await serveUi({
+        context,
+        documentPath,
+        html: injectTemplates(requestHtml, {
+            tpl_client_logo_updated: '42',
+            tpl_client_logo_updated_dark: '43',
+        }),
+        requests: [],
+        handle: (_, _request, url) => {
+            if (url.pathname === '/auth/v1/clients/rauthy/logo') {
+                logoRequests.push(url.search);
+                return { path: svg };
+            }
+        },
+    });
+
+    const page = await context.newPage();
+    await page.goto(`http://localhost${documentPath}`);
+    await expect(page.getByRole('img', { name: 'Client Logo' })).toBeVisible();
+    // the light logo is never requested first
+    assert.deepEqual(logoRequests, ['?updated=43&theme=dark']);
+
+    await page.getByRole('button', { name: 'Change Theme' }).click();
+    await expect(page.getByRole('img', { name: 'Client Logo' })).toHaveAttribute(
+        'src',
+        '/auth/v1/clients/rauthy/logo?updated=42',
+    );
+});
+
 for (const scenario of [
     'password-only',
     'passkey',

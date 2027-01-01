@@ -52,6 +52,7 @@ export interface I18nAdmin {
             faviconUpload: string;
             light: string;
             logo: string;
+            logoDarkDesc: string;
             preview: string;
             resetTheme: string;
             resetThemeConfirm: string;

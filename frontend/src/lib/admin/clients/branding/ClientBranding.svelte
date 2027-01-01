@@ -40,6 +40,7 @@
     let theme: ThemeRequestResponse | undefined = $state();
     const branding = ta.clients.branding;
     const modes = [branding.light, branding.dark];
+    const logoDark = `${branding.logo} · ${branding.dark}`;
     let selected = $state(modes[0]);
     const mode = $derived(selected === modes[0] ? 'light' : 'dark');
     let confirmReset = $state(false);
@@ -48,7 +49,7 @@
     const formId = genKey();
 
     let logoKey = $state(genKey());
-    let logoUrl = $derived(`/auth/v1/clients/${client.id}/logo?${logoKey}`);
+    let logoUrl = $derived(`/auth/v1/clients/${client.id}/logo?theme=${mode}&${logoKey}`);
     let faviconKey = $state(genKey());
     let faviconLoaded = $state(false);
     let faviconUrl = $derived(`/auth/v1/clients/${client.id}/favicon?${faviconKey}`);
@@ -220,6 +221,26 @@
                     </div>
                 </div>
                 <div>
+                    <h4>{logoDark}</h4>
+                    <div class="upload">
+                        <InputFile
+                            url={`/auth/v1/clients/${client.id}/logo?theme=dark`}
+                            ariaLabel={logoDark}
+                            fileName="logo"
+                            width="100%"
+                            onSuccess={onUploadSuccess}
+                        />
+                        <EntityDelete
+                            url={`/auth/v1/clients/${client.id}/logo?theme=dark`}
+                            label={`${t.common.delete} · ${logoDark}`}
+                            name={client.id}
+                            iconOnly
+                            onDelete={onUploadSuccess}
+                        />
+                    </div>
+                    <p>{branding.logoDarkDesc}</p>
+                </div>
+                <div>
                     <h4>{branding.faviconUpload}</h4>
                     <div class="upload">
                         {#key faviconKey}
@@ -383,6 +404,12 @@
         display: flex;
         align-items: center;
         gap: 0.5rem;
+    }
+
+    .upload + p {
+        margin-top: 0.25rem;
+        color: var(--ui-muted);
+        font-size: 0.8125rem;
     }
 
     .upload img {

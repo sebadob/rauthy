@@ -394,6 +394,8 @@ pub struct DashboardClientResponse {
     pub client_uri: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logo_updated: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logo_updated_dark: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]

@@ -63,6 +63,7 @@ export const TPL_CLIENT_URL = 'tpl_client_url';
 export const TPL_CONSENT_CONTENT = 'tpl_consent_content';
 export const TPL_CLIENT_FAVICON_UPDATED = 'tpl_client_favicon_updated';
 export const TPL_CLIENT_LOGO_UPDATED = 'tpl_client_logo_updated';
+export const TPL_CLIENT_LOGO_UPDATED_DARK = 'tpl_client_logo_updated_dark';
 export const TPL_CSRF_TOKEN = 'tpl_csrf_token';
 export const TPL_DASHBOARD_ENABLED = 'tpl_dashboard_enabled';
 export const TPL_EMAIL_OLD = 'tpl_email_old';

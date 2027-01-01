@@ -18,6 +18,7 @@ use rauthy_api_types::auth_providers::{
     ProviderLinkedUserResponse, ProviderLookupRequest, ProviderLookupResponse, ProviderRequest,
     ProviderResponse,
 };
+use rauthy_api_types::generic::LogoTheme;
 use rauthy_api_types::oidc::LoginConsent;
 use rauthy_api_types::users::UserValuesRequest;
 use rauthy_common::constants::{
@@ -1372,6 +1373,7 @@ pub struct AuthProviderTemplate {
     pub id: String,
     pub name: String,
     pub updated: i64,
+    pub updated_dark: Option<i64>,
     /// Not rendered as a login button. Part of the template, never filtered out of it, because
     /// a login via the `idp_hint` query parameter resolves the provider from this very list.
     pub hide_login: bool,
@@ -1392,14 +1394,17 @@ impl AuthProviderTemplate {
 
         let mut slf = Vec::with_capacity(providers.len());
         for provider in providers {
-            let updated = Logo::find_cached(&provider.id, &LogoType::AuthProvider)
-                .await
-                .map_or(0, |l| l.updated);
+            let typ = LogoType::AuthProvider;
+            let updated = Logo::find_updated(&provider.id, &typ, LogoTheme::Light)
+                .await?
+                .unwrap_or_default();
+            let updated_dark = Logo::find_updated(&provider.id, &typ, LogoTheme::Dark).await?;
 
             slf.push(Self {
                 id: provider.id,
                 name: provider.name,
                 updated,
+                updated_dark,
                 hide_login: provider.hide_login,
             });
         }

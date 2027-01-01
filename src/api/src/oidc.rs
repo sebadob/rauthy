@@ -10,6 +10,7 @@ use actix_web::http::{StatusCode, header};
 use actix_web::web::{Form, Json, Query};
 use actix_web::{HttpRequest, HttpResponse, HttpResponseBuilder, ResponseError, get, post, web};
 use jiff::Timestamp;
+use rauthy_api_types::generic::LogoTheme;
 use rauthy_api_types::oidc::{
     AuthRequest, CertsParams, DeviceAcceptedRequest, DeviceCodeResponse, DeviceGrantRequest,
     DeviceVerifyRequest, DeviceVerifyResponse, GrantType, JWKSCerts, JWKSPublicKeyCerts,
@@ -39,7 +40,7 @@ use rauthy_data::entity::devices::DeviceAuthCode;
 use rauthy_data::entity::fed_cm::FedCMLoginStatus;
 use rauthy_data::entity::ip_rate_limit::DeviceIpRateLimit;
 use rauthy_data::entity::jwk::{CertsShape, JWKS, JWKSCached, JWKSPublicKey, JwkKeyPair};
-use rauthy_data::entity::logos::{Logo, LogoRes, LogoType};
+use rauthy_data::entity::logos::{Logo, LogoType};
 use rauthy_data::entity::mfa_cookie::MfaCookie;
 use rauthy_data::entity::pow::PowEntity;
 use rauthy_data::entity::sessions::Session;
@@ -247,11 +248,12 @@ pub async fn get_authorize(
     }
 
     let auth_providers_json = AuthProviderTemplate::get_all_json_template().await?;
-    let logo_updated = Logo::find_updated(&client.id, &LogoType::Client).await?;
-    let favicon_updated =
-        Logo::find_updated_with_res(&client.id, LogoRes::Favicon, &LogoType::Client).await?;
+    let logo_updated = Logo::find_updated(&client.id, &LogoType::Client, LogoTheme::Light).await?;
+    let logo_updated_dark =
+        Logo::find_updated(&client.id, &LogoType::Client, LogoTheme::Dark).await?;
+    let favicon_updated = Logo::find_client_favicon_updated(&client.id).await?;
 
-    let mut templates = Vec::with_capacity(12);
+    let mut templates = Vec::with_capacity(13);
     templates.push(HtmlTemplate::AuthProviders(auth_providers_json));
     templates.push(HtmlTemplate::ClientName(client.name.unwrap_or_default()));
     templates.push(HtmlTemplate::ClientUrl(
@@ -259,6 +261,7 @@ pub async fn get_authorize(
     ));
     templates.push(HtmlTemplate::ClientFaviconUpdated(favicon_updated));
     templates.push(HtmlTemplate::ClientLogoUpdated(logo_updated));
+    templates.push(HtmlTemplate::ClientLogoUpdatedDark(logo_updated_dark));
     templates.push(HtmlTemplate::IsRegOpen(
         RauthyConfig::get().vars.user_registration.enable,
     ));

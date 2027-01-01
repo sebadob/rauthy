@@ -1,6 +1,8 @@
 <script lang="ts">
     import Button from '#lib/button/Button.svelte';
     import type { AuthProviderTemplate } from '#api/templates/AuthProvider.ts';
+    import { useTheme } from '#state/theme.svelte.ts';
+    import { themedLogoUrl } from '#utils/helpers.ts';
 
     let {
         ariaLabel,
@@ -16,19 +18,27 @@
         isDisabled?: boolean;
     } = $props();
 
+    let theme = useTheme();
     let showIcon = $state(false);
 </script>
 
 <Button {ariaLabel} level={2} onclick={() => onclick(provider.id)} {isLoading} {isDisabled}>
     <div class="inline">
-        <img
-            src={`/auth/v1/providers/${provider.id}/img?updated=${provider.updated}`}
-            alt="Provider Logo"
-            width="20"
-            height="20"
-            aria-hidden={!showIcon}
-            onload={() => (showIcon = true)}
-        />
+        {#if theme.isDark() !== undefined}
+            <img
+                src={themedLogoUrl(
+                    `/auth/v1/providers/${provider.id}/img`,
+                    theme.isDark(),
+                    provider.updated,
+                    provider.updated_dark,
+                )}
+                alt="Provider Logo"
+                width="20"
+                height="20"
+                aria-hidden={!showIcon}
+                onload={() => (showIcon = true)}
+            />
+        {/if}
         <span class="name">
             {provider.name}
         </span>

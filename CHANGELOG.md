@@ -155,6 +155,18 @@ Rauthy validates all formats now and does not start with an invalid one.
 
 ### Changes
 
+#### Logos for the Dark Theme
+
+You can upload an additional logo for the dark theme, for clients as well as for upstream auth
+providers. It is optional: without it, the normal logo is used for both themes, which means that
+nothing changes for existing logos.
+
+On the API, `GET`, `PUT` and `DELETE` for `/clients/{id}/logo` and `/providers/{id}/img` accept the
+new query parameter `theme=light|dark`. The default is `light`, and a `GET` for a missing `dark`
+logo returns the `light` one.
+
+[#2171](https://github.com/sebadob/rauthy/pull/2171)
+
 #### TOTP
 
 Time-based one-time passwords (RFC 6238) with an authenticator app are now supported as a 2nd
@@ -225,6 +237,15 @@ user. A revoke via the API when there is no consent does not log out the user an
 
 [#2175](https://github.com/sebadob/rauthy/pull/2175)
 
+#### JWKS Credential
+
+This is a preparation for trusted external issuers and cannot be configured yet. When Rauthy fetches
+a remote JWKS, it can now send a credential in the `Authorization` header, either inline or from a
+file. The scheme defaults to `Bearer`, and a file is read again for each fetch, so a rotated token is
+picked up without a restart. Upstream auth providers never use such a credential.
+
+[#2181](https://github.com/sebadob/rauthy/pull/2181)
+
 ### Bugfix
 
 - The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm
@@ -239,6 +260,10 @@ user. A revoke via the API when there is no consent does not log out the user an
 - When using the `danger_reg_acc_init_immediate = true`, the registration UI always errored with an
   HTTP 500 because of a missing `<template>` block.
   [#2186](https://github.com/sebadob/rauthy/pull/2186)
+- With Postgres, saving the SCIM config of a client did not sync the existing users, and a failed SCIM
+  update was never saved for a retry, because both queries returned an error. Hiqlite was not
+  affected.
+  [#2182](https://github.com/sebadob/rauthy/pull/2182)
 
 #### Custom `/metrics` Endpoint
 
