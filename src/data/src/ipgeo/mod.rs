@@ -27,6 +27,39 @@ impl Display for LookupResponse {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Geolocation {
+    alpha_2: Option<[u8; 2]>,
+}
+
+impl Geolocation {
+    #[must_use]
+    pub fn from_alpha_2(value: &str) -> Self {
+        let bytes = value.as_bytes();
+        if bytes.len() == 2 && bytes.iter().all(u8::is_ascii_alphabetic) {
+            Self {
+                alpha_2: Some([bytes[0], bytes[1]]),
+            }
+        } else {
+            Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn alpha_2(&self) -> Option<&[u8; 2]> {
+        self.alpha_2.as_ref()
+    }
+}
+
+impl Display for Geolocation {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match &self.alpha_2 {
+            Some(code) => write!(f, "{}{}", char::from(code[0]), char::from(code[1])),
+            None => write!(f, "-"),
+        }
+    }
+}
+
 pub async fn init_geo() {
     let geo = &RauthyConfig::get().vars.geo;
     match geo.db_type {
@@ -124,4 +157,22 @@ fn location_from_header(headers: &HeaderMap) -> Option<String> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn geolocation_alpha2_is_validated() {
+        let geo = Geolocation::from_alpha_2("DE");
+        assert_eq!(geo.alpha_2().copied(), Some(*b"DE"));
+        assert_eq!(geo.to_string(), "DE");
+
+        for invalid in ["", "D", "DEU", "D1"] {
+            let geo = Geolocation::from_alpha_2(invalid);
+            assert!(geo.alpha_2().is_none());
+            assert_eq!(geo.to_string(), "-");
+        }
+    }
 }

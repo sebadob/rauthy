@@ -3,7 +3,7 @@ use actix_web::{Error as ActixError, HttpMessage, http};
 use futures::future::LocalBoxFuture;
 use jiff::Timestamp;
 use rauthy_common::constants::{COOKIE_SESSION, TOKEN_API_KEY};
-use rauthy_common::utils::real_ip_from_req;
+use rauthy_common::utils::{RealIp, real_ip_from_req};
 use rauthy_data::api_cookie::ApiCookie;
 use rauthy_data::entity::api_keys::{ApiKey, ApiKeyEntity};
 use rauthy_data::entity::principal::Principal;
@@ -62,7 +62,10 @@ where
                 return service.call(req).await;
             }
 
-            let real_ip = real_ip_from_req(&req).ok();
+            let real_ip = match req.extensions().get::<RealIp>() {
+                Some(real_ip) => Some(real_ip.0),
+                None => real_ip_from_req(&req).ok(),
+            };
             let mut principal = Principal {
                 session: None,
                 api_key: get_api_key_from_headers(&req).await?,

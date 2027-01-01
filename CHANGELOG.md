@@ -81,6 +81,8 @@ cidr_allowlist = ['192.168.0.0/24']
 cidr_allowlist = ['192.168.0.0/24']
 ```
 
+Access logs now include the country code when geolocation is available and `-` for unknown locations.
+
 [#2192](https://github.com/sebadob/rauthy/pull/2192)
 
 ### Breaking

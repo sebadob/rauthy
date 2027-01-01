@@ -1,8 +1,8 @@
 use crate::cidr::{Cidr, CidrLookup};
 use crate::constants::{PEER_IP_HEADER_NAME, PROXY_MODE, TRUSTED_PROXIES};
-use actix_web::HttpRequest;
 use actix_web::dev::ServiceRequest;
 use actix_web::http::header::{AsHeaderName, HeaderMap, HeaderName};
+use actix_web::{HttpMessage, HttpRequest};
 use base64::engine::general_purpose;
 use base64::{Engine as _, engine};
 use gethostname::gethostname;
@@ -136,8 +136,15 @@ pub struct UseDummyAddress;
 const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RealIp(pub IpAddr);
+
 #[inline(always)]
 pub fn real_ip_from_req<T: RealIpRequest>(req: &T) -> Result<IpAddr, Error> {
+    if let Some(ip) = req.real_ip_from_extensions() {
+        return Ok(ip);
+    }
+
     real_ip(
         *PROXY_MODE.get().unwrap(),
         TRUSTED_PROXIES.get().unwrap(),
@@ -155,6 +162,9 @@ pub trait RealIpRequest {
     fn peer_ip(&self) -> Result<IpAddr, Error>;
     fn headers(&self) -> &HeaderMap;
     fn dummy_addr_enabled(&self) -> bool;
+    fn real_ip_from_extensions(&self) -> Option<IpAddr> {
+        None
+    }
 }
 
 impl RealIpRequest for HttpRequest {
@@ -172,6 +182,10 @@ impl RealIpRequest for HttpRequest {
     fn dummy_addr_enabled(&self) -> bool {
         self.app_data::<UseDummyAddress>().is_some()
     }
+
+    fn real_ip_from_extensions(&self) -> Option<IpAddr> {
+        self.extensions().get::<RealIp>().map(|real_ip| real_ip.0)
+    }
 }
 
 impl RealIpRequest for ServiceRequest {
@@ -188,6 +202,10 @@ impl RealIpRequest for ServiceRequest {
 
     fn dummy_addr_enabled(&self) -> bool {
         self.app_data::<UseDummyAddress>().is_some()
+    }
+
+    fn real_ip_from_extensions(&self) -> Option<IpAddr> {
+        self.extensions().get::<RealIp>().map(|real_ip| real_ip.0)
     }
 }
 
@@ -378,8 +396,18 @@ pub fn csv_rename(list: &str, old: &str, new: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use actix_web::HttpMessage;
     use actix_web::http::header::HeaderValue;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn real_ip_extension_is_preferred() {
+        let req = actix_web::test::TestRequest::default().to_http_request();
+        let ip: IpAddr = "192.168.1.1".parse().unwrap();
+        req.extensions_mut().insert(RealIp(ip));
+
+        assert_eq!(real_ip_from_req(&req).unwrap(), ip);
+    }
 
     #[test]
     fn test_csv_remove_rename_whole_entries() {
