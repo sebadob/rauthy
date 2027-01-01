@@ -41,5 +41,6 @@ mod resource_indicators;
 mod roles;
 mod scopes;
 mod token_exchange;
+mod totp;
 mod users;
 mod webauthn_requests;

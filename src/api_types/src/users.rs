@@ -510,9 +510,32 @@ pub struct OtpGetResponse {
     pub is_active: bool,
 }
 
+#[derive(Serialize, ToSchema)]
+#[cfg_attr(debug_assertions, derive(Deserialize))]
+pub struct OtpCreateResponse {
+    #[serde(flatten)]
+    pub otp: OtpGetResponse,
+    /// Only exists for the kind `time`, and only in this response. It cannot be requested again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub totp: Option<TotpSetupResponse>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[cfg_attr(debug_assertions, derive(Deserialize))]
+pub struct TotpSetupResponse {
+    /// base32 encoded without padding, for manual input
+    pub secret: String,
+    /// `otpauth://` URI
+    pub uri: String,
+    /// The `uri` as QR code
+    pub qr_code_svg: String,
+}
+
 #[derive(Deserialize, Validate, ToSchema)]
 #[cfg_attr(debug_assertions, derive(Serialize))]
 pub struct OtpCreateRequest {
+    /// Validation: `[\p{L}\p{M}\p{N}\p{Zs}'.-]{1,32}`
+    #[validate(regex(path = "*RE_USER_NAME", code = "[\\p{L}\\p{M}\\p{N}\\p{Zs}'.-]{1,32}"))]
     pub otp_name: Option<String>,
     pub otp_kind: OtpKind,
     #[validate(length(min = 32, max = 32))]
@@ -539,6 +562,8 @@ pub struct OtpDeleteRequest {
 #[derive(Serialize, ToSchema)]
 pub struct ActiveOtp {
     pub otp_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub otp_name: Option<String>,
     pub otp_kind: OtpKind,
 }
 
@@ -1014,6 +1039,7 @@ mod tests {
                 code: "c0de".to_string(),
                 active_otps: vec![ActiveOtp {
                     otp_id: "otp1".to_string(),
+                    otp_name: None,
                     otp_kind: OtpKind::Time,
                 }],
             }),

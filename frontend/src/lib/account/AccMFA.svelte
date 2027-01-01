@@ -19,14 +19,19 @@
     import Form from '#lib/form/Form.svelte';
     import IconArrowPathSquare from '#icons/IconArrowPathSquare.svelte';
     import Template from '#lib/Template.svelte';
-    import { TPL_OTP_LENGTH, TPL_IS_OTP_ENABLED } from '#utils/constants.ts';
-    import type { OtpResponse } from '#api/types/otp.ts';
-    import { deleteOtp, postOtp, putOtp } from '#mfa/otp/mod.ts';
+    import {
+        TPL_OTP_LENGTH,
+        TPL_IS_OTP_EMAIL_ENABLED,
+        TPL_IS_OTP_TIME_ENABLED,
+    } from '#utils/constants.ts';
+    import type { OtpResponse, TotpSetupResponse } from '#api/types/otp.ts';
+    import { deleteOtp, otpDisplayName, postOtp, putOtp } from '#mfa/otp/mod.ts';
     import type { MfaPurpose } from '#api/types/mfa.ts';
     import type { OtpAdditionalData, OtpKind, OtpServiceReq } from '#mfa/otp/types.ts';
     import UserOtp from '#lib/UserOtp.svelte';
     import OtpRequest from '#lib/OtpRequest.svelte';
     import InputOtp from '#lib/form/InputOtp.svelte';
+    import IconClipboard from '#icons/IconClipboard.svelte';
     import IconCheck from '#icons/IconCheck.svelte';
     import PasskeyTypeSelect from '#lib/PasskeyTypeSelect.svelte';
 
@@ -66,20 +71,28 @@
     let mfaModSecs: undefined | number = $state();
     let interval: undefined | number;
 
-    let isOtpEnabled = $state(false);
+    let isOtpEmailEnabled = $state(false);
+    let isOtpTimeEnabled = $state(false);
+    let isOtpEnabled = $derived(isOtpEmailEnabled || isOtpTimeEnabled);
     let otpSize = $state(6);
     let otps: OtpResponse[] = $state([]);
     let loadingOtps = $state(true);
     let otpError = $state<string>();
-    let otpKind: undefined | OtpKind = $state();
-    let otpName: undefined | string = $state();
+    let otpName = $state('');
+    let showTotpNameInput = $state(false);
+    let totpSetup: undefined | TotpSetupResponse = $state();
+    let totpParams = $derived(totpSetup && new URL(totpSetup.uri).searchParams);
+    let selectedOtp: undefined | OtpResponse = $state();
     let otpId: undefined | string = $state();
     let otpValueNew = $state('');
-    let hasOtp = $derived(otps.some(otp => otp.is_active));
+    let activeOtps = $derived(otps.filter(otp => otp.is_active));
+    let hasOtp = $derived(activeOtps.length > 0);
+    let hasEmailOtp = $derived(activeOtps.some(otp => otp.kind === 'email'));
+    let isOtpSetup = $derived(!!mfaModToken && (showOtpInput || showTotpNameInput));
 
     let isUserFederatedOnly = $derived(user.account_type === 'federated');
 
-    type RegType = undefined | 'passkey' | 'otp';
+    type RegType = undefined | 'passkey' | OtpKind;
     // Saves the type of the reg button the user clicked before fetching an MFA mod token, so that
     // we can resume that action after a successful fetch. It is consumed by the resume itself and
     // dropped when the re-authentication is aborted, so that an old click cannot trigger an action
@@ -123,7 +136,7 @@
 
     $effect(() => {
         const code = otpValueNew.replaceAll(' ', '');
-        if (mfaModToken && code.length === otpSize && code !== submittedOtp) {
+        if (mfaModToken && !isInputError && code.length === otpSize && code !== submittedOtp) {
             submittedOtp = code;
             handleActivateOtp();
         }
@@ -268,19 +281,16 @@
         if (res.body) otps = res.body;
     }
 
-    async function handleCreateOtp() {
-        // 'email' is the only implemented type for now
-        otpKind = 'email';
-
+    async function handleCreateOtp(kind: OtpKind) {
         resetMsgErr();
-        if (!userId || !otpKind) {
-            console.error('missing create OTP data', isInputError, userId, otpKind);
+        if (!userId) {
+            console.error('missing create OTP data', userId);
             return;
         }
 
         let tokenId = mfaModToken?.id;
         if (!tokenId) {
-            requestedBeforeTokenFetch = 'otp';
+            requestedBeforeTokenFetch = kind;
             if (isUserFederatedOnly) {
                 await fetchMfaToken({});
                 if (!mfaModToken) {
@@ -292,18 +302,30 @@
             return;
         }
 
-        let res = await postOtp(userId, otpKind, otpName, tokenId);
+        if (kind === 'time' && !showTotpNameInput) {
+            showTotpNameInput = true;
+            return;
+        }
+
+        let res = await postOtp(userId, kind, kind === 'time' ? otpName : undefined, tokenId);
         if (res.data) {
-            const otp = res.data;
+            const { totp, ...otp } = res.data;
             otpId = otp.id;
             otps = [...otps.filter(existing => existing.id !== otp.id), otp];
+            totpSetup = totp;
+            showTotpNameInput = false;
             showOtpInput = true;
-            otpKind = undefined;
             otpName = '';
         } else {
             err = true;
             msg = `${t.mfa.errorReg} - ${res.error}`;
         }
+    }
+
+    function closeOtpInput() {
+        showOtpInput = false;
+        otpValueNew = '';
+        totpSetup = undefined;
     }
 
     async function handleActivateOtp(form?: HTMLFormElement, params?: URLSearchParams) {
@@ -316,7 +338,7 @@
         let tokenId = mfaModToken?.id;
         if (!tokenId) {
             showModal = true;
-            showOtpInput = false;
+            closeOtpInput();
             return;
         }
 
@@ -325,8 +347,7 @@
             err = true;
             msg = res.error || 'Error';
         } else {
-            showOtpInput = false;
-            otpValueNew = '';
+            closeOtpInput();
 
             for (let otp of otps) {
                 if (otp.id == otpId) {
@@ -393,8 +414,8 @@
 
             if (action === 'passkey') {
                 showPasskeyInput = true;
-            } else if (action === 'otp') {
-                await handleCreateOtp();
+            } else if (action) {
+                await handleCreateOtp(action);
             }
         } else {
             pwdErr = t.mfa.passwordInvalid;
@@ -422,7 +443,8 @@
         mfaKind = 'webauthn';
     }
 
-    async function onMfaTokenOtpSubmit() {
+    async function onMfaTokenOtpSubmit(otp: OtpResponse) {
+        selectedOtp = otp;
         closeModal?.();
         mfaPurpose = 'MfaModToken';
         mfaKind = 'otp';
@@ -485,7 +507,8 @@
     }
 </script>
 
-<Template id={TPL_IS_OTP_ENABLED} bind:value={isOtpEnabled} />
+<Template id={TPL_IS_OTP_EMAIL_ENABLED} bind:value={isOtpEmailEnabled} />
+<Template id={TPL_IS_OTP_TIME_ENABLED} bind:value={isOtpTimeEnabled} />
 <Template id={TPL_OTP_LENGTH} bind:value={otpSize} />
 
 <div class="methods">
@@ -582,26 +605,93 @@
             title={t.mfa.otp.title}
             loading={loadingOtps}
             error={otpError}
-            empty={!hasOtp && !(mfaModToken && showOtpInput) ? t.mfa.otp.empty : undefined}
+            empty={!hasOtp && !isOtpSetup ? t.mfa.otp.empty : undefined}
         >
             {#snippet actions()}
-                {#if !hasOtp && !(mfaModToken && showOtpInput)}
-                    <Button level={2} onclick={handleCreateOtp}>{t.mfa.otp.registerNew}</Button>
+                {#if !isOtpSetup}
+                    <div class="actions">
+                        {#if isOtpEmailEnabled && !hasEmailOtp}
+                            <Button level={2} onclick={() => handleCreateOtp('email')}>
+                                {t.mfa.otp.registerNew}{isOtpTimeEnabled
+                                    ? ` (${t.common.email})`
+                                    : ''}
+                            </Button>
+                        {/if}
+                        {#if isOtpTimeEnabled}
+                            <Button level={2} onclick={() => handleCreateOtp('time')}>
+                                {t.mfa.otp.registerTime}
+                            </Button>
+                        {/if}
+                    </div>
                 {/if}
             {/snippet}
 
-            {#if mfaPurpose && mfaKind === 'otp'}
+            {#if mfaPurpose && mfaKind === 'otp' && selectedOtp}
                 <OtpRequest
-                    activeOtps={otps}
+                    otp={selectedOtp}
                     purpose={mfaPurpose}
                     onSuccess={onMfaSuccess}
                     onError={onMfaError}
                 />
             {/if}
 
-            {#if mfaModToken && showOtpInput}
+            {#if mfaModToken && showTotpNameInput}
                 <div class="setup">
-                    <p>{t.mfa.otp.activationCode}</p>
+                    <Form action="" onSubmit={() => handleCreateOtp('time')}>
+                        <Input
+                            bind:ref={refInput}
+                            bind:value={otpName}
+                            autocomplete="off"
+                            label={t.account.deviceName}
+                            placeholder={t.mfa.otp.titleTime}
+                            maxLength={32}
+                            pattern={PATTERN_USER_NAME}
+                            bind:isError={isInputError}
+                        />
+                        <div class="actions">
+                            <Button type="submit">{t.mfa.register}</Button>
+                            <Button level={2} onclick={() => (showTotpNameInput = false)}>
+                                {t.common.cancel}
+                            </Button>
+                        </div>
+                    </Form>
+                </div>
+            {:else if mfaModToken && showOtpInput}
+                <div class="setup">
+                    {#if totpSetup}
+                        <p>{t.mfa.otp.scanQrCode}</p>
+                        <div class="qr" role="img" aria-label="QR Code">
+                            {@html totpSetup.qr_code_svg}
+                        </div>
+                        <p>{t.mfa.otp.manualSecret}</p>
+                        <div class="secret">
+                            <code>{totpSetup.secret}</code>
+                            <Button
+                                ariaLabel={t.common.copyToClip}
+                                invisible
+                                onclick={() =>
+                                    navigator.clipboard.writeText(totpSetup?.secret || '')}
+                            >
+                                <IconClipboard width="1.25rem" />
+                            </Button>
+                        </div>
+                        <p class="params">
+                            {totpParams?.get('algorithm')} · {totpParams?.get('digits')} · {totpParams?.get(
+                                'period',
+                            )}
+                            {t.common.seconds}
+                        </p>
+                        <div>
+                            <Button
+                                level={2}
+                                onclick={() => navigator.clipboard.writeText(totpSetup?.uri || '')}
+                            >
+                                {t.mfa.otp.copyUri}
+                            </Button>
+                        </div>
+                    {:else}
+                        <p>{t.mfa.otp.activationCode}</p>
+                    {/if}
                     <Form action="" onSubmit={handleActivateOtp}>
                         <InputOtp
                             bind:ref={refInput}
@@ -610,7 +700,7 @@
                         />
                         <div class="actions">
                             <Button type="submit">{t.mfa.register}</Button>
-                            <Button level={2} onclick={() => (showOtpInput = false)}>
+                            <Button level={2} onclick={closeOtpInput}>
                                 {t.common.cancel}
                             </Button>
                         </div>
@@ -660,16 +750,10 @@
             {t.mfa.reAuthenticateOtp}
         </p>
 
-        <ul>
-            {#each otps as otp}
-                <li>{otp.kind}</li>
+        <div class="actions" style:margin-top="1rem">
+            {#each activeOtps as otp (otp.id)}
+                <Button onclick={() => onMfaTokenOtpSubmit(otp)}>{otpDisplayName(t, otp)}</Button>
             {/each}
-        </ul>
-
-        <div style:margin-top="1rem">
-            <Button bind:ref={refPkAuthBtn} onclick={onMfaTokenOtpSubmit}>
-                {t.common.authenticate}
-            </Button>
         </div>
     {:else}
         <p style:max-width="20rem">
@@ -734,6 +818,30 @@
 
     .success {
         color: var(--ui-primary);
+    }
+
+    .qr {
+        width: min(100%, 16rem);
+    }
+
+    .qr :global(svg) {
+        display: block;
+        width: 100%;
+        height: auto;
+    }
+
+    .secret {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    .secret code {
+        word-break: break-all;
+    }
+
+    .params {
+        color: var(--ui-muted);
     }
 
     .pwdInvalid {

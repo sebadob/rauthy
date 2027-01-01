@@ -2,7 +2,7 @@
 // `templates/html`, the compiled bundle from `static/v1`, and a virtual WebAuthn authenticator.
 // Everything the tests assert on is intercepted, so no backend needs to run.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 
@@ -12,6 +12,9 @@ const BASE_PREFIX_LENGTH = '/auth/v1'.length;
 
 const STATIC_RE =
     /^\/auth\/v1\/_app\/immutable\/(entry|chunks|nodes|assets)\/[\w.-]+\.(js|css|woff2)$/;
+
+const I18N_RE = /^\/auth\/v1\/i18n\/(common|admin)\//;
+const I18N_DIR = new URL('../../../src/i18n/static/', import.meta.url);
 
 const AUTHENTICATOR = {
     protocol: 'ctap2',
@@ -73,6 +76,16 @@ export async function serveUi(
             if (request.method() === 'GET') {
                 if (url.pathname === documentPath) {
                     return route.fulfill({ contentType: 'text/html', body: html });
+                }
+                const kind = I18N_RE.exec(url.pathname)?.[1];
+                if (kind) {
+                    // the unrendered page has no real language in the URL, always serve English
+                    const files = await readdir(new URL(`${kind}/`, I18N_DIR));
+                    const file = files.find(f => /^en_[0-9a-f]+$/.test(f));
+                    return route.fulfill({
+                        contentType: 'application/json',
+                        path: fileURLToPath(new URL(`${kind}/${file}`, I18N_DIR)),
+                    });
                 }
                 if (STATIC_RE.test(url.pathname)) {
                     const rel = url.pathname.slice(BASE_PREFIX_LENGTH);

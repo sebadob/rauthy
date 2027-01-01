@@ -2970,6 +2970,9 @@ admin_force_mfa = true
 # CAUTION: Passkeys are much safer than OTP. Only enable
 # OTP if you really need / want to.
 #
+# If this is `true`, at least one of `otp.email.enable` and
+# `otp.time.enable` must be `true` as well.
+#
 # default: 'false'
 # overwritten by: OTP_ENABLE
 enable = false
@@ -2991,9 +2994,10 @@ enable = false
 # Default digest algorithm's length, HMAC using SHA-X.
 # SHA-1 is forbidden.
 #
-# NOTE: This value currently has no effect. It's a
-# preparation for future support for TOTP. At the time
-# of writing, only E-Mail-based OTP is implemented.
+# CAUTION: Changing this value or `otp.length` invalidates
+# all existing TOTPs, because the authenticator apps of the
+# users still generate codes with the old values. They must
+# all be registered again.
 #
 # Possible values: 256, 384, 512
 # default: 512
@@ -3015,12 +3019,32 @@ enable = false
 renew_exp = '30d'
 
 [otp.email]
-# Wether to enable or disable OTPs via E-Mail.
+# Whether users can register OTPs via E-Mail.
 # This value is ignored if `otp.enable` is set to `false`.
+# Existing ones stay valid if you disable it later on.
 #
 # default: 'true'
 # overwritten by: OTP_EMAIL_ENABLE
 enable = true
+
+[otp.time]
+# Whether users can register time-based OTPs (TOTP, RFC 6238)
+# with an authenticator app. This value is ignored if
+# `otp.enable` is set to `false`. The name shown in the app
+# is `webauthn.rp_name`.
+#
+# The app must support HMAC-SHA2 with the length set in
+# `otp.digest_len_default`. Some apps only support SHA-1 and
+# generate wrong codes. This is noticed at registration,
+# because a TOTP must be confirmed with a valid code.
+#
+# If you disable it later on, no new TOTPs can be registered,
+# but the existing ones stay valid. This way, no account
+# silently loses its second factor.
+#
+# default: 'false'
+# overwritten by: OTP_TIME_ENABLE
+enable = false
 
 [pam]
 # The length of newly generated PAM remote passwords via the

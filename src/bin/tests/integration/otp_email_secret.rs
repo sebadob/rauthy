@@ -40,10 +40,10 @@ use std::time::Duration;
 const PKCE_VERIFIER: &str = "Ajk3hfdVsDu8DpYuZeYbUfNIWSYdq5sKjpDcTWgM7RBsXQEkSmTNXV6wLvHUmJYQ";
 /// The password of the user these tests create. The seeded password policy has a minimum length,
 /// and this satisfies it with all of its likely `include_*` rules.
-const PASSWORD_ONLY: &str = "OtpSecret!#$%&Regression0123";
+pub(super) const PASSWORD_ONLY: &str = "OtpSecret!#$%&Regression0123";
 /// The user of these tests carries a random suffix: it is created, updated and logged in by email,
 /// and two runs on one backend must not share the account.
-static SUFFIX: LazyLock<String> = LazyLock::new(|| new_store_id().to_lowercase());
+pub(super) static SUFFIX: LazyLock<String> = LazyLock::new(|| new_store_id().to_lowercase());
 static OTP_USER: LazyLock<String> =
     LazyLock::new(|| format!("otp-secret-user-{}@localhost", *SUFFIX));
 /// The name inside `BOOTSTRAP_API_KEY` - the very key the `mfa_assurance` suite documents.
@@ -72,20 +72,20 @@ fn fixture_headers() -> Result<HeaderMap, Box<dyn Error>> {
 
 /// The OTP entry of the `AwaitMfa` body of a `POST /oidc/authorize`, as far as a ceremony needs.
 #[derive(serde::Deserialize)]
-struct OtpChallenge {
-    code: String,
-    active_otps: Vec<ActiveOtp>,
+pub(super) struct OtpChallenge {
+    pub(super) code: String,
+    pub(super) active_otps: Vec<ActiveOtp>,
 }
 
 #[derive(serde::Deserialize)]
-struct ActiveOtp {
-    otp_id: String,
+pub(super) struct ActiveOtp {
+    pub(super) otp_id: String,
 }
 
 /// The code the pre-fix derivation produced for a stored secret, for the very `step` the backend
 /// validates against: `HMAC(secret, step)` with the raw bytes of the `secret` column. The empty
 /// secret every `OtpKind::Email` row used to have is `&[]`, which is why these tests pass `&[]`.
-fn code_from_secret(secret: &[u8], step: i64) -> String {
+pub(super) fn code_from_secret(secret: &[u8], step: i64) -> String {
     let algorithm = match DIGEST_LEN {
         256 => hmac::HMAC_SHA256,
         384 => hmac::HMAC_SHA384,
@@ -106,7 +106,7 @@ fn code_from_secret(secret: &[u8], step: i64) -> String {
 }
 
 /// Opens a session in `Init` state and returns its cookie + CSRF headers.
-async fn init_session() -> Result<HeaderMap, Box<dyn Error>> {
+pub(super) async fn init_session() -> Result<HeaderMap, Box<dyn Error>> {
     let res = Client::new()
         .post(format!("{}/oidc/session", get_backend_url()))
         .send()
@@ -141,7 +141,7 @@ async fn login_request(
 }
 
 /// Password login of a user on an existing session, as the raw `POST /oidc/authorize` response.
-async fn login(email: &str, password: &str, session: &HeaderMap) -> reqwest::Response {
+pub(super) async fn login(email: &str, password: &str, session: &HeaderMap) -> reqwest::Response {
     let backend = get_backend_url();
     let challenge = base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes()));
     let url_auth = format!(
@@ -154,7 +154,7 @@ async fn login(email: &str, password: &str, session: &HeaderMap) -> reqwest::Res
 
 /// Creates the test user with a password, re-using and re-setting a left-over of a prior run,
 /// because a delete would tear down the sessions of any test running in parallel on that user.
-async fn create_test_user(email: &str) -> Result<String, Box<dyn Error>> {
+pub(super) async fn create_test_user(email: &str) -> Result<String, Box<dyn Error>> {
     let _fixture = FIXTURE_LOCK.get_or_init(Default::default).lock().await;
     let backend = get_backend_url();
     let admin = fixture_headers()?;
@@ -234,7 +234,7 @@ async fn dev_otp_code(user_id: &str) -> Result<String, Box<dyn Error>> {
 
 /// The rows of this user's OTPs, as an admin (`Users / Read`) via the fixture API key. This is the
 /// `last_used` disclosure the attack uses as a convenience.
-async fn otp_rows(user_id: &str) -> Result<Vec<OtpGetResponse>, Box<dyn Error>> {
+pub(super) async fn otp_rows(user_id: &str) -> Result<Vec<OtpGetResponse>, Box<dyn Error>> {
     let res = Client::new()
         .get(format!("{}/users/{user_id}/otp", get_backend_url()))
         .headers(fixture_headers()?)
@@ -303,7 +303,7 @@ async fn ensure_otp(user_id: &str, email: &str) -> Result<(), Box<dyn Error>> {
 }
 
 /// Starts the ceremony for the given challenge on this session and returns the ceremony's code.
-async fn otp_start(
+pub(super) async fn otp_start(
     session: &HeaderMap,
     challenge: &OtpChallenge,
 ) -> Result<String, Box<dyn Error>> {
@@ -323,7 +323,7 @@ async fn otp_start(
 
 /// `POST /users/otp_finish` with the given code. For a login ceremony, a `202` is the response
 /// that finalizes the login: `LoggedIn` with the callback `Location`.
-async fn otp_finish(
+pub(super) async fn otp_finish(
     session: &HeaderMap,
     start_code: &str,
     otp_code: &str,
@@ -353,7 +353,7 @@ async fn start_ceremony(email: &str) -> Result<(HeaderMap, String), Box<dyn Erro
 
 /// `true` when these tests can run: the fixture API key is available and `otp.enable` is on. The
 /// disabled feature answers `403` on any OTP endpoint, which is the cheapest way to detect it.
-async fn gated_suite_ready() -> Result<bool, Box<dyn Error>> {
+pub(super) async fn gated_suite_ready() -> Result<bool, Box<dyn Error>> {
     let skip = |why: &str| {
         println!("skipping the otp_secret suite: {why}");
         false

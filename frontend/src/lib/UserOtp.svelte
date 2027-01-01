@@ -3,6 +3,7 @@
     import MfaCredential from '#lib/MfaCredential.svelte';
     import { useI18n } from '#state/i18n.svelte.ts';
     import type { OtpResponse } from '#api/types/otp.ts';
+    import { otpDisplayName } from '#mfa/otp/mod.ts';
 
     let {
         otp,
@@ -15,7 +16,7 @@
     } = $props();
 
     let t = useI18n();
-    let name = $derived(otp.name || (otp.kind === 'email' ? t.mfa.otp.titleEmail : otp.kind));
+    let name = $derived(otpDisplayName(t, otp));
 </script>
 
 {#if otp.is_active || showInactive}

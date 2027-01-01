@@ -751,6 +751,9 @@ impl Default for Vars {
                 email: VarsOtpEmail {
                     enable: true,
                 },
+                time: VarsOtpTime {
+                    enable: false,
+                },
             },
             ldap: VarsLdap {
                 enable: false,
@@ -3731,8 +3734,21 @@ impl Vars {
             self.otp.email.enable = v;
         }
 
+        let mut table_time = t_table(&mut table, "time");
+        if let Some(v) = t_bool(&mut table_time, "otp.time", "enable", "OTP_TIME_ENABLE") {
+            self.otp.time.enable = v;
+        }
+
+        if !self.otp.enable {
+            self.otp.email.enable = false;
+            self.otp.time.enable = false;
+        } else if !self.otp.email.enable && !self.otp.time.enable {
+            panic!("otp.enable requires at least one of: otp.email.enable, otp.time.enable");
+        }
+
         check_table_empty(&table, "otp");
         check_table_empty(&table_email, "otp.email");
+        check_table_empty(&table_time, "otp.time");
     }
 
     fn parse_http_client(&mut self, table: &mut toml::Table) {
@@ -6074,10 +6090,16 @@ pub struct VarsOtp {
     pub renew_exp: Duration,
     pub digest_len_default: u16,
     pub email: VarsOtpEmail,
+    pub time: VarsOtpTime,
 }
 
 #[derive(Debug)]
 pub struct VarsOtpEmail {
+    pub enable: bool,
+}
+
+#[derive(Debug)]
+pub struct VarsOtpTime {
     pub enable: bool,
 }
 
