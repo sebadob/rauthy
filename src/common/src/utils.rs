@@ -1,3 +1,4 @@
+use crate::cidr::{Cidr, CidrLookup};
 use crate::constants::{PEER_IP_HEADER_NAME, PROXY_MODE, TRUSTED_PROXIES};
 use actix_web::HttpRequest;
 use actix_web::dev::ServiceRequest;
@@ -196,7 +197,7 @@ impl RealIpRequest for ServiceRequest {
 /// The real client of an `X-Forwarded-For` chain is its first value.
 fn real_ip(
     proxy_mode: bool,
-    trusted_proxies: &[cidr::IpCidr],
+    trusted_proxies: &CidrLookup,
     custom_header: Option<&str>,
     peer_ip: IpAddr,
     headers: &HeaderMap,
@@ -237,16 +238,14 @@ fn parse_peer_addr(peer_addr: Option<&str>, use_dummy_addr: bool) -> Result<IpAd
 #[inline(always)]
 fn check_trusted_proxy(
     peer_ip: &IpAddr,
-    trusted_proxies: &[cidr::IpCidr],
+    trusted_proxies: &CidrLookup,
     use_dummy_addr: bool,
 ) -> Result<(), Error> {
     if use_dummy_addr && *peer_ip == DUMMY_ADDRESS {
         return Ok(());
     }
-    for cidr in trusted_proxies {
-        if cidr.contains(peer_ip) {
-            return Ok(());
-        }
+    if trusted_proxies.contains(*peer_ip) {
+        return Ok(());
     }
 
     error!(
@@ -257,10 +256,10 @@ fn check_trusted_proxy(
 }
 
 #[must_use]
-pub fn build_trusted_proxies(proxies: &[String]) -> Vec<cidr::IpCidr> {
+pub fn build_trusted_proxies(proxies: &[String]) -> CidrLookup {
     let mut proxies = proxies
         .iter()
-        .map(|range| match cidr::IpCidr::from_str(range.trim()) {
+        .map(|range| match Cidr::from_str(range.trim()) {
             Ok(cidr) => cidr,
             Err(err) => {
                 panic!("Cannot parse trusted proxy entry {range} to CIDR: {err}");
@@ -271,7 +270,7 @@ pub fn build_trusted_proxies(proxies: &[String]) -> Vec<cidr::IpCidr> {
     // will never increase and is static afterward
     proxies.shrink_to_fit();
 
-    proxies
+    CidrLookup::from_cidrs(proxies)
 }
 
 /// A custom header name has the highest priority because some CDNs add their own header with
@@ -418,7 +417,7 @@ mod tests {
         assert_eq!(rnd.len(), 1024);
     }
 
-    fn cidrs() -> Vec<cidr::IpCidr> {
+    fn cidrs() -> CidrLookup {
         build_trusted_proxies(&[
             "192.168.100.0/24".to_string(),
             "192.168.0.96/28".to_string(),

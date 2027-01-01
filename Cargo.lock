@@ -1070,12 +1070,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cidr"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "579504560394e388085d0c080ea587dfa5c15f7e251b4d5247d1e1a61d1d6928"
-
-[[package]]
 name = "cipher"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4767,7 +4761,6 @@ dependencies = [
  "argon2",
  "aws-lc-rs",
  "bincode-next",
- "cidr",
  "clap",
  "colored",
  "croner",
@@ -4842,7 +4835,6 @@ dependencies = [
  "base64 0.23.1",
  "bincode-next",
  "blake2",
- "cidr",
  "gethostname",
  "hex",
  "jiff 1.1.1",
@@ -4879,7 +4871,6 @@ dependencies = [
  "async-trait",
  "aws-lc-rs",
  "bincode-next",
- "cidr",
  "constant_time_eq",
  "croner",
  "cryptr",

@@ -1,7 +1,7 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
 use crate::rauthy_config::{RauthyConfig, Vars};
-use cidr::{Ipv4Cidr, Ipv6Cidr};
+use rauthy_common::cidr::{Cidr, CidrLookup, CidrV6};
 use rauthy_common::constants::{APPLICATION_JSON, RAUTHY_VERSION};
 use rauthy_error::Error;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -497,25 +497,25 @@ const EMBEDDED_V4_LOW: [&str; 2] = ["64:ff9b::/96", "::ffff:0:0:0/96"];
 /// 6to4: the IPv4 address sits in bits 16..48.
 const SIX_TO_FOUR: &str = "2002::/16";
 
-struct ForbiddenRanges {
-    v4: Vec<Ipv4Cidr>,
-    v6: Vec<Ipv6Cidr>,
-    embedded_v4_low: Vec<Ipv6Cidr>,
-    six_to_four: Ipv6Cidr,
-}
-
-static FORBIDDEN: LazyLock<ForbiddenRanges> = LazyLock::new(|| {
-    let v6 = |range: &str| Ipv6Cidr::from_str(range).expect("valid IPv6 CIDR");
-    ForbiddenRanges {
-        v4: FORBIDDEN_V4
+static FORBIDDEN: LazyLock<CidrLookup> = LazyLock::new(|| {
+    CidrLookup::from_cidrs(
+        FORBIDDEN_V4
             .iter()
-            .map(|range| Ipv4Cidr::from_str(range).expect("valid IPv4 CIDR"))
-            .collect(),
-        v6: FORBIDDEN_V6.iter().map(|range| v6(range)).collect(),
-        embedded_v4_low: EMBEDDED_V4_LOW.iter().map(|range| v6(range)).collect(),
-        six_to_four: v6(SIX_TO_FOUR),
-    }
+            .chain(FORBIDDEN_V6.iter())
+            .map(|range| Cidr::from_str(range).expect("valid CIDR")),
+    )
 });
+
+static FORBIDDEN_EMBEDDED_V4_LOW: LazyLock<CidrLookup> = LazyLock::new(|| {
+    CidrLookup::from_cidrs(
+        EMBEDDED_V4_LOW
+            .iter()
+            .map(|range| Cidr::from_str(range).expect("valid IPv6 CIDR")),
+    )
+});
+
+static SIX_TO_FOUR_CIDR: LazyLock<CidrV6> =
+    LazyLock::new(|| CidrV6::from_str(SIX_TO_FOUR).expect("valid IPv6 CIDR"));
 
 /// `true` if the address must never be contacted when fetching user-provided URLs: see
 /// [`FORBIDDEN_V4`] and [`FORBIDDEN_V6`]. An IPv4 address embedded in IPv6 (mapped
@@ -529,24 +529,20 @@ pub(crate) fn is_forbidden_addr(addr: IpAddr) -> bool {
 }
 
 fn is_forbidden_v4(addr: Ipv4Addr) -> bool {
-    FORBIDDEN.v4.iter().any(|cidr| cidr.contains(&addr))
+    FORBIDDEN.contains(IpAddr::V4(addr))
 }
 
 fn is_forbidden_v6(addr: &Ipv6Addr) -> bool {
-    if FORBIDDEN.v6.iter().any(|cidr| cidr.contains(addr)) {
+    if FORBIDDEN.contains(IpAddr::V6(*addr)) {
         return true;
     }
 
     let seg = addr.segments();
-    let embedded_v4 = if FORBIDDEN
-        .embedded_v4_low
-        .iter()
-        .any(|cidr| cidr.contains(addr))
-    {
+    let embedded_v4 = if FORBIDDEN_EMBEDDED_V4_LOW.contains(IpAddr::V6(*addr)) {
         Some(Ipv4Addr::from(
             (u32::from(seg[6]) << 16) | u32::from(seg[7]),
         ))
-    } else if FORBIDDEN.six_to_four.contains(addr) {
+    } else if SIX_TO_FOUR_CIDR.matches(*addr) {
         Some(Ipv4Addr::from(
             (u32::from(seg[1]) << 16) | u32::from(seg[2]),
         ))

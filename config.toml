@@ -353,6 +353,9 @@ admin_button_hide = false
 # overwritten by: REDIRECT_ROOT_TO_ACCOUNT
 #redirect_root_to_account = false
 
+[access.admin]
+# TODO
+
 [clients_dashboard]
 # Set to `true` to disable the client dashboard and its data endpoint.
 # The dedicated page at `/auth/v1/dashboard` and the data endpoint return 404.
