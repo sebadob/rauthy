@@ -29,7 +29,7 @@ use rauthy_common::constants::{
     CACHE_TTL_APP, CACHE_TTL_CLIENT_DASHBOARD, IDX_CLIENT_DASHBOARD, SECRET_LEN_CLIENTS,
 };
 use rauthy_common::is_hiqlite;
-use rauthy_common::utils::{csv_remove, get_rand, real_ip_from_req};
+use rauthy_common::utils::{csv_remove, get_rand, non_empty, real_ip_from_req};
 use rauthy_common::validation::validate_redirect_uri;
 use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
@@ -1301,8 +1301,7 @@ impl Client {
     pub fn default_scope_names(&self) -> impl Iterator<Item = &str> {
         self.default_scopes
             .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter_map(|scope| non_empty(scope).ok())
     }
 
     #[inline]
@@ -1403,9 +1402,13 @@ impl Client {
     /// Sanitizes the current scopes and deletes everything, which does not exist in the `scopes`
     /// table in the database
     pub async fn sanitize_scopes(scps: Vec<String>) -> Result<String, ErrorResponse> {
+        let requested = scps
+            .iter()
+            .filter_map(|scope| non_empty(scope).ok())
+            .collect::<ahash::HashSet<_>>();
         let mut res = String::with_capacity(scps.len());
         Scope::find_all().await?.into_iter().for_each(|s| {
-            if scps.contains(&s.name) {
+            if requested.contains(s.name.as_str()) {
                 res.push_str(s.name.as_str());
                 res.push(',');
             }
@@ -1421,6 +1424,39 @@ impl Client {
             res = format!("openid,{res}");
         }
         Ok(res)
+    }
+
+    /// Checks every requested scope against the client's exact and hierarchical allowlists.
+    ///
+    /// Hierarchical Matrix URNs are matched when the feature is enabled.
+    #[must_use]
+    pub fn is_scope_request_allowed<S: AsRef<str>>(
+        &self,
+        requested: impl IntoIterator<Item = S>,
+    ) -> bool {
+        let allowed = self
+            .scopes
+            .split(',')
+            .filter_map(|scope| non_empty(scope).ok())
+            .collect::<ahash::HashSet<_>>();
+        let matrix_enabled = RauthyConfig::get().vars.matrix.msc3861_enable;
+
+        requested.into_iter().all(|scope| {
+            let scope = scope.as_ref();
+            if allowed.contains(scope) {
+                return true;
+            }
+            if !matrix_enabled {
+                return false;
+            }
+
+            for (idx, _) in scope.rmatch_indices(':') {
+                if allowed.contains(&scope[..idx]) {
+                    return true;
+                }
+            }
+            false
+        })
     }
 
     /// Sanitizes the requested scopes on the authorization endpoint and matches them to the
@@ -2247,8 +2283,7 @@ impl Client {
 
         let join = |v: &[Cow<'static, str>]| {
             v.iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
+                .filter_map(|scope| non_empty(scope).ok())
                 .collect::<Vec<_>>()
                 .join(",")
         };

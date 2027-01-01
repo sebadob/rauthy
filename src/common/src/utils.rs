@@ -360,6 +360,23 @@ where
     Ok(bytes)
 }
 
+/// Trims a name and rejects values that are empty afterwards.
+///
+/// # Errors
+///
+/// Returns `BadRequest` when no non-whitespace characters remain.
+pub fn non_empty(name: &str) -> Result<&str, ErrorResponse> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        Err(ErrorResponse::new(
+            ErrorResponseType::BadRequest,
+            "Name must not be empty",
+        ))
+    } else {
+        Ok(trimmed)
+    }
+}
+
 /// Removes `item` from a comma-separated list, comparing whole entries only.
 #[must_use]
 pub fn csv_remove(list: &str, item: &str) -> String {
