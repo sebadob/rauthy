@@ -57,12 +57,6 @@ impl Debug for AuthCode {
 
 // CRUD
 impl AuthCode {
-    // Deletes an Authorization Code from the cache
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql().delete(Cache::AuthCode, self.id.clone()).await?;
-        Ok(())
-    }
-
     // Claims an Authorization code from the cache
     pub async fn find_remove(id: String) -> Result<Option<Self>, ErrorResponse> {
         let Some(slf) = DB::hql().get_remove(Cache::AuthCode, id).await? else {

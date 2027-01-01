@@ -158,7 +158,8 @@ impl HtmlCached {
                         HtmlTemplate::AuthProviders(providers),
                         HtmlTemplate::UserValues,
                         HtmlTemplate::OtpLength(RauthyConfig::get().vars.otp.length),
-                        HtmlTemplate::IsOtpEnabled(RauthyConfig::get().vars.otp.enable),
+                        HtmlTemplate::IsOtpEmailEnabled(RauthyConfig::get().vars.otp.email.enable),
+                        HtmlTemplate::IsOtpTimeEnabled(RauthyConfig::get().vars.otp.time.enable),
                         HtmlTemplate::PasskeyRegType,
                     ],
                 )

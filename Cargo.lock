@@ -4540,6 +4540,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
 
 [[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4878,6 +4884,7 @@ dependencies = [
  "croner",
  "cryptr",
  "dashmap",
+ "data-encoding",
  "deadpool",
  "deadpool-postgres",
  "ed25519-compact",
@@ -4903,6 +4910,7 @@ dependencies = [
  "percent-encoding",
  "postgres-types",
  "pretty_assertions",
+ "qrcode",
  "rand_core 0.10.1",
  "rauthy-api-types",
  "rauthy-common",

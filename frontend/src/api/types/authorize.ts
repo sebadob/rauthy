@@ -1,3 +1,5 @@
+import type { OtpKind } from '#mfa/otp/types.ts';
+
 export type CodeChallengeMethod = 'plain' | 'S256';
 export type JwtTokenType = 'Bearer' | 'DPoP' | 'Id' | 'Refresh';
 
@@ -79,7 +81,8 @@ export interface RequestResetRequest {
 
 export interface ActiveOtp {
     otp_id: string;
-    otp_kind: string;
+    otp_name?: string;
+    otp_kind: OtpKind;
 }
 
 export interface OtpLoginResponse {

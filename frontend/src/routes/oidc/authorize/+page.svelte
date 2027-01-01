@@ -98,7 +98,9 @@
     let providers: AuthProviderTemplate[] = $state([]);
     let mfaPurpose: undefined | MfaPurpose = $state();
     let mfaKind: undefined | 'webauthn' | 'otp' | 'selection' = $state();
-    let activeOtps: undefined | ActiveOtp[] = $state();
+    let activeOtps: ActiveOtp[] = $state([]);
+    let selectedOtp: undefined | ActiveOtp = $state();
+    let hasPasskeyLogin = $state(false);
 
     let isLoading = $state(false);
     let isAutoRefreshing = $state(false);
@@ -444,7 +446,12 @@
                 let otp = body.find(r => 'active_otps' in r);
                 if (otp && 'active_otps' in otp) {
                     activeOtps = otp.active_otps;
-                    mfaKind = body.length > 1 ? 'selection' : 'otp';
+                    hasPasskeyLogin = body.length > 1;
+                    if (hasPasskeyLogin || activeOtps.length > 1) {
+                        mfaKind = 'selection';
+                    } else {
+                        onMfaSelect(activeOtps[0]);
+                    }
                 } else {
                     mfaKind = 'webauthn';
                 }
@@ -636,6 +643,11 @@
         mfaPurpose = undefined;
     }
 
+    function onMfaSelect(otp?: ActiveOtp) {
+        selectedOtp = otp;
+        mfaKind = otp ? 'otp' : 'webauthn';
+    }
+
     function onMfaError(error: string) {
         let isAttErr =
             error.includes('certification level') ||
@@ -791,9 +803,10 @@
             -->
             {#if mfaKind == 'selection'}
                 <MfaSelection
+                    hasPasskey={hasPasskeyLogin}
                     {activeOtps}
                     isDisabled={isLoading}
-                    onSelect={kind => (mfaKind = kind)}
+                    onSelect={onMfaSelect}
                     onError={onMfaError}
                 />
             {:else if mfaKind == 'webauthn'}
@@ -802,9 +815,9 @@
                     onSuccess={onMfaSuccess}
                     onError={onMfaError}
                 />
-            {:else if mfaKind == 'otp' && activeOtps}
+            {:else if mfaKind == 'otp' && selectedOtp}
                 <OtpRequest
-                    {activeOtps}
+                    otp={selectedOtp}
                     purpose={mfaPurpose}
                     onSuccess={onMfaSuccess}
                     onError={onMfaError}

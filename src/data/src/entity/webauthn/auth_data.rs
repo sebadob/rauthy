@@ -23,11 +23,6 @@ pub struct WebauthnData {
 
 // CURD
 impl WebauthnData {
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql().delete(Cache::Webauthn, self.code.clone()).await?;
-        Ok(())
-    }
-
     pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
         let res: Option<Self> = DB::hql().get_remove(Cache::Webauthn, code).await?;
         match res {

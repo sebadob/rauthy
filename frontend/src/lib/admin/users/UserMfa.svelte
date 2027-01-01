@@ -10,7 +10,7 @@
     import UserPasskey from '#lib/UserPasskey.svelte';
     import type { OtpResponse } from '#api/types/otp.ts';
     import Template from '#lib/Template.svelte';
-    import { TPL_IS_OTP_ENABLED } from '#utils/constants.ts';
+    import { TPL_IS_OTP_EMAIL_ENABLED, TPL_IS_OTP_TIME_ENABLED } from '#utils/constants.ts';
     import { deleteOtp } from '#mfa/otp/mod.ts';
     import UserOtp from '#lib/UserOtp.svelte';
 
@@ -53,7 +53,9 @@
     let otps: OtpResponse[] = $state([]);
     let loadingOtps = $state(true);
     let otpError = $state<string>();
-    let isOtpEnabled = $state(false);
+    let isOtpEmailEnabled = $state(false);
+    let isOtpTimeEnabled = $state(false);
+    let isOtpEnabled = $derived(isOtpEmailEnabled || isOtpTimeEnabled);
 
     $effect(() => {
         fetchPasskeys();
@@ -109,7 +111,8 @@
     }
 </script>
 
-<Template id={TPL_IS_OTP_ENABLED} bind:value={isOtpEnabled} />
+<Template id={TPL_IS_OTP_EMAIL_ENABLED} bind:value={isOtpEmailEnabled} />
+<Template id={TPL_IS_OTP_TIME_ENABLED} bind:value={isOtpTimeEnabled} />
 
 <div class="methods">
     <MfaMethod

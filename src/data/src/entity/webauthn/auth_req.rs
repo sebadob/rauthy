@@ -77,11 +77,6 @@ impl TryFrom<WebauthnCode> for WebauthnServiceReq {
 
 // CRUD
 impl WebauthnLoginReq {
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql().delete(Cache::Webauthn, self.code.clone()).await?;
-        Ok(())
-    }
-
     /// Removes the whole login. If `optional_select_mfa` is enabled, this also removes the
     /// `OtpLoginReq` offered with the same `code`.
     pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
@@ -119,13 +114,10 @@ impl WebauthnServiceReq {
         }
     }
 
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
-        DB::hql().delete(Cache::Webauthn, self.code.clone()).await?;
-        Ok(())
-    }
-
-    pub async fn find(code: String) -> Result<Self, ErrorResponse> {
-        let res: Option<WebauthnCode> = DB::hql().get(Cache::Webauthn, code).await?;
+    /// Claims and removes the entry in a single raft log entry, so two concurrent requests
+    /// cannot both consume the same service request.
+    pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
+        let res: Option<WebauthnCode> = DB::hql().get_remove(Cache::Webauthn, code).await?;
         match res {
             None => Err(ErrorResponse::new(
                 ErrorResponseType::NotFound,

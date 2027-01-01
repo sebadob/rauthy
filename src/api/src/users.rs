@@ -817,23 +817,21 @@ pub async fn post_user_mfa_token(
         }
     } else if let Some(code) = payload.mfa_code {
         if user.has_webauthn_enabled() {
-            let svc_req = WebauthnServiceReq::find(code).await?;
+            let svc_req = WebauthnServiceReq::find_remove(code).await?;
             if svc_req.user_id != user.id {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
                     "mismatch in UserID",
                 ));
             }
-            svc_req.delete().await?;
         } else if RauthyConfig::get().vars.otp.enable && user.has_otp_enabled().await {
-            let svc_req = OtpServiceReq::find(code).await?;
+            let svc_req = OtpServiceReq::find_remove(code).await?;
             if svc_req.user_id != user.id {
                 return Err(ErrorResponse::new(
                     ErrorResponseType::BadRequest,
                     "mismatch in UserID",
                 ));
             }
-            svc_req.delete().await?;
         } else {
             return Err(ErrorResponse::new(
                 ErrorResponseType::BadRequest,
@@ -1229,17 +1227,17 @@ pub async fn get_user_consents(
     Ok(HttpResponse::Ok().json(resp))
 }
 
-/// DELETE a consent, the refresh tokens of this user for the client, and all its sessions
+/// DELETE a consent and the refresh tokens of this user for the client, and log the user out of it
 ///
-/// `resource` is left out for a consent without a resource. All sessions of the user are deleted,
-/// with a backchannel logout, whoever revokes and whether or not there was anything to revoke, so
-/// the user signs in again everywhere. Refresh tokens are revoked for the client as a whole,
-/// independent of `resource`. With `consent.enable` on, the user's
-/// legacy refresh tokens issued without a `client_id` are deleted as well; with it off, they are
-/// kept. Only the access token of each deleted refresh token, the one issued with its latest
-/// rotation, is revoked. Access tokens from earlier rotations and access tokens issued without a
-/// refresh token stay valid until they expire. With `consent.enable` off, an authorization code
-/// issued before the revoke can still be exchanged within its lifetime.
+/// `resource` is left out for a consent without a resource. The user is logged out of the client
+/// with a backchannel logout, and stays logged in everywhere else. The `rauthy` client is Rauthy
+/// itself: revoking its consent deletes all sessions of the user, with a backchannel logout for all
+/// clients. Refresh tokens are revoked for the client as a whole, independent of `resource`. With
+/// `consent.enable` on, the user's legacy refresh tokens issued without a `client_id` are deleted
+/// as well; with it off, they are kept. Only the access token of each deleted refresh token, the
+/// one issued with its latest rotation, is revoked. Access tokens from earlier rotations and access
+/// tokens issued without a refresh token stay valid until they expire. With `consent.enable` off,
+/// an authorization code issued before the revoke can still be exchanged within its lifetime.
 ///
 /// The request is idempotent: `consent_deleted` is `false` when there was no consent to delete.
 ///
@@ -1285,8 +1283,12 @@ pub async fn delete_user_consent(
         refresh_tokens_deleted,
     } = delete_consent(&user, target, revoked_by, real_ip_from_req(&req)?).await?;
 
-    Session::invalidate_for_user(&user.id).await?;
-    logout::execute_backchannel_logout(None, Some(user.id)).await?;
+    if params.client_id == "rauthy" {
+        Session::invalidate_for_user(&user.id).await?;
+        logout::execute_backchannel_logout(None, Some(user.id)).await?;
+    } else if consent_deleted || refresh_tokens_deleted > 0 {
+        logout::execute_backchannel_logout_by_client_user(&params.client_id, &user.id).await?;
+    }
 
     Ok(HttpResponse::Ok().json(UserConsentDeleteResponse {
         consent_deleted,
@@ -1743,7 +1745,7 @@ pub async fn get_user_otps(
     tag = "users",
     request_body = OtpCreateRequest,
     responses(
-        (status = 201, description = "Created", body = OtpGetResponse),
+        (status = 201, description = "Created", body = OtpCreateResponse),
         (status = 400, description = "BadRequest", body = ErrorResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 403, description = "Forbidden", body = ErrorResponse),
@@ -1773,9 +1775,35 @@ pub async fn post_user_otp(
     let ip = real_ip_from_req(&req)?;
     token.validate(principal.user_id()?, ip)?;
 
+    let vars = &RauthyConfig::get().vars.otp;
+    let is_kind_enabled = match payload.otp_kind {
+        OtpKind::Email => vars.email.enable,
+        OtpKind::Time => vars.time.enable,
+        OtpKind::Phone => false,
+    };
+    if !is_kind_enabled {
+        return Err(ErrorResponse::new(
+            ErrorResponseType::Forbidden,
+            format!("OTPs of kind '{}' are disabled", payload.otp_kind),
+        ));
+    }
+
+    if payload.otp_kind == OtpKind::Time {
+        // The secret is only returned once, so an older registration can never be finished.
+        OneTimePassword::delete_inactive_totp(&user_id).await?;
+
+        let user = User::find(user_id).await?;
+        let otp = OneTimePassword::create(user.id, payload.otp_name, OtpKind::Time).await?;
+        let totp = otp.totp_setup(&user.email)?;
+        return Ok(HttpResponse::Created().json(OtpCreateResponse {
+            otp: otp.into(),
+            totp: Some(totp),
+        }));
+    }
+
     // Prevents users from having multiple OTPs of the same kind, except for time-base OTPs.
-    let mut otp = if payload.otp_kind.ne(&OtpKind::Time)
-        && let Ok(mut otp) = OneTimePassword::find_kind_for_user(&payload.otp_kind, &user_id).await
+    let mut otp = if let Ok(mut otp) =
+        OneTimePassword::find_kind_for_user(&payload.otp_kind, &user_id).await
     {
         if otp.is_active {
             return Err(ErrorResponse::new(
@@ -1790,8 +1818,10 @@ pub async fn post_user_otp(
         OneTimePassword::create(user_id, payload.otp_name, payload.otp_kind).await?
     };
     otp.request_otp().await?;
-    let resp: OtpGetResponse = otp.into();
-    Ok(HttpResponse::Created().json(resp))
+    Ok(HttpResponse::Created().json(OtpCreateResponse {
+        otp: otp.into(),
+        totp: None,
+    }))
 }
 
 /// Activate an OTP
@@ -1835,7 +1865,7 @@ pub async fn put_user_otp(
     token.validate(principal.user_id()?, ip)?;
 
     let mut otp = OneTimePassword::find_by_id_for_user(&payload.otp_id, &user_id).await?;
-    otp.validate(&payload.otp_code)?;
+    otp.validate(&payload.otp_code).await?;
     otp.activate().await?;
     Ok(HttpResponse::Ok().finish())
 }

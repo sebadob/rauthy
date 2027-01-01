@@ -61,6 +61,7 @@ croner = { version = "5.1", default-features = false, features = [
 ] }
 cryptr = { version = "0.13", features = ["s3", "streaming"] }
 dashmap = "6.2.1"
+data-encoding = "2"
 css-color = "0.2"
 deadpool = { version = "0.13", features = ["rt_tokio_1", "serde"] }
 deadpool-postgres = "0.15"
@@ -80,6 +81,7 @@ hiqlite = { version = "0.17.0", features = [
   "cast_ints",
   "counters",
   "dashboard",
+  "dlock",
   "listen_notify",
   "macros",
   "s3",
@@ -112,6 +114,7 @@ phf = { version = "0.14.0", features = [] }
 phf_codegen = { version = "0.14.0", features = [] }
 postgres-types = { version = "0.2.6", features = ["derive"] }
 pulldown-cmark = "0.13"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rand = "0.10"
 rand_core = { version = "0.10", features = [] }
 rcgen = { version = "0.14.3", default-features = false, features = [

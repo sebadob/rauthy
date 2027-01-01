@@ -1,5 +1,5 @@
 import type { MfaPurpose } from '#api/types/mfa.ts';
-import type { OtpResponse } from '#api/types/otp.ts';
+import type { OtpCreatedResponse } from '#api/types/otp.ts';
 
 export type OtpAdditionalData = undefined | OtpLoginFinishResponse | OtpServiceReq;
 
@@ -55,7 +55,7 @@ export interface OtpCreateRequest {
 
 export interface OtpCreateResponse {
     error?: string;
-    data?: OtpResponse;
+    data?: OtpCreatedResponse;
 }
 
 export interface OtpActivateRequest {

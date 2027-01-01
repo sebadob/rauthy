@@ -82,7 +82,8 @@ pub enum HtmlTemplate {
     ErrorDetails(Cow<'static, str>),
     ErrorText(Cow<'static, str>),
     DeviceUserCodeLength(u8),
-    IsOtpEnabled(bool),
+    IsOtpEmailEnabled(bool),
+    IsOtpTimeEnabled(bool),
     IsRegOpen(bool),
     LoginAction(FrontendAction),
     OtpLength(u8),
@@ -116,7 +117,8 @@ impl HtmlTemplate {
             Self::ErrorDetails(_) => "tpl_error_details",
             Self::ErrorText(_) => "tpl_error_text",
             Self::DeviceUserCodeLength(_) => "tpl_device_user_code_length",
-            Self::IsOtpEnabled(_) => "tpl_is_otp_enabled",
+            Self::IsOtpEmailEnabled(_) => "tpl_is_otp_email_enabled",
+            Self::IsOtpTimeEnabled(_) => "tpl_is_otp_time_enabled",
             Self::IsRegOpen(_) => "tpl_is_reg_open",
             Self::LoginAction(_) => "tpl_login_action",
             Self::OtpLength(_) => "tpl_otp_length",
@@ -137,7 +139,8 @@ impl HtmlTemplate {
         match self {
             Self::AdminButtonHide(i)
             | Self::DashboardEnabled(i)
-            | Self::IsOtpEnabled(i)
+            | Self::IsOtpEmailEnabled(i)
+            | Self::IsOtpTimeEnabled(i)
             | Self::IsRegOpen(i)
             | Self::PasswordResetLinkAlways(i) => i.to_string(),
             Self::AtprotoId(i)
@@ -1125,7 +1128,10 @@ impl AdminUsersHtml<'_> {
             i18n_admin_link: i18n_admin_preload(*lang),
             client_id: "rauthy",
             theme_ts,
-            ..Default::default()
+            templates: &[
+                HtmlTemplate::IsOtpEmailEnabled(RauthyConfig::get().vars.otp.email.enable),
+                HtmlTemplate::IsOtpTimeEnabled(RauthyConfig::get().vars.otp.time.enable),
+            ],
         };
 
         res.render().unwrap()
