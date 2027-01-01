@@ -47,7 +47,11 @@ async fn execute() -> Result<(), Error> {
 
     // This query also needs to look into the past just in case we missed
     // a cleanup for `pwd_exp_mails` somewhere.
-    let sql = r"SELECT * FROM users
+    let sql = r"
+SELECT id, email, given_name, family_name, password, roles, groups, enabled, email_verified,
+password_expires, created_at, last_login, last_failed_login, failed_login_attempts, language,
+webauthn_user_id, user_expires, picture_id
+FROM users
 WHERE password_expires <= $1 AND NOT EXISTS (
     SELECT 1 FROM pwd_exp_mails WHERE user_id = id AND mail_sent_ts > $2
 )";

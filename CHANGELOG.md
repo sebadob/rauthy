@@ -60,6 +60,14 @@ to remove a delayed cache cleanup workaround.
 
 ### Breaking
 
+#### Full restart of all nodes
+
+Hiqlite was updated to v0.18, which does not support clusters with mixed versions. If you run a HA
+cluster, you **MUST** stop all nodes before you start the new version. Do **NOT** do a **ROLLING
+RELEASE**.
+
+[#2172](https://github.com/sebadob/rauthy/pull/2172)
+
 #### Multiple upstream providers for a user
 
 A user can be linked to multiple upstream auth providers now, once to each of them. Each link logs
