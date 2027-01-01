@@ -6,12 +6,12 @@ use actix_web::web::{Json, Path};
 use actix_web::{HttpRequest, HttpResponse, get, post};
 use rauthy_api_types::ssf::{SsfConfiguration, SsfDefaultSubjects};
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
-use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::ssf::event::{SsfDeliveryFailure, SsfDeliveryStatus, SsfEvent};
 use rauthy_data::entity::ssf::stream::SsfStream;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::oidc::helpers::get_bearer_token_from_header;
+use rauthy_service::ssf::validate_poll_token;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -243,9 +243,8 @@ fn ensure_event_not_dropped(event: &SsfEvent) -> Result<(), ErrorResponse> {
 }
 
 async fn authenticate_client(client_id: &str, req: &HttpRequest) -> Result<(), ErrorResponse> {
-    let secret = get_bearer_token_from_header(req.headers())?;
-    let client = Client::find(client_id.to_string()).await?;
-    client.check_secret(secret).await
+    let token = get_bearer_token_from_header(req.headers())?;
+    validate_poll_token(client_id, &token).await
 }
 
 async fn validate_poll_stream(client_id: &str) -> Result<(), ErrorResponse> {

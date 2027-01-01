@@ -343,22 +343,19 @@ pub struct ScimClientRequestResponse {
 /// SSF stream configuration for a client.
 ///
 /// SSF (Shared Signals Framework) allows a client to receive security event
-/// notifications from the Rauthy IdP. Each client has at most one stream
-/// defining a push URI where events are sent.
+/// notifications from the Rauthy IdP. Each client has at most one stream.
+/// Push streams require an endpoint and credentials. Poll streams use a
+/// `client_credentials` access token for the same client instead.
 #[derive(Debug, Serialize, Deserialize, ToSchema, Validate)]
 pub struct SsfStreamRequestResponse {
-    /// Validation: URI with a non-empty host part (RE_CLIENT_URI)
-    #[validate(regex(
-        path = "*RE_CLIENT_URI",
-        code = "^(?:[a-zA-Z][a-zA-Z0-9+.\\-]*://)?[a-zA-Z0-9](?:[a-zA-Z0-9._\\-]{0,253}[a-zA-Z0-9])?(?::[0-9]{1,5})?(?:[/?][a-zA-Z0-9.:/_\\-&?=~!$'()*+%@]*)?$"
-    ))]
+    /// Push endpoint URI. Required for push streams and cleared for poll streams.
+    #[serde(default)]
     pub push_uri: String,
     /// `true` for push mode (Rauthy pushes events immediately),
     /// `false` for poll mode (client pulls events)
     pub is_push: bool,
-    /// Credentials for authenticating to the push URI (e.g. bearer token)
-    /// Validation: `[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$`
-    #[validate(regex(path = "*RE_URI", code = "[a-zA-Z0-9,.:/_-&?=~#!$'()*+%@]+$"))]
+    /// Bearer credential for push delivery. Cleared for poll streams.
+    #[serde(default)]
     pub credentials: String,
 }
 
@@ -405,6 +402,8 @@ pub struct ClientResponse {
     pub consent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scim: Option<ScimClientRequestResponse>,
+    /// Whether SSF is enabled globally. Stream controls are read-only when false.
+    pub ssf_globally_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssf: Option<SsfStreamRequestResponse>,
 }

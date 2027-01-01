@@ -112,6 +112,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 push_uri: "Push URI",
                 credentials: "Credentials",
                 is_push: "Push mode",
+                poll_desc: "Le mode interrogation utilise un jeton d’accès client_credentials pour ce client. L’URI de publication et les identifiants sont effacés et ne sont pas utilisés.",
                 add_stream: "Add Stream",
                 remove_stream: "Remove",
                 globally_disabled: "SSF is disabled in the global configuration.",

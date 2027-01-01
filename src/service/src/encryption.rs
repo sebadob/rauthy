@@ -5,6 +5,7 @@ use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::jwk::JWKS;
 use rauthy_data::entity::kv::{KVAccess, KVValue};
+use rauthy_data::entity::ssf::stream::{SsfStream, SsfStreamNew};
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use tracing::{error, info};
 
@@ -164,6 +165,24 @@ pub async fn migrate_encryption_alg(new_kid: &str) -> Result<(), ErrorResponse> 
     }
     info!(
         "Finished SCIM clients secrets migration to key id: {}",
+        new_kid
+    );
+
+    // migrate SSF push credentials
+    for stream in SsfStream::find_all().await? {
+        SsfStream::upsert_with_key_id(
+            SsfStreamNew {
+                client_id: stream.client_id,
+                push_uri: stream.push_uri,
+                is_push: stream.is_push,
+                credentials: stream.credentials,
+            },
+            new_kid,
+        )
+        .await?;
+    }
+    info!(
+        "Finished SSF stream credentials migration to key id: {}",
         new_kid
     );
 

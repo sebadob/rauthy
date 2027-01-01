@@ -1,17 +1,17 @@
 use crate::database::DB;
 use crate::events::event::{Event, EventLevel, EventType};
-use hiqlite::macros::{FromRow, params, sql, sql_map};
+use cryptr::{EncKeys, EncValue};
+use hiqlite::macros::{SqlShape, params, sql, sql_map};
 use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::new_store_id;
-use rauthy_derive::FromPgRow;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 
 /// The slot is always 0 since each client has at most one SSF stream.
 pub const SINGLE_STREAM_SLOT: i64 = 0;
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct SsfStreamNew {
     pub client_id: String,
     pub push_uri: String,
@@ -19,14 +19,60 @@ pub struct SsfStreamNew {
     pub credentials: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, FromPgRow)]
+#[derive(Clone, Serialize, Deserialize, SqlShape)]
 pub struct SsfStream {
     pub client_id: String,
     pub slot: i64,
     pub created_at: i64,
     pub push_uri: String,
     pub is_push: bool,
+    /// Admin client responses include the decrypted value deliberately. Actor and DEV state do
+    /// not.
+    #[serde(default, skip_serializing)]
     pub credentials: String,
+}
+
+impl std::fmt::Debug for SsfStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SsfStream")
+            .field("client_id", &self.client_id)
+            .field("slot", &self.slot)
+            .field("created_at", &self.created_at)
+            .field("push_uri", &self.push_uri)
+            .field("is_push", &self.is_push)
+            .field("credentials", &"<hidden>")
+            .finish()
+    }
+}
+
+impl From<&mut hiqlite::Row<'_>> for SsfStream {
+    fn from(row: &mut hiqlite::Row) -> Self {
+        let credentials = Self::decrypt_credentials(row.get("credentials"))
+            .expect("Column ssf_streams.credentials corrupted");
+        Self {
+            client_id: row.get("client_id"),
+            slot: row.get("slot"),
+            created_at: row.get("created_at"),
+            push_uri: row.get("push_uri"),
+            is_push: row.get("is_push"),
+            credentials,
+        }
+    }
+}
+
+impl From<tokio_postgres::Row> for SsfStream {
+    fn from(row: tokio_postgres::Row) -> Self {
+        let credentials = Self::decrypt_credentials(row.get("credentials"))
+            .expect("Column ssf_streams.credentials corrupted");
+        Self {
+            client_id: row.get("client_id"),
+            slot: row.get("slot"),
+            created_at: row.get("created_at"),
+            push_uri: row.get("push_uri"),
+            is_push: row.get("is_push"),
+            credentials,
+        }
+    }
 }
 
 impl SsfStream {
@@ -44,6 +90,10 @@ impl SsfStream {
             ));
         }
 
+        let credentials_encrypted = encrypt_credentials(
+            input.credentials.as_bytes(),
+            &EncKeys::get_static().enc_key_active,
+        )?;
         let slf = Self {
             client_id: input.client_id,
             slot: SINGLE_STREAM_SLOT,
@@ -67,7 +117,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
                         slf.created_at,
                         &slf.push_uri,
                         slf.is_push,
-                        &slf.credentials
+                        credentials_encrypted
                     ),
                 )
                 .await?;
@@ -80,7 +130,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
                     &slf.created_at,
                     &slf.push_uri,
                     &slf.is_push,
-                    &slf.credentials,
+                    &credentials_encrypted,
                 ],
             )
             .await?;
@@ -92,9 +142,19 @@ VALUES ($1, $2, $3, $4, $5, $6)"
 
     /// Creates or updates the single SSF stream for a client.
     pub async fn upsert(input: SsfStreamNew) -> Result<Self, ErrorResponse> {
+        let key_id = &EncKeys::get_static().enc_key_active;
+        Self::upsert_with_key_id(input, key_id).await
+    }
+
+    /// Creates or updates the single SSF stream using a specific encryption key.
+    pub async fn upsert_with_key_id(
+        input: SsfStreamNew,
+        key_id: &str,
+    ) -> Result<Self, ErrorResponse> {
         let lock_key = format!("ssf-stream-write:{}", input.client_id);
         let _lock = DB::hql().lock(lock_key).await?;
 
+        let credentials_encrypted = encrypt_credentials(input.credentials.as_bytes(), key_id)?;
         let slf = Self {
             client_id: input.client_id,
             slot: SINGLE_STREAM_SLOT,
@@ -124,7 +184,7 @@ RETURNING *"
                         slf.created_at,
                         &slf.push_uri,
                         slf.is_push,
-                        &slf.credentials
+                        credentials_encrypted
                     ),
                 )
                 .await?
@@ -137,7 +197,7 @@ RETURNING *"
                     &slf.created_at,
                     &slf.push_uri,
                     &slf.is_push,
-                    &slf.credentials,
+                    &credentials_encrypted,
                 ],
             )
             .await?
@@ -171,6 +231,11 @@ RETURNING *"
             DB::pg_query_opt(sql, &[&client_id]).await?
         };
         Ok(res)
+    }
+
+    pub fn decrypt_credentials(encrypted: Vec<u8>) -> Result<String, ErrorResponse> {
+        let bytes = EncValue::try_from(encrypted)?.decrypt()?;
+        Ok(String::from_utf8_lossy(bytes.as_ref()).to_string())
     }
 
     /// Deletes the SSF stream for a client.
@@ -214,11 +279,8 @@ WHERE client_id = $2
     }
 
     async fn notify_streams_changed(client_id: &str) -> Result<(), ErrorResponse> {
-        // Send an Event with a special type via Hiqlite notify so all actors
-        // in the cluster reconcile immediately. The listener keeps the `Event`
-        // type (bincode-compatible), so old Raft log entries replay without
-        // issues. The cluster_listener routes ClientSsfUpdate events to the
-        // SSF actor instead of the regular event router.
+        // Notify all cluster nodes so their SSF actors reconcile immediately.
+        // ClientSsfUpdate is a transient sync signal and is not persisted as an audit event.
         let event = Event {
             id: new_store_id(),
             timestamp: Timestamp::now().as_second(),
@@ -229,6 +291,38 @@ WHERE client_id = $2
             text: Some(client_id.to_string()),
         };
         DB::hql().notify(&event).await?;
+        Ok(())
+    }
+}
+
+fn encrypt_credentials(credentials: &[u8], key_id: &str) -> Result<Vec<u8>, ErrorResponse> {
+    Ok(
+        EncValue::encrypt_with_key_id(credentials, key_id.to_string())?
+            .into_bytes()
+            .to_vec(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encrypt_credentials;
+    use crate::{TEST_ENC_KEY_ID, TEST_ENC_KEY_ID_ACTIVE, init_test_enc_keys};
+    use cryptr::{EncKeys, EncValue};
+    use rauthy_error::ErrorResponse;
+
+    #[test]
+    fn encrypt_credentials_uses_requested_key() -> Result<(), ErrorResponse> {
+        init_test_enc_keys();
+        assert_eq!(EncKeys::get_static().enc_key_active, TEST_ENC_KEY_ID_ACTIVE);
+
+        let encrypted = encrypt_credentials(b"secret", TEST_ENC_KEY_ID)?;
+        let value = EncValue::try_from(encrypted)?;
+        assert_eq!(value.header.enc_key_id, TEST_ENC_KEY_ID);
+        assert_eq!(
+            value.decrypt()?.as_ref(),
+            b"secret",
+            "credentials must survive re-encryption"
+        );
         Ok(())
     }
 }

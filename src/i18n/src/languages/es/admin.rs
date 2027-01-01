@@ -112,6 +112,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 push_uri: "Push URI",
                 credentials: "Credentials",
                 is_push: "Push mode",
+                poll_desc: "El modo de sondeo utiliza un token de acceso client_credentials para este cliente. La URI de envío y las credenciales se borran y no se utilizan.",
                 add_stream: "Add Stream",
                 remove_stream: "Remove",
                 globally_disabled: "SSF is disabled in the global configuration.",

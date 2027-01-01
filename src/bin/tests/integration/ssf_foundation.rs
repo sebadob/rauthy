@@ -7,11 +7,12 @@ use crate::common::{
 use crate::{expect_status, expect_status_json};
 use rauthy_api_types::clients::{ClientResponse, SsfStreamRequestResponse};
 use rauthy_api_types::groups::GroupRequest;
-use rauthy_api_types::oidc::GrantType;
+use rauthy_api_types::oidc::{GrantType, TokenRequest};
 use rauthy_api_types::roles::RoleRequest;
 use rauthy_api_types::users::{NewUserRequest, UserResponse};
 use rauthy_common::language::Language;
 use rauthy_common::utils::{base64_url_no_pad_decode, new_store_id};
+use rauthy_service::token_set::TokenSet;
 use reqwest::header::{AUTHORIZATION, CONTENT_LANGUAGE, CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Method, Response};
 use serde_json::{Value, json};
@@ -29,7 +30,7 @@ const TOKEN_CLAIMS_CHANGE: &str =
 async fn new_client(name: &str) -> Result<TestClient, Box<dyn Error>> {
     create_test_client(&TestClientSetup {
         name: name.to_string(),
-        flows: vec![GrantType::Password],
+        flows: vec![GrantType::Password, GrantType::ClientCredentials],
         redirect_uri: "http://localhost:8080/callback".to_string(),
         post_logout_redirect_uris: Vec::new(),
         backchannel_logout_uri: None,
@@ -73,23 +74,43 @@ async fn admin_json(
     Ok(res.json().await?)
 }
 
-fn client_headers(client: &TestClient) -> Result<HeaderMap, Box<dyn Error>> {
+fn bearer_headers(token: &str) -> Result<HeaderMap, Box<dyn Error>> {
     let mut headers = HeaderMap::new();
     headers.insert(
         AUTHORIZATION,
-        HeaderValue::from_str(&format!("Bearer {}", client.secret))?,
+        HeaderValue::from_str(&format!("Bearer {token}"))?,
     );
     Ok(headers)
 }
 
-async fn post_dev_push(
+async fn client_credentials_headers(
     http: &reqwest::Client,
     client: &TestClient,
+) -> Result<HeaderMap, Box<dyn Error>> {
+    let res = http
+        .post(format!("{}/oidc/token", get_backend_url()))
+        .form(&TokenRequest {
+            grant_type: GrantType::ClientCredentials,
+            client_id: Some(client.id.clone()),
+            client_secret: Some(client.secret.clone()),
+            ..Default::default()
+        })
+        .send()
+        .await?;
+    let res = expect_status!(res, 200, "client_credentials token for SSF poll");
+    let tokens = res.json::<TokenSet>().await?;
+    bearer_headers(&tokens.access_token)
+}
+
+async fn post_dev_push(
+    http: &reqwest::Client,
+    client_id: &str,
+    credentials: &str,
     payload: &str,
 ) -> Result<Response, Box<dyn Error>> {
     Ok(http
-        .post(dev_push_url(&client.id))
-        .headers(client_headers(client)?)
+        .post(dev_push_url(client_id))
+        .headers(bearer_headers(credentials)?)
         .header(CONTENT_TYPE, "application/secevent+jwt")
         .body(payload.to_string())
         .send()
@@ -103,7 +124,7 @@ async fn client_json(
     path: &str,
     payload: Option<&Value>,
 ) -> Result<Value, Box<dyn Error>> {
-    let headers = client_headers(client)?;
+    let headers = client_credentials_headers(http, client).await?;
     let res = ssf_request(http, &headers, method.clone(), path, payload).await?;
     let res = expect_status!(res, 200, format!("client SSF {method} {path}"));
     Ok(res.json().await?)
@@ -262,6 +283,13 @@ fn decode_set(token: &str) -> Result<(Value, Value), Box<dyn Error>> {
     Ok((header, claims))
 }
 
+fn is_set_for_jti(value: &Value, jti: &str) -> bool {
+    value
+        .as_str()
+        .and_then(|token| decode_set(token).ok())
+        .is_some_and(|(_, claims)| claims["jti"] == jti)
+}
+
 async fn wait_for_event<F>(
     http: &reqwest::Client,
     admin: &HeaderMap,
@@ -349,12 +377,12 @@ async fn test_single_stream_poll_flow() -> Result<(), Box<dyn Error>> {
     let client = new_client("SSF single poll").await?;
     let response = create_stream(&http, &admin, &client, false).await?;
     let stream = response.ssf.as_ref().expect("stream configuration");
-    assert_eq!(
-        stream.push_uri,
-        format!("https://push.example.com/{}", client.id)
-    );
+    assert!(stream.push_uri.is_empty(), "poll push_uri must be cleared");
     assert!(!stream.is_push);
-    assert_eq!(stream.credentials, "encrypted-test-credentials");
+    assert!(
+        stream.credentials.is_empty(),
+        "poll credentials must be cleared"
+    );
 
     let jti = new_jti("poll");
     let event = emit_event(&http, &admin, &client.id, "poll payload", &jti).await?;
@@ -377,18 +405,24 @@ async fn test_single_stream_poll_flow() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     expect_status!(unauthorized, 401, "poll without client authentication");
-    let wrong_client = TestClient {
-        id: client.id.clone(),
-        secret: "wrong-secret".to_string(),
-    };
-    let wrong_headers = client_headers(&wrong_client)?;
+    let wrong_headers = bearer_headers("wrong-secret")?;
     let wrong_secret = ssf_request(&http, &wrong_headers, Method::GET, &poll_path, None).await?;
-    expect_status!(wrong_secret, 401, "poll with wrong client secret");
+    expect_status!(wrong_secret, 401, "poll with an invalid client token");
+
+    let other = new_client("SSF other poll client").await?;
+    let wrong_headers = client_credentials_headers(&http, &other).await?;
+    let wrong_client = ssf_request(&http, &wrong_headers, Method::GET, &poll_path, None).await?;
+    expect_status!(wrong_client, 401, "poll with a token for another client");
+    delete_test_client(&other.id).await?;
 
     let events = client_json(&http, &client, Method::GET, &poll_path, None).await?;
     let tokens = events.as_array().expect("poll token array");
-    assert_eq!(tokens.len(), 1, "{events}");
-    let token = tokens[0].as_str().expect("signed SET token");
+    let token = tokens
+        .iter()
+        .find(|value| is_set_for_jti(value, &jti))
+        .expect("own SET in poll response")
+        .as_str()
+        .expect("signed SET token");
     let (header, claims) = decode_set(token)?;
     assert_eq!(header["typ"], "secevent+jwt", "{header}");
     assert_eq!(claims["jti"], jti.as_str(), "{claims}");
@@ -435,15 +469,15 @@ async fn test_single_stream_poll_flow() -> Result<(), Box<dyn Error>> {
         Some(&json!({ "ack": [jti], "returnImmediately": true })),
     )
     .await?;
-    assert!(
-        acked["sets"]
-            .as_object()
-            .is_some_and(serde_json::Map::is_empty),
-        "{acked}"
-    );
+    assert!(acked["sets"].get(jti.as_str()).is_none(), "{acked}");
 
     let events = client_json(&http, &client, Method::GET, &poll_path, None).await?;
-    assert!(events.as_array().is_some_and(Vec::is_empty), "{events}");
+    assert!(
+        events
+            .as_array()
+            .is_some_and(|tokens| { tokens.iter().all(|value| !is_set_for_jti(value, &jti)) }),
+        "{events}"
+    );
     let swept = client_dev_json(&http, &admin, "ssf_sweep", &client.id).await?;
     assert!(contains_jti(&swept, "deleted", &jti), "{swept}");
     assert!(!contains_jti(&swept, "remaining", &jti), "{swept}");
@@ -680,7 +714,14 @@ async fn test_ssf_discovery() -> Result<(), Box<dyn Error>> {
         None,
     )
     .await?;
-    let token = events[0].as_str().expect("signed SET token");
+    let token = events
+        .as_array()
+        .expect("poll token array")
+        .iter()
+        .find(|value| is_set_for_jti(value, &jti))
+        .expect("own SET in poll response")
+        .as_str()
+        .expect("signed SET token");
     let (_, claims) = decode_set(token)?;
     assert_eq!(claims["iss"], discovery["issuer"], "{claims}");
     assert_eq!(claims["aud"], client.id.as_str(), "{claims}");
@@ -745,6 +786,60 @@ async fn test_atomic_client_update_preserves_stream_and_event_state() -> Result<
 }
 
 #[tokio::test]
+async fn test_stream_config_validation_and_blank_poll_fields() -> Result<(), Box<dyn Error>> {
+    let http = reqwest::Client::new();
+    let admin = get_auth_headers().await?;
+    let client = new_client("SSF stream validation").await?;
+    let push_uri = format!("https://push.example.com/{}", client.id);
+    configure_stream(
+        &http,
+        &admin,
+        &client,
+        Some(stream_config(&push_uri, true, "push-credentials")),
+    )
+    .await?;
+    let actor = client_dev_json(&http, &admin, "ssf_actor", &client.id).await?;
+    assert_eq!(
+        actor["receivers"].as_array().map(Vec::len),
+        Some(1),
+        "actor must refresh before the client update returns: {actor}"
+    );
+
+    for invalid in [
+        stream_config("", true, "push-credentials"),
+        stream_config(&push_uri, true, ""),
+    ] {
+        let current = get_client(&admin, &client.id).await?;
+        let mut request = update_request(current);
+        request.ssf = Some(invalid);
+        let res = http
+            .put(format!("{}/clients/{}", get_backend_url(), client.id))
+            .headers(admin.clone())
+            .json(&request)
+            .send()
+            .await?;
+        expect_status!(res, 400, "invalid SSF push configuration");
+    }
+
+    let current = get_client(&admin, &client.id).await?;
+    let stream = current
+        .ssf
+        .as_ref()
+        .expect("stream survives validation errors");
+    assert_eq!(stream.push_uri, push_uri);
+    assert_eq!(stream.credentials, "push-credentials");
+
+    let response =
+        configure_stream(&http, &admin, &client, Some(stream_config("", false, ""))).await?;
+    let stream = response.ssf.as_ref().expect("blank poll stream");
+    assert!(!stream.is_push);
+    assert!(stream.push_uri.is_empty());
+    assert!(stream.credentials.is_empty());
+
+    cleanup(&http, &admin, &client).await
+}
+
+#[tokio::test]
 async fn test_stream_disable_cleanup_and_recreate() -> Result<(), Box<dyn Error>> {
     let http = reqwest::Client::new();
     let admin = get_auth_headers().await?;
@@ -781,11 +876,12 @@ async fn test_dev_push_receiver_authentication() -> Result<(), Box<dyn Error>> {
     let admin = get_auth_headers().await?;
     let client = new_client("SSF dev push receiver").await?;
     let push_url = dev_push_url(&client.id);
+    let credentials = "dev-push-credentials";
     let response = configure_stream(
         &http,
         &admin,
         &client,
-        Some(stream_config(&push_url, true, &client.secret)),
+        Some(stream_config(&push_url, true, credentials)),
     )
     .await?;
     let stream = response.ssf.as_ref().expect("push stream");
@@ -795,15 +891,13 @@ async fn test_dev_push_receiver_authentication() -> Result<(), Box<dyn Error>> {
     let target_file = push_target_file(&client.id);
     let _ = fs::remove_file(&target_file).await;
     let payload = "diagnostic-push-payload";
-    let res = post_dev_push(&http, &client, payload).await?;
+    let res = post_dev_push(&http, &client.id, credentials, payload).await?;
     expect_status!(res, 202, "DEV SSF push receiver");
 
-    let wrong_client = TestClient {
-        id: client.id.clone(),
-        secret: "wrong-secret".to_string(),
-    };
-    let res = post_dev_push(&http, &wrong_client, "must-not-be-written").await?;
-    expect_status!(res, 401, "DEV SSF push with wrong client secret");
+    let res = post_dev_push(&http, &client.id, "wrong-secret", "must-not-be-written").await?;
+    expect_status!(res, 401, "DEV SSF push with wrong push credentials");
+    let res = post_dev_push(&http, &client.id, &client.secret, "must-not-be-written").await?;
+    expect_status!(res, 401, "DEV SSF push must not use the client secret");
 
     let records = read_push_records(&client.id).await?;
     assert_eq!(records.len(), 1, "{records:?}");
@@ -831,6 +925,7 @@ async fn test_push_delivery_and_retry() -> Result<(), Box<dyn Error>> {
     let http = reqwest::Client::new();
     let admin = get_auth_headers().await?;
     let client = new_client("SSF push delivery").await?;
+    let credentials = "push-delivery-credentials";
     configure_stream(
         &http,
         &admin,
@@ -838,7 +933,7 @@ async fn test_push_delivery_and_retry() -> Result<(), Box<dyn Error>> {
         Some(stream_config(
             "http://127.0.0.1:1/unreachable",
             true,
-            &client.secret,
+            credentials,
         )),
     )
     .await?;
@@ -865,7 +960,7 @@ async fn test_push_delivery_and_retry() -> Result<(), Box<dyn Error>> {
         &http,
         &admin,
         &client,
-        Some(stream_config(&push_url, true, &client.secret)),
+        Some(stream_config(&push_url, true, credentials)),
     )
     .await?;
     let retry = client_dev_json(&http, &admin, "ssf_retry", &client.id).await?;
@@ -913,16 +1008,16 @@ async fn test_push_permanent_failure_drops_event() -> Result<(), Box<dyn Error>>
     let http = reqwest::Client::new();
     let admin = get_auth_headers().await?;
     let client = new_client("SSF push permanent failure").await?;
-    let wrong_secret = "x".repeat(64);
+    let missing_client = format!("missing-{}", new_store_id());
+    let push_url = format!(
+        "{}/dev/ssf_push?client_id={missing_client}",
+        get_backend_url()
+    );
     configure_stream(
         &http,
         &admin,
         &client,
-        Some(stream_config(
-            &dev_push_url(&client.id),
-            true,
-            &wrong_secret,
-        )),
+        Some(stream_config(&push_url, true, "push-credentials")),
     )
     .await?;
     let target_file = push_target_file(&client.id);
@@ -958,7 +1053,7 @@ async fn test_poll_set_errors_drop_event() -> Result<(), Box<dyn Error>> {
         jti.clone(),
         json!({ "err": "invalid_key", "description": "bad signature" }),
     );
-    let mut headers = client_headers(&client)?;
+    let mut headers = client_credentials_headers(&http, &client).await?;
     headers.insert(CONTENT_LANGUAGE, HeaderValue::from_static("en-US"));
     let res = ssf_request(
         &http,
@@ -1040,6 +1135,11 @@ async fn test_client_delete_cleans_up_ssf_rows() -> Result<(), Box<dyn Error>> {
     let jti = new_jti("client-delete");
     emit_event(&http, &admin, &client.id, "payload", &jti).await?;
     delete_test_client(&client.id).await?;
+    let actor = client_dev_json(&http, &admin, "ssf_actor", &client.id).await?;
+    assert!(
+        actor["receivers"].as_array().is_some_and(Vec::is_empty),
+        "client delete must remove the local receiver: {actor}"
+    );
 
     let res = http
         .get(format!("{}/clients/{}", get_backend_url(), client.id))

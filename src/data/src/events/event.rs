@@ -171,10 +171,6 @@ pub enum EventType {
     ConsentRevoked,
     LdapLogin,
     ConsentGranted,
-    /// SSF stream configuration change for a client. Visible in audits and
-    /// the events UI. The cluster_listener additionally forwards these to
-    /// the SSF actor for immediate reconciliation.
-    ClientSsfUpdate,
     GroupCreated,
     GroupUpdated,
     GroupDeleted,
@@ -184,6 +180,8 @@ pub enum EventType {
     UserGroupsChanged,
     UserRolesChanged,
     UserDeleted,
+    /// Transient SSF stream configuration signal for cluster reconciliation, not an audit event.
+    ClientSsfUpdate,
 }
 
 impl Display for EventType {
@@ -384,9 +382,8 @@ impl EventType {
         }
     }
 
-    // CAUTION: DO NOT change the order of these values! If new types should be added, always
-    // add them to the end! To save space in the DB, these are not saved as String's but
-    // as integers instead and deserialization of older events will fail, if the order is mixed up!
+    // CAUTION: Append new variants to the enum and new values here. DB values and bincode variant
+    // indices must keep their existing order for stored events and cluster notifications.
     #[must_use]
     pub fn value(&self) -> i16 {
         match self {
@@ -1489,8 +1486,22 @@ mod tests {
                 "User roles changed",
             ),
             (EventType::UserDeleted, 35, "UserDeleted", "User deleted"),
+            (
+                EventType::ClientSsfUpdate,
+                36,
+                "ClientSsfUpdate",
+                "Client SSF update",
+            ),
         ] {
             assert_eq!(typ.value(), value);
+            let wire = bincode_next::serde::encode_to_vec(&typ, bincode_next::config::legacy())
+                .expect("event type wire encoding");
+            let wire_value = u32::from_le_bytes(wire[..4].try_into().expect("variant index bytes"));
+            assert_eq!(
+                wire_value,
+                u32::try_from(value).expect("non-negative event type value"),
+                "{typ:?}"
+            );
             assert_eq!(EventType::from(typ.value()), typ);
             assert_eq!(EventType::from(i64::from(typ.value())), typ);
             assert_eq!(typ.as_str(), name);

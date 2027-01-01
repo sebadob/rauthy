@@ -1,5 +1,5 @@
 use crate::users::validate_reg_redirect_uri;
-use crate::{ReqPrincipal, content_len_limit};
+use crate::{ReqPrincipal, content_len_limit, ssf};
 use actix_web::http::header::{
     ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, ORIGIN,
     WWW_AUTHENTICATE,
@@ -27,6 +27,7 @@ use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{ErrorResponse, ErrorResponseType};
 use rauthy_service::oidc::{helpers, logout};
+use rauthy_service::ssf::SsfActor;
 use rauthy_service::{client, forward_auth};
 use tracing::{debug, error, warn};
 use validator::Validate;
@@ -361,6 +362,9 @@ pub async fn put_clients(
     principal: ReqPrincipal,
 ) -> Result<HttpResponse, ErrorResponse> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Update)?;
+    if payload.ssf.is_some() {
+        ssf::ensure_ssf_enabled()?;
+    }
     payload.validate()?;
 
     let client_id = path.into_inner();
@@ -705,6 +709,9 @@ pub async fn delete_client(
     }
 
     client.delete().await?;
+    if SsfActor::is_active() {
+        SsfActor::sync_streams(&client.id).await?;
+    }
 
     Ok(HttpResponse::Ok().finish())
 }

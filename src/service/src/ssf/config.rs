@@ -1,6 +1,8 @@
 //! SSF stream configuration protocol types.
 
+use rauthy_api_types::clients::SsfStreamRequestResponse;
 pub use rauthy_api_types::ssf::SsfDefaultSubjects;
+use rauthy_common::regex::RE_URI;
 use rauthy_common::validation::validate_https_url;
 use rauthy_error::ErrorResponse;
 use rauthy_jwt::ssf::SsfAudience;
@@ -43,6 +45,46 @@ impl SsfDelivery {
             Self::Poll { endpoint_url } => validate_endpoint_url(endpoint_url),
         }
     }
+}
+
+/// Validates the admin representation of the single client-owned stream.
+/// Poll streams ignore and clear both push-only fields on write.
+pub(crate) fn validate_stream_request(
+    request: &SsfStreamRequestResponse,
+) -> Result<(), ErrorResponse> {
+    if !request.is_push {
+        return Ok(());
+    }
+
+    let endpoint = request.push_uri.trim();
+    let credentials = request.credentials.trim();
+
+    if endpoint.is_empty() {
+        return Err(ErrorResponse::bad_request(
+            "SSF push streams require `push_uri`",
+        ));
+    }
+    if !endpoint.is_empty() {
+        validate_endpoint_url(endpoint)?;
+    }
+
+    if credentials.is_empty() {
+        return Err(ErrorResponse::bad_request(
+            "SSF push streams require `credentials`",
+        ));
+    }
+    if !credentials.is_empty() {
+        if !RE_URI.is_match(credentials) {
+            return Err(ErrorResponse::bad_request(
+                "SSF `credentials` contains invalid characters",
+            ));
+        }
+        HeaderValue::from_str(&format!("Bearer {credentials}")).map_err(|_| {
+            ErrorResponse::bad_request("SSF `credentials` must be a valid bearer credential")
+        })?;
+    }
+
+    Ok(())
 }
 
 /// The SSF stream configuration object from section 8.1.1.

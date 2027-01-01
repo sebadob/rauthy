@@ -112,6 +112,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 push_uri: "Push URI",
                 credentials: "Credentials",
                 is_push: "Push mode",
+                poll_desc: "轮询模式使用此客户端的 client_credentials 访问令牌。推送 URI 和凭据会被清空且不会使用。",
                 add_stream: "Add Stream",
                 remove_stream: "Remove",
                 globally_disabled: "SSF is disabled in the global configuration.",

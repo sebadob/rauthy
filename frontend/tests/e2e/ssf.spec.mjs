@@ -13,6 +13,9 @@ import {
 } from './helpers/clients.mjs';
 
 const CLIENTS = '/auth/v1/admin/clients';
+const POLL_DESC =
+    'Poll mode uses a client_credentials access token for this client. Push URI and credentials are cleared and not used.';
+const GLOBAL_DISABLED_DESC = 'SSF is disabled in the global configuration.';
 const detailUrl = (/** @type {string} */ id) => `${CLIENTS}?cid=${encodeURIComponent(id)}`;
 
 /**
@@ -43,12 +46,11 @@ test.describe('SSF client configuration', () => {
     let id;
 
     test.beforeEach(async ({ page }) => {
-        id = '';
-        const config = await api(page, 'POST', 'dev/ssf_config', {});
-        test.skip(!config.enable, 'SSF is disabled in the global configuration');
         id = unique('e2e-ssf');
         await page.goto(CLIENTS);
         await createClient(page, id);
+        const client = await api(page, 'GET', `clients/${id}`);
+        test.skip(!client.ssf_globally_enabled, 'SSF is disabled in the global configuration');
     });
 
     test.afterEach(async ({ page }) => {
@@ -70,12 +72,15 @@ test.describe('SSF client configuration', () => {
         await pushUri.fill('https://push.example.com/initial');
         await credentials.fill('initial-test-credentials');
         await pushMode.setChecked(false);
+        await expect(main.getByText(POLL_DESC, { exact: true })).toBeVisible();
+        await expect(pushUri).toHaveCount(0);
+        await expect(credentials).toHaveCount(0);
         await save(page, id);
 
         let stored = await api(page, 'GET', `clients/${id}`);
         expect(stored.ssf).toMatchObject({
-            push_uri: 'https://push.example.com/initial',
-            credentials: 'initial-test-credentials',
+            push_uri: '',
+            credentials: '',
             is_push: false,
         });
 
@@ -83,13 +88,15 @@ test.describe('SSF client configuration', () => {
         await openClient(page, id);
         await openIntegrations(page);
         await expect(enable).toBeChecked();
-        await expect(pushUri).toHaveValue('https://push.example.com/initial');
-        await expect(credentials).toHaveValue('initial-test-credentials');
         await expect(pushMode).not.toBeChecked();
+        await expect(pushUri).toHaveCount(0);
+        await expect(credentials).toHaveCount(0);
 
+        await pushMode.setChecked(true);
+        await expect(pushUri).toHaveValue('');
+        await expect(credentials).toHaveValue('');
         await pushUri.fill('https://push.example.com/updated');
         await credentials.fill('updated-test-credentials');
-        await pushMode.setChecked(true);
         await save(page, id);
         stored = await api(page, 'GET', `clients/${id}`);
         expect(stored.ssf).toMatchObject({
@@ -122,7 +129,8 @@ test.describe('SSF client configuration', () => {
             },
         });
         expect(configured.ssf).toMatchObject({
-            push_uri: 'https://push.example.com/preserved',
+            push_uri: '',
+            credentials: '',
             is_push: false,
         });
 
@@ -134,5 +142,84 @@ test.describe('SSF client configuration', () => {
         const readBack = await api(page, 'GET', `clients/${id}`);
         expect(readBack.ssf).toEqual(configured.ssf);
         expect(readBack.name).toBe('SSF preservation renamed');
+    });
+
+    test('disables every SSF control when globally disabled', async ({ page }) => {
+        const before = await api(page, 'GET', `clients/${id}`);
+        await api(page, 'PUT', `clients/${id}`, {
+            ...toUpdate(before),
+            ssf: {
+                push_uri: 'https://push.example.com/disabled',
+                credentials: 'disabled-test-credentials',
+                is_push: true,
+            },
+        });
+
+        const detailPattern = `**/auth/v1/clients/${id}`;
+        await page.route(detailPattern, async route => {
+            if (route.request().method() !== 'GET') {
+                await route.continue();
+                return;
+            }
+            const response = await route.fetch();
+            const body = await response.json();
+            // Keep the stream in this mocked response so every control is rendered and checked.
+            body.ssf_globally_enabled = false;
+            await route.fulfill({ response, json: body });
+        });
+
+        await openClient(page, id);
+        await openIntegrations(page);
+        const main = page.getByRole('main');
+        await expect(main.getByText(GLOBAL_DISABLED_DESC, { exact: true })).toBeVisible();
+        await expect(
+            main.getByRole('checkbox', { name: 'Enable SSF', exact: true }),
+        ).toBeDisabled();
+        await expect(main.getByRole('checkbox', { name: 'Push mode', exact: true })).toBeDisabled();
+        await expect(main.getByLabel('Push URI', { exact: true })).toBeDisabled();
+        await expect(main.getByLabel('Credentials', { exact: true })).toBeDisabled();
+        await expect(main.getByRole('button', { name: 'Show', exact: true })).toBeDisabled();
+        await page.unroute(detailPattern);
+    });
+
+    test('warns about unsaved SSF edits after the details fetch', async ({ page }) => {
+        const before = await api(page, 'GET', `clients/${id}`);
+        await api(page, 'PUT', `clients/${id}`, {
+            ...toUpdate(before),
+            ssf: {
+                push_uri: 'https://push.example.com/original',
+                credentials: 'original-test-credentials',
+                is_push: true,
+            },
+        });
+
+        const details = page.waitForResponse(
+            response =>
+                response.request().method() === 'GET' &&
+                new URL(response.url()).pathname === `/auth/v1/clients/${id}`,
+        );
+        await openClient(page, id);
+        await details;
+        await openIntegrations(page);
+
+        const pushUri = page.getByRole('main').getByLabel('Push URI', { exact: true });
+        await expect(pushUri).toHaveValue('https://push.example.com/original');
+        await pushUri.fill('https://push.example.com/edited');
+        await tab(page, 'General').click();
+
+        const dialog = page.getByRole('dialog', { name: 'Unsaved changes', exact: true });
+        await expect(dialog).toBeVisible();
+        await expectTabSelected(tab(page, 'Integrations'));
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(dialog).not.toBeVisible();
+
+        await save(page, id);
+        await pushUri.fill('https://push.example.com/after-save');
+        await tab(page, 'General').click();
+        await expect(dialog).toBeVisible();
+        await expectTabSelected(tab(page, 'Integrations'));
+        await dialog.getByRole('button', { name: 'Discard', exact: true }).click();
+        await expect(dialog).not.toBeVisible();
+        await expectTabSelected(tab(page, 'General'));
     });
 });

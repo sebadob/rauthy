@@ -177,6 +177,7 @@ pub struct ClientsSsf<'a> {
     pub push_uri: &'a str,
     pub credentials: &'a str,
     pub is_push: &'a str,
+    pub poll_desc: &'a str,
     pub add_stream: &'a str,
     pub remove_stream: &'a str,
     pub globally_disabled: &'a str,

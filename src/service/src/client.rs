@@ -1,3 +1,5 @@
+use crate::ssf::SsfActor;
+use crate::ssf::config::validate_stream_request;
 use cryptr::EncValue;
 use rauthy_api_types::clients::{
     ClientSecretResponse, SsfStreamRequestResponse, UpdateClientRequest,
@@ -20,18 +22,38 @@ fn ssf_update_action(
     vars: &VarsSsf,
     client_id: String,
     request: Option<SsfStreamRequestResponse>,
-) -> SsfStreamUpdate {
+) -> Result<SsfStreamUpdate, ErrorResponse> {
     if !vars.enable {
-        return SsfStreamUpdate::Preserve;
+        return if request.is_some() {
+            Err(ErrorResponse::new(
+                ErrorResponseType::Disabled,
+                "SSF is disabled",
+            ))
+        } else {
+            Ok(SsfStreamUpdate::Preserve)
+        };
     }
     match request {
-        Some(request) => SsfStreamUpdate::Upsert(SsfStreamNew {
-            client_id,
-            push_uri: request.push_uri,
-            is_push: request.is_push,
-            credentials: request.credentials,
-        }),
-        None => SsfStreamUpdate::Delete,
+        Some(request) => {
+            validate_stream_request(&request)?;
+            let SsfStreamRequestResponse {
+                push_uri,
+                is_push,
+                credentials,
+            } = request;
+            let (push_uri, credentials) = if is_push {
+                (push_uri.trim().to_string(), credentials.trim().to_string())
+            } else {
+                (String::new(), String::new())
+            };
+            Ok(SsfStreamUpdate::Upsert(SsfStreamNew {
+                client_id,
+                push_uri,
+                is_push,
+                credentials,
+            }))
+        }
+        None => Ok(SsfStreamUpdate::Delete),
     }
 }
 
@@ -109,6 +131,12 @@ pub async fn update_client(
         .filter(|a| !a.is_empty());
     client.consent = Client::validate_consent(client_req.consent)?;
 
+    let ssf_update = ssf_update_action(
+        &RauthyConfig::get().vars.ssf,
+        client.id.clone(),
+        client_req.ssf,
+    )?;
+
     client.save().await?;
 
     let scim = if let Some(scim_req) = client_req.scim {
@@ -165,17 +193,19 @@ pub async fn update_client(
         None
     };
 
-    let ssf_update = ssf_update_action(
-        &RauthyConfig::get().vars.ssf,
-        client.id.clone(),
-        client_req.ssf,
-    );
-    match ssf_update {
-        SsfStreamUpdate::Preserve => {}
-        SsfStreamUpdate::Delete => SsfStream::delete(&client.id).await?,
+    let has_ssf_changed = match ssf_update {
+        SsfStreamUpdate::Preserve => false,
+        SsfStreamUpdate::Delete => {
+            SsfStream::delete(&client.id).await?;
+            true
+        }
         SsfStreamUpdate::Upsert(input) => {
             SsfStream::upsert(input).await?;
+            true
         }
+    };
+    if has_ssf_changed {
+        SsfActor::sync_local_streams(&client.id).await?;
     }
 
     Ok((client, scim))
@@ -250,20 +280,50 @@ mod tests {
     }
 
     #[test]
-    fn test_ssf_update_action_preserves_when_globally_disabled() {
-        let action = ssf_update_action(&vars(false), "client".to_string(), Some(request()));
-        assert!(matches!(action, SsfStreamUpdate::Preserve));
+    fn test_ssf_update_action_rejects_config_when_globally_disabled() {
+        let Err(err) = ssf_update_action(&vars(false), "client".to_string(), Some(request()))
+        else {
+            panic!("disabled SSF must reject configuration");
+        };
+        assert_eq!(err.error, ErrorResponseType::Disabled);
+        assert_eq!(err.message, "SSF is disabled");
 
-        let action = ssf_update_action(&vars(false), "client".to_string(), None);
+        let action = ssf_update_action(&vars(false), "client".to_string(), None)
+            .expect("ordinary client updates preserve the stream");
         assert!(matches!(action, SsfStreamUpdate::Preserve));
     }
 
     #[test]
     fn test_ssf_update_action_when_enabled() {
-        let action = ssf_update_action(&vars(true), "client".to_string(), Some(request()));
+        let action = ssf_update_action(&vars(true), "client".to_string(), Some(request()))
+            .expect("valid push stream");
         assert!(matches!(action, SsfStreamUpdate::Upsert(_)));
 
-        let action = ssf_update_action(&vars(true), "client".to_string(), None);
+        let action = ssf_update_action(&vars(true), "client".to_string(), None)
+            .expect("stream deletion needs no validation");
         assert!(matches!(action, SsfStreamUpdate::Delete));
+    }
+
+    #[test]
+    fn test_ssf_update_action_validates_delivery_fields() {
+        let mut push = request();
+        push.credentials.clear();
+        assert!(
+            ssf_update_action(&vars(true), "client".to_string(), Some(push)).is_err(),
+            "push streams must require credentials"
+        );
+
+        let poll = SsfStreamRequestResponse {
+            push_uri: "https://legacy.example.com/events".to_string(),
+            is_push: false,
+            credentials: "legacy-credentials".to_string(),
+        };
+        let action = ssf_update_action(&vars(true), "client".to_string(), Some(poll))
+            .expect("poll streams use client_credentials tokens");
+        let SsfStreamUpdate::Upsert(stream) = action else {
+            panic!("expected a poll stream upsert");
+        };
+        assert!(stream.push_uri.is_empty());
+        assert!(stream.credentials.is_empty());
     }
 }

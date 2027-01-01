@@ -10,7 +10,7 @@ CREATE TABLE ssf_streams
     created_at     INTEGER NOT NULL,
     push_uri       TEXT    NOT NULL,
     is_push        INTEGER NOT NULL,
-    credentials    TEXT    NOT NULL,
+    credentials    BLOB    NOT NULL,
     CONSTRAINT ssf_streams_pk
         PRIMARY KEY (client_id)
 ) STRICT;

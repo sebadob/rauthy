@@ -40,15 +40,13 @@ export interface ScimClientRequestResponse {
 }
 
 export interface SsfStreamRequestResponse {
-    /// Validation: Valid URI with a non-empty host part
+    /// Push endpoint URI. Required for push streams and cleared for poll streams
     push_uri: string;
     /// `true` for push mode, `false` for poll mode
     is_push: boolean;
-    /// Credentials for authenticating to the push URI
+    /// Bearer credential for push delivery. Cleared for poll streams, which use a client token
     credentials: string;
 }
-
-
 
 export interface UpdateClientRequest {
     /// Validation: PATTERN_CLIENT_NAME
@@ -136,6 +134,8 @@ export interface ClientResponse {
     consent?: string;
     actor_same_client: boolean;
     scim?: ScimClientRequestResponse;
+    /// Whether SSF is enabled globally. Stream controls are read-only when false
+    ssf_globally_enabled: boolean;
     ssf?: SsfStreamRequestResponse;
 }
 

@@ -2198,6 +2198,7 @@ impl Client {
                 sync_groups: scim.sync_groups,
                 group_sync_prefix: scim.group_sync_prefix,
             }),
+            ssf_globally_enabled: RauthyConfig::get().vars.ssf.enable,
             ssf: ssf.map(|s| SsfStreamRequestResponse {
                 push_uri: s.push_uri,
                 is_push: s.is_push,

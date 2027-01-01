@@ -22,6 +22,7 @@ import {
     subNav,
     tab,
     tagInput,
+    toUpdate,
     expectEntryCurrent,
 } from './helpers/clients.mjs';
 
@@ -816,6 +817,51 @@ test.describe('client config', () => {
         expect(c2.claims ?? null).toBeNull();
         expect(c2.claims_at_root).toBe(false);
         expect(c2.backchannel_logout_uri ?? null).toBeNull();
+    });
+
+    test('SCIM edits trigger the unsaved guard after fetch and save', async ({ page }) => {
+        const before = await api(page, 'GET', `clients/${id}`);
+        await api(page, 'PUT', `clients/${id}`, {
+            ...toUpdate(before),
+            scim: {
+                base_uri: 'https://scim.example.com/original',
+                bearer_token: 'original-scim-token',
+                sync_groups: false,
+            },
+        });
+
+        const details = page.waitForResponse(
+            response =>
+                response.request().method() === 'GET' &&
+                new URL(response.url()).pathname === `/auth/v1/clients/${id}`,
+        );
+        await page.reload();
+        await details;
+        await tab(page, 'Integrations').click();
+
+        const baseUri = page.getByRole('main').getByRole('textbox', { name: 'SCIM Base URI' });
+        await expect(baseUri).toHaveValue('https://scim.example.com/original');
+        await baseUri.fill('https://scim.example.com/edited');
+        await tab(page, 'General').click();
+
+        const dialog = page.getByRole('dialog', { name: 'Unsaved changes', exact: true });
+        await expect(dialog).toBeVisible();
+        await expectTabSelected(tab(page, 'Integrations'));
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(dialog).not.toBeVisible();
+
+        await save(page);
+        await expect(baseUri).toHaveValue('https://scim.example.com/edited');
+        await baseUri.fill('https://scim.example.com/after-save');
+        await tab(page, 'General').click();
+        await expect(dialog).toBeVisible();
+        await expectTabSelected(tab(page, 'Integrations'));
+        await dialog.getByRole('button', { name: 'Discard', exact: true }).click();
+        await expect(dialog).not.toBeVisible();
+        await expectTabSelected(tab(page, 'General'));
+
+        await tab(page, 'Integrations').click();
+        await expect(baseUri).toHaveValue('https://scim.example.com/edited');
     });
 
     test('SCIM can be enabled with base URI, token and group sync @mobile @webkit', async ({

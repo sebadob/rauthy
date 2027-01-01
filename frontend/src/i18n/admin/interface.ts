@@ -124,6 +124,7 @@ export interface I18nAdmin {
             enable: string;
             globallyDisabled: string;
             isPush: string;
+            pollDesc: string;
             pushUri: string;
             removeStream: string;
         };

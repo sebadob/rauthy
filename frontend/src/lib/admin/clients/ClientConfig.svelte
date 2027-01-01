@@ -125,6 +125,7 @@
     let scimEnabled = $state(initialClient.scim !== undefined);
     let scim: ScimClientRequestResponse = $state(scimOf(initialClient));
 
+    let ssfGloballyEnabled = $state(initialClient.ssf_globally_enabled);
     let ssfEnabled = $state(initialClient.ssf !== undefined);
     let ssf: SsfStreamRequestResponse = $state(ssfOf(initialClient));
 
@@ -282,9 +283,10 @@
         claimsAtRoot = client.claims_at_root;
         actorSameClient = client.actor_same_client;
 
-        scim = scimOrig;
+        scim = { ...scimOrig };
         scimEnabled = scimEnabledOrig;
 
+        ssfGloballyEnabled = client.ssf_globally_enabled;
         ssf = { ...ssfOrig };
         ssfEnabled = ssfEnabledOrig;
     }
@@ -440,7 +442,7 @@
             }
             // the SCIM and SSF baselines only exists after this fetch
             scimEnabledOrig = scimEnabled;
-            scimOrig = scim;
+            scimOrig = { ...scim };
 
             ssfEnabled = !!resp.ssf;
             if (resp.ssf) {
@@ -448,8 +450,9 @@
             } else {
                 ssf = { push_uri: '', is_push: true, credentials: '' };
             }
+            ssfGloballyEnabled = resp.ssf_globally_enabled;
             ssfEnabledOrig = ssfEnabled;
-            ssfOrig = ssf;
+            ssfOrig = { ...ssf };
         } else {
             console.error(res.error);
         }
@@ -537,11 +540,11 @@
             };
         }
 
-        if (ssfEnabled && ssf.push_uri.trim()) {
+        if (ssfEnabled && ssfGloballyEnabled) {
             payload.ssf = {
-                push_uri: ssf.push_uri.trim(),
+                push_uri: ssf.is_push ? ssf.push_uri.trim() : '',
                 is_push: ssf.is_push,
-                credentials: ssf.credentials.trim(),
+                credentials: ssf.is_push ? ssf.credentials.trim() : '',
             };
         }
 
@@ -549,10 +552,14 @@
         if (res.error) {
             err = res.error.message;
         } else {
+            if (ssfEnabled && ssfGloballyEnabled && !ssf.is_push) {
+                ssf.push_uri = '';
+                ssf.credentials = '';
+            }
             // update the baselines so the guard does not fire on the refresh triggered by onSave
-            scimOrig = scim;
+            scimOrig = { ...scim };
             scimEnabledOrig = scimEnabled;
-            ssfOrig = ssf;
+            ssfOrig = { ...ssf };
             ssfEnabledOrig = ssfEnabled;
             success = true;
             onSave();
@@ -949,7 +956,7 @@
                 </p>
 
                 {#if scimEnabled}
-                    <div class="ssf-stream-fields">
+                    <div class="ui-field-grid field-grid">
                         <Input
                             typ="url"
                             bind:value={scim.base_uri}
@@ -1009,52 +1016,62 @@
                 {/if}
             </Section>
 
-            <Section title="SSF (Shared Signals Framework)">
-                {#snippet actions()}
-                    <InputCheckbox
-                        ariaLabel={ta.clients.ssf.enable}
-                        disabled={client.id === 'rauthy'}
-                        bind:checked={ssfEnabled}
-                    >
-                        {ta.clients.ssf.enable}
-                    </InputCheckbox>
-                {/snippet}
+            <fieldset class="ssf-fieldset" disabled={!ssfGloballyEnabled}>
+                <Section title="SSF (Shared Signals Framework)">
+                    {#snippet actions()}
+                        <InputCheckbox
+                            ariaLabel={ta.clients.ssf.enable}
+                            disabled={client.id === 'rauthy'}
+                            bind:checked={ssfEnabled}
+                        >
+                            {ta.clients.ssf.enable}
+                        </InputCheckbox>
+                    {/snippet}
 
-                <p class="settings-hint">
-                    {@html ta.clients.ssf.desc.replace(
-                        '{{ SSF_LINK }}',
-                        '<a href="https://openid.net/specs/openid-shared-signals-framework-1_0.html" target="_blank" rel="noopener noreferrer">SSF 1.0</a>',
-                    )}
-                </p>
+                    <p class="settings-hint">
+                        {@html ta.clients.ssf.desc.replace(
+                            '{{ SSF_LINK }}',
+                            '<a href="https://openid.net/specs/openid-shared-signals-framework-1_0.html" target="_blank" rel="noopener noreferrer">SSF 1.0</a>',
+                        )}
+                    </p>
 
-                {#if ssfEnabled}
-                    <div class="ssf-stream-fields">
-                        <Input
-                            typ="url"
-                            bind:value={ssf.push_uri}
-                            autocomplete="off"
-                            label={ta.clients.ssf.pushUri}
-                            placeholder="https://"
-                            width={inputWidth}
-                            pattern={PATTERN_CLIENT_URI}
-                            required={ssfEnabled}
-                        />
-                        <InputPassword
-                            bind:value={ssf.credentials}
-                            autocomplete="off"
-                            label={ta.clients.ssf.credentials}
-                            placeholder={ta.clients.ssf.credentials}
-                            width={inputWidth}
-                            pattern={PATTERN_URI}
-                            maxLength={2048}
-                            required={ssfEnabled}
-                        />
+                    {#if !ssfGloballyEnabled}
+                        <p class="settings-hint">{ta.clients.ssf.globallyDisabled}</p>
+                    {/if}
+
+                    {#if ssfEnabled}
                         <InputCheckbox ariaLabel={ta.clients.ssf.isPush} bind:checked={ssf.is_push}>
                             {ta.clients.ssf.isPush}
                         </InputCheckbox>
-                    </div>
-                {/if}
-            </Section>
+                        {#if ssf.is_push}
+                            <div class="ssf-stream-fields">
+                                <Input
+                                    typ="url"
+                                    bind:value={ssf.push_uri}
+                                    autocomplete="off"
+                                    label={ta.clients.ssf.pushUri}
+                                    placeholder="https://"
+                                    width={inputWidth}
+                                    pattern={PATTERN_CLIENT_URI}
+                                    required={ssfEnabled}
+                                />
+                                <InputPassword
+                                    bind:value={ssf.credentials}
+                                    autocomplete="off"
+                                    label={ta.clients.ssf.credentials}
+                                    placeholder={ta.clients.ssf.credentials}
+                                    width={inputWidth}
+                                    pattern={PATTERN_URI}
+                                    maxLength={2048}
+                                    required={ssfEnabled}
+                                />
+                            </div>
+                        {:else}
+                            <p class="settings-hint">{ta.clients.ssf.pollDesc}</p>
+                        {/if}
+                    {/if}
+                </Section>
+            </fieldset>
         </section>
         <div class="flex gap-05 admin-save-bar">
             <Button type="submit">
@@ -1217,6 +1234,13 @@
     .admin-client-config > :global(form) > :global(section) {
         margin: 20px 0;
     }
+    .ssf-fieldset {
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+
     .admin-save-bar {
         display: flex;
         align-items: center;

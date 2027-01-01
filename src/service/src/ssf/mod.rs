@@ -23,9 +23,11 @@ use std::time::Duration;
 use tokio::time;
 use tracing::{debug, error, info};
 
+mod auth;
 pub mod config;
 mod producers;
 
+pub use auth::validate_poll_token;
 pub use producers::SsfAssuranceLevel;
 
 // Keep the last 256 diagnostic entries per actor. Persisted events remain authoritative.
@@ -672,11 +674,8 @@ impl SsfActor {
     }
 
     pub async fn sync_streams(client_id: &str) -> Result<Option<SsfStream>, ErrorResponse> {
-        let channels = Self::channels();
-        // Send an Event with a special type via Hiqlite notify so all actors
-        // in the cluster reconcile immediately. The listener keeps the `Event`
-        // type (bincode-compatible) and routes ClientSsfUpdate events to the
-        // SSF actor instead of the regular event router.
+        // Notify all cluster nodes so their SSF actors reconcile immediately.
+        // ClientSsfUpdate is a transient sync signal and is not persisted as an audit event.
         let event = Event {
             id: rauthy_common::utils::new_store_id(),
             timestamp: Timestamp::now().as_second(),
@@ -687,7 +686,12 @@ impl SsfActor {
             text: Some(client_id.to_string()),
         };
         DB::hql().notify(&event).await?;
+        Self::sync_local_streams(client_id).await
+    }
 
+    /// Refreshes the local actor and waits until the new receiver snapshot is active.
+    pub async fn sync_local_streams(client_id: &str) -> Result<Option<SsfStream>, ErrorResponse> {
+        let channels = Self::channels();
         let (ack_tx, ack_rx) = flume::bounded(1);
         channels
             .events
