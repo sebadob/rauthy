@@ -2,11 +2,11 @@ use crate::cli_args::ArgsGenConfig;
 use crate::utils::StdError;
 use crate::utils::stdin::{PromptPassword, read_line_stdin, read_line_stdin_yes};
 use argon2::{Algorithm, Argon2, PasswordHasher, Version};
-use cidr::IpCidr;
 use colored::Colorize;
 use cryptr::EncKeys;
 use cryptr::utils::secure_random_alnum;
 use jiff::Timestamp;
+use rauthy_common::cidr::Cidr;
 use std::fmt::{Display, Formatter};
 use std::path::PathBuf;
 use tokio::fs;
@@ -36,7 +36,7 @@ struct GenConfig {
     tls_cert_path: Option<String>,
     tls_key_path: Option<String>,
     proxy_mode: bool,
-    trusted_proxies: Vec<IpCidr>,
+    trusted_proxies: Vec<Cidr>,
     pub_url: String,
 
     // Webauthn
@@ -810,7 +810,7 @@ with a different source will be blocked."
 
             'outer: loop {
                 println!("IP address range (e.g. 192.168.0.0/24): ");
-                match read_line_stdin().await?.trim().parse::<IpCidr>() {
+                match read_line_stdin().await?.trim().parse::<Cidr>() {
                     Ok(ip) => {
                         slf.trusted_proxies.push(ip);
 

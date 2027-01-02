@@ -197,7 +197,7 @@ pub async fn post_authorize(
         // is later on unable to fully compromise an account when MFA is missing. However, this is
         // not really a false positive. We want to inform a user even if only the password got
         // stolen, so that users change them even without full account compromise.
-        LoginLocation::spawn_background_check(user.clone(), req, browser_id)?;
+        LoginLocation::spawn_background_check(user.clone(), req, browser_id).await?;
 
         // In case of a webauthn login, the info will be updated on ceremony auth_finish.
         user.save_login_success().await?;

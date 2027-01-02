@@ -995,7 +995,7 @@ pub async fn auth_finish(
         Ok(()) => {
             let mut user = User::find(user_id.clone()).await?;
 
-            LoginLocation::spawn_background_check(user.clone(), req, browser_id)?;
+            LoginLocation::spawn_background_check(user.clone(), req, browser_id).await?;
 
             if is_login && let Some(mut session) = session {
                 let OtpAdditionalData::Login(data) = &auth_data.data else {

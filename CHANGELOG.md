@@ -58,6 +58,49 @@ already guarded by a valid session in the browser with all security fences in pl
 lock makes it easier to maintain in the future, and almost misues resistant, and it made it possible
 to remove a delayed cache cleanup workaround.
 
+#### CIDR Allowlists
+
+New options to further restrict admin API access, and to prevent an admin from blacklisting because
+of an suspicious request flag by accident.
+
+```toml
+[access.admin]
+# CIDR ranges allowed to access the Admin API. If empty, no IP restriction is applied.
+# If non-empty, both admin sessions and API keys must use an allowed peer IP.
+#
+# default: []
+# overwritten by: ADMIN_CIDR_ALLOWLIST - single String, \n separated values
+cidr_allowlist = ['192.168.0.0/24']
+
+# Alpha-2 country codes allowed to access the Admin API. If empty, no country
+# restriction is applied. Codes are normalized to uppercase.
+#
+# default: []
+# overwritten by: ADMIN_COUNTRY_ALLOWLIST - single String, \n separated values
+country_allowlist = ['DE', 'ES']
+
+# If true, admin and API-key access is denied for unknown geolocation when
+# country_allowlist is non-empty.
+#
+# default: false
+# overwritten by: ADMIN_COUNTRY_BLOCK_UNKNOWN
+country_block_unknown = false
+
+[suspicious_requests]
+# CIDR ranges exempt from suspicious request checks and preemptive blacklisting.
+# If empty, no peers are exempted.
+#
+# default: []
+# overwritten by: SUSPICIOUS_REQUESTS_CIDR_ALLOWLIST - single String, \n separated values
+cidr_allowlist = ['192.168.0.0/24']
+```
+
+Access logs now include the country code when geolocation is available and `-` for unknown locations.
+Geolocation lookups are cached for one hour, including negative results.
+Private, loopback, link-local, and unspecified IP addresses skip geolocation database lookups.
+
+[#2192](https://github.com/sebadob/rauthy/pull/2192)
+
 ### Breaking
 
 #### `acr` for sessions and tokens

@@ -1,7 +1,8 @@
+use crate::cidr::{Cidr, CidrLookup};
 use crate::constants::{PEER_IP_HEADER_NAME, PROXY_MODE, TRUSTED_PROXIES};
-use actix_web::HttpRequest;
 use actix_web::dev::ServiceRequest;
 use actix_web::http::header::{AsHeaderName, HeaderMap, HeaderName};
+use actix_web::{HttpMessage, HttpRequest};
 use base64::engine::general_purpose;
 use base64::{Engine as _, engine};
 use gethostname::gethostname;
@@ -135,8 +136,38 @@ pub struct UseDummyAddress;
 const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RealIp(pub IpAddr);
+
+/// Returns true for private, loopback, link-local, and unspecified IP addresses.
+#[must_use]
+pub fn is_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified()
+        }
+        IpAddr::V6(ip) => {
+            if ip.is_unique_local()
+                || ip.is_loopback()
+                || ip.is_unicast_link_local()
+                || ip.is_unspecified()
+            {
+                return true;
+            }
+            if let Some(ip) = ip.to_ipv4() {
+                return is_private_ip(IpAddr::V4(ip));
+            }
+            false
+        }
+    }
+}
+
 #[inline(always)]
 pub fn real_ip_from_req<T: RealIpRequest>(req: &T) -> Result<IpAddr, Error> {
+    if let Some(ip) = req.real_ip_from_extensions() {
+        return Ok(ip);
+    }
+
     real_ip(
         *PROXY_MODE.get().unwrap(),
         TRUSTED_PROXIES.get().unwrap(),
@@ -154,6 +185,9 @@ pub trait RealIpRequest {
     fn peer_ip(&self) -> Result<IpAddr, Error>;
     fn headers(&self) -> &HeaderMap;
     fn dummy_addr_enabled(&self) -> bool;
+    fn real_ip_from_extensions(&self) -> Option<IpAddr> {
+        None
+    }
 }
 
 impl RealIpRequest for HttpRequest {
@@ -170,6 +204,10 @@ impl RealIpRequest for HttpRequest {
 
     fn dummy_addr_enabled(&self) -> bool {
         self.app_data::<UseDummyAddress>().is_some()
+    }
+
+    fn real_ip_from_extensions(&self) -> Option<IpAddr> {
+        self.extensions().get::<RealIp>().map(|real_ip| real_ip.0)
     }
 }
 
@@ -188,6 +226,10 @@ impl RealIpRequest for ServiceRequest {
     fn dummy_addr_enabled(&self) -> bool {
         self.app_data::<UseDummyAddress>().is_some()
     }
+
+    fn real_ip_from_extensions(&self) -> Option<IpAddr> {
+        self.extensions().get::<RealIp>().map(|real_ip| real_ip.0)
+    }
 }
 
 /// The peer address of the socket is the only source that cannot be spoofed. Every header value
@@ -196,7 +238,7 @@ impl RealIpRequest for ServiceRequest {
 /// The real client of an `X-Forwarded-For` chain is its first value.
 fn real_ip(
     proxy_mode: bool,
-    trusted_proxies: &[cidr::IpCidr],
+    trusted_proxies: &CidrLookup,
     custom_header: Option<&str>,
     peer_ip: IpAddr,
     headers: &HeaderMap,
@@ -237,16 +279,14 @@ fn parse_peer_addr(peer_addr: Option<&str>, use_dummy_addr: bool) -> Result<IpAd
 #[inline(always)]
 fn check_trusted_proxy(
     peer_ip: &IpAddr,
-    trusted_proxies: &[cidr::IpCidr],
+    trusted_proxies: &CidrLookup,
     use_dummy_addr: bool,
 ) -> Result<(), Error> {
     if use_dummy_addr && *peer_ip == DUMMY_ADDRESS {
         return Ok(());
     }
-    for cidr in trusted_proxies {
-        if cidr.contains(peer_ip) {
-            return Ok(());
-        }
+    if trusted_proxies.contains(*peer_ip) {
+        return Ok(());
     }
 
     error!(
@@ -257,10 +297,10 @@ fn check_trusted_proxy(
 }
 
 #[must_use]
-pub fn build_trusted_proxies(proxies: &[String]) -> Vec<cidr::IpCidr> {
+pub fn build_trusted_proxies(proxies: &[String]) -> CidrLookup {
     let mut proxies = proxies
         .iter()
-        .map(|range| match cidr::IpCidr::from_str(range.trim()) {
+        .map(|range| match Cidr::from_str(range.trim()) {
             Ok(cidr) => cidr,
             Err(err) => {
                 panic!("Cannot parse trusted proxy entry {range} to CIDR: {err}");
@@ -271,7 +311,7 @@ pub fn build_trusted_proxies(proxies: &[String]) -> Vec<cidr::IpCidr> {
     // will never increase and is static afterward
     proxies.shrink_to_fit();
 
-    proxies
+    CidrLookup::from_cidrs(proxies)
 }
 
 /// A custom header name has the highest priority because some CDNs add their own header with
@@ -379,8 +419,40 @@ pub fn csv_rename(list: &str, old: &str, new: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use actix_web::HttpMessage;
     use actix_web::http::header::HeaderValue;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn real_ip_extension_is_preferred() {
+        let req = actix_web::test::TestRequest::default().to_http_request();
+        let ip: IpAddr = "192.168.1.1".parse().unwrap();
+        req.extensions_mut().insert(RealIp(ip));
+
+        assert_eq!(real_ip_from_req(&req).unwrap(), ip);
+    }
+
+    #[test]
+    fn private_ip_classification() {
+        for ip in [
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "::1",
+            "fc00::1",
+            "fe80::1",
+            "::ffff:192.168.1.1",
+        ] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(is_private_ip(ip), "{ip}");
+        }
+
+        for ip in ["8.8.8.8", "2001:4860:4860::8888"] {
+            assert!(!is_private_ip(ip.parse().unwrap()), "{ip}");
+        }
+    }
 
     #[test]
     fn test_csv_remove_rename_whole_entries() {
@@ -418,7 +490,7 @@ mod tests {
         assert_eq!(rnd.len(), 1024);
     }
 
-    fn cidrs() -> Vec<cidr::IpCidr> {
+    fn cidrs() -> CidrLookup {
         build_trusted_proxies(&[
             "192.168.100.0/24".to_string(),
             "192.168.0.96/28".to_string(),

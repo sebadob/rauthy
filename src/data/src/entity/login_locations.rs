@@ -182,7 +182,7 @@ WHERE user_id = $3 AND browser_id = $4 AND ip = $5"
 }
 
 impl LoginLocation {
-    pub fn spawn_background_check(
+    pub async fn spawn_background_check(
         user: User,
         req: &HttpRequest,
         browser_id: BrowserId,
@@ -204,7 +204,7 @@ impl LoginLocation {
             return Err(Error::bad_request("Invalid User-Agent"));
         }
 
-        let location = get_location(req, ip)?;
+        let location = get_location(req, ip).await?;
 
         task::spawn(async move {
             if let Err(err) =

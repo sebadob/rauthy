@@ -414,8 +414,6 @@ fn validate_proxy(req: &HttpRequest) -> Result<(), Error> {
         return Ok(());
     }
 
-    let mut is_match = false;
-
     let proxy_ip = match req.connection_info().peer_addr() {
         None => {
             debug!("Cannot extract peer IP from HTTP request");
@@ -432,14 +430,7 @@ fn validate_proxy(req: &HttpRequest) -> Result<(), Error> {
         },
     };
 
-    for cidr in TRUSTED_PROXIES.get().unwrap() {
-        if cidr.contains(&proxy_ip) {
-            is_match = true;
-            break;
-        }
-    }
-
-    if is_match {
+    if TRUSTED_PROXIES.get().unwrap().contains(proxy_ip) {
         Ok(())
     } else {
         debug!("Invalid proxy peer IP");

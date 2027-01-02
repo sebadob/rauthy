@@ -1,18 +1,18 @@
-use actix_web::Error as ActixError;
 use actix_web::dev::{Service, ServiceRequest, ServiceResponse, Transform, forward_ready};
+use actix_web::{Error as ActixError, HttpMessage};
 use futures::future::LocalBoxFuture;
 use jiff::Timestamp;
-use rauthy_common::utils::real_ip_from_req;
+use rauthy_common::utils::{RealIp, real_ip_from_req};
 use rauthy_data::entity::ip_blacklist::IpBlacklist;
 use rauthy_data::html::templates::{BlockedHtml, TooManyRequestsHtml};
-use rauthy_data::ipgeo;
+use rauthy_data::ipgeo::{self, Geolocation};
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::Error;
 use rauthy_metrics::{BlacklistReason, IP_BLACKLISTED};
 use std::future::{Ready, ready};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
-use tracing::info;
+use tracing::{info, warn};
 
 pub struct RauthyIpBlacklistMiddleware;
 
@@ -59,6 +59,20 @@ where
         Box::pin(async move {
             let config = &RauthyConfig::get().vars.geo;
             let ip = real_ip_from_req(&req)?;
+            req.extensions_mut().insert(RealIp(ip));
+
+            let geo = match ipgeo::get_location_alpha2(req.headers(), ip).await {
+                Ok(Some(code)) => Geolocation::from_country_code(code),
+                Ok(None) => Geolocation::default(),
+                Err(err) => {
+                    if config.block_is_whitelist.is_some() {
+                        return Err(ActixError::from(err));
+                    }
+                    warn!(?err, "Cannot resolve geolocation for access log");
+                    Geolocation::default()
+                }
+            };
+            req.extensions_mut().insert(geo);
 
             // If the `block_is_whitelist` is `None`, Geoblocking is not configured at all
             if let Some(is_whitelist) = config.block_is_whitelist {
@@ -66,12 +80,19 @@ where
                 //  of following, concurrent requests?
                 //  - measure time taken for the lookup vs memory overhead
                 //  - maybe caching a looked up IP is the better approach with less overhead
-                if let Some(iso_code) = ipgeo::get_location_alpha2(req.headers(), ip)? {
-                    if is_whitelist && !config.country_list.contains(&iso_code) {
-                        info!("Denying access from non-whitelisted country '{iso_code}'");
+                if let Some(alpha_2) = geo.alpha_2() {
+                    let listed = config.country_list.contains(alpha_2);
+                    if is_whitelist && !listed {
+                        info!(
+                            "Denying access from non-whitelisted country '{}{}'",
+                            alpha_2[0], alpha_2[1]
+                        );
                         blocked_err()?;
-                    } else if !is_whitelist && config.country_list.contains(&iso_code) {
-                        info!("Denying access from blacklisted country '{iso_code}'");
+                    } else if !is_whitelist && listed {
+                        info!(
+                            "Denying access from blacklisted country '{}{}'",
+                            alpha_2[0], alpha_2[1]
+                        );
                         blocked_err()?;
                     }
                 } else if config.block_unknown {

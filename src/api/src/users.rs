@@ -162,7 +162,6 @@ pub async fn get_users(
 )]
 #[post("/users")]
 pub async fn post_users(
-    req: HttpRequest,
     principal: ReqPrincipal,
     Json(payload): Json<NewUserRequest>,
 ) -> Result<HttpResponse, Error> {
@@ -181,7 +180,7 @@ pub async fn post_users(
         .tx_events
         .send_async(Event::new_user(
             user.email.clone(),
-            real_ip_from_req(&req)?.to_string(),
+            principal.real_ip()?.to_string(),
         ))
         .await
         .unwrap();
@@ -190,7 +189,7 @@ pub async fn post_users(
             .tx_events
             .send_async(Event::new_rauthy_admin(
                 user.email.clone(),
-                real_ip_from_req(&req)?.to_string(),
+                principal.real_ip()?.to_string(),
             ))
             .await
             .unwrap();
@@ -507,7 +506,7 @@ pub async fn post_users_register_handle(
 
     if let Some(tos) = ToS::find_latest().await? {
         let ip = real_ip_from_req(&req)?;
-        let loc = get_location(&req, ip)?;
+        let loc = get_location(&req, ip).await?;
         ToSUserAccept::create(user.id.clone(), tos.ts, ip, loc).await?;
     }
 
@@ -768,7 +767,6 @@ pub async fn put_user_attr(
 pub async fn post_user_mfa_token(
     path: web::Path<String>,
     principal: ReqPrincipal,
-    req: HttpRequest,
     Json(payload): Json<MfaModTokenRequest>,
 ) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
@@ -824,7 +822,7 @@ pub async fn post_user_mfa_token(
         return Err(Error::bad_request("empty payload"));
     }
 
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
     let token = MfaModToken::new(user_id.to_string(), ip).await?;
 
     Ok(HttpResponse::Ok().json(MfaModTokenResponse::from(token)))
@@ -1222,7 +1220,6 @@ pub async fn delete_user_consent(
     path: web::Path<String>,
     principal: ReqPrincipal,
     Query(params): Query<UserConsentDeleteParams>,
-    req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
     let user_id = path.into_inner();
     validate_consent_access(&principal, &user_id, AccessRights::Delete).await?;
@@ -1239,7 +1236,7 @@ pub async fn delete_user_consent(
     let ConsentRevoked {
         consent_deleted,
         refresh_tokens_deleted,
-    } = delete_consent(&user, target, revoked_by, real_ip_from_req(&req)?).await?;
+    } = delete_consent(&user, target, revoked_by, principal.real_ip()?).await?;
 
     if params.client_id == "rauthy" {
         Session::invalidate_for_user(&user.id).await?;
@@ -1280,7 +1277,6 @@ pub async fn delete_user_consent(
 pub async fn delete_user_consents_all(
     path: web::Path<String>,
     principal: ReqPrincipal,
-    req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
     let user_id = path.into_inner();
     validate_consent_access(&principal, &user_id, AccessRights::Delete).await?;
@@ -1289,7 +1285,7 @@ pub async fn delete_user_consents_all(
     let admin_email = find_consent_revoker_email(&principal, &user).await?;
     let revoked_by = consent_revoked_by(&principal, admin_email.as_deref());
 
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
     let mut resp = UserConsentsDeleteResponse {
         consents_deleted: 0,
         refresh_tokens_deleted: 0,
@@ -1620,7 +1616,9 @@ async fn user_revoke_handle(user_id: String, code: String, bad_ip: IpAddr) -> Re
     UserRevoke::delete(user.id).await?;
 
     {
-        let location = ipgeo::get_location_from_db(bad_ip)?;
+        let location = ipgeo::get_location_from_db(bad_ip)
+            .await?
+            .map(|d| d.to_string());
         Event::user_login_revoke(&user.email, bad_ip, location.as_deref())
     }
     .send()
@@ -1698,7 +1696,6 @@ pub async fn get_user_otps(
 pub async fn post_user_otp(
     id: web::Path<String>,
     principal: ReqPrincipal,
-    req: HttpRequest,
     Json(payload): Json<OtpCreateRequest>,
 ) -> Result<HttpResponse, Error> {
     if !&RauthyConfig::get().vars.otp.enable {
@@ -1711,7 +1708,7 @@ pub async fn post_user_otp(
     principal.validate_user_session(&user_id)?;
 
     let token = MfaModToken::find(&payload.mfa_mod_token_id).await?;
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
     token.validate(principal.user_id()?, ip)?;
 
     let vars = &RauthyConfig::get().vars.otp;
@@ -1781,7 +1778,6 @@ pub async fn post_user_otp(
 pub async fn put_user_otp(
     id: web::Path<String>,
     principal: ReqPrincipal,
-    req: HttpRequest,
     Json(payload): Json<OtpActivateRequest>,
 ) -> Result<HttpResponse, Error> {
     if !&RauthyConfig::get().vars.otp.enable {
@@ -1794,7 +1790,7 @@ pub async fn put_user_otp(
     principal.validate_user_session(&user_id)?;
 
     let token = MfaModToken::find(&payload.mfa_mod_token_id).await?;
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
     token.validate(principal.user_id()?, ip)?;
 
     let mut otp = OneTimePassword::find_by_id_for_user(&payload.otp_id, &user_id).await?;
@@ -1824,7 +1820,6 @@ pub async fn put_user_otp(
 pub async fn delete_user_otp(
     id: web::Path<String>,
     principal: ReqPrincipal,
-    req: HttpRequest,
     Json(payload): Json<OtpDeleteRequest>,
 ) -> Result<HttpResponse, Error> {
     if !&RauthyConfig::get().vars.otp.enable {
@@ -1858,7 +1853,7 @@ pub async fn delete_user_otp(
                 return Err(Error::bad_request("missing `mfa_mod_token_id`"));
             };
             let token = MfaModToken::find(&token_id).await?;
-            let ip = real_ip_from_req(&req)?;
+            let ip = principal.real_ip()?;
             token.validate(principal.user_id()?, ip)?;
             warn!(
                 "Otp delete request from user {} for otp {}",
@@ -2284,13 +2279,12 @@ pub async fn post_webauthn_auth_finish_login(
 pub async fn delete_webauthn(
     path: web::Path<(String, String)>,
     principal: ReqPrincipal,
-    req: HttpRequest,
     Json(payload): Json<WebauthnDeleteRequest>,
 ) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     let (id, name) = path.into_inner();
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
 
     // If this deletion is triggered via the Account Dashboard, no matter if it's an admin or not,
     // the payload will always carry an MFA Mod Token. In this case, *this* user must match the
@@ -2373,7 +2367,7 @@ pub async fn post_webauthn_reg_start(
             return Err(Error::bad_request("missing `mfa_mod_token_id`"));
         }
         let mod_token = MfaModToken::find(payload.mfa_mod_token_id.as_ref().unwrap()).await?;
-        let ip = real_ip_from_req(&req)?;
+        let ip = principal.real_ip()?;
         mod_token.validate(principal.user_id()?, ip)?;
 
         // validate that Principal matches the user
@@ -2673,7 +2667,6 @@ pub async fn get_user_by_email(
 #[put("/users/{id}")]
 pub async fn put_user_by_id(
     id: web::Path<String>,
-    req: HttpRequest,
     principal: ReqPrincipal,
     Json(payload): Json<UpdateUserRequest>,
 ) -> Result<HttpResponse, Error> {
@@ -2707,7 +2700,7 @@ pub async fn put_user_by_id(
     )?;
 
     let preferred_username = UserValues::find_preferred_username(&id).await?;
-    handle_put_user_by_id(id, req, principal, payload, preferred_username).await
+    handle_put_user_by_id(id, principal, payload, preferred_username).await
 }
 
 /// Modifies a user via a patch operation
@@ -2728,7 +2721,6 @@ pub async fn put_user_by_id(
 #[patch("/users/{id}")]
 pub async fn patch_user(
     id: web::Path<String>,
-    req: HttpRequest,
     principal: ReqPrincipal,
     Json(payload): Json<PatchOp>,
 ) -> Result<HttpResponse, Error> {
@@ -2780,13 +2772,12 @@ pub async fn patch_user(
         )?;
     }
 
-    handle_put_user_by_id(user_id, req, principal, upd_req, has_preferred_username).await
+    handle_put_user_by_id(user_id, principal, upd_req, has_preferred_username).await
 }
 
 #[inline]
 async fn handle_put_user_by_id(
     user_id: String,
-    req: HttpRequest,
     principal: ReqPrincipal,
     payload: UpdateUserRequest,
     preferred_username: Option<String>,
@@ -2824,7 +2815,7 @@ async fn handle_put_user_by_id(
             .tx_events
             .send_async(Event::new_rauthy_admin(
                 user.email.clone(),
-                real_ip_from_req(&req)?.to_string(),
+                principal.real_ip()?.to_string(),
             ))
             .await
             .unwrap();
@@ -3223,6 +3214,8 @@ mod tests {
             }),
             api_key: None,
             roles: roles.iter().map(ToString::to_string).collect(),
+            real_ip: None,
+            geolocation: rauthy_data::ipgeo::Geolocation::default(),
         }
     }
 

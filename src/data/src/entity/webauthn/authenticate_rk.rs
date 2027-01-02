@@ -162,7 +162,7 @@ pub async fn auth_finish_discover(
             session.set_authenticated(&user, acr).await?;
             user.save_login_success().await?;
 
-            LoginLocation::spawn_background_check(user.clone(), req, browser_id.clone())?;
+            LoginLocation::spawn_background_check(user.clone(), req, browser_id.clone()).await?;
 
             if auth_result.needs_update() {
                 let now = Timestamp::now().as_second();

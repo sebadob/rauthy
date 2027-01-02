@@ -200,14 +200,13 @@ pub async fn get_enc_keys(principal: ReqPrincipal) -> Result<HttpResponse, Error
 )]
 #[post("/encryption/migrate")]
 pub async fn post_migrate_enc_key(
-    req: HttpRequest,
     principal: ReqPrincipal,
     Json(payload): Json<EncKeyMigrateRequest>,
 ) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Secrets, AccessRights::Update)?;
     payload.validate()?;
 
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
     encryption::migrate_encryption_alg(&payload.key_id).await?;
 
     RauthyConfig::get()
@@ -575,23 +574,25 @@ pub async fn catch_all(
     principal: Option<ReqPrincipal>,
 ) -> Result<HttpResponse, Error> {
     let path = req.path();
-    let ip = real_ip_from_req(&req)?;
+    let ip = match principal.as_ref() {
+        Some(principal) => principal.real_ip()?,
+        None => real_ip_from_req(&req)?,
+    };
 
     let vars = &RauthyConfig::get().vars.suspicious_requests;
-    if vars.log && path.len() > 1 {
+    let is_allowlisted = vars.cidr_allowlist.contains(ip);
+    let is_scan_target =
+        !is_allowlisted && path.len() > 1 && suspicious_request_block::is_scan_target(path);
+    if !is_allowlisted && vars.log && path.len() > 1 {
         // TODO create a new event type for these? maybe too many events ...?
         warn!("Suspicious request path '{}' from {}", path, ip);
     }
 
-    if path.len() > 1 && suspicious_request_block::is_scan_target(path) {
+    if is_scan_target {
         SUSPICIOUS_REQUESTS.fetch_add(1, Ordering::Relaxed);
     }
 
-    if !vars.blacklist.is_zero()
-        // `/` will be the path of length 1
-        && path.len() > 1
-        && suspicious_request_block::is_scan_target(path)
-    {
+    if !vars.blacklist.is_zero() && is_scan_target {
         warn!(
             "Blacklisting suspicious target path request '{}' from {}",
             path, ip,
@@ -605,7 +606,9 @@ pub async fn catch_all(
         }
 
         {
-            let location = ipgeo::get_location_from_db(ip)?;
+            let location = ipgeo::get_location_from_db(ip)
+                .await?
+                .map(|d| d.to_string());
             Event::suspicious_request(path, ip, location.as_deref())
         }
         .send()

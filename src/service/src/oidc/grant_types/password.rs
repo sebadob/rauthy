@@ -115,7 +115,7 @@ pub async fn grant_type_password(
 
     UserLoginState::insert(&user.id, &client.id, None).await?;
 
-    LoginLocation::spawn_background_check(user, &req, browser_id)?;
+    LoginLocation::spawn_background_check(user, &req, browser_id).await?;
 
     Ok((ts, headers))
 }

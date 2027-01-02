@@ -53,7 +53,13 @@ pub async fn get_static_assets(
                 // This can only happen if an attacker sends an invalid character, like a
                 // control char, inside the path. This does not happen by accident, so we
                 // blacklist for a short period of time.
-                if let Ok(ip) = real_ip_from_req(&req) {
+                if let Ok(ip) = real_ip_from_req(&req)
+                    && !RauthyConfig::get()
+                        .vars
+                        .suspicious_requests
+                        .cidr_allowlist
+                        .contains(ip)
+                {
                     let _ = IpBlacklist::put(ip.to_string(), Duration::from_mins(10)).await;
                 }
                 return HttpResponse::BadRequest().finish();

@@ -306,13 +306,13 @@ pub async fn get_authorize(
             } else {
                 Session::new(
                     RauthyConfig::get().vars.lifetimes.session_lifetime,
-                    Some(real_ip_from_req(&req)?),
+                    Some(principal.real_ip()?),
                 )
             }
         } else {
             Session::new(
                 RauthyConfig::get().vars.lifetimes.session_lifetime,
-                Some(real_ip_from_req(&req)?),
+                Some(principal.real_ip()?),
             )
         };
 
@@ -657,7 +657,7 @@ pub async fn post_authorize_handle(
         }
     };
 
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
     login_delay::handle_login_delay(
         ip,
         start,
@@ -1213,17 +1213,14 @@ pub async fn rotate_jwk(principal: ReqPrincipal) -> Result<HttpResponse, Error> 
     ),
 )]
 #[post("/oidc/session")]
-pub async fn post_session(
-    principal: ReqPrincipal,
-    req: HttpRequest,
-) -> Result<HttpResponse, Error> {
+pub async fn post_session(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     if principal.validate_session_auth_or_init().is_ok() {
         return Ok(HttpResponse::Ok().finish());
     }
 
     let session = Session::new(
         RauthyConfig::get().vars.lifetimes.session_lifetime,
-        real_ip_from_req(&req).ok(),
+        principal.real_ip,
     );
     session.upsert().await?;
     let cookie = session.client_cookie();

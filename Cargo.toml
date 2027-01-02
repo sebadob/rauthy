@@ -51,7 +51,6 @@ bincode-next = { version = "3.1.1", features = ["derive", "serde"] }
 blake2 = "0.11"
 bytes = "1.11.1"
 chacha20poly1305 = { version = "0.11", features = ["rand_core", "zeroize"] }
-cidr = "0.3.0"
 clap = { version = "4.6", features = ["derive", "env"] }
 colored = "3"
 constant_time_eq = "0.6"

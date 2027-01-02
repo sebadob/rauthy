@@ -343,6 +343,28 @@ order matches their location in the reference config below.
 # overwritten by: REDIRECT_ROOT_TO_ACCOUNT
 #redirect_root_to_account = false
 
+[access.admin]
+# CIDR ranges allowed to access the Admin API. If empty, no IP restriction is applied.
+# If non-empty, both admin sessions and API keys must use an allowed peer IP.
+#
+# default: []
+# overwritten by: ADMIN_CIDR_ALLOWLIST - single String, \n separated values
+#cidr_allowlist = []
+
+# Alpha-2 country codes allowed to access the Admin API. If empty, no country
+# restriction is applied. Codes are normalized to uppercase.
+#
+# default: []
+# overwritten by: ADMIN_COUNTRY_ALLOWLIST - single String, \n separated values
+#country_allowlist = []
+
+# If true, admin and API-key access is denied for unknown geolocation when
+# country_allowlist is non-empty.
+#
+# default: false
+# overwritten by: ADMIN_COUNTRY_BLOCK_UNKNOWN
+#country_block_unknown = false
+
 [clients_dashboard]
 # Set to `true` to disable the client dashboard and its data endpoint.
 # The dedicated page at `/auth/v1/dashboard` and the data endpoint return 404.
@@ -3340,6 +3362,13 @@ swagger_ui_enable = false
 # default: false
 # overwritten by: SUSPICIOUS_REQUESTS_LOG
 #log = false
+
+# CIDR ranges exempt from suspicious request checks and preemptive blacklisting.
+# If empty, no peers are exempted.
+#
+# default: []
+# overwritten by: SUSPICIOUS_REQUESTS_CIDR_ALLOWLIST - single String, \n separated values
+#cidr_allowlist = []
 
 [sponsor]
 # Rauthy will send en E-Mail to the Rauthy admin, and to possibly

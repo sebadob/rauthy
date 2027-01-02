@@ -1,10 +1,12 @@
 use crate::entity::api_keys::{AccessGroup, AccessRights, ApiKey};
 use crate::entity::sessions::{Session, SessionState};
+use crate::ipgeo::Geolocation;
 use crate::rauthy_config::RauthyConfig;
 use actix_web::{HttpRequest, web};
 use rauthy_common::constants::{RAUTHY_ADMIN_GROUP_PREFIX, RAUTHY_ADMIN_ROLE};
 use rauthy_error::{Error, ErrorResponseType};
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 use tracing::trace;
 
 /// Used internally to check authentication and access rights for endpoints and actions
@@ -13,6 +15,8 @@ pub struct Principal {
     pub session: Option<Session>,
     pub api_key: Option<ApiKey>,
     pub roles: Vec<String>,
+    pub real_ip: Option<IpAddr>,
+    pub geolocation: Geolocation,
 }
 
 /// Outcome of classifying whether a delegated group admin may manage a given target user.
@@ -46,6 +50,13 @@ impl Principal {
         } else {
             Err(Error::unauthorized("No valid session"))
         }
+    }
+
+    /// Returns the real client IP extracted for this request.
+    #[inline(always)]
+    pub fn real_ip(&self) -> Result<IpAddr, Error> {
+        self.real_ip
+            .ok_or_else(|| Error::bad_request("Cannot extract real IP address"))
     }
 
     #[inline(always)]
@@ -167,7 +178,7 @@ impl Principal {
             ));
         }
 
-        Ok(())
+        self.validate_admin_cidr_geo()
     }
 
     /// Cheap authorization gate for endpoints a full admin or a delegated group admin may
@@ -463,7 +474,7 @@ impl Principal {
     ) -> Result<(), Error> {
         if let Some(api_key) = &self.api_key {
             match api_key.validate_access(&access_group, &access_rights) {
-                Ok(()) => Ok(()),
+                Ok(()) => self.validate_admin_cidr_geo(),
                 Err(_) => Err(Error::forbidden(format!(
                     "Bad permissions for given ApiKey. Needed: {access_group:?} / \
                         {access_rights:?}"
@@ -480,8 +491,12 @@ impl Principal {
     pub fn validate_admin_or_user(&self, id: &str) -> Result<(), Error> {
         self.validate_session_auth()?;
 
-        if self.is_admin() || self.user_id() == Ok(id) {
-            Ok(())
+        // The user check comes first so admins can always access their own account.
+        if self.user_id() == Ok(id) {
+            return Ok(());
+        }
+        if self.is_admin() {
+            self.validate_admin_cidr_geo()
         } else {
             Err(Error::forbidden("You are not allowed to modify this user"))
         }
@@ -500,6 +515,37 @@ impl Principal {
             return Err(Error::mfa_required(
                 "Rauthy admin access only allowed with MFA active",
             ));
+        }
+
+        self.validate_admin_cidr_geo()
+    }
+
+    #[inline(always)]
+    fn validate_admin_cidr_geo(&self) -> Result<(), Error> {
+        let admin = &RauthyConfig::get().vars.access.admin;
+        if !admin.cidr_allowlist.is_empty() {
+            let Some(real_ip) = self.real_ip else {
+                return Err(Error::forbidden(
+                    "Admin access requires a valid peer IP address",
+                ));
+            };
+            if !admin.cidr_allowlist.contains(real_ip) {
+                return Err(Error::forbidden(
+                    "Admin access is not allowed from this IP address",
+                ));
+            }
+        }
+
+        if !admin.country_allowlist.is_empty() {
+            if let Some(code) = self.geolocation.alpha_2() {
+                if !admin.country_allowlist.contains(code) {
+                    return Err(Error::forbidden(
+                        "Admin access is not allowed from this country",
+                    ));
+                }
+            } else if admin.country_block_unknown {
+                return Err(Error::forbidden("Admin access requires a known country"));
+            }
         }
 
         Ok(())
@@ -535,10 +581,14 @@ impl Principal {
     #[inline(always)]
     pub fn validate_user_or_admin(&self, user_id: &str) -> Result<(), Error> {
         let session = self.validate_session_auth()?;
-        if !self.is_admin() && session.user_id.as_deref() != Some(user_id) {
-            Err(Error::forbidden("Access is forbidden with this user"))
+        // Self-service must not depend on the admin CIDR allowlist.
+        if session.user_id.as_deref() == Some(user_id) {
+            return Ok(());
+        }
+        if self.is_admin() {
+            self.validate_admin_cidr_geo()
         } else {
-            Ok(())
+            Err(Error::forbidden("Access is forbidden with this user"))
         }
     }
 
