@@ -289,6 +289,15 @@ picked up without a restart. Upstream auth providers never use such a credential
 
 [#2181](https://github.com/sebadob/rauthy/pull/2181)
 
+#### JWKS Issuer Separation
+
+This is a preparation for trusted external issuers and cannot be configured yet. The cached keys of
+a remote JWKS are now separated by issuer, so two issuers with the same JWKS URL never share keys,
+and an issuer never gets a cached key of an upstream auth provider. Fetching their JWKS over plain
+HTTP will only be possible with `http_client.danger_unencrypted`.
+
+[#2194](https://github.com/sebadob/rauthy/pull/2194)
+
 ### Bugfix
 
 - The JWKS of an upstream auth provider was decoded as a whole. A single key of a type or algorithm
