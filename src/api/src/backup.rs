@@ -10,7 +10,7 @@ use futures::{SinkExt, StreamExt, TryStreamExt};
 use rauthy_api_types::backup::{BackupListing, BackupListings};
 use rauthy_data::database::DB;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 use tokio::task;
 use tracing::error;
@@ -31,13 +31,13 @@ type BackupChunk = Result<Bytes, String>;
     tag = "backup",
     responses(
         (status = 200, description = "Ok", body = BackupListings),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/backup")]
-pub async fn get_backups(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_backups(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
     validate_hiqlite()?;
 
@@ -78,13 +78,13 @@ pub async fn get_backups(principal: ReqPrincipal) -> Result<HttpResponse, ErrorR
     tag = "backup",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/backup")]
-pub async fn post_backup(principal: ReqPrincipal) -> Result<(), ErrorResponse> {
+pub async fn post_backup(principal: ReqPrincipal) -> Result<(), Error> {
     principal.validate_admin_session()?;
     validate_hiqlite()?;
 
@@ -94,12 +94,11 @@ pub async fn post_backup(principal: ReqPrincipal) -> Result<(), ErrorResponse> {
 }
 
 #[inline]
-fn validate_hiqlite() -> Result<(), ErrorResponse> {
+fn validate_hiqlite() -> Result<(), Error> {
     if RauthyConfig::get().vars.database.hiqlite {
         Ok(())
     } else {
-        Err(ErrorResponse::new(
-            ErrorResponseType::NotFound,
+        Err(Error::not_found(
             "Backups can only be triggered for Hiqlite",
         ))
     }
@@ -117,16 +116,16 @@ fn validate_hiqlite() -> Result<(), ErrorResponse> {
     tag = "backup",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/backup/local/{filename}")]
 pub async fn get_backup_local(
     filename: Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
     validate_hiqlite()?;
 
@@ -160,16 +159,16 @@ pub async fn get_backup_local(
     tag = "backup",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/backup/s3/{object}")]
 pub async fn get_backup_s3(
     object: Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
     validate_hiqlite()?;
 

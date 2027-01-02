@@ -3,20 +3,24 @@
     import Button from '#lib/button/Button.svelte';
     import Modal from '#lib/Modal.svelte';
     import IconKey from '#icons/IconKey.svelte';
+    import IconClock from '#icons/IconClock.svelte';
     import IconEnvelope from '#icons/IconEnvelope.svelte';
     import { useI18n } from '#state/i18n.svelte.ts';
     import type { ActiveOtp } from '#api/types/authorize.ts';
-    import type { OtpResponse } from '#api/types/otp.ts';
+    import { otpDisplayName } from '#mfa/otp/mod.ts';
 
     let {
+        hasPasskey,
         activeOtps,
         isDisabled = false,
         onSelect,
         onError,
     }: {
-        activeOtps?: ActiveOtp[] | OtpResponse[];
+        hasPasskey: boolean;
+        activeOtps: ActiveOtp[];
         isDisabled?: boolean;
-        onSelect: (kind: 'webauthn' | 'otp') => void;
+        /** Without an `otp`, the user has selected the passkey. */
+        onSelect: (otp?: ActiveOtp) => void;
         onError: (error: string) => void;
     } = $props();
 
@@ -30,9 +34,9 @@
         showModal = true;
     });
 
-    function select(kind: 'webauthn' | 'otp') {
+    function select(otp?: ActiveOtp) {
         selected = true;
-        onSelect(kind);
+        onSelect(otp);
     }
 
     function onModalClose() {
@@ -46,34 +50,33 @@
     <div class="mfaSelection flex-col gap-05">
         <p>{t.authorize.mfaSelectionDesc}</p>
 
-        <div class="btn flex-col">
-            <Button
-                ariaLabel={t.authorize.usePasskey}
-                onclick={() => select('webauthn')}
-                {isDisabled}
-            >
-                <div class="flex gap-05">
-                    <IconKey width="1.2rem" />
-                    {t.authorize.usePasskey}
-                </div>
-            </Button>
-        </div>
-
-        {#if activeOtps && activeOtps.length > 0}
+        {#if hasPasskey}
             <div class="btn flex-col">
-                <Button
-                    level={2}
-                    ariaLabel={t.authorize.useEmailCode}
-                    onclick={() => select('otp')}
-                    {isDisabled}
-                >
+                <Button ariaLabel={t.authorize.usePasskey} onclick={() => select()} {isDisabled}>
                     <div class="flex gap-05">
-                        <IconEnvelope width="1.2rem" />
-                        {t.authorize.useEmailCode}
+                        <IconKey width="1.2rem" />
+                        {t.authorize.usePasskey}
                     </div>
                 </Button>
             </div>
         {/if}
+
+        {#each activeOtps as otp (otp.otp_id)}
+            {@const label =
+                otp.otp_kind === 'email' ? t.authorize.useEmailCode : otpDisplayName(t, otp)}
+            <div class="btn flex-col">
+                <Button level={2} ariaLabel={label} onclick={() => select(otp)} {isDisabled}>
+                    <div class="flex gap-05">
+                        {#if otp.otp_kind === 'email'}
+                            <IconEnvelope width="1.2rem" />
+                        {:else}
+                            <IconClock width="1.2rem" />
+                        {/if}
+                        {label}
+                    </div>
+                </Button>
+            </div>
+        {/each}
     </div>
 </Modal>
 

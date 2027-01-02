@@ -9,7 +9,7 @@ use rauthy_common::regex::{
     RE_RESOURCE_OR_EMPTY, RE_STREET, RE_URI, RE_USER_NAME,
 };
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::net::IpAddr;
@@ -259,16 +259,13 @@ pub enum UserAttrConfigTyp {
 }
 
 impl FromStr for UserAttrConfigTyp {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = match s {
             "email" => Self::Email,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "invalid value for UserAttrConfigTyp",
-                ));
+                return Err(Error::bad_request("invalid value for UserAttrConfigTyp"));
             }
         };
         Ok(slf)
@@ -485,16 +482,13 @@ impl Display for OtpKind {
 }
 
 impl FromStr for OtpKind {
-    type Err = ErrorResponse;
+    type Err = Error;
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "email" => Ok(Self::Email),
             "phone" => Ok(Self::Phone),
             "time" => Ok(Self::Time),
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Cannot parse OtpKind",
-            )),
+            _ => Err(Error::bad_request("Cannot parse OtpKind")),
         }
     }
 }
@@ -510,9 +504,32 @@ pub struct OtpGetResponse {
     pub is_active: bool,
 }
 
+#[derive(Serialize, ToSchema)]
+#[cfg_attr(debug_assertions, derive(Deserialize))]
+pub struct OtpCreateResponse {
+    #[serde(flatten)]
+    pub otp: OtpGetResponse,
+    /// Only exists for the kind `time`, and only in this response. It cannot be requested again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub totp: Option<TotpSetupResponse>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[cfg_attr(debug_assertions, derive(Deserialize))]
+pub struct TotpSetupResponse {
+    /// base32 encoded without padding, for manual input
+    pub secret: String,
+    /// `otpauth://` URI
+    pub uri: String,
+    /// The `uri` as QR code
+    pub qr_code_svg: String,
+}
+
 #[derive(Deserialize, Validate, ToSchema)]
 #[cfg_attr(debug_assertions, derive(Serialize))]
 pub struct OtpCreateRequest {
+    /// Validation: `[\p{L}\p{M}\p{N}\p{Zs}'.-]{1,32}`
+    #[validate(regex(path = "*RE_USER_NAME", code = "[\\p{L}\\p{M}\\p{N}\\p{Zs}'.-]{1,32}"))]
     pub otp_name: Option<String>,
     pub otp_kind: OtpKind,
     #[validate(length(min = 32, max = 32))]
@@ -539,6 +556,8 @@ pub struct OtpDeleteRequest {
 #[derive(Serialize, ToSchema)]
 pub struct ActiveOtp {
     pub otp_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub otp_name: Option<String>,
     pub otp_kind: OtpKind,
 }
 
@@ -1014,6 +1033,7 @@ mod tests {
                 code: "c0de".to_string(),
                 active_otps: vec![ActiveOtp {
                     otp_id: "otp1".to_string(),
+                    otp_name: None,
                     otp_kind: OtpKind::Time,
                 }],
             }),

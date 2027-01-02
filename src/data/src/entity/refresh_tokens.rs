@@ -4,7 +4,7 @@ use crate::entity::user_consents::resource_key;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use serde::Deserialize;
 use std::fmt::{Debug, Formatter};
 use tokio_postgres::IsolationLevel;
@@ -105,7 +105,7 @@ impl RefreshToken {
         access_token_jti: Option<String>,
         client: &Client,
         grant: RefreshTokenGrant<'_>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         match grant {
             RefreshTokenGrant::Unchecked => {
                 let sql = sql!(
@@ -224,17 +224,14 @@ WHERE EXISTS (
                 };
 
                 if rows == 0 {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::ConsentRequired,
-                        "no consent grant for this client",
-                    ));
+                    return Err(Error::consent_required("no consent grant for this client"));
                 }
             }
         }
         Ok(())
     }
 
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
+    pub async fn delete(&self) -> Result<(), Error> {
         let sql = sql!("DELETE FROM refresh_tokens WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(self.id.clone())).await?;
@@ -245,7 +242,7 @@ WHERE EXISTS (
     }
 
     /// Return an error when no rows have been affected.
-    pub async fn delete_checked(&self) -> Result<(), ErrorResponse> {
+    pub async fn delete_checked(&self) -> Result<(), Error> {
         let sql = sql!("DELETE FROM refresh_tokens WHERE id = $1");
         let rows_affected = if is_hiqlite() {
             DB::hql().execute(sql, params!(self.id.clone())).await?
@@ -257,21 +254,18 @@ WHERE EXISTS (
             Ok(())
         } else {
             // This check is important to prevent concurrent token usage
-            Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "Invalid Refresh Token",
-            ))
+            Err(Error::not_found("Invalid Refresh Token"))
         }
     }
 
-    pub async fn finish_rotation(&self, replacement_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn finish_rotation(&self, replacement_id: &str) -> Result<(), Error> {
         finish_rotation_with(self.delete_checked(), || Self::discard(replacement_id)).await
     }
 
     /// Deletes the refresh token `id` and revokes the access token issued with it, in one
     /// transaction: either both happen or neither, so a failure leaves the row with its access
     /// token for a retry. An `id` that is already gone is fine.
-    pub async fn discard(id: &str) -> Result<(), ErrorResponse> {
+    pub async fn discard(id: &str) -> Result<(), Error> {
         if is_hiqlite() {
             for res in DB::hql()
                 .txn(SQL_RT_DISCARD_HQL.map(|sql| (sql, params!(id))))
@@ -286,7 +280,7 @@ WHERE EXISTS (
         Ok(())
     }
 
-    pub async fn delete_by_sid(session_id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete_by_sid(session_id: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM refresh_tokens WHERE session_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(session_id)).await?;
@@ -299,10 +293,7 @@ WHERE EXISTS (
     /// Deletes all refresh tokens for `user_id` + `client_id` from both `refresh_tokens` and
     /// `refresh_tokens_devices` and returns the total number of deleted rows.
     /// Legacy rows with `client_id` NULL are deliberately not matched.
-    pub async fn delete_by_user_client(
-        user_id: &str,
-        client_id: &str,
-    ) -> Result<usize, ErrorResponse> {
+    pub async fn delete_by_user_client(user_id: &str, client_id: &str) -> Result<usize, Error> {
         let deleted = if is_hiqlite() {
             let mut deleted = 0;
             for res in DB::hql()
@@ -339,7 +330,7 @@ WHERE EXISTS (
         txn: &deadpool_postgres::Transaction<'_>,
         user_id: &str,
         client_id: &str,
-    ) -> Result<usize, ErrorResponse> {
+    ) -> Result<usize, Error> {
         let mut deleted =
             DB::pg_txn_append(txn, SQL_RT_DELETE_BY_USER_CLIENT, &[&user_id, &client_id]).await?
                 as usize;
@@ -348,7 +339,7 @@ WHERE EXISTS (
         Ok(deleted)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(RefreshToken, "SELECT * FROM refresh_tokens");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -361,7 +352,7 @@ WHERE EXISTS (
     pub async fn find_by_user_id_jti(
         user_id: &str,
         access_token_jti: &str,
-    ) -> Result<Option<Self>, ErrorResponse> {
+    ) -> Result<Option<Self>, Error> {
         let sql = sql_map!(
             RefreshToken,
             r"
@@ -379,7 +370,7 @@ SELECT * FROM refresh_tokens WHERE user_id = $1 AND access_token_jti = $2"
         Ok(slf)
     }
 
-    pub async fn invalidate_all() -> Result<(), ErrorResponse> {
+    pub async fn invalidate_all() -> Result<(), Error> {
         let sql = sql!("DELETE FROM refresh_tokens");
         if is_hiqlite() {
             DB::hql().execute(sql, params!()).await?;
@@ -390,7 +381,7 @@ SELECT * FROM refresh_tokens WHERE user_id = $1 AND access_token_jti = $2"
         Ok(())
     }
 
-    pub async fn invalidate_for_user(user_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn invalidate_for_user(user_id: &str) -> Result<(), Error> {
         let sql = sql!("DELETE FROM refresh_tokens WHERE user_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
@@ -400,7 +391,7 @@ SELECT * FROM refresh_tokens WHERE user_id = $1 AND access_token_jti = $2"
         Ok(())
     }
 
-    pub async fn find_delete(id: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find_delete(id: &str) -> Result<Self, Error> {
         let sql = sql!("DELETE FROM refresh_tokens WHERE id = $1 RETURNING *");
 
         let slf = if is_hiqlite() {
@@ -414,7 +405,7 @@ SELECT * FROM refresh_tokens WHERE user_id = $1 AND access_token_jti = $2"
         Ok(slf)
     }
 
-    pub async fn find_opt(id: &str) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_opt(id: &str) -> Result<Option<Self>, Error> {
         let sql = sql_map!(RefreshToken, "SELECT * FROM refresh_tokens WHERE id = $1");
 
         let slf = if is_hiqlite() {
@@ -434,7 +425,7 @@ pub(crate) async fn pg_discard_txn(
     cl: &mut deadpool_postgres::Object,
     delete_sql: &str,
     id: &str,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     let txn = cl
         .build_transaction()
         .isolation_level(IsolationLevel::ReadCommitted)
@@ -493,7 +484,7 @@ impl PgDiscard {
         step: PgDiscardStep,
         delete_sql: &str,
         id: &str,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         match step {
             PgDiscardStep::Delete => {
                 self.jti = txn
@@ -532,7 +523,7 @@ impl PgDeletedJtis {
         txn: &deadpool_postgres::Transaction<'_>,
         sql: &str,
         params: &[&(dyn postgres_types::ToSql + Sync)],
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let rows = txn.query(sql, params).await?;
         self.0
             .extend(rows.iter().filter_map(|r| r.get::<_, Option<String>>(0)));
@@ -543,7 +534,7 @@ impl PgDeletedJtis {
     pub(crate) async fn revoke(
         &self,
         txn: &deadpool_postgres::Transaction<'_>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !self.0.is_empty() {
             DB::pg_txn_append(txn, SQL_PG_IT_REVOKE_JTIS, &[&self.0]).await?;
         }
@@ -559,11 +550,11 @@ impl PgDeletedJtis {
 pub(crate) async fn finish_rotation_with<S, F, Fut>(
     delete_source: S,
     discard_replacement: F,
-) -> Result<(), ErrorResponse>
+) -> Result<(), Error>
 where
-    S: Future<Output = Result<(), ErrorResponse>>,
+    S: Future<Output = Result<(), Error>>,
     F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<(), ErrorResponse>>,
+    Fut: Future<Output = Result<(), Error>>,
 {
     let err = match delete_source.await {
         Ok(()) => return Ok(()),
@@ -603,10 +594,11 @@ mod tests {
             self.rows.insert(id.to_string(), jti.to_string());
         }
 
-        fn delete_checked(&mut self, id: &str) -> Result<(), ErrorResponse> {
-            self.rows.remove(id).map(|_| ()).ok_or_else(|| {
-                ErrorResponse::new(ErrorResponseType::NotFound, "Invalid Refresh Token")
-            })
+        fn delete_checked(&mut self, id: &str) -> Result<(), Error> {
+            self.rows
+                .remove(id)
+                .map(|_| ())
+                .ok_or_else(|| Error::not_found("Invalid Refresh Token"))
         }
 
         fn discard(&mut self, id: &str) {
@@ -623,11 +615,7 @@ mod tests {
         }
     }
 
-    async fn finish(
-        db: &RefCell<Db>,
-        source: &str,
-        replacement: &str,
-    ) -> Result<(), ErrorResponse> {
+    async fn finish(db: &RefCell<Db>, source: &str, replacement: &str) -> Result<(), Error> {
         let deleted = db.borrow_mut().delete_checked(source);
         finish_rotation_with(async { deleted }, || {
             db.borrow_mut().discard(replacement);
@@ -670,13 +658,10 @@ mod tests {
         assert!(db.borrow().revoked.is_empty());
 
         // any other error of the source delete is returned as is, the replacement stays
-        let err = finish_rotation_with(
-            async { Err(ErrorResponse::new(ErrorResponseType::Database, "down")) },
-            || {
-                db.borrow_mut().discard("replacement");
-                async { Ok(()) }
-            },
-        )
+        let err = finish_rotation_with(async { Err(Error::database("down")) }, || {
+            db.borrow_mut().discard("replacement");
+            async { Ok(()) }
+        })
         .await
         .unwrap_err();
         assert_eq!(err.error, ErrorResponseType::Database);

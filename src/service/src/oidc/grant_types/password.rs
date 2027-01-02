@@ -18,7 +18,7 @@ use rauthy_data::entity::login_locations::LoginLocation;
 use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_metrics::{
     AuthFlow, LOGIN_COMPLETE, LOGIN_SUCCESS, LoginMethod, TOKENS_ISSUED, TokenFlow,
 };
@@ -31,18 +31,12 @@ pub async fn grant_type_password(
     browser_id: BrowserId,
     req_data: TokenRequest,
     user_failed_logins: &mut Option<i64>,
-) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), ErrorResponse> {
+) -> Result<(TokenSet, Vec<(HeaderName, HeaderValue)>), Error> {
     if req_data.username.is_none() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Missing 'username'",
-        ));
+        return Err(Error::bad_request("Missing 'username'"));
     }
     if req_data.password.is_none() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Missing 'password",
-        ));
+        return Err(Error::bad_request("Missing 'password"));
     }
 
     let (client_id, client_secret) = req_data.try_get_client_id_secret(&req)?;
@@ -53,9 +47,7 @@ pub async fn grant_type_password(
     client.validate_enabled()?;
     let header_origin = client.get_validated_origin_header(&req)?;
     if client.confidential {
-        let secret = client_secret.ok_or_else(|| {
-            ErrorResponse::new(ErrorResponseType::BadRequest, "Missing 'client_secret'")
-        })?;
+        let secret = client_secret.ok_or_else(|| Error::bad_request("Missing 'client_secret'"))?;
         client.validate_secret(secret, &req).await?;
     }
     client.validate_flow(GrantType::Password)?;
@@ -131,7 +123,7 @@ pub async fn grant_type_password(
 
     UserLoginState::insert(&user.id, &client.id, None).await?;
 
-    LoginLocation::spawn_background_check(user, &req, browser_id)?;
+    LoginLocation::spawn_background_check(user, &req, browser_id).await?;
 
     Ok((ts, headers))
 }

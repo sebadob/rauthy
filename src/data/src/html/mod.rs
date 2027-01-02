@@ -14,10 +14,11 @@ use crate::rauthy_config::RauthyConfig;
 use actix_web::body::BoxBody;
 use actix_web::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, VARY};
 use actix_web::{HttpRequest, HttpResponse};
+use rauthy_api_types::generic::LogoTheme;
 use rauthy_common::compression::{compress_br, compress_br_dyn, compress_gzip, compress_gzip_dyn};
 use rauthy_common::constants::{HEADER_HTML, VARY_LOCALE_ENCODING};
 use rauthy_common::language::Language;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::Deserialize;
 use templates::AdminDocsHtml;
 use tracing::debug;
@@ -109,7 +110,7 @@ impl HtmlCached {
         req: HttpRequest,
         theme_ts: i64,
         with_cache: bool,
-    ) -> Result<HttpResponse, ErrorResponse> {
+    ) -> Result<HttpResponse, Error> {
         // TODO refactor the `AcceptEncoding` from `api` into `common` and re-use it here.
         let encoding = if let Some(enc) = req.headers().get(ACCEPT_ENCODING) {
             let accept = enc.to_str().unwrap_or("none");
@@ -157,7 +158,8 @@ impl HtmlCached {
                         HtmlTemplate::AuthProviders(providers),
                         HtmlTemplate::UserValues,
                         HtmlTemplate::OtpLength(RauthyConfig::get().vars.otp.length),
-                        HtmlTemplate::IsOtpEnabled(RauthyConfig::get().vars.otp.enable),
+                        HtmlTemplate::IsOtpEmailEnabled(RauthyConfig::get().vars.otp.email.enable),
+                        HtmlTemplate::IsOtpTimeEnabled(RauthyConfig::get().vars.otp.time.enable),
                         HtmlTemplate::PasskeyRegType,
                     ],
                 )
@@ -190,8 +192,19 @@ impl HtmlCached {
             Self::Dashboard => DashboardHtml::build(&lang, theme_ts),
             Self::Logout(csrf_token) => LogoutHtml::build(csrf_token, &lang, theme_ts),
             Self::PasswordReset => {
-                let logo_updated = Logo::find_updated("rauthy", &LogoType::Client).await?;
-                UserPasswordResetHtml::build(&lang, theme_ts, logo_updated)
+                let typ = LogoType::Client;
+                UserPasswordResetHtml::build(
+                    &lang,
+                    theme_ts,
+                    &[
+                        HtmlTemplate::ClientLogoUpdated(
+                            Logo::find_updated("rauthy", &typ, LogoTheme::Light).await?,
+                        ),
+                        HtmlTemplate::ClientLogoUpdatedDark(
+                            Logo::find_updated("rauthy", &typ, LogoTheme::Dark).await?,
+                        ),
+                    ],
+                )
             }
             Self::UserRegistration => {
                 let providers = AuthProviderTemplate::get_all_json_template().await?;

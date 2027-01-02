@@ -8,7 +8,7 @@ use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::issued_tokens::IssuedToken;
 use rauthy_data::entity::refresh_tokens::RefreshToken;
 use rauthy_data::entity::refresh_tokens_devices::RefreshTokenDevice;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_jwt::claims::{JwtCommonClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
 use rauthy_metrics::TOKENS_REVOKED;
@@ -20,30 +20,23 @@ use tracing::error;
 pub async fn handle_token_revocation(
     req: HttpRequest,
     payload: TokenRevocationRequest,
-) -> Result<Option<(header::HeaderName, header::HeaderValue)>, ErrorResponse> {
+) -> Result<Option<(header::HeaderName, header::HeaderValue)>, Error> {
     let (client_id, client_secret) = {
         if let Some(h) = req.headers().get(header::AUTHORIZATION) {
             let decoded =
                 if let Some(auth_header) = h.to_str().unwrap_or_default().strip_prefix("Basic ") {
                     String::from_utf8(base64_decode(auth_header)?)?
                 } else {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Unauthorized,
-                        "unexpected AUTHORIZATION header",
-                    ));
+                    return Err(Error::unauthorized("unexpected AUTHORIZATION header"));
                 };
             let Some((client_id, client_secret)) = decoded.split_once(':') else {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
-                    "Bad Authorization header",
-                ));
+                return Err(Error::unauthorized("Bad Authorization header"));
             };
             (client_id.to_string(), client_secret.to_string())
         } else if let Some(client_id) = payload.client_id {
             (client_id, payload.client_secret.unwrap_or_default())
         } else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
+            return Err(Error::unauthorized(
                 "client_id neither in Authorization header nor in body",
             ));
         }
@@ -81,10 +74,7 @@ pub async fn handle_token_revocation(
     let claims: JwtCommonClaims = serde_json::from_slice(&buf)?;
 
     if claims.azp != client.id {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "mismatch in aud / azp - client_id",
-        ));
+        return Err(Error::forbidden("mismatch in aud / azp - client_id"));
     }
 
     if is_refresh_token {
@@ -93,10 +83,7 @@ pub async fn handle_token_revocation(
         // However, doing this additional check here is a bit safer.
         // TODO use `std::hint::unlikely` as soon as it's part of stable rust
         if payload.token.len() < REFRESH_TOKEN_VALIDATION_LEN {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid refresh token",
-            ));
+            return Err(Error::bad_request("Invalid refresh token"));
         }
         let (_, validation_str) = payload
             .token

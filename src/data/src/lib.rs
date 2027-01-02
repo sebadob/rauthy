@@ -3,7 +3,7 @@
 use crate::entity::sessions::Session;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use rauthy_api_types::users::ActiveOtp;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::fmt::{Display, Formatter};
 use std::ops::BitOrAssign;
 use std::str::FromStr;
@@ -199,17 +199,14 @@ impl Display for UdsPermissions {
 }
 
 impl FromStr for UdsPermissions {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "owner" => Ok(Self::Owner),
             "owner_group" => Ok(Self::OwnerGroup),
             "public" => Ok(Self::Public),
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Cannot parse UdsPermissions",
-            )),
+            _ => Err(Error::bad_request("Cannot parse UdsPermissions")),
         }
     }
 }

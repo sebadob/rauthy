@@ -1,7 +1,7 @@
 use crate::{Notification, Notify};
 use async_trait::async_trait;
 use rauthy_common::http_client;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::Serialize;
 use tracing::{debug, error};
 
@@ -19,7 +19,7 @@ impl NotifierSlack {
 
 #[async_trait]
 impl Notify for NotifierSlack {
-    async fn notify(&self, notification: &Notification) -> Result<(), ErrorResponse> {
+    async fn notify(&self, notification: &Notification) -> Result<(), Error> {
         debug!("Sending message to Slack");
 
         let color = notification.level.as_hex_color();
@@ -47,7 +47,7 @@ impl Notify for NotifierSlack {
             Err(err) => {
                 let e = format!("Unable to send message to Slack: {err:?}");
                 error!("{e}");
-                Err(ErrorResponse::new(ErrorResponseType::Connection, e))
+                Err(Error::connection(e))
             }
         }
     }

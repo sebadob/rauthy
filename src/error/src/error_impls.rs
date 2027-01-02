@@ -1,4 +1,4 @@
-use crate::{ErrorResponse, ErrorResponseType};
+use crate::{Error, ErrorResponseType};
 use actix_multipart::MultipartError;
 use actix_web::error::BlockingError;
 use actix_web::http::header::{
@@ -32,7 +32,7 @@ const HEADER_RETRY_NOT_BEFORE: &str = "x-retry-not-before";
 /// to restart its flow instead of showing an error. Changing the name breaks every consumer of it.
 const HEADER_SESSION_EXPIRED: &str = "x-session-expired";
 
-impl ErrorResponse {
+impl Error {
     pub fn new<C>(error: ErrorResponseType, message: C) -> Self
     where
         C: Into<Cow<'static, str>>,
@@ -44,12 +44,325 @@ impl ErrorResponse {
         }
     }
 
+    #[must_use]
+    pub fn with_message(mut self, message: impl Into<Cow<'static, str>>) -> Self {
+        self.timestamp = OffsetDateTime::now_utc().unix_timestamp();
+        self.message = message.into();
+        self
+    }
+
     pub fn bad_request(message: impl Into<Cow<'static, str>>) -> Self {
-        Self::new(ErrorResponseType::BadRequest, message)
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::BadRequest,
+            message: message.into(),
+        }
     }
 
     pub fn internal(message: impl Into<Cow<'static, str>>) -> Self {
-        Self::new(ErrorResponseType::Internal, message)
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::Internal,
+            message: message.into(),
+        }
+    }
+
+    pub fn blocked(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::Blocked,
+            message: message.into(),
+        }
+    }
+
+    pub fn connection(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::Connection,
+            message: message.into(),
+        }
+    }
+
+    pub fn csrf_token_error(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::CSRFTokenError,
+            message: message.into(),
+        }
+    }
+
+    pub fn database(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::Database,
+            message: message.into(),
+        }
+    }
+
+    pub fn database_io(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::DatabaseIo,
+            message: message.into(),
+        }
+    }
+
+    pub fn disabled(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::Disabled,
+            message: message.into(),
+        }
+    }
+
+    pub fn dpop(header_origin: Option<String>, message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::DPoP(header_origin),
+            message: message.into(),
+        }
+    }
+
+    pub fn encryption(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::Encryption,
+            message: message.into(),
+        }
+    }
+
+    pub fn use_dpop_nonce(
+        header_origin: Option<String>,
+        nonce: String,
+        message: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::UseDpopNonce((header_origin, nonce)),
+            message: message.into(),
+        }
+    }
+
+    pub fn forbidden(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::Forbidden,
+            message: message.into(),
+        }
+    }
+
+    pub fn invalid_grant(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::InvalidGrant,
+            message: message.into(),
+        }
+    }
+
+    pub fn invalid_client_metadata(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::InvalidClientMetadata,
+            message: message.into(),
+        }
+    }
+
+    pub fn invalid_target(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::InvalidTarget,
+            message: message.into(),
+        }
+    }
+
+    pub fn jwt_token(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::JwtToken,
+            message: message.into(),
+        }
+    }
+
+    pub fn jose_error(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::JoseError,
+            message: message.into(),
+        }
+    }
+
+    pub fn mfa_required(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::MfaRequired,
+            message: message.into(),
+        }
+    }
+
+    pub fn no_session(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::NoSession,
+            message: message.into(),
+        }
+    }
+
+    pub fn not_found(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::NotFound,
+            message: message.into(),
+        }
+    }
+
+    pub fn password_expired(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::PasswordExpired,
+            message: message.into(),
+        }
+    }
+
+    pub fn password_refresh(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::PasswordRefresh,
+            message: message.into(),
+        }
+    }
+
+    pub fn precondition_required(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::PreconditionRequired,
+            message: message.into(),
+        }
+    }
+
+    pub fn scim(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::Scim,
+            message: message.into(),
+        }
+    }
+
+    pub fn session_expired(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::SessionExpired,
+            message: message.into(),
+        }
+    }
+
+    pub fn session_timeout(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::SessionTimeout,
+            message: message.into(),
+        }
+    }
+
+    pub fn timeout(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::Timeout,
+            message: message.into(),
+        }
+    }
+
+    pub fn too_many_requests(
+        not_before_timestamp: i64,
+        message: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::TooManyRequests(not_before_timestamp),
+            message: message.into(),
+        }
+    }
+
+    pub fn unauthorized(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::Unauthorized,
+            message: message.into(),
+        }
+    }
+
+    pub fn not_accepted(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::NotAccepted,
+            message: message.into(),
+        }
+    }
+
+    pub fn www_authenticate(header: String, message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::WWWAuthenticate(header),
+            message: message.into(),
+        }
+    }
+
+    pub fn consent_required(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::ConsentRequired,
+            message: message.into(),
+        }
+    }
+
+    pub fn invalid_request(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::InvalidRequest,
+            message: message.into(),
+        }
+    }
+
+    pub fn password_required(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::PasswordRequired,
+            message: message.into(),
+        }
+    }
+
+    pub fn invalid_credentials(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::InvalidCredentials,
+            message: message.into(),
+        }
+    }
+
+    pub fn invalid_scope(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::InvalidScope,
+            message: message.into(),
+        }
+    }
+
+    pub fn service_unavailable(
+        not_before_timestamp: i64,
+        message: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::ServiceUnavailable(not_before_timestamp),
+            message: message.into(),
+        }
+    }
+
+    pub fn jwt_token_not_valid_yet(message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error: ErrorResponseType::JwtTokenNotValidYet,
+            message: message.into(),
+        }
     }
 
     /// Returns whether this error is already an HTTP 500 response.
@@ -66,7 +379,7 @@ impl ErrorResponse {
     }
 }
 
-impl ResponseError for ErrorResponse {
+impl ResponseError for Error {
     fn status_code(&self) -> StatusCode {
         match self.error {
             ErrorResponseType::BadRequest
@@ -195,103 +508,88 @@ impl ResponseError for ErrorResponse {
     }
 }
 
-impl From<std::io::Error> for ErrorResponse {
+impl From<std::io::Error> for Error {
     fn from(value: std::io::Error) -> Self {
         debug!("{:?}", value);
-        ErrorResponse::new(ErrorResponseType::BadRequest, format!("IO Error: {value}"))
+        Error::bad_request(format!("IO Error: {value}"))
     }
 }
 
-impl From<actix_web::Error> for ErrorResponse {
+impl From<actix_web::Error> for Error {
     fn from(err: actix_web::Error) -> Self {
         debug!("actix_web::Error: {:?}", err);
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("actix_web::Error: {err}"),
-        )
+        Error::internal(format!("actix_web::Error: {err}"))
     }
 }
 
-impl From<actix_web::error::HttpError> for ErrorResponse {
+impl From<actix_web::error::HttpError> for Error {
     fn from(err: actix_web::error::HttpError) -> Self {
         debug!("HttpError: {err:?}");
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("actix_web::error::HttpError: {err}"),
-        )
+        Error::internal(format!("actix_web::error::HttpError: {err}"))
     }
 }
 
-impl From<argon2::Error> for ErrorResponse {
+impl From<argon2::Error> for Error {
     fn from(err: argon2::Error) -> Self {
         debug!("argon2::Error: {err:?}");
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("Argon2Id Error: {err}"),
-        )
+        Error::internal(format!("Argon2Id Error: {err}"))
     }
 }
 
-impl From<jiff::Error> for ErrorResponse {
+impl From<jiff::Error> for Error {
     fn from(value: jiff::Error) -> Self {
         debug!("jiff::Error: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Unable to parse the correct DateTime",
-        )
+        Error::bad_request("Unable to parse the correct DateTime")
     }
 }
 
-impl From<BlockingError> for ErrorResponse {
+impl From<BlockingError> for Error {
     fn from(value: BlockingError) -> Self {
         debug!("BlockingError: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            "Database Pool is gone, please re-try later",
-        )
+        Error::internal("Database Pool is gone, please re-try later")
     }
 }
 
-impl From<chacha20poly1305::Error> for ErrorResponse {
+impl From<chacha20poly1305::Error> for Error {
     fn from(e: chacha20poly1305::Error) -> Self {
         error!("chacha20poly1305::Error: {e}");
-        ErrorResponse::new(ErrorResponseType::Internal, "Internal Encryption Error")
+        Error::internal("Internal Encryption Error")
     }
 }
 
-impl From<deadpool::managed::BuildError> for ErrorResponse {
+impl From<deadpool::managed::BuildError> for Error {
     fn from(e: BuildError) -> Self {
         debug!("deadpool::managed::BuildError: {e}");
-        ErrorResponse::new(ErrorResponseType::DatabaseIo, e.to_string())
+        Error::database_io(e.to_string())
     }
 }
 
-impl From<deadpool::managed::PoolError<tokio_postgres::Error>> for ErrorResponse {
+impl From<deadpool::managed::PoolError<tokio_postgres::Error>> for Error {
     fn from(e: PoolError<tokio_postgres::Error>) -> Self {
         debug!("PoolError<tokio_postgres::Error>: {e}");
-        ErrorResponse::new(ErrorResponseType::DatabaseIo, e.to_string())
+        Error::database_io(e.to_string())
     }
 }
 
-impl From<tokio_postgres::Error> for ErrorResponse {
+impl From<tokio_postgres::Error> for Error {
     fn from(e: tokio_postgres::Error) -> Self {
         debug!("tokio_postgres::Error: {e}");
 
         if let Some(code) = e.code() {
             let code = code.code();
-            let (typ, msg) = match code {
+            let msg = match code {
                 // unique constraint violation, the message keeps the uppercase
                 // `UNIQUE` keyword so callers can detect conflicts without leaking
                 // schema details
-                "23505" => (
-                    ErrorResponseType::BadRequest,
-                    Cow::from("UNIQUE constraint violation"),
-                ),
-                _ => (ErrorResponseType::Database, Cow::from(e.to_string())),
+                "23505" => Cow::from("UNIQUE constraint violation"),
+                _ => Cow::from(e.to_string()),
             };
 
             error!("SqlState({code}) -> {msg}");
-            ErrorResponse::new(typ, msg)
+            match code {
+                "23505" => Error::bad_request(msg),
+                _ => Error::database(msg),
+            }
         } else {
             let msg = e.to_string();
 
@@ -299,20 +597,19 @@ impl From<tokio_postgres::Error> for ErrorResponse {
             // This is usually quite brittle, but if these messages ever change, the integration
             // tests will catch them.
             if msg == "query returned an unexpected number of rows" {
-                return Self::new(ErrorResponseType::NotFound, "No results found");
+                return Self::not_found("No results found");
             }
 
             let id = secure_random_alnum(6);
             error!("db-err-id({id}): {msg}");
-            Self::new(
-                ErrorResponseType::Database,
-                format!("Database error without inner error, check logs for:  db-err-id({id})"),
-            )
+            Self::database(format!(
+                "Database error without inner error, check logs for:  db-err-id({id})"
+            ))
         }
     }
 }
 
-impl From<hiqlite::Error> for ErrorResponse {
+impl From<hiqlite::Error> for Error {
     fn from(value: hiqlite::Error) -> Self {
         debug!("hiqlite::Error: {value:?}");
 
@@ -349,21 +646,24 @@ impl From<hiqlite::Error> for ErrorResponse {
             err => (ErrorResponseType::Database, err.to_string().into()),
         };
 
-        ErrorResponse::new(error, msg)
+        match error {
+            ErrorResponseType::BadRequest => Error::bad_request(msg),
+            ErrorResponseType::Connection => Error::connection(msg),
+            ErrorResponseType::NotFound => Error::not_found(msg),
+            ErrorResponseType::Database => Error::database(msg),
+            other => panic!("unexpected hiqlite error type: {other:?}"),
+        }
     }
 }
 
-impl From<ParseColorError> for ErrorResponse {
+impl From<ParseColorError> for Error {
     fn from(value: ParseColorError) -> Self {
         debug!("ParseColorError: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Cannot parse input to valid CSS color",
-        )
+        Error::bad_request("Cannot parse input to valid CSS color")
     }
 }
 
-impl From<actix_multipart::MultipartError> for ErrorResponse {
+impl From<actix_multipart::MultipartError> for Error {
     fn from(value: actix_multipart::MultipartError) -> Self {
         debug!("From<actix_multipart::MultipartError>: {value:?}");
 
@@ -390,212 +690,165 @@ impl From<actix_multipart::MultipartError> for ErrorResponse {
             _ => "MultipartError::Unknown",
         };
 
-        ErrorResponse::new(ErrorResponseType::BadRequest, text)
+        Error::bad_request(text)
     }
 }
 
-impl From<error::PayloadError> for ErrorResponse {
+impl From<error::PayloadError> for Error {
     fn from(value: error::PayloadError) -> Self {
         debug!("PayloadError: {value:?}");
-        ErrorResponse::new(ErrorResponseType::BadRequest, value.to_string())
+        Error::bad_request(value.to_string())
     }
 }
 
-impl From<FromUtf8Error> for ErrorResponse {
+impl From<FromUtf8Error> for Error {
     fn from(value: FromUtf8Error) -> Self {
         debug!("FromUtf8Error: {value:?}");
-        ErrorResponse::new(ErrorResponseType::Internal, value.to_string())
+        Error::internal(value.to_string())
     }
 }
 
-impl From<validator::ValidationErrors> for ErrorResponse {
+impl From<validator::ValidationErrors> for Error {
     fn from(value: validator::ValidationErrors) -> Self {
         debug!("ValidationErrors: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Payload validation error: {value:?}"),
-        )
+        Error::bad_request(format!("Payload validation error: {value:?}"))
     }
 }
 
-impl From<validator::ValidationError> for ErrorResponse {
+impl From<validator::ValidationError> for Error {
     fn from(value: ValidationError) -> Self {
         debug!("ValidationError: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Payload validation error: {value:?}"),
-        )
+        Error::bad_request(format!("Payload validation error: {value:?}"))
     }
 }
 
-impl From<serde_json::Error> for ErrorResponse {
+impl From<serde_json::Error> for Error {
     fn from(value: serde_json::Error) -> Self {
         debug!("serde_json::Error: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Payload deserialization error: {value:?}"),
-        )
+        Error::bad_request(format!("Payload deserialization error: {value:?}"))
     }
 }
 
-impl From<reqwest::header::ToStrError> for ErrorResponse {
+impl From<reqwest::header::ToStrError> for Error {
     fn from(value: reqwest::header::ToStrError) -> Self {
         debug!("reqwest::header::ToStrError: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Request headers contained non ASCII characters: {value:?}"),
-        )
+        Error::bad_request(format!(
+            "Request headers contained non ASCII characters: {value:?}"
+        ))
     }
 }
 
-impl From<reqwest::Error> for ErrorResponse {
+impl From<reqwest::Error> for Error {
     fn from(value: reqwest::Error) -> Self {
         debug!("reqwest::Error: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Cannot send out HTTP request: {value:?}"),
-        )
+        Error::connection(format!("Cannot send out HTTP request: {value:?}"))
     }
 }
 
-impl From<TurtleSyntaxError> for ErrorResponse {
+impl From<TurtleSyntaxError> for Error {
     fn from(value: TurtleSyntaxError) -> Self {
         debug!("TurtleSyntaxError: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Cannot format / parse turtle data: {value:?}"),
-        )
+        Error::bad_request(format!("Cannot format / parse turtle data: {value:?}"))
     }
 }
 
-impl From<IriParseError> for ErrorResponse {
+impl From<IriParseError> for Error {
     fn from(value: IriParseError) -> Self {
         debug!("IriParseError: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Invalid iri given: {value:?}"),
-        )
+        Error::bad_request(format!("Invalid iri given: {value:?}"))
     }
 }
 
-impl From<CryptrError> for ErrorResponse {
+impl From<CryptrError> for Error {
     fn from(value: CryptrError) -> Self {
         debug!("CryptrError: {value:?}");
-        ErrorResponse::new(ErrorResponseType::Encryption, value.to_string())
+        Error::encryption(value.to_string())
     }
 }
 
-impl From<PowError> for ErrorResponse {
+impl From<PowError> for Error {
     fn from(value: PowError) -> Self {
         debug!("PowError: {value:?}");
-        ErrorResponse::new(ErrorResponseType::Forbidden, value.to_string())
+        Error::forbidden(value.to_string())
     }
 }
 
-impl From<serde_urlencoded::de::Error> for ErrorResponse {
+impl From<serde_urlencoded::de::Error> for Error {
     fn from(value: serde_urlencoded::de::Error) -> Self {
         debug!("serde_urlencoded::de::Error: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("URL encoded error: {value}"),
-        )
+        Error::bad_request(format!("URL encoded error: {value}"))
     }
 }
 
-impl From<ImageError> for ErrorResponse {
+impl From<ImageError> for Error {
     fn from(value: ImageError) -> Self {
         debug!("ImageError: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Cannot parse the image data: {value}"),
-        )
+        Error::bad_request(format!("Cannot parse the image data: {value}"))
     }
 }
 
-impl From<actix_web::http::header::ToStrError> for ErrorResponse {
+impl From<actix_web::http::header::ToStrError> for Error {
     fn from(value: actix_web::http::header::ToStrError) -> Self {
         debug!("ToStrError: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Request headers contained non ASCII characters: {value:?}"),
-        )
+        Error::bad_request(format!(
+            "Request headers contained non ASCII characters: {value:?}"
+        ))
     }
 }
 
-impl From<header::InvalidHeaderValue> for ErrorResponse {
+impl From<header::InvalidHeaderValue> for Error {
     fn from(value: InvalidHeaderValue) -> Self {
         debug!("header::InvalidHeaderValue: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("Cannot convert to HeaderValue: {value:?}"),
-        )
+        Error::internal(format!("Cannot convert to HeaderValue: {value:?}"))
     }
 }
 
-impl From<std::fmt::Error> for ErrorResponse {
+impl From<std::fmt::Error> for Error {
     fn from(value: std::fmt::Error) -> Self {
         debug!("{value:?}");
-        ErrorResponse::new(ErrorResponseType::Internal, format!("fmt error: {value:?}"))
+        Error::internal(format!("fmt error: {value:?}"))
     }
 }
 
-impl From<svg_hush::FError> for ErrorResponse {
+impl From<svg_hush::FError> for Error {
     fn from(value: FError) -> Self {
         debug!("svg_hush::FError: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("svg sanitization error: {value:?}"),
-        )
+        Error::bad_request(format!("svg sanitization error: {value:?}"))
     }
 }
 
-impl From<s3_simple::S3Error> for ErrorResponse {
+impl From<s3_simple::S3Error> for Error {
     fn from(value: S3Error) -> Self {
         debug!("s3_simple::S3Error: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("S3 error: {value:?}"),
-        )
+        Error::connection(format!("S3 error: {value:?}"))
     }
 }
 
-impl From<hiqlite::rusqlite::Error> for ErrorResponse {
+impl From<hiqlite::rusqlite::Error> for Error {
     fn from(value: hiqlite::rusqlite::Error) -> Self {
         debug!("rusqlite::Error: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::Database,
-            format!("rusqlite error: {value:?}"),
-        )
+        Error::database(format!("rusqlite error: {value:?}"))
     }
 }
 
-impl From<ed25519_compact::Error> for ErrorResponse {
+impl From<ed25519_compact::Error> for Error {
     fn from(value: ed25519_compact::Error) -> Self {
         debug!("ed25519_compact::Error: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("ed25519 error: {value:?}"),
-        )
+        Error::bad_request(format!("ed25519 error: {value:?}"))
     }
 }
 
-impl From<aws_lc_rs::error::KeyRejected> for ErrorResponse {
+impl From<aws_lc_rs::error::KeyRejected> for Error {
     fn from(value: KeyRejected) -> Self {
         debug!("aws_lc_rs::error::KeyRejected: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("aws_lc_rs::error::KeyRejected: {value:?}"),
-        )
+        Error::bad_request(format!("aws_lc_rs::error::KeyRejected: {value:?}"))
     }
 }
 
-impl From<aws_lc_rs::error::Unspecified> for ErrorResponse {
+impl From<aws_lc_rs::error::Unspecified> for Error {
     fn from(value: Unspecified) -> Self {
         debug!("aws_lc_rs::error::Unspecified: {value:?}");
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("aws_lc_rs::error::Unspecified: {value:?}"),
-        )
+        Error::bad_request(format!("aws_lc_rs::error::Unspecified: {value:?}"))
     }
 }
 
@@ -607,7 +860,7 @@ mod tests {
     /// other OAuth error codes.
     #[test]
     fn test_consent_required_status() {
-        let err = ErrorResponse::new(ErrorResponseType::ConsentRequired, "consent required");
+        let err = Error::consent_required("consent required");
         assert_eq!(err.status_code(), StatusCode::BAD_REQUEST);
         assert_eq!(err.error_response().status(), StatusCode::BAD_REQUEST);
         assert_eq!(
@@ -619,7 +872,7 @@ mod tests {
     /// Consent fetcher back pressure: a 503 that tells the client when to retry.
     #[test]
     fn test_service_unavailable_retry_header() {
-        let err = ErrorResponse::new(ErrorResponseType::ServiceUnavailable(1_700_000_000), "busy");
+        let err = Error::service_unavailable(1_700_000_000, "busy");
         let resp = err.error_response();
         assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
         let retry = resp
@@ -636,7 +889,7 @@ mod tests {
         assert_eq!(retry_after(&resp), Some(1), "headers {:?}", resp.headers());
 
         let not_before = OffsetDateTime::now_utc().unix_timestamp() + 30;
-        let err = ErrorResponse::new(ErrorResponseType::ServiceUnavailable(not_before), "busy");
+        let err = Error::service_unavailable(not_before, "busy");
         let resp = err.error_response();
         let secs = retry_after(&resp).expect("Retry-After header");
         assert!((29..=30).contains(&secs), "Retry-After {secs}");

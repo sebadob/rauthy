@@ -10,14 +10,14 @@ use rauthy_data::entity::users::User;
 use rauthy_data::entity::users_values::UserValues;
 use rauthy_data::entity::webids::WebId;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_jwt::claims::{AddressClaim, JwtCommonClaims, JwtTokenType};
 use std::borrow::Cow;
 use std::time::Duration;
 
 pub async fn get_userinfo(
     req: HttpRequest,
-) -> Result<(Userinfo, Option<(HeaderName, HeaderValue)>), ErrorResponse> {
+) -> Result<(Userinfo, Option<(HeaderName, HeaderValue)>), Error> {
     let bearer = helpers::get_bearer_token_from_header(req.headers())?;
 
     let mut buf: Vec<u8> = Vec::with_capacity(256);
@@ -32,18 +32,12 @@ pub async fn get_userinfo(
     let claims = serde_json::from_slice::<JwtCommonClaims>(&buf)?;
 
     let Some(sub) = claims.sub else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Not a user token",
-        ));
+        return Err(Error::bad_request("Not a user token"));
     };
 
     let issued_token = if let Some(jti) = claims.jti {
         Some(IssuedToken::validate_not_revoked(jti).await.map_err(|_| {
-            ErrorResponse::new(
-                ErrorResponseType::WWWAuthenticate("token-revoked".to_string()),
-                "The token has been revoked",
-            )
+            Error::www_authenticate("token-revoked".to_string(), "The token has been revoked")
         })?)
     } else {
         None
@@ -51,16 +45,13 @@ pub async fn get_userinfo(
 
     let scope = claims.scope.unwrap_or_else(|| Cow::from("openid"));
     let user = User::find(sub.to_string()).await.map_err(|_| {
-        ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("user-not-found".to_string()),
-            "The user has not been found",
-        )
+        Error::www_authenticate("user-not-found".to_string(), "The user has not been found")
     })?;
 
     // reject the request if user has been disabled, even when the token is still valid
     if !user.enabled || user.check_expired().is_err() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("user-disabled".to_string()),
+        return Err(Error::www_authenticate(
+            "user-disabled".to_string(),
             "The user has been disabled",
         ));
     }
@@ -70,8 +61,8 @@ pub async fn get_userinfo(
         if let Some(device_id) = claims.did {
             // make sure it still exists
             DeviceEntity::find(device_id).await.map_err(|_| {
-                ErrorResponse::new(
-                    ErrorResponseType::WWWAuthenticate("user-device-not-found".to_string()),
+                Error::www_authenticate(
+                    "user-device-not-found".to_string(),
                     "The user device has not been found",
                 )
             })?;
@@ -81,14 +72,14 @@ pub async fn get_userinfo(
         // skip this check if the client is ephemeral
         if !(claims.azp.starts_with("http://") || claims.azp.starts_with("https://")) {
             let client = Client::find(claims.azp.to_string()).await.map_err(|_| {
-                ErrorResponse::new(
-                    ErrorResponseType::WWWAuthenticate("client-not-found".to_string()),
+                Error::www_authenticate(
+                    "client-not-found".to_string(),
                     "The client has not been found",
                 )
             })?;
             if !client.enabled {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::WWWAuthenticate("client-disabled".to_string()),
+                return Err(Error::www_authenticate(
+                    "client-disabled".to_string(),
                     "The client has been disabled",
                 ));
             }

@@ -4,7 +4,7 @@ use hiqlite::macros::{params, sql, sql_map};
 use rauthy_common::constants::RAUTHY_VERSION;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
@@ -35,7 +35,7 @@ impl DbVersion {
         deserialize::<Self>(&bytes).ok()
     }
 
-    pub async fn upsert(db_version: Option<Version>) -> Result<(), ErrorResponse> {
+    pub async fn upsert(db_version: Option<Version>) -> Result<(), Error> {
         let app_version = Self::app_version();
         if Some(&app_version) != db_version.as_ref() {
             let slf = Self {
@@ -60,7 +60,7 @@ ON CONFLICT(id) DO UPDATE SET data = $1"
         Ok(())
     }
 
-    pub async fn check_app_version() -> Result<Option<Version>, ErrorResponse> {
+    pub async fn check_app_version() -> Result<Option<Version>, Error> {
         let app_version = Self::app_version();
         debug!("Current Rauthy Version: {app_version:?}");
 
@@ -99,7 +99,7 @@ ON CONFLICT(id) DO UPDATE SET data = $1"
     async fn is_db_compatible(
         app_version: &Version,
         db_version: Option<&Version>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         // this check panics on purpose, and it is there to never forget to adjust this
         // version check before doing any major or minor release
         if app_version.major != 0 || app_version.minor != EXPECTED_MINOR_VERSION {

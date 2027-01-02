@@ -12,7 +12,7 @@ use rauthy_data::entity::devices::{DeviceAuthCode, DeviceEntity};
 use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::borrow::Cow;
 use std::net::IpAddr;
@@ -179,7 +179,7 @@ pub async fn grant_type_device_code(peer_ip: IpAddr, payload: TokenRequest) -> H
         }
 
         // `force_mfa` is checked in `post_device_verify`, where the approving session is known.
-        let access: Result<(), ErrorResponse> = user
+        let access: Result<(), Error> = user
             .check_enabled()
             .and_then(|()| user.check_expired())
             .and_then(|()| client.validate_user_groups(&user));

@@ -22,7 +22,7 @@ use rauthy_data::entity::scopes::Scope;
 use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use rauthy_metrics::{BuildInfo, Gauges, TLS_CERT_LDAP_METADATA, TLS_CERT_METADATA, render};
 use tracing::error;
 
@@ -31,7 +31,7 @@ const BEARER_CHALLENGE: &str = "Bearer realm=\"rauthy metrics\"";
 
 /// Serves the Prometheus exposition, cached as one rendered response for a few seconds, so a
 /// scrape burst costs a single cache read each instead of collecting every gauge again.
-pub async fn get_metrics(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_metrics(req: HttpRequest) -> Result<HttpResponse, Error> {
     if !is_authorized(&req) {
         return Ok(unauthorized());
     }
@@ -130,7 +130,7 @@ fn unauthorized() -> HttpResponse {
 
 /// Collects every gauge. Any failing data source fails the whole scrape instead of silently
 /// omitting series.
-async fn collect_gauges() -> Result<Gauges, ErrorResponse> {
+async fn collect_gauges() -> Result<Gauges, Error> {
     Ok(Gauges {
         users: User::count().await?,
         clients: Client::count().await?,

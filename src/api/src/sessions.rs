@@ -13,7 +13,7 @@ use rauthy_data::entity::sessions::Session;
 use rauthy_data::entity::users::User;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use rauthy_service::oidc::logout;
 use rauthy_service::ssf::SsfActor;
 use std::cmp::max;
@@ -41,7 +41,7 @@ use validator::Validate;
 pub async fn get_sessions(
     principal: ReqPrincipal,
     Query(params): Query<PaginationParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     // group admins get a read-only view of all sessions for user debugging
     principal.validate_api_key_or_group_admin(AccessGroup::Sessions, AccessRights::Read)?;
     params.validate()?;
@@ -140,7 +140,7 @@ pub async fn get_sessions(
     ),
 )]
 #[delete("/sessions")]
-pub async fn delete_sessions(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn delete_sessions(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Sessions, AccessRights::Delete)?;
 
     let ssf_active = SsfActor::is_active();
@@ -193,7 +193,7 @@ pub async fn delete_sessions(principal: ReqPrincipal) -> Result<HttpResponse, Er
 pub async fn delete_sessions_for_user(
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_group_admin(AccessGroup::Sessions, AccessRights::Delete)?;
 
     let uid = path.into_inner();
@@ -238,7 +238,7 @@ pub async fn delete_sessions_for_user(
 pub async fn delete_session_by_id(
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Sessions, AccessRights::Delete)?;
 
     let sid = path.into_inner();

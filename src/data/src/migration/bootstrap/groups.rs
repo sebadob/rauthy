@@ -7,14 +7,14 @@ use hiqlite::macros::params;
 use rauthy_common::constants::IDX_GROUPS;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::new_store_id;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tracing::info;
 
-pub async fn load() -> Result<Vec<Group>, ErrorResponse> {
+pub async fn load() -> Result<Vec<Group>, Error> {
     Ok(bootstrap_data!(Group, "groups"))
 }
 
-pub async fn bootstrap() -> Result<(), ErrorResponse> {
+pub async fn bootstrap() -> Result<(), Error> {
     let groups = load().await?;
 
     let len = groups.len();
@@ -28,7 +28,7 @@ pub async fn bootstrap() -> Result<(), ErrorResponse> {
 }
 
 /// Creates missing and renames changed groups. Never deletes anything.
-pub async fn reconcile(groups: Vec<Group>) -> Result<(), ErrorResponse> {
+pub async fn reconcile(groups: Vec<Group>) -> Result<(), Error> {
     let existing = GroupEntity::find_all().await?;
     let mut created = 0;
     let mut updated = 0;
@@ -69,7 +69,7 @@ pub async fn reconcile(groups: Vec<Group>) -> Result<(), ErrorResponse> {
     Ok(())
 }
 
-async fn insert(group: Group) -> Result<(), ErrorResponse> {
+async fn insert(group: Group) -> Result<(), Error> {
     let sql = "INSERT INTO groups (id, name) VALUES ($1, $2)";
     let id = group.id.unwrap_or_else(new_store_id);
 

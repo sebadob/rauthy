@@ -2,7 +2,7 @@ use crate::api_cookie::ApiCookie;
 use crate::entity::auth_providers::{AuthProvider, AuthProviderTemplate};
 use crate::entity::clients::Client;
 use crate::entity::consent_sources::{ConsentContent, ConsentDocs, LoginConsentContent};
-use crate::entity::logos::{Logo, LogoRes, LogoType};
+use crate::entity::logos::Logo;
 use crate::entity::magic_links::{MagicLink, MagicLinkUsage};
 use crate::entity::password::PasswordPolicy;
 use crate::entity::sessions::Session;
@@ -15,7 +15,7 @@ use rauthy_api_types::generic::PasswordPolicyResponse;
 use rauthy_common::constants::{PROVIDER_ATPROTO, PWD_RESET_COOKIE};
 use rauthy_common::language::Language;
 use rauthy_common::utils::get_rand;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::cmp::max;
 use tracing::warn;
 
@@ -26,7 +26,7 @@ impl HtmlTemplate {
         s: &str,
         session: Option<Session>,
         client_id: Option<String>,
-    ) -> Result<(Self, Option<Cookie<'_>>), ErrorResponse> {
+    ) -> Result<(Self, Option<Cookie<'_>>), Error> {
         match s {
             "tpl_admin_btn_hide" => Ok((
                 Self::AdminButtonHide(RauthyConfig::get().vars.access.admin_button_hide),
@@ -37,24 +37,31 @@ impl HtmlTemplate {
                     let provider = AuthProvider::find_by_iss(PROVIDER_ATPROTO.to_string()).await?;
                     Ok((Self::AtprotoId(provider.id), None))
                 } else {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::NotFound,
-                        "atproto disabled",
-                    ))
+                    Err(Error::not_found("atproto disabled"))
                 }
             }
             "tpl_auth_providers" => {
                 let json = AuthProviderTemplate::get_all_json_template().await?;
                 Ok((Self::AuthProviders(json), None))
             }
+            "tpl_client_name" => {
+                let Some(client_id) = client_id else {
+                    return Err(Error::not_found("no client_id"));
+                };
+                let client = Client::find_maybe_ephemeral(client_id).await?;
+                Ok((Self::ClientName(client.name.unwrap_or_default()), None))
+            }
             "tpl_client_logo_updated" => Ok((
                 Self::ClientLogoUpdated(Some(Timestamp::now().as_millisecond())),
                 None,
             )),
+            "tpl_client_logo_updated_dark" => Ok((
+                Self::ClientLogoUpdatedDark(Some(Timestamp::now().as_millisecond())),
+                None,
+            )),
             "tpl_client_favicon_updated" => {
                 let updated = if let Some(client_id) = client_id {
-                    Logo::find_updated_with_res(&client_id, LogoRes::Favicon, &LogoType::Client)
-                        .await?
+                    Logo::find_client_favicon_updated(&client_id).await?
                 } else {
                     None
                 };
@@ -62,18 +69,12 @@ impl HtmlTemplate {
             }
             "tpl_consent_content" => {
                 let Some(client_id) = client_id else {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::NotFound,
-                        "no client_id",
-                    ));
+                    return Err(Error::not_found("no client_id"));
                 };
                 let client = Client::find_maybe_ephemeral(client_id).await?;
                 let Some(docs) = ConsentDocs::find(&client, None, Language::default()).await?
                 else {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::NotFound,
-                        "consent disabled",
-                    ));
+                    return Err(Error::not_found("consent disabled"));
                 };
                 let content = ConsentContent::build(&docs, &client.sanitize_login_scopes(None));
                 let content = LoginConsentContent::new(content, &client, None);
@@ -87,10 +88,7 @@ impl HtmlTemplate {
                 if let Some(s) = session {
                     Ok((Self::CsrfToken(s.csrf_token), None))
                 } else {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        "no session",
-                    ))
+                    Err(Error::bad_request("no session"))
                 }
             }
             "tpl_device_user_code_length" => Ok((
@@ -102,8 +100,12 @@ impl HtmlTemplate {
             )),
             "tpl_email_old" => Ok((Self::EmailOld("OLD@EMAIL.LOCAL".to_string()), None)),
             "tpl_email_new" => Ok((Self::EmailOld("NEW@EMAIL.LOCAL".to_string()), None)),
-            "tpl_is_otp_enabled" => Ok((
-                Self::IsOtpEnabled(RauthyConfig::get().vars.otp.enable),
+            "tpl_is_otp_email_enabled" => Ok((
+                Self::IsOtpEmailEnabled(RauthyConfig::get().vars.otp.email.enable),
+                None,
+            )),
+            "tpl_is_otp_time_enabled" => Ok((
+                Self::IsOtpTimeEnabled(RauthyConfig::get().vars.otp.time.enable),
                 None,
             )),
             "tpl_is_reg_open" => Ok((
@@ -114,7 +116,6 @@ impl HtmlTemplate {
             // the LoginAction requires a complex logic + validation.
             // Simply always return None during local dev.
             "tpl_login_action" => Ok((Self::LoginAction(FrontendAction::None), None)),
-            // "tpl_client_name" => todo!("extract info from referrer?"),
             // "tpl_client_url" => todo!("extract info from referrer?"),
             "tpl_otp_length" => Ok((Self::OtpLength(RauthyConfig::get().vars.otp.length), None)),
             "tpl_passkey_reg_type" => Ok((Self::PasskeyRegType, None)),
@@ -196,10 +197,7 @@ impl HtmlTemplate {
                 None,
             )),
             "tpl_user_values_config" => Ok((Self::UserValues, None)),
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "invalid template id",
-            )),
+            _ => Err(Error::not_found("invalid template id")),
         }
     }
 }

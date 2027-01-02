@@ -38,6 +38,27 @@ pub enum I18nContent {
 #[derive(Deserialize, Validate, ToSchema, IntoParams)]
 pub struct LogoParams {
     pub updated: Option<i64>,
+    /// The theme the logo is made for. A `GET` falls back to the `light` logo.
+    #[serde(default)]
+    pub theme: LogoTheme,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LogoTheme {
+    /// Also the only logo for all themes, if no `dark` one exists
+    #[default]
+    Light = 0,
+    Dark = 1,
+}
+
+impl From<i32> for LogoTheme {
+    fn from(value: i32) -> Self {
+        match value {
+            1 => Self::Dark,
+            _ => Self::Light,
+        }
+    }
 }
 
 #[derive(Deserialize, Validate, ToSchema, IntoParams)]

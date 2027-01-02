@@ -4,7 +4,7 @@ use actix_web::dev::Payload;
 use actix_web::{HttpRequest, cookie};
 use cryptr::utils::secure_random_alnum;
 use rauthy_common::constants::CookieMode;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::fmt::{Display, Formatter};
 use std::pin::Pin;
 use tracing::warn;
@@ -73,7 +73,7 @@ impl BrowserId {
 }
 
 impl actix_web::FromRequest for BrowserId {
-    type Error = ErrorResponse;
+    type Error = Error;
     type Future = Pin<Box<dyn Future<Output = Result<Self, Self::Error>>>>;
 
     fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {

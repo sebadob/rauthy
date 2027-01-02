@@ -1,11 +1,11 @@
-use crate::ipgeo::LookupResponse;
+use crate::ipgeo::{LookupResponse, country_code_from_alpha_2};
 use crate::rauthy_config::RauthyConfig;
 use arc_swap::ArcSwap;
 use flate2::bufread;
 use futures::stream::StreamExt;
 use maxminddb::geoip2;
 use rauthy_common::http_client;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 use tar::Archive;
@@ -23,7 +23,7 @@ static ACCOUNT_ID: OnceLock<String> = OnceLock::new();
 static LICENSE_KEY: OnceLock<String> = OnceLock::new();
 static GEO_DB: OnceLock<ArcSwap<maxminddb::Reader<Vec<u8>>>> = OnceLock::new();
 
-pub async fn update_db() -> Result<(), ErrorResponse> {
+pub async fn update_db() -> Result<(), Error> {
     info!("Updating GeoLite-Country DB");
 
     let base_dir = BASE_DIR.get().unwrap();
@@ -73,10 +73,10 @@ pub async fn update_db() -> Result<(), ErrorResponse> {
                 }
             }
         } else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Connection,
-                format!("Error checking Maxmind DB version: HTTP {}", res.status()),
-            ));
+            return Err(Error::connection(format!(
+                "Error checking Maxmind DB version: HTTP {}",
+                res.status()
+            )));
         }
     }
 
@@ -91,10 +91,9 @@ pub async fn update_db() -> Result<(), ErrorResponse> {
 
     if !res.status().is_success() {
         let body = res.text().await?;
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error download Maxmind DB: {body}"),
-        ));
+        return Err(Error::connection(format!(
+            "Error download Maxmind DB: {body}"
+        )));
     }
 
     let etag = res
@@ -131,7 +130,7 @@ pub async fn update_db() -> Result<(), ErrorResponse> {
     let db_file_clone = db_file.clone();
     task::spawn_blocking(move || decompress(&path_archive_clone, base_dir, &db_file_clone))
         .await
-        .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))??;
+        .map_err(|err| Error::internal(err.to_string()))??;
 
     fs::write(etag_path, etag).await?;
     fs::remove_file(path_archive).await?;
@@ -150,7 +149,7 @@ pub(super) async fn init(
     data_dir: &str,
     account_id: String,
     license_key: String,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     info!("Initializing Maxmind GeoLite DB");
 
     ACCOUNT_ID.set(account_id).unwrap();
@@ -166,7 +165,7 @@ pub(super) async fn init(
 }
 
 /// CAUTION: Blocking!
-fn decompress(input_file: &str, output_dir: &str, db_file: &str) -> Result<(), ErrorResponse> {
+fn decompress(input_file: &str, output_dir: &str, db_file: &str) -> Result<(), Error> {
     debug!(
         "Decompressing GeoLite Archive from {input_file} into {output_dir} with DB target {db_file}"
     );
@@ -218,7 +217,7 @@ pub(super) fn is_configured() -> bool {
     GEO_DB.get().is_some()
 }
 
-pub(super) fn get_location(ip: IpAddr) -> Result<Option<LookupResponse>, ErrorResponse> {
+pub(super) fn get_location(ip: IpAddr) -> Result<Option<LookupResponse>, Error> {
     let Some(rdr) = GEO_DB.get() else {
         return Ok(None);
     };
@@ -226,21 +225,21 @@ pub(super) fn get_location(ip: IpAddr) -> Result<Option<LookupResponse>, ErrorRe
     let rdr = rdr.load();
     let res = rdr
         .lookup(ip)
-        .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))?;
+        .map_err(|err| Error::internal(err.to_string()))?;
     if !res.has_data() {
         return Ok(None);
     }
     let city: Option<geoip2::City> = res
         .decode()
-        .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))?;
+        .map_err(|err| Error::internal(err.to_string()))?;
 
     if let Some(city) = city {
-        let Some(alpha_2_code) = city.country.iso_code else {
+        let Some(alpha_2_code) = city.country.iso_code.and_then(country_code_from_alpha_2) else {
             return Ok(None);
         };
 
         return Ok(Some(LookupResponse {
-            alpha_2_code: alpha_2_code.to_string(),
+            alpha_2_code,
             country: city.country.names.english.unwrap_or_default().to_string(),
             city: city.city.names.english.map(String::from),
         }));
@@ -250,11 +249,10 @@ pub(super) fn get_location(ip: IpAddr) -> Result<Option<LookupResponse>, ErrorRe
 }
 
 #[inline]
-async fn build_reader(db_file: String) -> Result<maxminddb::Reader<Vec<u8>>, ErrorResponse> {
+async fn build_reader(db_file: String) -> Result<maxminddb::Reader<Vec<u8>>, Error> {
     task::spawn_blocking(move || {
-        maxminddb::Reader::open_readfile(&db_file)
-            .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))
+        maxminddb::Reader::open_readfile(&db_file).map_err(|err| Error::internal(err.to_string()))
     })
     .await
-    .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))?
+    .map_err(|err| Error::internal(err.to_string()))?
 }

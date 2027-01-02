@@ -3,7 +3,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, FromRow, FromPgRow)]
@@ -13,7 +13,7 @@ pub struct PasswordExpMail {
 }
 
 impl PasswordExpMail {
-    pub async fn upsert_now(user_id: String) -> Result<(), ErrorResponse> {
+    pub async fn upsert_now(user_id: String) -> Result<(), Error> {
         let sql = sql!(
             r"
 INSERT INTO pwd_exp_mails (user_id, mail_sent_ts)
@@ -32,7 +32,7 @@ ON CONFLICT (user_id) DO UPDATE SET mail_sent_ts = $2
         Ok(())
     }
 
-    pub async fn cleanup(older_than: jiff::Timestamp) -> Result<(), ErrorResponse> {
+    pub async fn cleanup(older_than: jiff::Timestamp) -> Result<(), Error> {
         let ts = older_than.as_second();
 
         let sql = sql!("DELETE FROM pwd_exp_mails WHERE mail_sent_ts < $1");
@@ -46,7 +46,7 @@ ON CONFLICT (user_id) DO UPDATE SET mail_sent_ts = $2
         Ok(())
     }
 
-    pub async fn delete(user_id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(user_id: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM pwd_exp_mails WHERE user_id = $1");
 
         if is_hiqlite() {
@@ -59,7 +59,7 @@ ON CONFLICT (user_id) DO UPDATE SET mail_sent_ts = $2
     }
 
     // TODO probably use a combined join with users in a single query
-    pub async fn find_since(younger_than: jiff::Timestamp) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_since(younger_than: jiff::Timestamp) -> Result<Vec<Self>, Error> {
         let ts = younger_than.as_second();
 
         let sql = sql_map!(

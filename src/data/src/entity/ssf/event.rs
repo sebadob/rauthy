@@ -4,7 +4,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -15,7 +15,7 @@ pub enum SsfActorMsg {
     },
     SyncStreams {
         client_id: String,
-        ack: Option<flume::Sender<Result<Option<SsfStream>, ErrorResponse>>>,
+        ack: Option<flume::Sender<Result<Option<SsfStream>, Error>>>,
     },
 }
 
@@ -34,12 +34,12 @@ pub fn is_ssf_actor_active() -> bool {
     SSF_ACTOR_TX.get().is_some()
 }
 
-pub(crate) async fn send_ssf_actor_msg(msg: SsfActorMsg) -> Result<(), ErrorResponse> {
-    let tx = SSF_ACTOR_TX.get().ok_or_else(|| {
-        ErrorResponse::new(ErrorResponseType::Disabled, "SSF actor is not active")
-    })?;
+pub(crate) async fn send_ssf_actor_msg(msg: SsfActorMsg) -> Result<(), Error> {
+    let tx = SSF_ACTOR_TX
+        .get()
+        .ok_or_else(|| Error::new(ErrorResponseType::Disabled, "SSF actor is not active"))?;
     tx.send_async(msg).await.map_err(|err| {
-        ErrorResponse::new(
+        Error::new(
             ErrorResponseType::Internal,
             format!("Cannot send local SSF trigger: {err}"),
         )
@@ -112,9 +112,9 @@ impl SsfEvent {
     /// # Errors
     ///
     /// Returns an error when the actor is inactive, persistence fails, or notification fails.
-    pub async fn emit(input: SsfEventNew, expected_mask: i64) -> Result<Self, ErrorResponse> {
+    pub async fn emit(input: SsfEventNew, expected_mask: i64) -> Result<Self, Error> {
         if !is_ssf_actor_active() {
-            return Err(ErrorResponse::new(
+            return Err(Error::new(
                 ErrorResponseType::Disabled,
                 "SSF actor is not active",
             ));
@@ -127,7 +127,7 @@ impl SsfEvent {
         Ok(event)
     }
 
-    pub async fn insert(input: SsfEventNew, expected_mask: i64) -> Result<Self, ErrorResponse> {
+    pub async fn insert(input: SsfEventNew, expected_mask: i64) -> Result<Self, Error> {
         let SsfEventNew {
             client_id,
             payload,
@@ -180,7 +180,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)"
         Self::find_after_update(&jti, rows_affected).await
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             SsfEvent,
             "SELECT * FROM ssf_events ORDER BY created_at, jti"
@@ -193,7 +193,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)"
         Ok(res)
     }
 
-    pub async fn find_for_client(client_id: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_for_client(client_id: &str) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             SsfEvent,
             "SELECT * FROM ssf_events WHERE client_id = $1 ORDER BY created_at, jti"
@@ -207,7 +207,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)"
     }
 
     /// Finds pending events that still have unacknowledged delivery bits.
-    pub async fn find_unacked() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_unacked() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             SsfEvent,
             "SELECT * FROM ssf_events WHERE delivery_status = 0 \
@@ -222,7 +222,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)"
     }
 
     /// Finds pending events for one client in creation order.
-    pub async fn find_unacked_for_client(client_id: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_unacked_for_client(client_id: &str) -> Result<Vec<Self>, Error> {
         let sql = sql_map!(
             SsfEvent,
             "SELECT * FROM ssf_events WHERE client_id = $1 AND delivery_status = 0 \
@@ -236,7 +236,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)"
         Ok(res)
     }
 
-    pub async fn find_by_jti(jti: &str) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_by_jti(jti: &str) -> Result<Option<Self>, Error> {
         let sql = sql_map!(SsfEvent, "SELECT * FROM ssf_events WHERE jti = $1");
         let res = if is_hiqlite() {
             DB::hql().query_map_optional(sql, params!(jti)).await?
@@ -247,7 +247,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)"
     }
 
     /// Stores the signed SET once and returns the row with the winning token.
-    pub async fn store_set_token(jti: &str, token: String) -> Result<Self, ErrorResponse> {
+    pub async fn store_set_token(jti: &str, token: String) -> Result<Self, Error> {
         let sql = sql!(
             r"
 UPDATE ssf_events
@@ -262,22 +262,22 @@ WHERE jti = $2"
         Self::find_after_update(jti, rows_affected).await
     }
 
-    async fn find_after_update(jti: &str, rows_affected: usize) -> Result<Self, ErrorResponse> {
+    async fn find_after_update(jti: &str, rows_affected: usize) -> Result<Self, Error> {
         if rows_affected == 0 {
-            return Err(ErrorResponse::new(
+            return Err(Error::new(
                 ErrorResponseType::NotFound,
                 format!("SSF event {jti} was not updated"),
             ));
         }
         Self::find_by_jti(jti).await?.ok_or_else(|| {
-            ErrorResponse::new(
+            Error::new(
                 ErrorResponseType::NotFound,
                 format!("SSF event {jti} disappeared after update"),
             )
         })
     }
 
-    pub async fn ack_poll(jti: &str) -> Result<Self, ErrorResponse> {
+    pub async fn ack_poll(jti: &str) -> Result<Self, Error> {
         let slot = SINGLE_STREAM_SLOT;
         let bit = 1_i64 << slot;
         let sql = sql!(
@@ -306,7 +306,7 @@ WHERE jti = $2
         Self::find_after_update(jti, rows_affected).await
     }
 
-    pub async fn ack_push(jti: &str, push_mask: i64) -> Result<Self, ErrorResponse> {
+    pub async fn ack_push(jti: &str, push_mask: i64) -> Result<Self, Error> {
         let sql = sql!(
             r"
 UPDATE ssf_events
@@ -331,7 +331,7 @@ WHERE jti = $2
         jti: &str,
         failure: SsfDeliveryFailure,
         error: String,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let (status, next_attempt_at) = match failure {
             SsfDeliveryFailure::Retry { next_attempt_at } => {
                 (SsfDeliveryStatus::Pending, next_attempt_at)
@@ -359,7 +359,7 @@ WHERE jti = $4
         Self::find_after_update(jti, rows_affected).await
     }
 
-    pub async fn is_fully_acked(jti: &str) -> Result<bool, ErrorResponse> {
+    pub async fn is_fully_acked(jti: &str) -> Result<bool, Error> {
         let sql = sql!(
             r"
 SELECT CAST(CASE
@@ -381,9 +381,7 @@ WHERE jti = $1"
         Ok(fully_acked == 1)
     }
 
-    pub async fn sweep_for_client(
-        client_id: &str,
-    ) -> Result<(Vec<String>, Vec<String>), ErrorResponse> {
+    pub async fn sweep_for_client(client_id: &str) -> Result<(Vec<String>, Vec<String>), Error> {
         let delete_sql = sql!(
             r"
 DELETE FROM ssf_events

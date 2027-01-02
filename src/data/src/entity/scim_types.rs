@@ -1,7 +1,7 @@
 use crate::entity::user_attr::UserAttrValueEntity;
 use crate::entity::users::User;
 use crate::entity::users_values::UserValues;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -188,7 +188,7 @@ impl ScimUser {
         user: User,
         values: UserValues,
         client_scopes: &str,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let roles = user
             .roles_iter()
             .map(|r| ScimValue {

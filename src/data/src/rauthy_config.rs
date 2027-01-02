@@ -6,6 +6,7 @@ use crate::entity::jwk::JwkKeyPairAlg;
 use crate::events::event::{Event, EventLevel};
 use crate::events::listener::EventRouterMsg;
 use crate::fido_mds::masks::{AttachmentHintMask, KeyProtectionMask, MdsCertLevel};
+use crate::ipgeo::country_code_from_alpha_2;
 use crate::migration::bootstrap::generated_secrets;
 use crate::secrets::RauthySecrets;
 use crate::vault_config::VaultConfig;
@@ -17,19 +18,20 @@ use cryptr::EncKeys;
 use hiqlite::NodeConfig;
 use jiff::fmt::strtime;
 use jiff::{Timestamp, ZonedDateTime};
+use rauthy_common::cidr::{Cidr, CidrLookup};
 use rauthy_common::constants::{CookieMode, DEFAULT_CONFIG_PATH};
 use rauthy_common::language::Language;
 use rauthy_common::logging::LogLevelAccess;
 use rauthy_common::regex::{RE_LINUX_USERNAME, RE_PREFERRED_USERNAME, RE_RESOURCE};
 use rauthy_common::time_zones::find_time_zone;
 use rauthy_common::utils::{base64_encode, get_rand};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use regex::Regex;
 use serde::Serialize;
 use spow::pow::Pow;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet, btree_map};
-use std::error::Error;
+use std::error::Error as StdError;
 use std::fmt::{Display, Formatter};
 use std::ops::{Add, Sub};
 use std::path::PathBuf;
@@ -109,7 +111,7 @@ impl RauthyConfig {
         tx_email: mpsc::Sender<(EMail, EMailCallback)>,
         tx_events: flume::Sender<Event>,
         tx_events_router: flume::Sender<EventRouterMsg>,
-    ) -> Result<(Self, hiqlite::NodeConfig), Box<dyn Error>> {
+    ) -> Result<(Self, hiqlite::NodeConfig), Box<dyn StdError>> {
         let (vars, node_config) = Box::pin(Vars::load(&path_config, path_secrets)).await;
         vars.validate();
         if let Err(err) = node_config.is_valid() {
@@ -409,6 +411,11 @@ impl Default for Vars {
                 admin_button_hide: false,
                 password_reset_link_always: false,
                 redirect_root_to_account: false,
+                admin: VarsAccessAdmin {
+                    cidr_allowlist: CidrLookup::default(),
+                    country_allowlist: ahash::HashSet::default(),
+                    country_block_unknown: false,
+                },
             },
             clients_dashboard: VarsClientsDashboard {
                 disable: false,
@@ -642,7 +649,7 @@ impl Default for Vars {
                 block_is_whitelist: None,
                 block_unknown: false,
                 country_header: None,
-                country_list: Vec::default(),
+                country_list: ahash::HashSet::default(),
                 maxmind_account_id: None,
                 maxmind_license_key: None,
                 maxmind_db_dir: "data".into(),
@@ -752,6 +759,9 @@ impl Default for Vars {
                 email: VarsOtpEmail {
                     enable: true,
                 },
+                time: VarsOtpTime {
+                    enable: false,
+                },
             },
             ldap: VarsLdap {
                 enable: false,
@@ -814,6 +824,7 @@ impl Default for Vars {
             suspicious_requests: VarsSuspiciousRequests {
                 blacklist: Duration::from_hours(24),
                 log: false,
+                cidr_allowlist: CidrLookup::default(),
             },
             templates: VarsTemplates {
                 password_new: VarsTemplatesLanguages {
@@ -2004,6 +2015,39 @@ impl Vars {
             self.access.redirect_root_to_account = v;
         }
 
+        // [access.admin]
+        let mut admin = t_table(&mut table, "admin");
+        if let Some(ranges) = t_str_vec(
+            &mut admin,
+            "access.admin",
+            "cidr_allowlist",
+            "ADMIN_CIDR_ALLOWLIST",
+        ) {
+            self.access.admin.cidr_allowlist = CidrLookup::from_cidrs(ranges.iter().map(|range| {
+                Cidr::from_str(range.trim()).unwrap_or_else(|err| {
+                    panic!("Cannot parse access.admin.cidr_allowlist entry '{range}': {err}")
+                })
+            }));
+        }
+        if let Some(codes) = t_str_vec(
+            &mut admin,
+            "access.admin",
+            "country_allowlist",
+            "ADMIN_COUNTRY_ALLOWLIST",
+        ) {
+            self.access.admin.country_allowlist =
+                parse_country_code_set(&codes, "access.admin.country_allowlist");
+        }
+        if let Some(v) = t_bool(
+            &mut admin,
+            "access.admin",
+            "country_block_unknown",
+            "ADMIN_COUNTRY_BLOCK_UNKNOWN",
+        ) {
+            self.access.admin.country_block_unknown = v;
+        }
+        check_table_empty(&admin, "access.admin");
+
         check_table_empty(&table, "access");
     }
 
@@ -2537,7 +2581,7 @@ impl Vars {
             "allowed_scopes",
             "DYN_CLIENT_ALLOWED_SCOPES",
         ) {
-            self.dynamic_clients.allowed_scopes = v.into_iter().map(Cow::from).collect::<Vec<_>>();
+            self.dynamic_clients.allowed_scopes = trimmed_scopes(v);
         }
         if let Some(v) = t_str_vec(
             &mut table,
@@ -2545,7 +2589,7 @@ impl Vars {
             "default_scopes",
             "DYN_CLIENT_DEFAULT_SCOPES",
         ) {
-            self.dynamic_clients.default_scopes = v.into_iter().map(Cow::from).collect::<Vec<_>>();
+            self.dynamic_clients.default_scopes = trimmed_scopes(v);
         }
         if let Some(v) = t_str(
             &mut table,
@@ -3527,7 +3571,7 @@ impl Vars {
             }
 
             if let Some(v) = t_str_vec(&mut table, "geolocation", "country_list", "") {
-                self.geo.country_list = v;
+                self.geo.country_list = parse_country_code_set(&v, "geolocation.country_list");
             }
         }
 
@@ -3739,8 +3783,21 @@ impl Vars {
             self.otp.email.enable = v;
         }
 
+        let mut table_time = t_table(&mut table, "time");
+        if let Some(v) = t_bool(&mut table_time, "otp.time", "enable", "OTP_TIME_ENABLE") {
+            self.otp.time.enable = v;
+        }
+
+        if !self.otp.enable {
+            self.otp.email.enable = false;
+            self.otp.time.enable = false;
+        } else if !self.otp.email.enable && !self.otp.time.enable {
+            panic!("otp.enable requires at least one of: otp.email.enable, otp.time.enable");
+        }
+
         check_table_empty(&table, "otp");
         check_table_empty(&table_email, "otp.email");
+        check_table_empty(&table_time, "otp.time");
     }
 
     fn parse_http_client(&mut self, table: &mut toml::Table) {
@@ -4385,6 +4442,21 @@ impl Vars {
             "SUSPICIOUS_REQUESTS_LOG",
         ) {
             self.suspicious_requests.log = v;
+        }
+        if let Some(ranges) = t_str_vec(
+            &mut table,
+            "suspicious_requests",
+            "cidr_allowlist",
+            "SUSPICIOUS_REQUESTS_CIDR_ALLOWLIST",
+        ) {
+            self.suspicious_requests.cidr_allowlist =
+                CidrLookup::from_cidrs(ranges.iter().map(|range| {
+                    Cidr::from_str(range.trim()).unwrap_or_else(|err| {
+                        panic!(
+                            "Cannot parse suspicious_requests.cidr_allowlist entry '{range}': {err}"
+                        )
+                    })
+                }));
         }
 
         check_table_empty(&table, "suspicious_requests");
@@ -5466,6 +5538,25 @@ pub struct VarsAccess {
     pub admin_button_hide: bool,
     pub password_reset_link_always: bool,
     pub redirect_root_to_account: bool,
+    pub admin: VarsAccessAdmin,
+}
+
+fn parse_country_code_set(values: &[String], parent: &str) -> ahash::HashSet<[char; 2]> {
+    values
+        .iter()
+        .map(|value| {
+            country_code_from_alpha_2(value).unwrap_or_else(|| {
+                panic!("Cannot parse {parent} entry '{value}': expected two ASCII letters")
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug)]
+pub struct VarsAccessAdmin {
+    pub cidr_allowlist: CidrLookup,
+    pub country_allowlist: ahash::HashSet<[char; 2]>,
+    pub country_block_unknown: bool,
 }
 
 #[derive(Debug)]
@@ -5949,7 +6040,7 @@ pub struct ConfigVarsGeo {
     pub block_is_whitelist: Option<bool>,
     pub block_unknown: bool,
     pub country_header: Option<String>,
-    pub country_list: Vec<String>,
+    pub country_list: ahash::HashSet<[char; 2]>,
     pub maxmind_account_id: Option<String>,
     pub maxmind_license_key: Option<String>,
     pub maxmind_db_dir: Cow<'static, str>,
@@ -6107,10 +6198,16 @@ pub struct VarsOtp {
     pub renew_exp: Duration,
     pub digest_len_default: u16,
     pub email: VarsOtpEmail,
+    pub time: VarsOtpTime,
 }
 
 #[derive(Debug)]
 pub struct VarsOtpEmail {
+    pub enable: bool,
+}
+
+#[derive(Debug)]
+pub struct VarsOtpTime {
     pub enable: bool,
 }
 
@@ -6198,6 +6295,7 @@ pub struct VarsSponsor {
 pub struct VarsSuspiciousRequests {
     pub blacklist: Duration,
     pub log: bool,
+    pub cidr_allowlist: CidrLookup,
 }
 
 #[derive(Debug)]
@@ -6285,16 +6383,13 @@ pub struct VarsUserRegistration {
 }
 
 impl VarsUserRegistration {
-    pub fn validate_email_domain(&self, email: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_email_domain(&self, email: &str) -> Result<(), Error> {
         if self.domain_restriction.is_empty() && self.domain_blacklist.is_empty() {
             return Ok(());
         }
 
         let Some((_, domain)) = email.rsplit_once('@') else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid E-Mail address",
-            ));
+            return Err(Error::bad_request("Invalid E-Mail address"));
         };
 
         if !self.domain_restriction.is_empty() {
@@ -6311,40 +6406,32 @@ impl VarsUserRegistration {
                     .map(|d| format!("@{d}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("Domains are restricted to '{restricted}'"),
-                ));
+                return Err(Error::bad_request(format!(
+                    "Domains are restricted to '{restricted}'"
+                )));
             }
         } else if self
             .domain_blacklist
             .iter()
             .any(|blacklisted| domain.eq_ignore_ascii_case(blacklisted))
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Domain is blacklisted",
-            ));
+            return Err(Error::bad_request("Domain is blacklisted"));
         }
 
         Ok(())
     }
 
-    pub fn validate_email_name(&self, email: &str) -> Result<(), ErrorResponse> {
+    pub fn validate_email_name(&self, email: &str) -> Result<(), Error> {
         if !self.reject_plus_subaddressing && self.reserved_names.is_empty() {
             return Ok(());
         }
 
         let Some((local, _)) = email.split_once('@') else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid E-Mail address",
-            ));
+            return Err(Error::bad_request("Invalid E-Mail address"));
         };
 
         if self.reject_plus_subaddressing && local.contains('+') {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Subaddressed E-Mail addresses are not allowed",
             ));
         }
@@ -6352,10 +6439,9 @@ impl VarsUserRegistration {
         let local = local.to_lowercase();
         for reserved in &self.reserved_names {
             if local == *reserved {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::NotAccepted,
-                    format!("The E-Mail address '{local}' is reserved"),
-                ));
+                return Err(Error::not_accepted(format!(
+                    "The E-Mail address '{local}' is reserved"
+                )));
             }
         }
 
@@ -6871,6 +6957,88 @@ mod tests {
         let mut table: toml::Table = toml::from_str("[consent]\nenable = true").unwrap();
         vars.parse_consent(&mut table);
         assert!(vars.consent.enable);
+    }
+
+    #[test]
+    fn access_admin_cidr_allowlist() {
+        let mut vars = Vars::default();
+        let mut table: toml::Table =
+            toml::from_str("[access.admin]\ncidr_allowlist = ['192.168.1.0/24', '2001:db8::/32']")
+                .unwrap();
+        vars.parse_access(&mut table);
+
+        assert!(
+            vars.access
+                .admin
+                .cidr_allowlist
+                .contains("192.168.1.1".parse().unwrap()),
+            "{:?}",
+            vars.access.admin.cidr_allowlist
+        );
+        assert!(
+            vars.access
+                .admin
+                .cidr_allowlist
+                .contains("2001:db8::1".parse().unwrap())
+        );
+        assert!(
+            !vars
+                .access
+                .admin
+                .cidr_allowlist
+                .contains("192.168.2.1".parse().unwrap())
+        );
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn access_admin_country_allowlist() {
+        let mut vars = Vars::default();
+        let mut table: toml::Table = toml::from_str(
+            "[access.admin]\ncountry_allowlist = ['de', 'FR']\ncountry_block_unknown = true",
+        )
+        .unwrap();
+        vars.parse_access(&mut table);
+
+        assert!(vars.access.admin.country_allowlist.contains(&['D', 'E']));
+        assert!(vars.access.admin.country_allowlist.contains(&['F', 'R']));
+        assert!(!vars.access.admin.country_allowlist.contains(&['U', 'S']));
+        assert!(vars.access.admin.country_block_unknown);
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn geo_country_list_uses_uppercase_hash_set() {
+        let mut vars = Vars::default();
+        let mut table: toml::Table =
+            toml::from_str("[geolocation]\ncountry_list_type = 'whitelist'\ncountry_list = ['de']")
+                .unwrap();
+        vars.parse_geo(&mut table, &mut RauthySecrets::default());
+
+        assert!(vars.geo.country_list.contains(&['D', 'E']));
+        assert!(!vars.geo.country_list.contains(&['U', 'S']));
+        assert!(table.is_empty());
+    }
+
+    #[test]
+    fn suspicious_requests_cidr_allowlist() {
+        let mut vars = Vars::default();
+        let mut table: toml::Table =
+            toml::from_str("[suspicious_requests]\ncidr_allowlist = ['192.168.1.0/24']").unwrap();
+        vars.parse_suspicious_requests(&mut table);
+
+        assert!(
+            vars.suspicious_requests
+                .cidr_allowlist
+                .contains("192.168.1.1".parse().unwrap())
+        );
+        assert!(
+            !vars
+                .suspicious_requests
+                .cidr_allowlist
+                .contains("192.168.2.1".parse().unwrap())
+        );
+        assert!(table.is_empty());
     }
 
     fn parse_consent(toml_src: &str) -> Vars {

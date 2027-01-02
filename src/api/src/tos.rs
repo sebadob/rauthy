@@ -12,14 +12,13 @@ use rauthy_api_types::tos::{
 use rauthy_common::constants::HEADER_HTML;
 use rauthy_common::markdown::render_sanitized_markdown;
 use rauthy_common::sanitize_html::sanitize_html;
-use rauthy_common::utils::real_ip_from_req;
 use rauthy_data::entity::auth_codes::{AuthCode, AuthCodeToSAwait};
 use rauthy_data::entity::theme::ThemeCssFull;
 use rauthy_data::entity::tos::ToS;
 use rauthy_data::entity::tos_user_accept::ToSUserAccept;
 use rauthy_data::entity::users::User;
 use rauthy_data::ipgeo::get_location;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use validator::Validate;
 
 /// Returns all ToS
@@ -32,12 +31,12 @@ use validator::Validate;
     tag = "tos",
     responses(
         (status = 200, description = "Ok", body = [ToSResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/tos")]
-pub async fn get_tos(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_tos(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
 
     let resp = ToS::find_all()
@@ -59,15 +58,15 @@ pub async fn get_tos(principal: ReqPrincipal) -> Result<HttpResponse, ErrorRespo
     tag = "tos",
     responses(
         (status = 201, description = "Created"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/tos")]
 pub async fn post_tos(
     principal: ReqPrincipal,
     payload: Json<ToSRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
     principal.validate_admin_session()?;
 
@@ -100,9 +99,7 @@ pub async fn post_tos(
     ),
 )]
 #[get("/tos/latest")]
-pub async fn get_tos_latest(
-    accept: web::Header<header::Accept>,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_tos_latest(accept: web::Header<header::Accept>) -> Result<HttpResponse, Error> {
     if let Some(tos) = ToS::find_latest().await? {
         let wants_html = accept
             .into_inner()
@@ -146,15 +143,15 @@ pub async fn get_tos_latest(
     tag = "tos",
     responses(
         (status = 200, description = "Ok", body = [ToSUserAcceptResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/tos/user/{id}")]
 pub async fn get_tos_user_status(
     principal: ReqPrincipal,
     uid: Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_admin_session()?;
 
     let res = ToSUserAccept::find_all(uid.into_inner())
@@ -176,9 +173,9 @@ pub async fn get_tos_user_status(
     tag = "tos",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/tos/accept")]
@@ -186,7 +183,7 @@ pub async fn post_tos_accept(
     principal: ReqPrincipal,
     req: HttpRequest,
     payload: Json<ToSAcceptRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     handle_tos_accept_deny(principal, req, payload.into_inner(), true).await
 }
 
@@ -200,9 +197,9 @@ pub async fn post_tos_accept(
     tag = "tos",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/tos/deny")]
@@ -210,7 +207,7 @@ pub async fn post_tos_deny(
     principal: ReqPrincipal,
     req: HttpRequest,
     payload: Json<ToSAcceptRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     handle_tos_accept_deny(principal, req, payload.into_inner(), false).await
 }
 
@@ -219,29 +216,20 @@ async fn handle_tos_accept_deny(
     req: HttpRequest,
     payload: ToSAcceptRequest,
     is_accept: bool,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
     principal.validate_session_auth_or_init()?;
     let session = principal.get_session()?;
 
     let Some(code_await) = AuthCodeToSAwait::find_remove(&payload.accept_code).await? else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::NotFound,
-            "Invalid ToS accept code",
-        ));
+        return Err(Error::not_found("Invalid ToS accept code"));
     };
 
     let Some(mut auth_code) = AuthCode::find_remove(code_await.auth_code.clone()).await? else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::NotFound,
-            "AuthCode does not exist anymore",
-        ));
+        return Err(Error::not_found("AuthCode does not exist anymore"));
     };
     if auth_code.session_id.as_deref() != Some(session.id.as_str()) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Invalid session binding",
-        ));
+        return Err(Error::forbidden("Invalid session binding"));
     }
 
     let user = User::find(auth_code.user_id.clone()).await?;
@@ -251,21 +239,15 @@ async fn handle_tos_accept_deny(
     let tos = ToS::find(payload.tos_ts).await?;
 
     if is_accept {
-        let ip = real_ip_from_req(&req)?;
-        let loc = get_location(&req, ip)?;
+        let ip = principal.real_ip()?;
+        let loc = get_location(&req, ip).await?;
         ToSUserAccept::create(user.id, tos.ts, ip, loc).await?;
     } else if let Some(ts) = tos.opt_until {
         if ts <= Timestamp::now().as_second() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "ToS transition time is over",
-            ));
+            return Err(Error::bad_request("ToS transition time is over"));
         }
     } else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "ToS accept is mandatory",
-        ));
+        return Err(Error::bad_request("ToS accept is mandatory"));
     }
 
     auth_code

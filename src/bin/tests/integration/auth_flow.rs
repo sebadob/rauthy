@@ -26,11 +26,11 @@ use rauthy_common::utils::{
 };
 use rauthy_data::entity::dpop_proof::{DPoPClaims, DPoPHeader};
 use rauthy_data::entity::jwk::{JWKS, JWKSPublicKey, JwkKeyPairType};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_jwt::claims::JwtTokenType;
 use rauthy_service::token_set::TokenSet;
 use reqwest::header::AUTHORIZATION;
-use std::error::Error;
+use std::error::Error as StdError;
 use std::fmt::Write;
 use std::net::TcpStream;
 use std::sync::OnceLock;
@@ -57,7 +57,7 @@ fn assert_not_consent_exempt(refresh_token: &str) {
 // maybe moving it into its own module would work, so it does not block the others
 #[tokio::test]
 #[ignore = "long-running JWK rotation test that invalidates tokens of other tests"]
-async fn test_certs() -> Result<(), Box<dyn Error>> {
+async fn test_certs() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
     eprintln!("backend_url: {}", backend_url);
     let auth_headers = get_auth_headers().await?;
@@ -90,7 +90,7 @@ async fn test_certs() -> Result<(), Box<dyn Error>> {
 
 // RFC 9207 - the `error=login_required` redirect must carry `state` and exactly one `iss`
 #[tokio::test]
-async fn test_authorize_prompt_none_without_session() -> Result<(), Box<dyn Error>> {
+async fn test_authorize_prompt_none_without_session() -> Result<(), Box<dyn StdError>> {
     let redirect_uri = "http://localhost:3000/oidc/callback";
     let url = format!(
         "{}/oidc/authorize?client_id=init_client&redirect_uri={}&response_type=code&code_challenge={}&prompt=none&state={}",
@@ -134,7 +134,7 @@ async fn test_authorize_prompt_none_without_session() -> Result<(), Box<dyn Erro
 
 /// Creates (or re-creates) a public client with the wildcard redirect_uri
 /// `{backend_url}/wildcard/*`, so that the prefix match alone would accept every URI below it.
-async fn wildcard_redirect_client(client_id: &str) -> Result<String, Box<dyn Error>> {
+async fn wildcard_redirect_client(client_id: &str) -> Result<String, Box<dyn StdError>> {
     let backend_url = get_backend_url();
     let auth_headers = get_auth_headers().await?;
     let client = reqwest::Client::new();
@@ -185,7 +185,8 @@ fn authorize_url_s256(client_id: &str, redirect_uri: &str, extra: &str) -> Strin
 
 // With a wildcard registration, the prefix match alone would accept all of these.
 #[tokio::test]
-async fn test_authorize_rejects_reserved_query_key_in_redirect_uri() -> Result<(), Box<dyn Error>> {
+async fn test_authorize_rejects_reserved_query_key_in_redirect_uri() -> Result<(), Box<dyn StdError>>
+{
     let client_id = "redirect-wildcard-query";
     let wildcard = wildcard_redirect_client(client_id).await?;
     let good_redirect_uri = format!("{wildcard}cb?foo=bar");
@@ -265,7 +266,7 @@ async fn test_authorize_rejects_reserved_query_key_in_redirect_uri() -> Result<(
             !res.headers()
                 .contains_key(reqwest::header::WWW_AUTHENTICATE)
         );
-        let body: ErrorResponse = res.json().await?;
+        let body: Error = res.json().await?;
         assert_eq!(body.error, ErrorResponseType::InvalidCredentials);
         assert_eq!(body.message, "Invalid user credentials");
     }
@@ -294,7 +295,7 @@ async fn test_authorize_rejects_reserved_query_key_in_redirect_uri() -> Result<(
 // The 401 of a login page whose own session has timed out must be tellable apart from a credential
 // failure without reading the message: only the first one carries `x-session-expired`.
 #[tokio::test]
-async fn test_authorize_post_marks_expired_session() -> Result<(), Box<dyn Error>> {
+async fn test_authorize_post_marks_expired_session() -> Result<(), Box<dyn StdError>> {
     let client_id = "init_client";
     let redirect_uri = "http://localhost:3000/oidc/callback";
     let url_auth = format!("{}/oidc/authorize", get_backend_url());
@@ -341,7 +342,7 @@ async fn test_authorize_post_marks_expired_session() -> Result<(), Box<dyn Error
             .contains_key(reqwest::header::WWW_AUTHENTICATE)
     );
     assert!(!res.headers().contains_key("x-session-expired"));
-    let body: ErrorResponse = res.json().await?;
+    let body: Error = res.json().await?;
     assert_eq!(body.error, ErrorResponseType::InvalidCredentials);
 
     // the same page after its session is gone: the login never reaches the credentials at all, and
@@ -369,7 +370,7 @@ async fn test_authorize_post_marks_expired_session() -> Result<(), Box<dyn Error
 // The login page's idle ticker: `GET /keep_alive` must be valid with an `Init` session, its answer
 // is the deadline the next beat is scheduled from, and the beat itself is what keeps the session.
 #[tokio::test]
-async fn test_keep_alive_beats_for_the_login_page() -> Result<(), Box<dyn Error>> {
+async fn test_keep_alive_beats_for_the_login_page() -> Result<(), Box<dyn StdError>> {
     let client_id = "init_client";
     let redirect_uri = "http://localhost:3000/oidc/callback";
     let url_keep_alive = format!("{}/keep_alive", get_backend_url());
@@ -432,7 +433,7 @@ async fn keep_alive_deadline(
     client: &reqwest::Client,
     url: &str,
     headers: reqwest::header::HeaderMap,
-) -> Result<i64, Box<dyn Error>> {
+) -> Result<i64, Box<dyn StdError>> {
     let res = client.get(url).headers(headers).send().await?;
     let status = res.status();
     let body = res.text().await?;
@@ -444,7 +445,7 @@ async fn keep_alive_deadline(
 
 // RFC 6749 §3.1.2 - a fragment would swallow `code` / `iss`, and the wildcard would let it through
 #[tokio::test]
-async fn test_authorize_rejects_fragment_in_redirect_uri() -> Result<(), Box<dyn Error>> {
+async fn test_authorize_rejects_fragment_in_redirect_uri() -> Result<(), Box<dyn StdError>> {
     let client_id = "redirect-wildcard-fragment";
     let wildcard = wildcard_redirect_client(client_id).await?;
 
@@ -481,7 +482,7 @@ async fn test_authorize_rejects_fragment_in_redirect_uri() -> Result<(), Box<dyn
 }
 
 #[tokio::test]
-async fn test_authorization_code_flow() -> Result<(), Box<dyn Error>> {
+async fn test_authorization_code_flow() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
 
     // ############################################################################
@@ -539,7 +540,7 @@ async fn test_authorization_code_flow() -> Result<(), Box<dyn Error>> {
             !res.headers()
                 .contains_key(reqwest::header::WWW_AUTHENTICATE)
         );
-        let body: ErrorResponse = res.json().await?;
+        let body: Error = res.json().await?;
         assert_eq!(body.error, ErrorResponseType::PasswordRequired);
         assert_eq!(body.message, "Password required");
     }
@@ -557,7 +558,7 @@ async fn test_authorization_code_flow() -> Result<(), Box<dyn Error>> {
         !res.headers()
             .contains_key(reqwest::header::WWW_AUTHENTICATE)
     );
-    let body: ErrorResponse = res.json().await?;
+    let body: Error = res.json().await?;
     assert_eq!(body.error, ErrorResponseType::InvalidCredentials);
 
     req_login.password = Some(PASSWORD.to_string());
@@ -869,7 +870,7 @@ async fn test_authorization_code_flow() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn test_client_credentials_flow() -> Result<(), Box<dyn Error>> {
+async fn test_client_credentials_flow() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
 
     let mut body = TokenRequest {
@@ -881,6 +882,10 @@ async fn test_client_credentials_flow() -> Result<(), Box<dyn Error>> {
     let client = reqwest::Client::new();
     let res = client.post(&url).form(&body).send().await?;
     // should be 401 because of missing client secret
+    expect_status!(res, 400);
+
+    body.client_secret = Some(String::new());
+    let res = client.post(&url).form(&body).send().await?;
     expect_status!(res, 400);
 
     body.client_secret = Some(CLIENT_SECRET.to_string());
@@ -918,7 +923,7 @@ async fn test_client_credentials_flow() -> Result<(), Box<dyn Error>> {
 /// test_concurrent_logins`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "manual load measurement ending in a deliberate failure"]
-async fn test_concurrent_logins() -> Result<(), Box<dyn Error>> {
+async fn test_concurrent_logins() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
 
     let fail_count = 10;
@@ -994,7 +999,7 @@ async fn test_concurrent_logins() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn test_password_flow() -> Result<(), Box<dyn Error>> {
+async fn test_password_flow() -> Result<(), Box<dyn StdError>> {
     let before = Timestamp::now().as_second();
 
     let url = format!("{}/oidc/token", get_backend_url());
@@ -1096,7 +1101,7 @@ async fn test_password_flow() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn test_refresh_invalid_token_is_invalid_grant() -> Result<(), Box<dyn Error>> {
+async fn test_refresh_invalid_token_is_invalid_grant() -> Result<(), Box<dyn StdError>> {
     assert_refresh_invalid_grant(
         refresh(&reqwest::Client::new(), "not-a-jwt".to_string()).await,
         None,
@@ -1106,7 +1111,7 @@ async fn test_refresh_invalid_token_is_invalid_grant() -> Result<(), Box<dyn Err
 }
 
 #[tokio::test]
-async fn test_refresh_tampered_signature_is_invalid_grant() -> Result<(), Box<dyn Error>> {
+async fn test_refresh_tampered_signature_is_invalid_grant() -> Result<(), Box<dyn StdError>> {
     let ts = get_token_set_init_client().await;
     let token = ts
         .refresh_token
@@ -1126,7 +1131,7 @@ async fn test_refresh_tampered_signature_is_invalid_grant() -> Result<(), Box<dy
 /// access token lifetimes must therefore get the same distance between the access token's `exp`
 /// and the refresh token's `exp`.
 #[tokio::test]
-async fn test_refresh_token_exp_anchors_to_access_exp() -> Result<(), Box<dyn Error>> {
+async fn test_refresh_token_exp_anchors_to_access_exp() -> Result<(), Box<dyn StdError>> {
     let http = reqwest::Client::new();
     let admin = get_auth_headers().await?;
     let user = TestUser::new("Refresh Lifetime", USER_PASSWORD).await?;
@@ -1171,7 +1176,7 @@ async fn test_refresh_token_exp_anchors_to_access_exp() -> Result<(), Box<dyn Er
 }
 
 #[tokio::test]
-async fn test_dpop() -> Result<(), Box<dyn Error>> {
+async fn test_dpop() -> Result<(), Box<dyn StdError>> {
     let client = reqwest::Client::new();
 
     let url = format!("{}/oidc/token", get_backend_url());
@@ -1315,7 +1320,7 @@ async fn test_dpop() -> Result<(), Box<dyn Error>> {
     // without DPoP header, it should fail
     let res = reqwest::Client::new().post(&url).form(&req).send().await?;
     let res = expect_status!(res, 403);
-    let err = res.json::<ErrorResponse>().await.unwrap();
+    let err = res.json::<Error>().await.unwrap();
     println!("{:?}", err);
     assert_eq!(err.error, ErrorResponseType::Forbidden);
     assert!(err.message.to_lowercase().contains("dpop"));
@@ -1341,7 +1346,7 @@ async fn test_dpop() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn test_auth_code_flow_ephemeral_client() -> Result<(), Box<dyn Error>> {
+async fn test_auth_code_flow_ephemeral_client() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
     let client = reqwest::Client::new();
 
@@ -1414,7 +1419,7 @@ async fn test_auth_code_flow_ephemeral_client() -> Result<(), Box<dyn Error>> {
         .json(&req_login)
         .send()
         .await?;
-    let err = expect_status!(res, 400).json::<ErrorResponse>().await?;
+    let err = expect_status!(res, 400).json::<Error>().await?;
     assert_eq!(
         (err.error, err.message.as_ref()),
         (ErrorResponseType::BadRequest, "a `resource` is required")
@@ -1485,7 +1490,7 @@ async fn test_auth_code_flow_ephemeral_client() -> Result<(), Box<dyn Error>> {
         .json(&refresh_login(None))
         .send()
         .await?;
-    let err = expect_status!(res, 400).json::<ErrorResponse>().await?;
+    let err = expect_status!(res, 400).json::<Error>().await?;
     assert_eq!(
         (err.error, err.message.as_ref()),
         (ErrorResponseType::BadRequest, "a `resource` is required")
@@ -1578,7 +1583,7 @@ fn wait_for_mock() {
     panic!("the ephemeral client mock did not start");
 }
 
-fn decode_jwt_header(token: &str) -> Result<serde_json::Value, Box<dyn Error>> {
+fn decode_jwt_header(token: &str) -> Result<serde_json::Value, Box<dyn StdError>> {
     let header_b64 = token
         .split('.')
         .next()
@@ -1606,7 +1611,7 @@ impl SignedIdToken<'_> {
     ///
     /// Panics when the token is not a three-part JWS, or when the JWK has a `kty` no backend
     /// publishes.
-    fn verify(&self) -> Result<serde_json::Value, Box<dyn Error>> {
+    fn verify(&self) -> Result<serde_json::Value, Box<dyn StdError>> {
         let parts: Vec<&str> = self.token.split('.').collect();
         let [header, payload, sig] = parts.as_slice() else {
             panic!("an id token is a three part JWS: {self:?}");
@@ -1654,7 +1659,7 @@ impl SignedIdToken<'_> {
 }
 
 #[tokio::test]
-async fn test_auth_headers() -> Result<(), Box<dyn Error>> {
+async fn test_auth_headers() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
     let client = reqwest::Client::new();
 
@@ -1744,7 +1749,7 @@ async fn test_auth_headers() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn test_token_introspection() -> Result<(), Box<dyn Error>> {
+async fn test_token_introspection() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
     let client = reqwest::Client::new();
 
@@ -1807,7 +1812,7 @@ async fn test_token_introspection() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn test_token_revocation() -> Result<(), Box<dyn Error>> {
+async fn test_token_revocation() -> Result<(), Box<dyn StdError>> {
     let mut ts = fetch_token_set().await;
 
     // our access token must have the `jti` set
@@ -1857,7 +1862,7 @@ async fn test_token_revocation() -> Result<(), Box<dyn Error>> {
         .await
         .unwrap();
     assert!(!res.status().is_success());
-    let err = res.json::<ErrorResponse>().await?;
+    let err = res.json::<Error>().await?;
     assert_eq!(err.error, ErrorResponseType::Unauthorized);
     assert_eq!(err.message, "token was revoked");
 
@@ -1868,7 +1873,7 @@ async fn test_token_revocation() -> Result<(), Box<dyn Error>> {
         .send()
         .await?;
     assert!(!res.status().is_success());
-    let err = res.json::<ErrorResponse>().await?;
+    let err = res.json::<Error>().await?;
     assert_eq!(
         err.error,
         ErrorResponseType::WWWAuthenticate("token-revoked".to_string())
@@ -1895,7 +1900,7 @@ async fn test_token_revocation() -> Result<(), Box<dyn Error>> {
         .await
         .unwrap();
     assert!(!res.status().is_success());
-    let err = res.json::<ErrorResponse>().await?;
+    let err = res.json::<Error>().await?;
     assert_eq!(err.error, ErrorResponseType::Unauthorized);
     assert_eq!(err.message, "token was revoked");
 
@@ -1947,7 +1952,7 @@ async fn validate_token(
     // payload: TokenValidationRequest,
     token: String,
     expected_cnf: Option<JktClaim<'_>>,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn StdError>> {
     let res = validate_token_request(token).await?;
     let text = expect_status!(res, 200).text().await?;
     let info = serde_json::from_str::<TokenInfo>(&text)?;
@@ -1960,7 +1965,7 @@ async fn validate_token(
     Ok(())
 }
 
-async fn validate_token_request(token: String) -> Result<reqwest::Response, Box<dyn Error>> {
+async fn validate_token_request(token: String) -> Result<reqwest::Response, Box<dyn StdError>> {
     let res = reqwest::Client::new()
         .post(format!("{}/oidc/introspect", get_backend_url()))
         .header(AUTHORIZATION, format!("Bearer {}", token))
@@ -1978,7 +1983,7 @@ async fn validate_token_request(token: String) -> Result<reqwest::Response, Box<
 // `ephemeral_clients.ignore_unknown_auth_flows` is enabled is a separate code path and is not
 // exercised here.
 #[tokio::test]
-async fn test_dcr_rejects_unsupported_grant() -> Result<(), Box<dyn Error>> {
+async fn test_dcr_rejects_unsupported_grant() -> Result<(), Box<dyn StdError>> {
     let backend_url = get_backend_url();
     let client = reqwest::Client::new();
 

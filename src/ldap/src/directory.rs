@@ -4,7 +4,7 @@ use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::groups::Group;
 use rauthy_data::entity::pam::users::PamUser;
 use rauthy_data::entity::users::User;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use std::collections::HashMap;
 
 pub const OID_WHOAMI: &str = "1.3.6.1.4.1.4203.1.11.3";
@@ -180,7 +180,7 @@ pub enum Target {
 pub async fn load(
     client: &Client,
     targets: Option<Vec<Target>>,
-) -> Result<(Vec<DirUser>, Vec<String>), ErrorResponse> {
+) -> Result<(Vec<DirUser>, Vec<String>), Error> {
     let groups: Vec<String> = Group::find_all()
         .await?
         .into_iter()
@@ -223,7 +223,7 @@ pub async fn load(
 /// The users and their PAM usernames by email.
 type Uids = (Vec<User>, HashMap<String, String>);
 
-async fn load_all() -> Result<Uids, ErrorResponse> {
+async fn load_all() -> Result<Uids, Error> {
     let users = User::find_all().await?;
     let uids = PamUser::find_all()
         .await?
@@ -234,7 +234,7 @@ async fn load_all() -> Result<Uids, ErrorResponse> {
 }
 
 /// Loads only the `targets` with targeted queries.
-async fn load_targets(targets: Vec<Target>) -> Result<Uids, ErrorResponse> {
+async fn load_targets(targets: Vec<Target>) -> Result<Uids, Error> {
     let mut users: Vec<User> = Vec::with_capacity(targets.len());
     let mut uids = HashMap::with_capacity(targets.len());
     for target in targets {
@@ -262,11 +262,11 @@ async fn load_targets(targets: Vec<Target>) -> Result<Uids, ErrorResponse> {
 
 /// Resolves a bind `uid` to the email of the user with this PAM username, if any. PAM usernames
 /// are always lowercase, so this is unique even though LDAP compares `uid`s case-insensitively.
-pub async fn resolve_email(uid: &str) -> Result<Option<String>, ErrorResponse> {
+pub async fn resolve_email(uid: &str) -> Result<Option<String>, Error> {
     Ok(not_found_none(PamUser::find_by_name(uid.to_lowercase()).await)?.map(|p| p.email))
 }
 
-fn not_found_none<T>(res: Result<T, ErrorResponse>) -> Result<Option<T>, ErrorResponse> {
+fn not_found_none<T>(res: Result<T, Error>) -> Result<Option<T>, Error> {
     match res {
         Ok(v) => Ok(Some(v)),
         Err(err) if err.error == ErrorResponseType::NotFound => Ok(None),

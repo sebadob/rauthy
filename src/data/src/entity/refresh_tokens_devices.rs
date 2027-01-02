@@ -3,7 +3,7 @@ use crate::entity::refresh_tokens::{finish_rotation_with, pg_discard_txn};
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
 use tokio_postgres::IsolationLevel;
@@ -71,7 +71,7 @@ impl RefreshTokenDevice {
         exp: i64,
         scope: Option<String>,
         access_token_jti: Option<String>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let rt = Self {
             id,
             device_id,
@@ -86,7 +86,7 @@ impl RefreshTokenDevice {
         Ok(rt)
     }
 
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
+    pub async fn delete(&self) -> Result<(), Error> {
         let sql = sql!("DELETE FROM refresh_tokens_devices WHERE id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(self.id.clone())).await?;
@@ -98,7 +98,7 @@ impl RefreshTokenDevice {
     }
 
     /// Return an error when no rows have been affected.
-    pub async fn delete_checked(&self) -> Result<(), ErrorResponse> {
+    pub async fn delete_checked(&self) -> Result<(), Error> {
         let sql = sql!("DELETE FROM refresh_tokens_devices WHERE id = $1");
         let rows_affected = if is_hiqlite() {
             DB::hql().execute(sql, params!(self.id.clone())).await?
@@ -110,10 +110,7 @@ impl RefreshTokenDevice {
             Ok(())
         } else {
             // This check is important to prevent concurrent token usage
-            Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "Invalid Refresh Token",
-            ))
+            Err(Error::not_found("Invalid Refresh Token"))
         }
     }
 
@@ -121,7 +118,7 @@ impl RefreshTokenDevice {
     /// one transaction, like
     /// [`RefreshToken::discard`](crate::entity::refresh_tokens::RefreshToken::discard).
     /// An `id` that is already gone is fine, and both statements are idempotent.
-    pub async fn discard(id: &str) -> Result<(), ErrorResponse> {
+    pub async fn discard(id: &str) -> Result<(), Error> {
         if is_hiqlite() {
             // the revoke first, while the row still names its access token
             for res in DB::hql()
@@ -156,11 +153,11 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
     /// concurrent refresh), the replacement is discarded, like
     /// [`RefreshToken::finish_rotation`](crate::entity::refresh_tokens::RefreshToken::finish_rotation)
     /// does.
-    pub async fn finish_rotation(&self, replacement_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn finish_rotation(&self, replacement_id: &str) -> Result<(), Error> {
         finish_rotation_with(self.delete_checked(), || Self::discard(replacement_id)).await
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(RefreshTokenDevice, "SELECT * FROM refresh_tokens_devices");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -170,7 +167,7 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
         Ok(res)
     }
 
-    pub async fn invalidate_all() -> Result<(), ErrorResponse> {
+    pub async fn invalidate_all() -> Result<(), Error> {
         let sql = sql!("DELETE FROM refresh_tokens_devices");
         if is_hiqlite() {
             DB::hql().execute(sql, params!()).await?;
@@ -181,7 +178,7 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
         Ok(())
     }
 
-    pub async fn invalidate_all_for_user(user_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn invalidate_all_for_user(user_id: &str) -> Result<(), Error> {
         let sql = SQL_INVALIDATE_FOR_USER[0];
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
@@ -197,7 +194,7 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
     pub async fn invalidate_with_refresh_tokens_for_user(
         user_id: &str,
         devices: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let stmts = sql_invalidate_for_user(devices);
         if is_hiqlite() {
             let stmts: Vec<_> = stmts.iter().map(|sql| (*sql, params!(user_id))).collect();
@@ -219,7 +216,7 @@ WHERE jti = (SELECT access_token_jti FROM refresh_tokens_devices WHERE id = $1)"
         Ok(())
     }
 
-    pub async fn find_opt(id: &str) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_opt(id: &str) -> Result<Option<Self>, Error> {
         let sql = sql_map!(
             RefreshTokenDevice,
             r"
@@ -235,10 +232,7 @@ SELECT * FROM refresh_tokens_devices WHERE id = $1"
         Ok(slf)
     }
 
-    pub async fn find_by_user_id_jti(
-        user_id: &str,
-        jti: &str,
-    ) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_by_user_id_jti(user_id: &str, jti: &str) -> Result<Option<Self>, Error> {
         let sql = sql_map!(
             RefreshTokenDevice,
             r"
@@ -256,7 +250,7 @@ SELECT * FROM refresh_tokens_devices WHERE user_id = $1 AND access_token_jti = $
         Ok(slf)
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let sql = sql!(
             r"
 INSERT INTO refresh_tokens_devices
@@ -402,7 +396,7 @@ mod tests {
     async fn pg_device_refresh_race(
         stmts: &[&str],
         arg: &str,
-    ) -> (Result<(), ErrorResponse>, deadpool_postgres::Object, String) {
+    ) -> (Result<(), Error>, deadpool_postgres::Object, String) {
         let (pool, schema) = pg_device_setup().await;
         let mut invalidator = pg_test_conn(&pool, &schema).await;
         let refresher = pg_test_conn(&pool, &schema).await;
@@ -470,10 +464,7 @@ VALUES ('rtd_new', 'd1', 'u1', 1, 2, 'j_new')",
             if rows > 0 {
                 Ok(())
             } else {
-                Err(ErrorResponse::new(
-                    ErrorResponseType::NotFound,
-                    "Invalid Refresh Token",
-                ))
+                Err(Error::not_found("Invalid Refresh Token"))
             }
         };
         let res = finish_rotation_with(delete_checked, || {

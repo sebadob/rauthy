@@ -4,7 +4,7 @@ use rauthy_data::entity::failed_backchannel_logout::FailedBackchannelLogout;
 use rauthy_data::entity::jwk::{JwkKeyPair, JwkKeyPairAlg};
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_service::oidc::logout;
 use std::str::FromStr;
 use std::time::Duration;
@@ -36,7 +36,7 @@ async fn execute_logout_retries(
     clients: &mut Vec<Client>,
     kps: &mut Vec<JwkKeyPair>,
     retry_count: u16,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     let failures = FailedBackchannelLogout::find_all().await?;
     if failures.is_empty() {
         return Ok(());
@@ -111,9 +111,7 @@ async fn execute_logout_retries(
     // Join every attempt before returning: successful deliveries delete their failure record
     // inside the task, failed ones re-upsert themselves with an incremented retry count.
     while let Some(res) = tasks.join_next().await {
-        if let Err(err) =
-            res.map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))?
-        {
+        if let Err(err) = res.map_err(|err| Error::internal(err.to_string()))? {
             error!("{err}");
         }
     }

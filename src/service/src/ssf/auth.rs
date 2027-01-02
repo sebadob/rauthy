@@ -1,12 +1,12 @@
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::issued_tokens::IssuedToken;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_jwt::claims::{JwtAccessClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
 use std::time::Duration;
 
 /// Validates a poll bearer token and binds it to the client that owns the stream.
-pub async fn validate_poll_token(client_id: &str, token: &str) -> Result<(), ErrorResponse> {
+pub async fn validate_poll_token(client_id: &str, token: &str) -> Result<(), Error> {
     let mut buf = Vec::with_capacity(512);
     JwtToken::validate_claims_into(
         token,
@@ -37,8 +37,8 @@ pub async fn validate_poll_token(client_id: &str, token: &str) -> Result<(), Err
     client.validate_enabled()
 }
 
-fn invalid_poll_token() -> ErrorResponse {
-    ErrorResponse::new(
+fn invalid_poll_token() -> Error {
+    Error::new(
         ErrorResponseType::Unauthorized,
         "Invalid SSF poll client_credentials token",
     )

@@ -52,6 +52,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 preview: "Pré-visualização",
                 assets: "Logótipo e favicon",
                 logo: "Logótipo",
+                logo_dark_desc: "Opcional. Sem ele, o logótipo normal também é usado no tema escuro.",
                 advanced: "CSS avançado",
                 reset_theme: "Repor tema",
                 reset_theme_confirm: "Repor as cores e o arredondamento predefinidos?",

@@ -2,7 +2,7 @@ use crate::database::{Cache, DB};
 use crate::entity::user_consents::PendingConsent;
 use crate::rauthy_config::RauthyConfig;
 use rauthy_common::utils::get_rand;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -48,29 +48,27 @@ enum WebauthnCodeRef<'a> {
 }
 
 impl TryFrom<WebauthnCode> for WebauthnLoginReq {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(req: WebauthnCode) -> Result<Self, Self::Error> {
         match req {
             WebauthnCode::Login(req) => Ok(req),
-            WebauthnCode::Service(_) => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "Webauthn Login Request Data not found",
-            )),
+            WebauthnCode::Service(_) => {
+                Err(Error::not_found("Webauthn Login Request Data not found"))
+            }
         }
     }
 }
 
 impl TryFrom<WebauthnCode> for WebauthnServiceReq {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(req: WebauthnCode) -> Result<Self, Self::Error> {
         match req {
             WebauthnCode::Service(req) => Ok(req),
-            WebauthnCode::Login(_) => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "Webauthn Service Request Data not found",
-            )),
+            WebauthnCode::Login(_) => {
+                Err(Error::not_found("Webauthn Service Request Data not found"))
+            }
         }
     }
 }
@@ -79,7 +77,7 @@ impl TryFrom<WebauthnCode> for WebauthnServiceReq {
 impl WebauthnLoginReq {
     /// Removes the whole login. If `optional_select_mfa` is enabled, this also removes the
     /// `OtpLoginReq` offered with the same `code`.
-    pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_remove(code: String) -> Result<Self, Error> {
         if RauthyConfig::get().vars.mfa.optional_select_mfa {
             DB::hql()
                 .delete(Cache::OneTimePassword, code.clone())
@@ -87,15 +85,12 @@ impl WebauthnLoginReq {
         }
         let res: Option<WebauthnCode> = DB::hql().get_remove(Cache::Webauthn, code).await?;
         match res {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "Webauthn Login Request Data not found",
-            )),
+            None => Err(Error::not_found("Webauthn Login Request Data not found")),
             Some(res) => Self::try_from(res),
         }
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let ttl = Some(RauthyConfig::get().vars.webauthn.data_exp.as_secs() as i64);
         let code = self.code.clone();
         let value = WebauthnCodeRef::Login(self);
@@ -116,18 +111,15 @@ impl WebauthnServiceReq {
 
     /// Claims and removes the entry in a single raft log entry, so two concurrent requests
     /// cannot both consume the same service request.
-    pub async fn find_remove(code: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_remove(code: String) -> Result<Self, Error> {
         let res: Option<WebauthnCode> = DB::hql().get_remove(Cache::Webauthn, code).await?;
         match res {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "Webauthn Service Request Data not found",
-            )),
+            None => Err(Error::not_found("Webauthn Service Request Data not found")),
             Some(res) => Self::try_from(res),
         }
     }
 
-    pub async fn save(&self) -> Result<(), ErrorResponse> {
+    pub async fn save(&self) -> Result<(), Error> {
         let ttl = Some(RauthyConfig::get().vars.webauthn.data_exp.as_secs() as i64);
         let code = self.code.clone();
         let value = WebauthnCodeRef::Service(self);

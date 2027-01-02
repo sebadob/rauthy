@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_APP_VERSION, RAUTHY_VERSION};
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{deserialize, serialize};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use reqwest::header::ACCEPT;
 use serde::{Deserialize, Serialize};
 use serde_json::value;
@@ -78,10 +78,7 @@ impl LatestAppVersion {
         }
     }
 
-    pub async fn upsert(
-        latest_version: semver::Version,
-        release_url: String,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn upsert(latest_version: semver::Version, release_url: String) -> Result<(), Error> {
         let slf = Self {
             timestamp: Timestamp::now().as_second(),
             latest_version,
@@ -108,7 +105,7 @@ ON CONFLICT(id) DO UPDATE SET data = $1"
         Ok(())
     }
 
-    pub async fn lookup() -> Result<(semver::Version, String), ErrorResponse> {
+    pub async fn lookup() -> Result<(semver::Version, String), Error> {
         // it makes no sense to use the glopbal client here - no benefit from connection pooling
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
@@ -127,31 +124,23 @@ ON CONFLICT(id) DO UPDATE SET data = $1"
             Ok(resp) => {
                 if !resp.status().is_success() {
                     let text = resp.text().await.unwrap_or_default();
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::Internal,
-                        format!("Error fetching latest Rauthy App Version:\n{text}"),
-                    ));
+                    return Err(Error::internal(format!(
+                        "Error fetching latest Rauthy App Version:\n{text}"
+                    )));
                 }
 
                 let json = resp.json::<value::Value>().await.map_err(|err| {
-                    ErrorResponse::new(
-                        ErrorResponseType::Internal,
-                        format!("decoding GitHub response JSON: {err:?}"),
-                    )
+                    Error::internal(format!("decoding GitHub response JSON: {err:?}"))
                 })?;
 
                 let tag_name = if let Some(tag_name) = json.get("tag_name") {
                     let tag_name = tag_name.as_str().unwrap_or_default();
                     let (_, v) = tag_name.split_once('v').unwrap_or(("", RAUTHY_VERSION));
                     semver::Version::parse(v).map_err(|err| {
-                        ErrorResponse::new(
-                            ErrorResponseType::Internal,
-                            format!("parsing remote Rauthy App version. {err:?}"),
-                        )
+                        Error::internal(format!("parsing remote Rauthy App version. {err:?}"))
                     })
                 } else {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::Internal,
+                    Err(Error::internal(
                         "Could not find 'tag_name' in Rauthy App Version lookup response",
                     ))
                 }?;
@@ -164,10 +153,9 @@ ON CONFLICT(id) DO UPDATE SET data = $1"
                 Ok((tag_name, html_url))
             }
 
-            Err(err) => Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("Error fetching the latest Rauthy App Version: {err:?}"),
-            )),
+            Err(err) => Err(Error::internal(format!(
+                "Error fetching the latest Rauthy App Version: {err:?}"
+            ))),
         }
     }
 }

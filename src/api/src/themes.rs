@@ -9,7 +9,7 @@ use rauthy_common::constants::VARY_ENCODING;
 use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::theme::ThemeCssFull;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 
 /// Get the theme for the given `client_id`.
 ///
@@ -26,7 +26,7 @@ use rauthy_error::{ErrorResponse, ErrorResponseType};
 pub async fn get_theme(
     path: web::Path<(String, i64)>,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     #[cfg(debug_assertions)]
     let client_id = {
         let (mut id, _) = path.into_inner();
@@ -71,14 +71,14 @@ pub async fn get_theme(
     tag = "clients",
     responses(
         (status = 200, description = "Ok", body = ThemeRequestResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[post("/theme/{client_id}")]
 pub async fn post_theme(
     principal: ReqPrincipal,
     path: web::Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Read)?;
 
     let theme = ThemeCssFull::find_with_default(path.into_inner()).await?;
@@ -93,8 +93,8 @@ pub async fn post_theme(
     request_body = ThemeRequestResponse,
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[put("/theme/{client_id}")]
@@ -102,16 +102,13 @@ pub async fn put_theme(
     principal: ReqPrincipal,
     path: web::Path<String>,
     Json(payload): Json<ThemeRequestResponse>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Update)?;
     payload.validate()?;
 
     let client_id = path.into_inner();
     if client_id != payload.client_id {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "mismatch in client_id",
-        ));
+        return Err(Error::bad_request("mismatch in client_id"));
     }
 
     // make sure the client exists
@@ -136,14 +133,14 @@ pub async fn put_theme(
     tag = "clients",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[delete("/theme/{client_id}")]
 pub async fn delete_theme(
     principal: ReqPrincipal,
     path: web::Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Delete)?;
 
     ThemeCssFull::delete(path.into_inner()).await?;

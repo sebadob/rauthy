@@ -142,6 +142,7 @@ pub struct ClientsBranding<'a> {
     pub preview: &'a str,
     pub assets: &'a str,
     pub logo: &'a str,
+    pub logo_dark_desc: &'a str,
     pub advanced: &'a str,
     pub reset_theme: &'a str,
     pub reset_theme_confirm: &'a str,

@@ -7,7 +7,7 @@ use language_tags::LanguageTag;
 use rauthy_common::utils::{base64_url_no_pad_decode_buf, new_store_id};
 use rauthy_data::acr::Acr;
 use rauthy_data::entity::jwk::{JwkKeyPair, JwkKeyPairAlg};
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::net::IpAddr;
@@ -41,12 +41,12 @@ impl SsfAudience {
     /// # Errors
     ///
     /// Returns an error for an empty audience or an empty audience value.
-    pub fn validate(&self) -> Result<(), ErrorResponse> {
+    pub fn validate(&self) -> Result<(), Error> {
         match self {
             Self::Single(audience) => validate_nonempty(audience, "aud"),
             Self::Multiple(audiences) => {
                 if audiences.is_empty() {
-                    return Err(ErrorResponse::bad_request("SSF `aud` must not be empty"));
+                    return Err(Error::bad_request("SSF `aud` must not be empty"));
                 }
                 for audience in audiences {
                     validate_nonempty(audience, "aud")?;
@@ -89,7 +89,7 @@ pub enum SsfSubjectIdentifier {
 }
 
 impl SsfSubjectIdentifier {
-    fn validate(&self) -> Result<(), ErrorResponse> {
+    fn validate(&self) -> Result<(), Error> {
         match self {
             Self::Account { uri } | Self::Uri { uri } => validate_nonempty(uri, "uri"),
             Self::Email { email } => validate_nonempty(email, "email"),
@@ -102,7 +102,7 @@ impl SsfSubjectIdentifier {
             Self::Did { url } => validate_nonempty(url, "url"),
             Self::Aliases { identifiers } => {
                 if identifiers.is_empty() {
-                    return Err(ErrorResponse::bad_request(
+                    return Err(Error::bad_request(
                         "SSF `aliases` must contain at least one identifier",
                     ));
                 }
@@ -110,7 +110,7 @@ impl SsfSubjectIdentifier {
                     .iter()
                     .any(|identifier| matches!(identifier, Self::Aliases { .. }))
                 {
-                    return Err(ErrorResponse::bad_request(
+                    return Err(Error::bad_request(
                         "SSF `aliases` must not contain nested aliases",
                     ));
                 }
@@ -125,13 +125,11 @@ impl SsfSubjectIdentifier {
             }
             Self::IpAddresses { ip_addresses } => {
                 if ip_addresses.is_empty() {
-                    return Err(ErrorResponse::bad_request(
-                        "SSF `ip-addresses` must not be empty",
-                    ));
+                    return Err(Error::bad_request("SSF `ip-addresses` must not be empty"));
                 }
                 for address in ip_addresses {
                     if address.parse::<IpAddr>().is_err() {
-                        return Err(ErrorResponse::bad_request(
+                        return Err(Error::bad_request(
                             "SSF `ip-addresses` contains an invalid IP address",
                         ));
                     }
@@ -167,10 +165,10 @@ pub struct SsfComplexSubject {
 }
 
 impl SsfComplexSubject {
-    fn validate(&self) -> Result<(), ErrorResponse> {
+    fn validate(&self) -> Result<(), Error> {
         let members = [&self.user, &self.device, &self.session, &self.application];
         if members.iter().all(|member| member.is_none()) {
-            return Err(ErrorResponse::bad_request(
+            return Err(Error::bad_request(
                 "SSF complex subject must contain at least one member",
             ));
         }
@@ -203,7 +201,7 @@ impl SsfSubject {
     ///
     /// Returns an error for an empty required value, an empty alias list, nested aliases, an
     /// invalid IP address, or a complex subject without members.
-    pub fn validate(&self) -> Result<(), ErrorResponse> {
+    pub fn validate(&self) -> Result<(), Error> {
         match self {
             Self::Simple(identifier) => identifier.validate(),
             Self::Complex(subject) => subject.validate(),
@@ -245,7 +243,7 @@ pub struct CaepOptionalClaims {
 }
 
 impl CaepOptionalClaims {
-    fn validate(&self) -> Result<(), ErrorResponse> {
+    fn validate(&self) -> Result<(), Error> {
         validate_reason(self.reason_admin.as_ref(), "reason_admin")?;
         validate_reason(self.reason_user.as_ref(), "reason_user")
     }
@@ -511,13 +509,13 @@ pub enum SsfEvent {
 }
 
 impl SsfEvent {
-    fn validate(&self) -> Result<(), ErrorResponse> {
+    fn validate(&self) -> Result<(), Error> {
         match self {
             Self::SessionRevoked(event) => event.common.validate(),
             Self::TokenClaimsChange(event) => {
                 event.common.validate()?;
                 if event.claims.is_empty() {
-                    return Err(ErrorResponse::bad_request(
+                    return Err(Error::bad_request(
                         "CAEP `claims` must contain at least one claim",
                     ));
                 }
@@ -572,7 +570,7 @@ impl SsfSetRef<'_> {
     /// # Errors
     ///
     /// Returns an error for empty required values or invalid subjects and events.
-    pub fn validate(&self) -> Result<(), ErrorResponse> {
+    pub fn validate(&self) -> Result<(), Error> {
         validate_nonempty(self.iss, "iss")?;
         validate_nonempty(self.jti, "jti")?;
         validate_opt(self.txn, "txn")?;
@@ -590,7 +588,7 @@ impl SsfSetRef<'_> {
         self,
         alg: JwkKeyPairAlg,
         claims_json: &str,
-    ) -> Result<String, ErrorResponse> {
+    ) -> Result<String, Error> {
         self.validate()?;
         let kp = JwkKeyPair::find_latest(alg).await?;
         JwtToken::build_from_json(&kp, claims_json, JwtHeaderType::SeceventJwt)
@@ -639,10 +637,10 @@ impl SsfSet {
     ///
     /// Returns an error for forbidden `sub` or `exp` claims, empty required values, invalid
     /// subjects, or invalid CAEP event payloads.
-    pub fn validate(&self) -> Result<(), ErrorResponse> {
+    pub fn validate(&self) -> Result<(), Error> {
         for forbidden in ["sub", "exp"] {
             if self.additional.contains_key(forbidden) {
-                return Err(ErrorResponse::bad_request(format!(
+                return Err(Error::bad_request(format!(
                     "SSF SET must not contain the `{forbidden}` claim"
                 )));
             }
@@ -660,7 +658,7 @@ impl SsfSet {
     /// # Errors
     ///
     /// Returns an error if the SET is invalid or no suitable signing key is available.
-    pub async fn into_token(self, alg: JwkKeyPairAlg) -> Result<String, ErrorResponse> {
+    pub async fn into_token(self, alg: JwkKeyPairAlg) -> Result<String, Error> {
         let kp = JwkKeyPair::find_latest(alg).await?;
         self.into_token_with_kp(&kp)
     }
@@ -674,7 +672,7 @@ impl SsfSet {
         self,
         alg: JwkKeyPairAlg,
         claims_json: &str,
-    ) -> Result<String, ErrorResponse> {
+    ) -> Result<String, Error> {
         self.validate()?;
         let kp = JwkKeyPair::find_latest(alg).await?;
         JwtToken::build_from_json(&kp, claims_json, JwtHeaderType::SeceventJwt)
@@ -685,7 +683,7 @@ impl SsfSet {
     /// # Errors
     ///
     /// Returns an error if the SET is invalid or signing fails.
-    pub fn into_token_with_kp(self, kp: &JwkKeyPair) -> Result<String, ErrorResponse> {
+    pub fn into_token_with_kp(self, kp: &JwkKeyPair) -> Result<String, Error> {
         self.validate()?;
         JwtToken::build(kp, &self, JwtHeaderType::SeceventJwt)
     }
@@ -696,15 +694,15 @@ impl SsfSet {
     ///
     /// Returns an error for a malformed token, an invalid signature, an unexpected header, or
     /// invalid claims.
-    pub fn from_str_validated(token: &str, kp: &JwkKeyPair) -> Result<Self, ErrorResponse> {
+    pub fn from_str_validated(token: &str, kp: &JwkKeyPair) -> Result<Self, Error> {
         let (header, claims) = Self::parse(token)?;
         if header.kid.as_str() != kp.kid.as_str() {
-            return Err(ErrorResponse::bad_request(
+            return Err(Error::bad_request(
                 "SET `kid` does not match the validation key",
             ));
         }
         if !kp.typ.is_compatible_with(&header.alg) {
-            return Err(ErrorResponse::bad_request(
+            return Err(Error::bad_request(
                 "SET `alg` does not match the validation key",
             ));
         }
@@ -714,25 +712,25 @@ impl SsfSet {
         Ok(claims)
     }
 
-    fn parse(token: &str) -> Result<(SsfHeader, Self), ErrorResponse> {
+    fn parse(token: &str) -> Result<(SsfHeader, Self), Error> {
         let mut split = token.split('.');
         let (Some(header), Some(claims), Some(signature), None) =
             (split.next(), split.next(), split.next(), split.next())
         else {
-            return Err(ErrorResponse::bad_request("Invalid SET token format"));
+            return Err(Error::bad_request("Invalid SET token format"));
         };
         if signature.is_empty() {
-            return Err(ErrorResponse::bad_request("SET signature is empty"));
+            return Err(Error::bad_request("SET signature is empty"));
         }
 
         let mut buf = Vec::with_capacity(256);
         base64_url_no_pad_decode_buf(header, &mut buf)?;
         let header = serde_json::from_slice::<SsfHeader>(&buf)?;
         if header.typ != JwtHeaderType::SeceventJwt.as_str() {
-            return Err(ErrorResponse::bad_request("Invalid SET header `typ`"));
+            return Err(Error::bad_request("Invalid SET header `typ`"));
         }
         if header.kid.is_empty() {
-            return Err(ErrorResponse::bad_request("SET header `kid` is empty"));
+            return Err(Error::bad_request("SET header `kid` is empty"));
         }
 
         buf.clear();
@@ -749,30 +747,30 @@ struct SsfHeader {
     typ: String,
 }
 
-fn validate_nonempty(value: &str, field: &str) -> Result<(), ErrorResponse> {
+fn validate_nonempty(value: &str, field: &str) -> Result<(), Error> {
     if value.is_empty() {
-        return Err(ErrorResponse::bad_request(format!(
+        return Err(Error::bad_request(format!(
             "SSF claim `{field}` must not be empty"
         )));
     }
     Ok(())
 }
 
-fn validate_opt(value: Option<&str>, field: &str) -> Result<(), ErrorResponse> {
+fn validate_opt(value: Option<&str>, field: &str) -> Result<(), Error> {
     if let Some(value) = value {
         validate_nonempty(value, field)?;
     }
     Ok(())
 }
 
-fn validate_reason(reason: Option<&LocalizedReason>, field: &str) -> Result<(), ErrorResponse> {
+fn validate_reason(reason: Option<&LocalizedReason>, field: &str) -> Result<(), Error> {
     if let Some(reason) = reason
         && (reason.is_empty()
             || reason.iter().any(|(language, message)| {
                 LanguageTag::parse(language).is_err() || message.is_empty()
             }))
     {
-        return Err(ErrorResponse::bad_request(format!(
+        return Err(Error::bad_request(format!(
             "CAEP `{field}` must contain valid BCP47 language tags and non-empty messages"
         )));
     }
@@ -836,7 +834,7 @@ mod tests {
     }
 
     #[test]
-    fn set_token_has_ssf_shape_and_validates() -> Result<(), ErrorResponse> {
+    fn set_token_has_ssf_shape_and_validates() -> Result<(), Error> {
         let kp = key_pair();
         let token = set().into_token_with_kp(&kp)?;
         let validated = SsfSet::from_str_validated(&token, &kp)?;
@@ -857,7 +855,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_set_validates_and_signs_existing_json() -> Result<(), ErrorResponse> {
+    fn borrowed_set_validates_and_signs_existing_json() -> Result<(), Error> {
         let set = set();
         let payload = serde_json::to_string(&set)?;
         let SsfAudience::Single(audience) = &set.aud else {
@@ -881,7 +879,7 @@ mod tests {
     }
 
     #[test]
-    fn set_validation_checks_the_key_id() -> Result<(), ErrorResponse> {
+    fn set_validation_checks_the_key_id() -> Result<(), Error> {
         let kp = key_pair();
         let token = set().into_token_with_kp(&kp)?;
         let mut other = kp;
@@ -891,7 +889,7 @@ mod tests {
     }
 
     #[test]
-    fn set_validation_rejects_forbidden_claims() -> Result<(), ErrorResponse> {
+    fn set_validation_rejects_forbidden_claims() -> Result<(), Error> {
         for forbidden in ["sub", "exp"] {
             let mut value = serde_json::to_value(set())?;
             value[forbidden] = json!("forbidden");
@@ -902,7 +900,7 @@ mod tests {
     }
 
     #[test]
-    fn subject_formats_round_trip() -> Result<(), ErrorResponse> {
+    fn subject_formats_round_trip() -> Result<(), Error> {
         let subjects = vec![
             SsfSubject::Simple(SsfSubjectIdentifier::Account {
                 uri: "acct:user@example.com".to_string(),
@@ -1057,7 +1055,7 @@ mod tests {
     }
 
     #[test]
-    fn nist_aal_wire_values_round_trip() -> Result<(), ErrorResponse> {
+    fn nist_aal_wire_values_round_trip() -> Result<(), Error> {
         for (level, expected) in [
             (NistAal::Aal1, "nist-aal1"),
             (NistAal::Aal2, "nist-aal2"),
@@ -1071,7 +1069,7 @@ mod tests {
     }
 
     #[test]
-    fn all_caep_events_round_trip() -> Result<(), ErrorResponse> {
+    fn all_caep_events_round_trip() -> Result<(), Error> {
         let common = CaepOptionalClaims {
             event_timestamp: Some(1_700_000_000),
             initiating_entity: Some(InitiatingEntity::User),
@@ -1166,7 +1164,7 @@ mod tests {
     }
 
     #[test]
-    fn caep_required_claims_are_validated() -> Result<(), ErrorResponse> {
+    fn caep_required_claims_are_validated() -> Result<(), Error> {
         let event = SsfEvent::TokenClaimsChange(TokenClaimsChangeEvent {
             common: CaepOptionalClaims::default(),
             claims: HashMap::new(),

@@ -52,7 +52,7 @@ use actix_web::body::{BodyStream, BoxBody};
 use actix_web::http::header::HeaderValue;
 use async_compression::brotli;
 use async_compression::tokio::bufread::{BrotliEncoder, GzipEncoder};
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::path::Path;
@@ -93,7 +93,7 @@ impl ContentEncoding {
     }
 
     /// Compresses `input` with the quality of this encoding, [`Self::Identity`] being a copy.
-    pub async fn compress(&self, input: &[u8]) -> Result<Vec<u8>, ErrorResponse> {
+    pub async fn compress(&self, input: &[u8]) -> Result<Vec<u8>, Error> {
         match self {
             Self::Identity => Ok(input.to_vec()),
             Self::Br => compress_br(input).await,
@@ -104,7 +104,7 @@ impl ContentEncoding {
 
 /// Brotli compression with good quality for static content
 #[inline]
-pub async fn compress_br(input: &[u8]) -> Result<Vec<u8>, ErrorResponse> {
+pub async fn compress_br(input: &[u8]) -> Result<Vec<u8>, Error> {
     let level = async_compression::Level::Precise(5);
 
     let buf_reader = BufReader::new(Cursor::new(input));
@@ -132,7 +132,7 @@ pub fn compress_br_dyn(input: String) -> BoxBody {
 }
 
 #[inline]
-pub async fn compress_gzip(input: &[u8]) -> Result<Vec<u8>, ErrorResponse> {
+pub async fn compress_gzip(input: &[u8]) -> Result<Vec<u8>, Error> {
     let level = async_compression::Level::Precise(5);
 
     let buf_reader = BufReader::new(Cursor::new(input));
@@ -145,7 +145,7 @@ pub async fn compress_gzip(input: &[u8]) -> Result<Vec<u8>, ErrorResponse> {
 }
 
 /// Streams the file at `src` into a gzip file at `dest` without loading it into memory.
-pub async fn compress_file_gzip(src: &Path, dest: &Path) -> Result<(), ErrorResponse> {
+pub async fn compress_file_gzip(src: &Path, dest: &Path) -> Result<(), Error> {
     let mut src_file = tokio::fs::File::open(src).await?;
     let dest_file = tokio::fs::File::create(dest.with_added_extension("~")).await?;
 

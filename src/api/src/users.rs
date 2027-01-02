@@ -57,7 +57,7 @@ use rauthy_data::html::templates::{Error3Html, ErrorHtml, UserRevokeHtml};
 use rauthy_data::ipgeo;
 use rauthy_data::ipgeo::get_location;
 use rauthy_data::rauthy_config::{RauthyConfig, UserValueConfigValue, VarsUserValuesConfig};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_jwt::claims::{JwtCommonClaims, JwtTokenType};
 use rauthy_jwt::ssf::{
     CaepOptionalClaims, CredentialChangeEvent, CredentialChangeType, CredentialType, SsfClaims,
@@ -105,7 +105,7 @@ use validator::Validate;
 pub async fn get_users(
     principal: ReqPrincipal,
     Query(params): Query<PaginationParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     // Group admins see the full (minified) user list as well. The
     // per-user write scoping is enforced on the individual modify endpoints, never
     // here, so list visibility intentionally does not imply mutate permission.
@@ -167,10 +167,9 @@ pub async fn get_users(
 )]
 #[post("/users")]
 pub async fn post_users(
-    req: HttpRequest,
     principal: ReqPrincipal,
     Json(payload): Json<NewUserRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_group_admin(AccessGroup::Users, AccessRights::Create)?;
     payload.validate()?;
     // A group admin may create users too, but only without any role and into at least
@@ -186,7 +185,7 @@ pub async fn post_users(
         .tx_events
         .send_async(Event::new_user(
             user.email.clone(),
-            real_ip_from_req(&req)?.to_string(),
+            principal.real_ip()?.to_string(),
         ))
         .await
         .unwrap();
@@ -195,7 +194,7 @@ pub async fn post_users(
             .tx_events
             .send_async(Event::new_rauthy_admin(
                 user.email.clone(),
-                real_ip_from_req(&req)?.to_string(),
+                principal.real_ip()?.to_string(),
             ))
             .await
             .unwrap();
@@ -226,7 +225,7 @@ pub async fn post_users(
     ),
 )]
 #[get("/users/attr")]
-pub async fn get_cust_attr(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_cust_attr(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::UserAttributes, AccessRights::Read)?;
 
     UserAttrConfigEntity::find_all().await.map(|values| {
@@ -251,7 +250,7 @@ pub async fn get_cust_attr(principal: ReqPrincipal) -> Result<HttpResponse, Erro
 pub async fn post_cust_attr(
     principal: ReqPrincipal,
     Json(payload): Json<UserAttrConfigRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal
         .validate_api_key_or_admin_session(AccessGroup::UserAttributes, AccessRights::Create)?;
     payload.validate()?;
@@ -277,7 +276,7 @@ pub async fn put_cust_attr(
     path: web::Path<String>,
     principal: ReqPrincipal,
     Json(payload): Json<UserAttrConfigRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal
         .validate_api_key_or_admin_session(AccessGroup::UserAttributes, AccessRights::Update)?;
     payload.validate()?;
@@ -321,7 +320,7 @@ pub async fn put_cust_attr(
 pub async fn delete_cust_attr(
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal
         .validate_api_key_or_admin_session(AccessGroup::UserAttributes, AccessRights::Delete)?;
 
@@ -351,13 +350,11 @@ pub async fn delete_cust_attr(
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = UserPictureConfig),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[get("/users/picture_config")]
-pub async fn get_user_picture_config(
-    principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_user_picture_config(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     if let Err(err) = principal.validate_session_auth()
         && principal
             .validate_api_key(AccessGroup::Users, AccessRights::Read)
@@ -386,7 +383,7 @@ pub async fn get_user_picture_config(
     ),
 )]
 #[get("/users/register")]
-pub async fn get_users_register(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_users_register(req: HttpRequest) -> Result<HttpResponse, Error> {
     if !RauthyConfig::get().vars.user_registration.enable {
         return Ok(HttpResponse::NotFound().finish());
     }
@@ -407,15 +404,15 @@ pub async fn get_users_register(req: HttpRequest) -> Result<HttpResponse, ErrorR
     request_body = NewUserRegistrationRequest,
     responses(
         (status = 204, description = "NoContent"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/users/register")]
 pub async fn post_users_register(
     req: HttpRequest,
     Json(payload): Json<NewUserRegistrationRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     post_users_register_handle(req, payload).await
 }
 
@@ -424,12 +421,9 @@ pub async fn post_users_register(
 pub async fn post_users_register_handle(
     req: HttpRequest,
     mut payload: NewUserRegistrationRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if !RauthyConfig::get().vars.user_registration.enable {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Open User Registration is disabled",
-        ));
+        return Err(Error::forbidden("Open User Registration is disabled"));
     }
 
     payload.validate()?;
@@ -453,8 +447,7 @@ pub async fn post_users_register_handle(
         match payload.password.take() {
             Some(pwd) => Some(pwd),
             None => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                return Err(Error::bad_request(
                     "The user registration requires a password",
                 ));
             }
@@ -518,7 +511,7 @@ pub async fn post_users_register_handle(
 
     if let Some(tos) = ToS::find_latest().await? {
         let ip = real_ip_from_req(&req)?;
-        let loc = get_location(&req, ip)?;
+        let loc = get_location(&req, ip).await?;
         ToSUserAccept::create(user.id.clone(), tos.ts, ip, loc).await?;
     }
 
@@ -574,17 +567,14 @@ pub(crate) fn redirect_uri_matches_client(redirect_uri: &str, client_uri: &str) 
 
 /// Validates a registration or password-reset redirect URI against configured clients.
 #[inline]
-pub(super) async fn validate_reg_redirect_uri(redirect_uri: &str) -> Result<(), ErrorResponse> {
+pub(super) async fn validate_reg_redirect_uri(redirect_uri: &str) -> Result<(), Error> {
     for uri in Client::find_all_client_uris().await? {
         if redirect_uri_matches_client(redirect_uri, &uri) {
             return Ok(());
         }
     }
 
-    Err(ErrorResponse::new(
-        ErrorResponseType::BadRequest,
-        "given `redirect_uri` not allowed",
-    ))
+    Err(Error::bad_request("given `redirect_uri` not allowed"))
 }
 
 /// Returns a single user by its *id*
@@ -594,14 +584,14 @@ pub(super) async fn validate_reg_redirect_uri(redirect_uri: &str) -> Result<(), 
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = UserResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[get("/users/{id}")]
 pub async fn get_user_by_id(
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let id = path.into_inner();
 
     // principal must be an admin, a group admin, or the user itself
@@ -635,14 +625,14 @@ pub async fn get_user_by_id(
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = UserAttrValuesResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[get("/users/{id}/attr")]
 pub async fn get_user_attr(
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::UserAttributes, AccessRights::Read)?;
 
     let values = UserAttrValueEntity::find_for_user(&path.into_inner())
@@ -661,21 +651,18 @@ pub async fn get_user_attr(
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = UserAttrValuesResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[get("/users/{id}/attr/editable")]
 pub async fn get_user_attr_editable(
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
     let user_id = path.into_inner();
     if user_id != principal.user_id()? {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "mismatch between path and Principal `id`",
-        ));
+        return Err(Error::forbidden("mismatch between path and Principal `id`"));
     }
 
     let configs = UserAttrConfigEntity::find_all_user_editable().await?;
@@ -716,7 +703,7 @@ pub async fn get_user_attr_editable(
     request_body = UserAttrValuesUpdateRequest,
     responses(
         (status = 204, description = "NoContent"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[put("/users/{id}/attr")]
@@ -724,7 +711,7 @@ pub async fn put_user_attr(
     path: web::Path<String>,
     principal: ReqPrincipal,
     Json(mut payload): Json<UserAttrValuesUpdateRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let user_id = path.into_inner();
     if principal
         .validate_api_key_or_admin_session(AccessGroup::UserAttributes, AccessRights::Update)
@@ -732,10 +719,7 @@ pub async fn put_user_attr(
     {
         principal.validate_session_auth()?;
         if user_id != principal.user_id()? {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "mismatch between path and Principal `id`",
-            ));
+            return Err(Error::forbidden("mismatch between path and Principal `id`"));
         }
 
         // For all non-admins, we want to make sure the payload
@@ -819,26 +803,22 @@ pub async fn put_user_attr(
     request_body = MfaModTokenRequest,
     responses(
         (status = 200, description = "Ok", body = MfaModTokenResponse),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[post("/users/{id}/mfa_token")]
 pub async fn post_user_mfa_token(
     path: web::Path<String>,
     principal: ReqPrincipal,
-    req: HttpRequest,
     Json(payload): Json<MfaModTokenRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
     payload.validate()?;
 
     let user_id = principal.user_id()?;
     if path.into_inner() != user_id {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "mismatch between path and Principal `id`",
-        ));
+        return Err(Error::forbidden("mismatch between path and Principal `id`"));
     }
 
     let user = User::find(user_id.to_string()).await?;
@@ -847,40 +827,27 @@ pub async fn post_user_mfa_token(
         if user.has_webauthn_enabled()
             || (RauthyConfig::get().vars.otp.enable && user.has_otp_enabled().await)
         {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "must provide `mfa_code` instead of `password`",
             ));
         }
         if user.validate_password(password).await.is_err() {
             // we don't want to return 401 on purpose to not trigger a redirect to login
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid password",
-            ));
+            return Err(Error::bad_request("Invalid password"));
         }
     } else if let Some(code) = payload.mfa_code {
         if user.has_webauthn_enabled() {
             let svc_req = WebauthnServiceReq::find_remove(code).await?;
             if svc_req.user_id != user.id {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "mismatch in UserID",
-                ));
+                return Err(Error::bad_request("mismatch in UserID"));
             }
         } else if RauthyConfig::get().vars.otp.enable && user.has_otp_enabled().await {
             let svc_req = OtpServiceReq::find_remove(code).await?;
             if svc_req.user_id != user.id {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "mismatch in UserID",
-                ));
+                return Err(Error::bad_request("mismatch in UserID"));
             }
         } else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "must provide `password`",
-            ));
+            return Err(Error::bad_request("must provide `password`"));
         }
     } else if user.account_type() == AccountType::Federated {
         // This is a special case. If the account is federated only, it means that the user has
@@ -896,13 +863,10 @@ pub async fn post_user_mfa_token(
             "MFA Mod Token request from federated-only user - granting token without further authentication"
         );
     } else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "empty payload",
-        ));
+        return Err(Error::bad_request("empty payload"));
     }
 
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
     let token = MfaModToken::new(user_id.to_string(), ip).await?;
 
     Ok(HttpResponse::Ok().json(MfaModTokenResponse::from(token)))
@@ -917,8 +881,8 @@ pub async fn post_user_mfa_token(
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = String),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
     ),
 )]
 #[put("/users/{user_id}/picture")]
@@ -927,12 +891,9 @@ pub async fn put_user_picture(
     req: HttpRequest,
     principal: ReqPrincipal,
     payload: actix_multipart::Multipart,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if *PICTURE_STORAGE_TYPE == PictureStorage::Disabled {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "user picture upload is disabled",
-        ));
+        return Err(Error::bad_request("user picture upload is disabled"));
     }
 
     let user_id = path.into_inner();
@@ -992,9 +953,9 @@ pub async fn put_user_picture(
     tag = "users",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/users/{user_id}/picture/{picture_id}")]
@@ -1002,7 +963,7 @@ pub async fn get_user_picture(
     path: web::Path<(String, String)>,
     req: HttpRequest,
     principal: Option<ReqPrincipal>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let (user_id, picture_id) = path.into_inner();
 
     let cors_header = if !RauthyConfig::get().vars.user_pictures.public {
@@ -1014,10 +975,7 @@ pub async fn get_user_picture(
     {
         let user = User::find(user_id).await?;
         if user.picture_id.as_deref() != Some(picture_id.as_str()) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "invalid picture_id for user",
-            ));
+            return Err(Error::bad_request("invalid picture_id for user"));
         }
     }
 
@@ -1029,7 +987,7 @@ async fn validate_user_picture_access(
     req: &HttpRequest,
     principal: Option<ReqPrincipal>,
     user_id: &str,
-) -> Result<Option<(HeaderName, HeaderValue)>, ErrorResponse> {
+) -> Result<Option<(HeaderName, HeaderValue)>, Error> {
     if let Some(principal) = principal {
         if principal.validate_user_or_admin(user_id).is_ok() {
             return Ok(None);
@@ -1071,8 +1029,7 @@ async fn validate_user_picture_access(
         }
     }
 
-    Err(ErrorResponse::new(
-        ErrorResponseType::Unauthorized,
+    Err(Error::unauthorized(
         "you don't have access to this user picture",
     ))
 }
@@ -1084,16 +1041,16 @@ async fn validate_user_picture_access(
     tag = "users",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[delete("/users/{user_id}/picture/{picture_id}")]
 pub async fn delete_user_picture(
     path: web::Path<(String, String)>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let (user_id, picture_id) = path.into_inner();
 
     if let Err(err) = principal.validate_user_or_admin(&user_id)
@@ -1149,7 +1106,7 @@ fn validate_device_access(
     principal: &Principal,
     user_id: &str,
     rights: AccessRights,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     match principal.validate_api_key(AccessGroup::Users, rights) {
         Err(err) if err.error == ErrorResponseType::Unauthorized => {}
         res => return res,
@@ -1169,15 +1126,15 @@ fn validate_device_access(
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = [DeviceResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/users/{id}/devices")]
 pub async fn get_user_devices(
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let user_id = path.into_inner();
     validate_device_access(&principal, &user_id, AccessRights::Read)?;
 
@@ -1202,8 +1159,8 @@ pub async fn get_user_devices(
     request_body = DeviceRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/users/{id}/devices")]
@@ -1211,7 +1168,7 @@ pub async fn put_user_device_name(
     path: web::Path<String>,
     principal: ReqPrincipal,
     Json(payload): Json<DeviceRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let user_id = path.into_inner();
     validate_device_access(&principal, &user_id, AccessRights::Update)?;
     payload.validate()?;
@@ -1237,8 +1194,8 @@ pub async fn put_user_device_name(
     request_body = DeviceRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/users/{id}/devices")]
@@ -1246,15 +1203,14 @@ pub async fn delete_user_device(
     path: web::Path<String>,
     principal: ReqPrincipal,
     Json(payload): Json<DeviceRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let user_id = path.into_inner();
     validate_device_access(&principal, &user_id, AccessRights::Delete)?;
     payload.validate()?;
 
     let device = DeviceEntity::find(&payload.device_id).await?;
     if device.user_id.as_deref() != Some(user_id.as_str()) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
+        return Err(Error::forbidden(
             "You don't have access to this device".to_string(),
         ));
     }
@@ -1288,10 +1244,10 @@ pub async fn delete_user_device(
     params(UserConsentsParams),
     responses(
         (status = 200, description = "Ok", body = [UserConsentResponse]),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/users/{id}/consents")]
@@ -1299,7 +1255,7 @@ pub async fn get_user_consents(
     path: web::Path<String>,
     principal: ReqPrincipal,
     Query(params): Query<UserConsentsParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let user_id = path.into_inner();
     validate_consent_access(&principal, &user_id, AccessRights::Read).await?;
     params.validate()?;
@@ -1345,10 +1301,10 @@ pub async fn get_user_consents(
     params(UserConsentDeleteParams),
     responses(
         (status = 200, description = "Ok", body = UserConsentDeleteResponse),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[delete("/users/{id}/consents")]
@@ -1356,8 +1312,7 @@ pub async fn delete_user_consent(
     path: web::Path<String>,
     principal: ReqPrincipal,
     Query(params): Query<UserConsentDeleteParams>,
-    req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let user_id = path.into_inner();
     validate_consent_access(&principal, &user_id, AccessRights::Delete).await?;
     params.validate()?;
@@ -1373,7 +1328,7 @@ pub async fn delete_user_consent(
     let ConsentRevoked {
         consent_deleted,
         refresh_tokens_deleted,
-    } = delete_consent(&user, target, revoked_by, real_ip_from_req(&req)?).await?;
+    } = delete_consent(&user, target, revoked_by, principal.real_ip()?).await?;
 
     if params.client_id == "rauthy" {
         Session::invalidate_for_user(&user.id).await?;
@@ -1413,17 +1368,16 @@ pub async fn delete_user_consent(
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = UserConsentsDeleteResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[delete("/users/{id}/consents/all")]
 pub async fn delete_user_consents_all(
     path: web::Path<String>,
     principal: ReqPrincipal,
-    req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let user_id = path.into_inner();
     validate_consent_access(&principal, &user_id, AccessRights::Delete).await?;
 
@@ -1431,7 +1385,7 @@ pub async fn delete_user_consents_all(
     let admin_email = find_consent_revoker_email(&principal, &user).await?;
     let revoked_by = consent_revoked_by(&principal, admin_email.as_deref());
 
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
     let mut resp = UserConsentsDeleteResponse {
         consents_deleted: 0,
         refresh_tokens_deleted: 0,
@@ -1466,7 +1420,7 @@ pub async fn delete_user_consents_all(
 async fn find_consent_revoker_email(
     principal: &Principal,
     user: &User,
-) -> Result<Option<String>, ErrorResponse> {
+) -> Result<Option<String>, Error> {
     match (&principal.api_key, principal.user_id()) {
         (None, Ok(id)) if id != user.id => Ok(Some(User::find(id.to_string()).await?.email)),
         _ => Ok(None),
@@ -1490,7 +1444,7 @@ async fn delete_consent(
     target: ConsentTarget<'_>,
     revoked_by: ConsentRevokedBy<'_>,
     ip: IpAddr,
-) -> Result<ConsentRevoked, ErrorResponse> {
+) -> Result<ConsentRevoked, Error> {
     let revoked = UserConsent::revoke(&user.id, target.client_id, target.resource).await?;
 
     // the revoke is committed at this point, a failing event must not turn it into an error
@@ -1511,7 +1465,7 @@ async fn validate_consent_access(
     principal: &Principal,
     user_id: &str,
     rights: AccessRights,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     match principal.validate_api_key(AccessGroup::Users, rights) {
         Err(err) if err.error == ErrorResponseType::Unauthorized => {}
         res => return res,
@@ -1539,10 +1493,7 @@ enum ConsentSessionRole {
     GroupAdmin,
 }
 
-fn consent_session_role(
-    principal: &Principal,
-    user_id: &str,
-) -> Result<ConsentSessionRole, ErrorResponse> {
+fn consent_session_role(principal: &Principal, user_id: &str) -> Result<ConsentSessionRole, Error> {
     principal.validate_session_auth()?;
     if principal.is_user(user_id).is_ok() {
         Ok(ConsentSessionRole::Owner)
@@ -1551,10 +1502,7 @@ fn consent_session_role(
     } else if principal.is_group_admin() {
         Ok(ConsentSessionRole::GroupAdmin)
     } else {
-        Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Access is forbidden with this user",
-        ))
+        Err(Error::forbidden("Access is forbidden with this user"))
     }
 }
 
@@ -1568,7 +1516,7 @@ fn consent_session_role(
     tag = "users",
     responses(
         (status = 200, description = "Ok"),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/users/{id}/email_confirm/{confirm_id}")]
@@ -1636,8 +1584,8 @@ pub async fn get_user_email_confirm(
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = PasswordResetResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/users/{id}/reset/{reset_id}")]
@@ -1719,8 +1667,8 @@ pub async fn get_user_password_reset(
     request_body = PasswordResetRequest,
     responses(
         (status = 202, description = "Accepted"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/users/{id}/reset")]
@@ -1728,7 +1676,7 @@ pub async fn put_user_password_reset(
     path: web::Path<String>,
     req: HttpRequest,
     Json(payload): Json<PasswordResetRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     password_reset::handle_put_user_password_reset(req, path.into_inner(), payload)
@@ -1757,8 +1705,8 @@ pub async fn put_user_password_reset(
     tag = "users",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/users/{id}/revoke/{code}")]
@@ -1789,17 +1737,10 @@ pub async fn get_user_revoke(
 }
 
 #[inline]
-async fn user_revoke_handle(
-    user_id: String,
-    code: String,
-    bad_ip: IpAddr,
-) -> Result<(), ErrorResponse> {
+async fn user_revoke_handle(user_id: String, code: String, bad_ip: IpAddr) -> Result<(), Error> {
     let revoke = UserRevoke::find(user_id).await?;
     if revoke.code != code {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "invalid revoke code",
-        ));
+        return Err(Error::bad_request("invalid revoke code"));
     }
 
     Session::invalidate_for_user(&revoke.user_id).await?;
@@ -1819,7 +1760,9 @@ async fn user_revoke_handle(
     UserRevoke::delete(user.id).await?;
 
     {
-        let location = ipgeo::get_location_from_db(bad_ip)?;
+        let location = ipgeo::get_location_from_db(bad_ip)
+            .await?
+            .map(|d| d.to_string());
         Event::user_login_revoke(&user.email, bad_ip, location.as_deref())
     }
     .send()
@@ -1839,21 +1782,18 @@ async fn user_revoke_handle(
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = [OtpGetResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/users/{id}/otp")]
 pub async fn get_user_otps(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if !&RauthyConfig::get().vars.otp.enable {
         warn!("Request to get OTPs but `otp.enable` is set to `false`");
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "feature disabled",
-        ));
+        return Err(Error::forbidden("feature disabled"));
     }
 
     if principal
@@ -1889,26 +1829,22 @@ pub async fn get_user_otps(
     tag = "users",
     request_body = OtpCreateRequest,
     responses(
-        (status = 201, description = "Created", body = OtpGetResponse),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 406, description = "NotAcceptable", body = ErrorResponse),
+        (status = 201, description = "Created", body = OtpCreateResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 406, description = "NotAcceptable", body = Error),
     )
 )]
 #[post("/users/{id}/otp")]
 pub async fn post_user_otp(
     id: web::Path<String>,
     principal: ReqPrincipal,
-    req: HttpRequest,
     Json(payload): Json<OtpCreateRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if !&RauthyConfig::get().vars.otp.enable {
         warn!("Request to create an OTP but `otp.enable` is set to `false`");
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "feature disabled",
-        ));
+        return Err(Error::forbidden("feature disabled"));
     }
     payload.validate()?;
 
@@ -1916,18 +1852,41 @@ pub async fn post_user_otp(
     principal.validate_user_session(&user_id)?;
 
     let token = MfaModToken::find(&payload.mfa_mod_token_id).await?;
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
     token.validate(principal.user_id()?, ip)?;
 
+    let vars = &RauthyConfig::get().vars.otp;
+    let is_kind_enabled = match payload.otp_kind {
+        OtpKind::Email => vars.email.enable,
+        OtpKind::Time => vars.time.enable,
+        OtpKind::Phone => false,
+    };
+    if !is_kind_enabled {
+        return Err(Error::forbidden(format!(
+            "OTPs of kind '{}' are disabled",
+            payload.otp_kind
+        )));
+    }
+
+    if payload.otp_kind == OtpKind::Time {
+        // The secret is only returned once, so an older registration can never be finished.
+        OneTimePassword::delete_inactive_totp(&user_id).await?;
+
+        let user = User::find(user_id).await?;
+        let otp = OneTimePassword::create(user.id, payload.otp_name, OtpKind::Time).await?;
+        let totp = otp.totp_setup(&user.email)?;
+        return Ok(HttpResponse::Created().json(OtpCreateResponse {
+            otp: otp.into(),
+            totp: Some(totp),
+        }));
+    }
+
     // Prevents users from having multiple OTPs of the same kind, except for time-base OTPs.
-    let mut otp = if payload.otp_kind.ne(&OtpKind::Time)
-        && let Ok(mut otp) = OneTimePassword::find_kind_for_user(&payload.otp_kind, &user_id).await
+    let mut otp = if let Ok(mut otp) =
+        OneTimePassword::find_kind_for_user(&payload.otp_kind, &user_id).await
     {
         if otp.is_active {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::NotAccepted,
-                "otp already exist",
-            ));
+            return Err(Error::not_accepted("otp already exist"));
         }
         // reuse the existing inactive row, but keep the name requested in this call
         otp.name = payload.otp_name;
@@ -1942,8 +1901,10 @@ pub async fn post_user_otp(
             "Could not emit SSF credential-change for OTP creation"
         );
     }
-    let resp: OtpGetResponse = otp.into();
-    Ok(HttpResponse::Created().json(resp))
+    Ok(HttpResponse::Created().json(OtpCreateResponse {
+        otp: otp.into(),
+        totp: None,
+    }))
 }
 
 /// Activate an OTP
@@ -1957,25 +1918,21 @@ pub async fn post_user_otp(
     request_body = OtpActivateRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     )
 )]
 #[put("/users/{id}/otp")]
 pub async fn put_user_otp(
     id: web::Path<String>,
     principal: ReqPrincipal,
-    req: HttpRequest,
     Json(payload): Json<OtpActivateRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if !&RauthyConfig::get().vars.otp.enable {
         warn!("Request to activate an OTP but `otp.enable` is set to `false`");
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "feature disabled",
-        ));
+        return Err(Error::forbidden("feature disabled"));
     }
     payload.validate()?;
 
@@ -1988,11 +1945,11 @@ pub async fn put_user_otp(
     };
 
     let token = MfaModToken::find(&payload.mfa_mod_token_id).await?;
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
     token.validate(principal.user_id()?, ip)?;
 
     let mut otp = OneTimePassword::find_by_id_for_user(&payload.otp_id, &user_id).await?;
-    otp.validate(&payload.otp_code)?;
+    otp.validate(&payload.otp_code).await?;
     otp.activate().await?;
     if let Err(err) = SsfActor::otp_credential_change(&otp, CredentialChangeType::Update).await {
         error!(
@@ -2033,24 +1990,20 @@ pub async fn put_user_otp(
     request_body = OtpDeleteRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     )
 )]
 #[delete("/users/{id}/otp")]
 pub async fn delete_user_otp(
     id: web::Path<String>,
     principal: ReqPrincipal,
-    req: HttpRequest,
     Json(payload): Json<OtpDeleteRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if !&RauthyConfig::get().vars.otp.enable {
         warn!("Request to delete an OTP but `otp.enable` is set to `false`");
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
-            "Feature disabled",
-        ));
+        return Err(Error::forbidden("Feature disabled"));
     }
     payload.validate()?;
 
@@ -2081,13 +2034,10 @@ pub async fn delete_user_otp(
 
         if principal.is_user(&user_id).is_ok() {
             let Some(token_id) = payload.mfa_mod_token_id else {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "missing `mfa_mod_token_id`",
-                ));
+                return Err(Error::bad_request("missing `mfa_mod_token_id`"));
             };
             let token = MfaModToken::find(&token_id).await?;
-            let ip = real_ip_from_req(&req)?;
+            let ip = principal.real_ip()?;
             token.validate(principal.user_id()?, ip)?;
             warn!(
                 "Otp delete request from user {} for otp {}",
@@ -2146,15 +2096,15 @@ pub async fn delete_user_otp(
     request_body = OtpAuthStartRequest,
     responses(
         (status = 200, description = "Ok", body = OtpAuthStartResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/users/otp_start")]
 pub async fn post_otp_auth_start_login(
     principal: ReqPrincipal,
     Json(payload): Json<OtpAuthStartRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
     let id = match payload.purpose {
         MfaPurpose::Login(_) => {
@@ -2167,8 +2117,7 @@ pub async fn post_otp_auth_start_login(
             None
         }
         MfaPurpose::PasswordReset => {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Password requests must use the user-specific otp start endpoint",
             ));
         }
@@ -2194,14 +2143,14 @@ pub async fn post_otp_auth_start_login(
     request_body = OtpAuthResendRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     )
 )]
 #[post("/users/otp_resend")]
 pub async fn post_otp_auth_resend(
     Json(payload): Json<OtpAuthResendRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     // We do not need to validate the principal here.
@@ -2223,8 +2172,8 @@ pub async fn post_otp_auth_resend(
     request_body = OtpAuthFinishRequest,
     responses(
         (status = 200, description = "Ok", body = OtpAdditionalData),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/users/otp_finish")]
@@ -2233,7 +2182,7 @@ pub async fn post_otp_auth_finish_login(
     browser_id: BrowserId,
     principal: ReqPrincipal,
     Json(payload): Json<OtpAuthFinishRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     // We do not need to further validate the principal here.
@@ -2272,15 +2221,15 @@ pub async fn post_otp_auth_finish_login(
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = [PasskeyResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/users/{id}/webauthn")]
 pub async fn get_user_webauthn_passkeys(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let id = id.into_inner();
 
     if principal
@@ -2315,8 +2264,8 @@ pub async fn get_user_webauthn_passkeys(
     request_body = WebauthnAuthStartRequest,
     responses(
         (status = 200, description = "Ok", body = WebauthnAuthStartResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/users/{id}/webauthn/auth/start")]
@@ -2327,15 +2276,14 @@ pub async fn post_webauthn_auth_start(
     principal: ReqPrincipal,
     req: HttpRequest,
     Json(payload): Json<WebauthnAuthStartRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     let id = match payload.purpose {
         MfaPurpose::Login(_) => {
             // A Login should never be done via this endpoint to never possibly leak a `user_id`.
             // Logins must use the user id agnostic endpoint.
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Invalid endpoint for Webauthn auth ceremony",
             ));
         }
@@ -2346,16 +2294,14 @@ pub async fn post_webauthn_auth_start(
             // account with linked Passkeys.
             match ApiCookie::from_req(&req, PWD_RESET_COOKIE) {
                 None => {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
+                    return Err(Error::bad_request(
                         "You are not allowed to do this operation without an active binding cookie"
                             .to_string(),
                     ));
                 }
                 Some(c) => {
                     if c.len() != 48 {
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::BadRequest,
+                        return Err(Error::bad_request(
                             "Malformed magic link binding cookie".to_string(),
                         ));
                     }
@@ -2392,8 +2338,8 @@ pub async fn post_webauthn_auth_start(
     request_body = WebauthnAuthFinishRequest,
     responses(
         (status = 200, description = "Ok", body = WebauthnAdditionalData),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/users/{id}/webauthn/auth/finish")]
@@ -2403,7 +2349,7 @@ pub async fn post_webauthn_auth_finish(
     browser_id: BrowserId,
     principal: ReqPrincipal,
     Json(payload): Json<WebauthnAuthFinishRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     // We do not need to further validate the principal here.
@@ -2426,15 +2372,15 @@ pub async fn post_webauthn_auth_finish(
     request_body = WebauthnAuthStartRequest,
     responses(
         (status = 200, description = "Ok", body = WebauthnAuthStartResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/users/webauthn_start")]
 pub async fn post_webauthn_auth_start_login(
     principal: ReqPrincipal,
     Json(payload): Json<WebauthnAuthStartRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     let (id, is_discover) = match payload.purpose {
@@ -2454,8 +2400,7 @@ pub async fn post_webauthn_auth_start_login(
         }
 
         MfaPurpose::PasswordReset => {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "Password requests must use the user-specific webauthn start endpoint",
             ));
         }
@@ -2474,10 +2419,7 @@ pub async fn post_webauthn_auth_start_login(
     }
     .map_err(|err| {
         error!("Webauthn Auth Start error: {err:?}");
-        ErrorResponse::new(
-            ErrorResponseType::Unauthorized,
-            "Error during Webauthn auth start ceremony",
-        )
+        Error::unauthorized("Error during Webauthn auth start ceremony")
     })
     .map(|res| HttpResponse::Ok().json(res))
 }
@@ -2493,8 +2435,8 @@ pub async fn post_webauthn_auth_start_login(
     request_body = WebauthnAuthFinishRequest,
     responses(
         (status = 200, description = "Ok", body = WebauthnAdditionalData),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/users/webauthn_finish")]
@@ -2503,7 +2445,7 @@ pub async fn post_webauthn_auth_finish_login(
     browser_id: BrowserId,
     principal: ReqPrincipal,
     Json(payload): Json<WebauthnAuthFinishRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     // We do not need to further validate the principal here.
@@ -2524,10 +2466,7 @@ pub async fn post_webauthn_auth_finish_login(
             if err.error == ErrorResponseType::NotAccepted {
                 err
             } else {
-                ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
-                    "Error during Webauthn auth finish ceremony",
-                )
+                Error::unauthorized("Error during Webauthn auth finish ceremony")
             }
         })?;
     if let WebauthnAdditionalData::Login(login) = &res {
@@ -2564,21 +2503,20 @@ pub async fn post_webauthn_auth_finish_login(
     request_body = WebauthnDeleteRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/users/{id}/webauthn/delete/{name}")]
 pub async fn delete_webauthn(
     path: web::Path<(String, String)>,
     principal: ReqPrincipal,
-    req: HttpRequest,
     Json(payload): Json<WebauthnDeleteRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     let (id, name) = path.into_inner();
-    let ip = real_ip_from_req(&req)?;
+    let ip = principal.real_ip()?;
 
     // If this deletion is triggered via the Account Dashboard, no matter if it's an admin or not,
     // the payload will always carry an MFA Mod Token. In this case, *this* user must match the
@@ -2690,8 +2628,8 @@ pub async fn delete_webauthn(
     request_body = WebauthnRegStartRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/users/{id}/webauthn/register/start")]
@@ -2700,7 +2638,7 @@ pub async fn post_webauthn_reg_start(
     principal: ReqPrincipal,
     req: HttpRequest,
     Json(payload): Json<WebauthnRegStartRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     // If we have a magic link ID in the payload, we do not validate the active session / principal.
@@ -2713,13 +2651,10 @@ pub async fn post_webauthn_reg_start(
         principal.validate_session_csrf_exception(&req)?;
 
         if payload.mfa_mod_token_id.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "missing `mfa_mod_token_id`",
-            ));
+            return Err(Error::bad_request("missing `mfa_mod_token_id`"));
         }
         let mod_token = MfaModToken::find(payload.mfa_mod_token_id.as_ref().unwrap()).await?;
-        let ip = real_ip_from_req(&req)?;
+        let ip = principal.real_ip()?;
         mod_token.validate(principal.user_id()?, ip)?;
 
         // validate that Principal matches the user
@@ -2744,8 +2679,8 @@ pub async fn post_webauthn_reg_start(
     request_body = WebauthnRegFinishRequest,
     responses(
         (status = 201, description = "Created"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/users/{id}/webauthn/register/finish")]
@@ -2754,7 +2689,7 @@ pub async fn post_webauthn_reg_finish(
     principal: ReqPrincipal,
     req: HttpRequest,
     Json(payload): Json<WebauthnRegFinishRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     // If we have a magic link ID in the payload, we do not validate the active session / principal.
@@ -2834,12 +2769,12 @@ pub async fn post_webauthn_reg_finish(
     tag = "webid",
     responses(
         (status = 200, description = "Ok", body = WebIdResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 404, description = "NotFound", body = Error),
         (status = 405, description = "MethodNotAllowed"),
     ),
 )]
 #[get("/{id}/profile")]
-pub async fn get_user_webid(id: web::Path<String>) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_user_webid(id: web::Path<String>) -> Result<HttpResponse, Error> {
     // check if webid's are enabled globally
     if !RauthyConfig::get().vars.ephemeral_clients.enable_web_id {
         return Ok(HttpResponse::MethodNotAllowed().finish());
@@ -2873,8 +2808,8 @@ pub async fn get_user_webid(id: web::Path<String>) -> Result<HttpResponse, Error
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = WebId),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 404, description = "NotFound", body = Error),
         (status = 405, description = "MethodNotAllowed"),
     ),
 )]
@@ -2882,7 +2817,7 @@ pub async fn get_user_webid(id: web::Path<String>) -> Result<HttpResponse, Error
 pub async fn get_user_webid_data(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     // check if webid's are enabled globally
     if !RauthyConfig::get().vars.ephemeral_clients.enable_web_id {
         return Ok(HttpResponse::MethodNotAllowed().finish());
@@ -2912,7 +2847,7 @@ pub async fn get_user_webid_data(
     request_body = WebIdRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
         (status = 405, description = "MethodNotAllowed"),
     ),
 )]
@@ -2921,7 +2856,7 @@ pub async fn put_user_webid_data(
     id: web::Path<String>,
     principal: ReqPrincipal,
     Json(payload): Json<WebIdRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let vars = &RauthyConfig::get().vars;
     if !vars.ephemeral_clients.enable_web_id {
         return Ok(HttpResponse::MethodNotAllowed().finish());
@@ -2939,12 +2874,7 @@ pub async fn put_user_webid_data(
         payload.expose_email,
         vars.server.pub_url.as_str(),
     )
-    .map_err(|e| {
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            format!("Invalid custom data. {e}"),
-        )
-    })?;
+    .map_err(|e| Error::bad_request(format!("Invalid custom data. {e}")))?;
 
     WebId::upsert(web_id).await?;
 
@@ -2963,14 +2893,14 @@ pub async fn put_user_webid_data(
     request_body = RequestResetRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
     ),
 )]
 #[post("/users/request_reset")]
 pub async fn post_user_password_request_reset(
     req: HttpRequest,
     Json(payload): Json<RequestResetRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     info!(
@@ -3019,15 +2949,15 @@ pub async fn post_user_password_request_reset(
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = UserResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/users/email/{email}")]
 pub async fn get_user_by_email(
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_group_admin(AccessGroup::Users, AccessRights::Read)?;
 
     let user = User::find_by_email(path.into_inner()).await?;
@@ -3052,17 +2982,16 @@ pub async fn get_user_by_email(
     request_body = UpdateUserRequest,
     responses(
         (status = 200, description = "Ok", body = UserResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/users/{id}")]
 pub async fn put_user_by_id(
     id: web::Path<String>,
-    req: HttpRequest,
     principal: ReqPrincipal,
     Json(payload): Json<UpdateUserRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     UserValuesValidator {
@@ -3093,7 +3022,7 @@ pub async fn put_user_by_id(
     )?;
 
     let preferred_username = UserValues::find_preferred_username(&id).await?;
-    handle_put_user_by_id(id, req, principal, payload, preferred_username).await
+    handle_put_user_by_id(id, principal, payload, preferred_username).await
 }
 
 /// Modifies a user via a patch operation
@@ -3107,17 +3036,16 @@ pub async fn put_user_by_id(
     request_body = PatchOp,
     responses(
         (status = 200, description = "Ok", body = UserResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[patch("/users/{id}")]
 pub async fn patch_user(
     id: web::Path<String>,
-    req: HttpRequest,
     principal: ReqPrincipal,
     Json(payload): Json<PatchOp>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_group_admin(AccessGroup::Users, AccessRights::Update)?;
 
     let user_id = id.into_inner();
@@ -3166,21 +3094,19 @@ pub async fn patch_user(
         )?;
     }
 
-    handle_put_user_by_id(user_id, req, principal, upd_req, has_preferred_username).await
+    handle_put_user_by_id(user_id, principal, upd_req, has_preferred_username).await
 }
 
 #[inline]
 async fn handle_put_user_by_id(
     user_id: String,
-    req: HttpRequest,
     principal: ReqPrincipal,
     payload: UpdateUserRequest,
     preferred_username: Option<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let actor_id = principal.user_id();
     if actor_id.is_err() && principal.api_key.is_none() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Forbidden,
+        return Err(Error::forbidden(
             "No authenticated user or API key for user update",
         ));
     }
@@ -3250,7 +3176,7 @@ async fn handle_put_user_by_id(
             .tx_events
             .send_async(Event::new_rauthy_admin(
                 user.email.clone(),
-                real_ip_from_req(&req)?.to_string(),
+                principal.real_ip()?.to_string(),
             ))
             .await
             .unwrap();
@@ -3282,9 +3208,9 @@ async fn handle_put_user_by_id(
     responses(
         (status = 200, description = "Ok", body = UserResponse),
         (status = 202, description = "E-Mail change accepted", body = UserResponse),
-        (status = 400, description = "E-Mail change denied", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "E-Mail change denied", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/users/{id}/self")]
@@ -3292,7 +3218,7 @@ pub async fn put_user_self(
     id: web::Path<String>,
     principal: ReqPrincipal,
     Json(payload): Json<UpdateUserSelfRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
     payload.validate()?;
 
@@ -3385,23 +3311,20 @@ pub async fn put_user_self(
     tag = "users",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 406, description = "NotAccepted", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 406, description = "NotAccepted", body = Error),
     ),
 )]
 #[get("/users/{id}/self/delete")]
 pub async fn get_user_self_delete_config(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
 
     if !RauthyConfig::get().vars.user_delete.enable_self_delete {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::NotAccepted,
-            "User self-delete is disabled",
-        ));
+        return Err(Error::not_accepted("User self-delete is disabled"));
     }
 
     // make sure the logged-in user can only delete itself
@@ -3410,8 +3333,7 @@ pub async fn get_user_self_delete_config(
 
     let user = User::find(id).await?;
     if user.roles_iter().any(|r| r == RAUTHY_ADMIN_ROLE) {
-        Err(ErrorResponse::new(
-            ErrorResponseType::NotAccepted,
+        Err(Error::not_accepted(
             "A `rauthy_admin` cannot be self-deleted",
         ))
     } else {
@@ -3431,23 +3353,20 @@ pub async fn get_user_self_delete_config(
     tag = "users",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 406, description = "NotAccepted", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 406, description = "NotAccepted", body = Error),
     ),
 )]
 #[delete("/users/{id}/self/delete")]
 pub async fn delete_user_self(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
 
     if !RauthyConfig::get().vars.user_delete.enable_self_delete {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::NotAccepted,
-            "User self-delete is disabled",
-        ));
+        return Err(Error::not_accepted("User self-delete is disabled"));
     }
 
     // make sure the logged-in user can only delete itself
@@ -3456,8 +3375,7 @@ pub async fn delete_user_self(
 
     let user = User::find(id).await?;
     if user.roles_iter().any(|r| r == RAUTHY_ADMIN_ROLE) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::NotAccepted,
+        return Err(Error::not_accepted(
             "A `rauthy_admin` cannot be self-deleted",
         ));
     }
@@ -3465,7 +3383,7 @@ pub async fn delete_user_self(
     handle_user_delete(user).await
 }
 
-async fn handle_user_delete(user: User) -> Result<HttpResponse, ErrorResponse> {
+async fn handle_user_delete(user: User) -> Result<HttpResponse, Error> {
     logout::execute_backchannel_logout(None, Some(user.id.clone())).await?;
 
     // sessions and other tables have a cascading FK to the users table
@@ -3503,15 +3421,15 @@ async fn handle_user_delete(user: User) -> Result<HttpResponse, ErrorResponse> {
     tag = "users",
     responses(
         (status = 200, description = "Ok", body = UserResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/users/{id}/self/convert_passkey")]
 pub async fn post_user_self_convert_passkey(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let id = id.into_inner();
     principal.validate_user_session(&id)?;
 
@@ -3550,9 +3468,7 @@ pub async fn post_user_self_convert_passkey(
     ),
 )]
 #[get("/users/values_config")]
-pub async fn get_user_values_config(
-    principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_user_values_config(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     // Open registration exposes this config in the registration page.
     if !RauthyConfig::get().vars.user_registration.enable {
         principal.validate_api_key_or_group_admin(AccessGroup::Users, AccessRights::Read)?;
@@ -3571,10 +3487,10 @@ pub async fn get_user_values_config(
     request_body = PreferredUsernameRequest,
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 406, description = "NotAccepted", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 406, description = "NotAccepted", body = Error),
     ),
 )]
 #[put("/users/{id}/self/preferred_username")]
@@ -3582,7 +3498,7 @@ pub async fn put_user_self_preferred_username(
     id: web::Path<String>,
     principal: ReqPrincipal,
     payload: Json<PreferredUsernameRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     let id = id.into_inner();
@@ -3606,8 +3522,7 @@ pub async fn put_user_self_preferred_username(
         // neither an ApiKey nor a full admin: force-overwrite is reserved for full admins,
         // whether the caller is the user itself or a delegated group admin
         if force_overwrite {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
+            return Err(Error::forbidden(
                 "Only a full admin can 'force_overwrite' the 'preferred_username'",
             ));
         }
@@ -3622,8 +3537,7 @@ pub async fn put_user_self_preferred_username(
                 .and_then(|v| v.preferred_username)
                 .is_some()
             {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
+                return Err(Error::forbidden(
                     "Group admins cannot overwrite an existing 'preferred_username'",
                 ));
             }
@@ -3636,8 +3550,7 @@ pub async fn put_user_self_preferred_username(
 
     if is_empty {
         if config.preferred_username == UserValueConfigValue::Required {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "The 'preferred_username' is required and must not be empty",
             ));
         }
@@ -3649,13 +3562,10 @@ pub async fn put_user_self_preferred_username(
             .to_lowercase()
             .into(),
     ) {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::NotAccepted,
-            format!(
-                "username '{}' is blacklisted",
-                payload.preferred_username.as_ref().unwrap()
-            ),
-        ));
+        return Err(Error::not_accepted(format!(
+            "username '{}' is blacklisted",
+            payload.preferred_username.as_ref().unwrap()
+        )));
     }
 
     if !force_overwrite
@@ -3663,10 +3573,7 @@ pub async fn put_user_self_preferred_username(
         && let Some(values) = UserValues::find(&id).await?
         && values.preferred_username.is_some()
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "The 'preferred_username' is immutable",
-        ));
+        return Err(Error::bad_request("The 'preferred_username' is immutable"));
     }
 
     if is_empty {
@@ -3699,15 +3606,15 @@ pub async fn put_user_self_preferred_username(
     tag = "users",
     responses(
         (status = 204, description = "NoContent"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/users/{id}")]
 pub async fn delete_user_by_id(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Users, AccessRights::Delete)?;
     let user = User::find(id.into_inner()).await?;
     handle_user_delete(user).await
@@ -3750,6 +3657,8 @@ mod tests {
             }),
             api_key: None,
             roles: roles.iter().map(ToString::to_string).collect(),
+            real_ip: None,
+            geolocation: rauthy_data::ipgeo::Geolocation::default(),
         }
     }
 

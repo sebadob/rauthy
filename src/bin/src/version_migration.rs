@@ -1,11 +1,9 @@
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use semver::Version;
 
 /// Runs upgrade-only work after database migrations.
-pub async fn manual_version_migrations(
-    previous_db_version: Option<Version>,
-) -> Result<(), ErrorResponse> {
+pub async fn manual_version_migrations(previous_db_version: Option<Version>) -> Result<(), Error> {
     // to avoid race conditions, only node 1 should do these one-time migrations
     if !RauthyConfig::get().is_primary_node {
         return Ok(());

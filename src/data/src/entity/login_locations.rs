@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::real_ip_from_req;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::net::IpAddr;
 use tokio::task;
 use tracing::{debug, error, info};
@@ -34,7 +34,7 @@ impl LoginLocation {
         ip: IpAddr,
         user_agent: String,
         location: Option<String>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let now = Timestamp::now().as_second();
         let ip = ip.to_string();
         let browser_id = browser_id.inner().unwrap_or_default();
@@ -70,7 +70,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
         })
     }
 
-    pub async fn delete_for_user(user_id: String) -> Result<(), ErrorResponse> {
+    pub async fn delete_for_user(user_id: String) -> Result<(), Error> {
         let sql = sql!("DELETE FROM login_locations WHERE user_id = $1");
         if is_hiqlite() {
             DB::hql().execute(sql, params!(user_id)).await?;
@@ -83,7 +83,7 @@ VALUES ($1, $2, $3, $4, $5, $6)"
     pub async fn find_by_browser_id(
         user_id: String,
         browser_id: String,
-    ) -> Result<Option<Self>, ErrorResponse> {
+    ) -> Result<Option<Self>, Error> {
         let sql = sql_map!(
             LoginLocation,
             r"
@@ -101,7 +101,7 @@ SELECT * FROM login_locations WHERE user_id = $1 AND browser_id = $2"
         Ok(slf)
     }
 
-    pub async fn find_by_ip(user_id: String, ip: IpAddr) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_by_ip(user_id: String, ip: IpAddr) -> Result<Option<Self>, Error> {
         let ip = ip.to_string();
         let sql = sql_map!(
             LoginLocation,
@@ -124,7 +124,7 @@ SELECT * FROM login_locations WHERE user_id = $1 AND ip = $2"
         self,
         ip_new: IpAddr,
         location: Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let now = Timestamp::now().as_second();
         let ip = ip_new.to_string();
 
@@ -153,7 +153,7 @@ WHERE user_id = $4 AND browser_id = $5"
         Ok(())
     }
 
-    pub async fn update_by_ip(self, location: Option<String>) -> Result<(), ErrorResponse> {
+    pub async fn update_by_ip(self, location: Option<String>) -> Result<(), Error> {
         let now = Timestamp::now().as_second();
         let sql = sql!(
             r"
@@ -182,11 +182,11 @@ WHERE user_id = $3 AND browser_id = $4 AND ip = $5"
 }
 
 impl LoginLocation {
-    pub fn spawn_background_check(
+    pub async fn spawn_background_check(
         user: User,
         req: &HttpRequest,
         browser_id: BrowserId,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let ip = real_ip_from_req(req)?;
 
         let user_agent = match req.headers().get(USER_AGENT) {
@@ -194,23 +194,17 @@ impl LoginLocation {
                 // to make our life a bit easier, we allow empty UAs during local dev
                 // and only reject in PROD to block some bots out of the box
                 #[cfg(not(debug_assertions))]
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "Empty User-Agent not allowed",
-                ));
+                return Err(Error::bad_request("Empty User-Agent not allowed"));
                 #[cfg(debug_assertions)]
                 "No User-Agent - not allowed in production!".to_string()
             }
             Some(v) => v.to_str().unwrap_or_default().to_string(),
         };
         if user_agent.is_empty() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "Invalid User-Agent",
-            ));
+            return Err(Error::bad_request("Invalid User-Agent"));
         }
 
-        let location = get_location(req, ip)?;
+        let location = get_location(req, ip).await?;
 
         task::spawn(async move {
             if let Err(err) =
@@ -232,7 +226,7 @@ impl LoginLocation {
         user_agent: String,
         location: Option<String>,
         browser_id: BrowserId,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if let Some(bid) = browser_id.as_str() {
             if let Some(slf) = Self::find_by_browser_id(user.id.clone(), bid.to_string()).await? {
                 debug!(

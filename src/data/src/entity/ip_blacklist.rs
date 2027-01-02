@@ -1,6 +1,6 @@
 use crate::database::{Cache, DB};
 use jiff::Timestamp;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ops::Add;
@@ -13,7 +13,7 @@ pub struct IpBlacklist {
 }
 
 impl IpBlacklist {
-    pub async fn put(ip: String, ttl: Duration) -> Result<(), ErrorResponse> {
+    pub async fn put(ip: String, ttl: Duration) -> Result<(), Error> {
         let exp = Timestamp::now().add(ttl);
         let slf = Self {
             ip: ip.clone(),
@@ -29,19 +29,19 @@ impl IpBlacklist {
         Ok(())
     }
 
-    pub async fn get(ip: String) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn get(ip: String) -> Result<Option<Self>, Error> {
         Ok(DB::hql().get(Cache::IpBlacklist, ip).await?)
     }
 
-    pub async fn get_all() -> Result<BTreeMap<String, Self>, ErrorResponse> {
+    pub async fn get_all() -> Result<BTreeMap<String, Self>, Error> {
         Ok(DB::hql().get_snapshot(Cache::IpBlacklist).await?)
     }
 
-    pub async fn count() -> Result<i64, ErrorResponse> {
+    pub async fn count() -> Result<i64, Error> {
         Ok(DB::hql().cache_len(Cache::IpBlacklist).await? as i64)
     }
 
-    pub async fn delete(ip: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(ip: String) -> Result<(), Error> {
         DB::hql().delete(Cache::IpBlacklist, ip).await?;
         Ok(())
     }

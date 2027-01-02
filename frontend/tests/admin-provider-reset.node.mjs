@@ -90,7 +90,7 @@ test('a lookup after "Reset" shows the discovered config again', async () => {
         await lookup.click();
         await save.waitFor();
 
-        await dialog.getByRole('button', { name: 'Reset' }).click();
+        await dialog.getByRole('button', { name: 'Reset', exact: true }).click();
         await issuer.fill(ISSUER);
         await lookup.click();
         await save.waitFor({ timeout: 5_000 });

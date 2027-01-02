@@ -3,7 +3,7 @@ use crate::entity::pam::hosts::PamHost;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::pam::{PamGroupMembersResponse, PamGroupResponse};
 use rauthy_common::is_hiqlite;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
@@ -18,7 +18,7 @@ pub enum PamGroupType {
 }
 
 impl FromStr for PamGroupType {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = match s {
@@ -65,7 +65,7 @@ impl From<tokio_postgres::Row> for PamGroup {
 }
 
 impl PamGroup {
-    pub async fn count() -> Result<i64, ErrorResponse> {
+    pub async fn count() -> Result<i64, Error> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM pam_groups");
         let count: i64 = if is_hiqlite() {
@@ -80,7 +80,7 @@ impl PamGroup {
         Ok(count)
     }
 
-    pub async fn insert(name: String, typ: PamGroupType) -> Result<Self, ErrorResponse> {
+    pub async fn insert(name: String, typ: PamGroupType) -> Result<Self, Error> {
         let sql = sql!(
             r"
 INSERT INTO pam_groups (name, typ)
@@ -101,7 +101,7 @@ RETURNING *
         Ok(slf)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(PamGroup, "SELECT * FROM pam_groups");
 
         let res = if is_hiqlite() {
@@ -113,7 +113,7 @@ RETURNING *
         Ok(res)
     }
 
-    pub async fn find_by_id(id: u32) -> Result<Self, ErrorResponse> {
+    pub async fn find_by_id(id: u32) -> Result<Self, Error> {
         let sql = sql_map!(PamGroup, "SELECT * FROM pam_groups WHERE id = $1");
 
         let slf = if is_hiqlite() {
@@ -125,7 +125,7 @@ RETURNING *
         Ok(slf)
     }
 
-    pub async fn find_by_name(name: String) -> Result<Self, ErrorResponse> {
+    pub async fn find_by_name(name: String) -> Result<Self, Error> {
         let sql = sql_map!(PamGroup, "SELECT * FROM pam_groups WHERE name = $1");
 
         let slf = if is_hiqlite() {
@@ -137,7 +137,7 @@ RETURNING *
         Ok(slf)
     }
 
-    pub async fn delete(id: u32) -> Result<(), ErrorResponse> {
+    pub async fn delete(id: u32) -> Result<(), Error> {
         let slf = Self::find_by_id(id).await?;
 
         if let Some(err) = match slf.typ {
@@ -156,7 +156,7 @@ RETURNING *
             }
             PamGroupType::Generic | PamGroupType::Local => None,
         } {
-            return Err(ErrorResponse::new(ErrorResponseType::BadRequest, err));
+            return Err(Error::bad_request(err));
         }
 
         let sql = sql!("DELETE FROM pam_groups WHERE id = $1");
@@ -172,7 +172,7 @@ RETURNING *
 }
 
 impl PamGroup {
-    pub async fn build_members_response(self) -> Result<PamGroupMembersResponse, ErrorResponse> {
+    pub async fn build_members_response(self) -> Result<PamGroupMembersResponse, Error> {
         let sql = sql!(
             r"
 SELECT name FROM pam_rel_groups_users pu

@@ -18,7 +18,11 @@ const DOCUMENT_PATH = '/auth/v1/account';
 const PASSWORD = 'CurrentPassword1!';
 
 // The backend only fills the template loop when it serves a page, so the test injects the values.
-const PAGE_TEMPLATES = { tpl_is_otp_enabled: 'true', tpl_otp_length: '6' };
+const PAGE_TEMPLATES = {
+    tpl_is_otp_email_enabled: 'true',
+    tpl_is_otp_time_enabled: 'false',
+    tpl_otp_length: '6',
+};
 
 const SESSION = {
     id: 'session-id',
@@ -56,9 +60,14 @@ const CREATION_FAILED = 'Error starting the Registration process';
 const CAN_MODIFY_FOR = 'MFA can be modified for:';
 
 const OTP_BUTTON = 'Register New OTP';
+const TOTP_BUTTON = 'Add Authenticator App';
+const TOTP_SECRET = 'ABCDEFGHIJKLMNOP';
+const TOTP_URI = `otpauth://totp/Rauthy:account?secret=${TOTP_SECRET}&algorithm=SHA512&digits=6&period=30`;
 
 const MFA_TOKEN = `POST /auth/v1/users/${USER_ID}/mfa_token`;
 const OTP_POST = `POST /auth/v1/users/${USER_ID}/otp`;
+const OTP_START = 'POST /auth/v1/users/otp_start';
+const OTP_FINISH = 'POST /auth/v1/users/otp_finish';
 const OTP_PUT = `PUT /auth/v1/users/${USER_ID}/otp`;
 const WEBAUTHN_START = 'POST /auth/v1/users/webauthn_start';
 const WEBAUTHN_FINISH = 'POST /auth/v1/users/webauthn_finish';
@@ -228,14 +237,75 @@ const SCENARIOS = [
             assert.equal(await page.getByText(MODAL_PASSWORD).count(), 0);
         },
     },
+    {
+        name: 'totp-registration',
+        totpEnabled: true,
+        webauthnUserId: undefined,
+        passkeys: NO_PASSKEY,
+        otps: NO_OTP,
+        authenticator: false,
+        expected: [MFA_TOKEN, OTP_POST, OTP_PUT],
+        async run(/** @type {any} */ page, /** @type {any} */ s) {
+            await page.getByRole('button', { name: TOTP_BUTTON, exact: true }).click();
+            await authenticateWithPassword(page, PASSWORD);
+            await page.getByLabel('Name', { exact: true }).fill('My Phone');
+            await page.getByRole('button', { name: 'Register', exact: true }).click();
+            const qr = page.getByRole('img', { name: 'QR Code' }).locator('svg');
+            await qr.waitFor();
+            assert.ok((await qr.boundingBox()).width > 100);
+            await page.getByText(TOTP_SECRET, { exact: true }).waitFor();
+            await page.getByText('SHA512 · 6 · 30').waitFor();
+            await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+            const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+            await page.getByRole('button', { name: 'Copy value to clipboard' }).click();
+            assert.equal(await clipboard(), TOTP_SECRET);
+            await page.getByRole('button', { name: 'Copy setup link' }).click();
+            assert.equal(await clipboard(), TOTP_URI);
+            assert.equal(await page.getByText(ACTIVATION_INPUT).count(), 0);
+            await page.locator('input[name="otp"]').fill('123456');
+            await page.getByText('Registered OTPs').waitFor();
+            // the secret must be gone and another device can be added
+            assert.equal(await page.getByText(TOTP_SECRET, { exact: true }).count(), 0);
+            await page.getByRole('heading', { name: 'My Phone', exact: true }).waitFor();
+            await page.getByRole('button', { name: TOTP_BUTTON, exact: true }).waitFor();
+        },
+    },
+    {
+        // The user selects which one to use, and an inactive one is never offered.
+        name: 'totp-re-authentication',
+        totpEnabled: true,
+        webauthnUserId: undefined,
+        passkeys: NO_PASSKEY,
+        otps: [
+            { id: 'inactive', kind: 'time', name: 'Never', last_used: 0, is_active: false },
+            { id: 'email-otp', kind: 'email', last_used: 0, is_active: true },
+            { id: 'totp', kind: 'time', name: 'My Phone', last_used: 0, is_active: true },
+        ],
+        authenticator: false,
+        expected: [OTP_START, OTP_FINISH, MFA_TOKEN],
+        async run(/** @type {any} */ page, /** @type {any} */ s) {
+            await page.getByRole('button', { name: TOTP_BUTTON, exact: true }).click();
+            await page.getByRole('button', { name: 'My Phone', exact: true }).waitFor();
+            assert.equal(await page.getByRole('button', { name: 'Never' }).count(), 0);
+            await page.getByRole('button', { name: 'My Phone', exact: true }).click();
+            await page.locator('input[name="otp"]').waitFor();
+            assert.equal(await page.getByRole('button', { name: 'Resend Code' }).count(), 0);
+            await page.locator('input[name="otp"]').fill('123456');
+            await page.getByLabel('Name', { exact: true }).waitFor();
+        },
+    },
 ];
 
 /** @type {any} */
 let browser;
 /** @type {any} */
 let html;
+/** @type {any} */
+let htmlTotp;
 before(async () => {
-    html = injectTemplates(await readBuiltHtml('account.html'), PAGE_TEMPLATES);
+    const built = await readBuiltHtml('account.html');
+    html = injectTemplates(built, PAGE_TEMPLATES);
+    htmlTotp = injectTemplates(built, { ...PAGE_TEMPLATES, tpl_is_otp_time_enabled: 'true' });
     browser = await launchChromium();
 });
 after(async () => browser?.close());
@@ -256,13 +326,13 @@ for (const scenario of SCENARIOS) {
         await serveUi({
             context,
             documentPath: DOCUMENT_PATH,
-            html,
+            html: scenario.totpEnabled ? htmlTotp : html,
             requests: s.requests,
             handle: (route, request, url) => handle(s, route, request, url),
         });
         await page.goto(`${ORIGIN}${DOCUMENT_PATH}`);
         await page.getByRole('button', { name: 'MFA', exact: true }).click();
-        if (scenario.otps.length === 0) {
+        if (scenario.otps.length === 0 && !scenario.totpEnabled) {
             await page.getByRole('button', { name: OTP_BUTTON, exact: true }).waitFor();
         }
         if (scenario.authenticator) {
@@ -340,6 +410,25 @@ async function handle(s, route, request, url) {
             s.rejected = true;
             return { status: 400, json: { message: 'OTP creation rejected' } };
         }
+        if (request.postDataJSON().otp_kind === 'time') {
+            assert.equal(request.postDataJSON().otp_name, 'My Phone');
+            return {
+                status: 201,
+                json: {
+                    id: 'totp-id',
+                    name: 'My Phone',
+                    last_used: 0,
+                    kind: 'time',
+                    is_active: false,
+                    totp: {
+                        secret: TOTP_SECRET,
+                        uri: TOTP_URI,
+                        qr_code_svg:
+                            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" width="8" height="8"><path fill="#000" d="M0 0h4v4H0z"/></svg>',
+                    },
+                },
+            };
+        }
         return {
             status: 201,
             json: {
@@ -357,6 +446,18 @@ async function handle(s, route, request, url) {
         assert.equal(payload.otp_code, '123456');
         assert.equal(payload.mfa_mod_token_id, s.tokenId);
         return { status: 200 };
+    }
+
+    if (url.pathname === '/auth/v1/users/otp_start') {
+        assert.deepEqual(request.postDataJSON(), { otp_id: 'totp', purpose: 'MfaModToken' });
+        s.code = crypto.randomUUID();
+        return { json: { code: s.code, exp: 1800000000 } };
+    }
+
+    if (url.pathname === '/auth/v1/users/otp_finish') {
+        assert.deepEqual(request.postDataJSON(), { code: s.code, otp_code: '123456' });
+        s.mfaCode = crypto.randomUUID();
+        return { status: 202, json: { code: s.mfaCode, user_id: USER_ID } };
     }
 
     if (url.pathname === '/auth/v1/users/webauthn_start') {

@@ -3,7 +3,7 @@ use crate::entity::ip_blacklist::IpBlacklist;
 use crate::events::event::Event;
 use crate::rauthy_config::RauthyConfig;
 use rauthy_common::sha256;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::net::IpAddr;
@@ -27,7 +27,7 @@ impl CredStuffDetect {
     }
 
     #[inline]
-    async fn handle_trigger(ip: IpAddr, email: &str, password: &str) -> Result<(), ErrorResponse> {
+    async fn handle_trigger(ip: IpAddr, email: &str, password: &str) -> Result<(), Error> {
         let hash = sha256!(format!("{email}/{password}").as_bytes()).to_vec();
         let ip = ip.to_string();
 

@@ -16,7 +16,7 @@ use rauthy_data::entity::users::User;
 use rauthy_data::entity::users_values::UserValues;
 use rauthy_data::entity::webids::WebId;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_jwt::claims::{
     JwtAccessClaims, JwtAmrValue, JwtCommonClaims, JwtIdClaims, JwtIdJagClaims, JwtTokenType,
     validate_no_reserved_collision,
@@ -44,7 +44,7 @@ pub enum AtHashAlg {
 }
 
 impl FromStr for AtHashAlg {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let slf = match value {
@@ -53,10 +53,9 @@ impl FromStr for AtHashAlg {
             "RS512" | "EdDSA" | "Ed25519" => Self::Sha512,
             "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" => Self::Shake256,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    format!("Cannot build AtHashAlg from '{value}'"),
-                ));
+                return Err(Error::internal(format!(
+                    "Cannot build AtHashAlg from '{value}'"
+                )));
             }
         };
         Ok(slf)
@@ -97,7 +96,7 @@ impl AtHash {
     }
 
     /// OIDC Core 3.1.3.6: `at_hash` uses the hash of the ID token's `alg`.
-    pub fn for_client(access_token: &[u8], client: &Client) -> Result<Self, ErrorResponse> {
+    pub fn for_client(access_token: &[u8], client: &Client) -> Result<Self, Error> {
         Ok(Self::build(
             access_token,
             AtHashAlg::from_str(client.id_token_alg.as_str())?,
@@ -200,7 +199,7 @@ impl TokenSet {
         auth_time: Option<i64>,
         amr: Option<&[JwtAmrValue]>,
         acr: Option<Acr>,
-    ) -> Result<(AccessTokenJti, String), ErrorResponse> {
+    ) -> Result<(AccessTokenJti, String), Error> {
         let did = match device_code_flow {
             DeviceCodeFlow::Yes(did) => Some(did),
             DeviceCodeFlow::No => None,
@@ -307,10 +306,9 @@ impl TokenSet {
                     for cust_name in csv.split(',') {
                         if let Some(value) = user_attrs.get(cust_name) {
                             let json = serde_json::from_slice(value.as_slice()).map_err(|err| {
-                                ErrorResponse::new(
-                                    ErrorResponseType::Internal,
-                                    format!("Converting cust user id attr to json: {err}"),
-                                )
+                                Error::internal(format!(
+                                    "Converting cust user id attr to json: {err}"
+                                ))
                             })?;
                             target.insert(cust_name.to_string(), json);
                         }
@@ -377,7 +375,7 @@ impl TokenSet {
         sid: Option<SessionId>,
         amr: &[JwtAmrValue],
         acr: Option<Acr>,
-    ) -> Result<String, ErrorResponse> {
+    ) -> Result<String, Error> {
         let config = RauthyConfig::get();
 
         // Solid-OIDC ephemeral clients additionally carry the `solid` audience.
@@ -508,10 +506,9 @@ impl TokenSet {
                     for cust_name in csv.split(',') {
                         if let Some(value) = user_attrs.get(cust_name) {
                             let json = serde_json::from_slice(value.as_slice()).map_err(|err| {
-                                ErrorResponse::new(
-                                    ErrorResponseType::Internal,
-                                    format!("Converting cust user id attr to json: {err}"),
-                                )
+                                Error::internal(format!(
+                                    "Converting cust user id attr to json: {err}"
+                                ))
                             })?;
                             target.insert(cust_name.to_string(), json);
                         }
@@ -550,7 +547,7 @@ impl TokenSet {
         resource: Option<&str>,
         jti: AccessTokenJti,
         consent_check: ConsentCheck,
-    ) -> Result<String, ErrorResponse> {
+    ) -> Result<String, Error> {
         let did = if let DeviceCodeFlow::Yes(device_id) = device_code_flow {
             Some(device_id)
         } else {
@@ -652,7 +649,7 @@ impl TokenSet {
         client: &Client,
         dpop_fingerprint: Option<DpopFingerprint>,
         resource: Option<&str>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let token_type = if dpop_fingerprint.is_some() {
             JwtTokenType::DPoP
         } else {
@@ -705,7 +702,7 @@ impl TokenSet {
         auth_time: Option<i64>,
         amr: Option<Vec<JwtAmrValue>>,
         acr: Option<Acr>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let token_type = if dpop_fingerprint.is_some() {
             JwtTokenType::DPoP
         } else {
@@ -793,23 +790,20 @@ impl TokenSet {
         alg: JwkKeyPairAlg,
         resource: Option<&str>,
         scope: Option<&str>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let now = Timestamp::now().as_second();
         let issued = IssuedToken::create(Some(&user.id), None, Some(sid), exp).await?;
         // Id tokens issued by Rauthy always carry both claims, so this can only fail for
         // a malformed 'subject_token'.
-        let auth_time = subject.common.auth_time.ok_or_else(|| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "subject id token without 'auth_time' claim",
-            )
-        })?;
-        let amr = subject.common.amr.as_ref().ok_or_else(|| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                "subject id token without 'amr' claim",
-            )
-        })?;
+        let auth_time = subject
+            .common
+            .auth_time
+            .ok_or_else(|| Error::internal("subject id token without 'auth_time' claim"))?;
+        let amr = subject
+            .common
+            .amr
+            .as_ref()
+            .ok_or_else(|| Error::internal("subject id token without 'amr' claim"))?;
         let claims = JwtIdJagClaims {
             iss: &RauthyConfig::get().issuer,
             sub: &user.id,
@@ -859,7 +853,7 @@ impl TokenSet {
         auth_code_flow: AuthCodeFlow,
         device_code_flow: DeviceCodeFlow,
         consent_check: ConsentCheck,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let scopes = scopes.map(|s| s.0);
         let scope = match scopes.as_deref() {
             Some(s) => Cow::Borrowed(s),
@@ -922,10 +916,7 @@ impl TokenSet {
             let now = Timestamp::now().as_second();
             let diff = ts - now;
             if diff < 1 {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
-                    "User has expired",
-                ));
+                return Err(Error::forbidden("User has expired"));
             }
 
             let client_lt = i64::from(client.access_token_lifetime.unsigned_abs());

@@ -1,5 +1,5 @@
 use rauthy_common::regex::{RE_CLIENT_ID, RE_CSS_VALUE_LOOSE};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -30,7 +30,7 @@ pub struct ThemeCss {
 
 impl ThemeCss {
     #[inline]
-    pub fn validate(&self) -> Result<(), ErrorResponse> {
+    pub fn validate(&self) -> Result<(), Error> {
         Self::validate_hsl(self.text)?;
         Self::validate_hsl(self.text_high)?;
         Self::validate_hsl(self.bg)?;
@@ -47,19 +47,13 @@ impl ThemeCss {
     }
 
     #[inline]
-    fn validate_hsl(values: [u16; 3]) -> Result<(), ErrorResponse> {
+    fn validate_hsl(values: [u16; 3]) -> Result<(), Error> {
         if values[0] > 360 {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "hue max value is 360",
-            ));
+            return Err(Error::bad_request("hue max value is 360"));
         }
 
         if values[1] > 100 || values[2] > 100 {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "sat|lum max value is 100",
-            ));
+            return Err(Error::bad_request("sat|lum max value is 100"));
         }
 
         Ok(())
@@ -76,10 +70,9 @@ pub struct ThemeRequestResponse {
 }
 
 impl ThemeRequestResponse {
-    pub fn validate(&self) -> Result<(), ErrorResponse> {
+    pub fn validate(&self) -> Result<(), Error> {
         if !RE_CLIENT_ID.is_match(&self.client_id) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "client_id must match: ^[a-zA-Z0-9,.:/_\\-&?=~#!$'()*+%]{2,256}$",
             ));
         }
@@ -93,10 +86,9 @@ impl ThemeRequestResponse {
     }
 
     #[inline]
-    fn validate_css_loose(value: &str) -> Result<(), ErrorResponse> {
+    fn validate_css_loose(value: &str) -> Result<(), Error> {
         if !RE_CSS_VALUE_LOOSE.is_match(value) {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
+            return Err(Error::bad_request(
                 "css value must match: ^[a-z0-9-,.#()%/\\s]+$",
             ));
         }

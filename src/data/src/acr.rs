@@ -2,7 +2,7 @@
 
 use crate::fido_mds::masks::KeyProtection;
 use crate::fido_mds::mds_entry::MdsEntrySimple;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 
 /// The authentication assurance level of a session, emitted as the OIDC `acr` claim.
 ///
@@ -61,7 +61,7 @@ impl Acr {
     pub(crate) async fn from_webauthn(
         user_verified: bool,
         aaguid: Option<&[u8]>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         let is_hardware = if let Some(aaguid) = aaguid {
             MdsEntrySimple::find(aaguid)
                 .await?
@@ -113,7 +113,7 @@ impl Acr {
 }
 
 impl TryFrom<i32> for Acr {
-    type Error = ErrorResponse;
+    type Error = Error;
 
     fn try_from(value: i32) -> Result<Self, Self::Error> {
         match value {
@@ -123,10 +123,7 @@ impl TryFrom<i32> for Acr {
             4 => Ok(Self::Four),
             5 => Ok(Self::Five),
             6 => Ok(Self::Six),
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("invalid 'acr' level '{value}'"),
-            )),
+            _ => Err(Error::bad_request(format!("invalid 'acr' level '{value}'"))),
         }
     }
 }

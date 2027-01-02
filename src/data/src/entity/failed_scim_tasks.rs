@@ -2,7 +2,7 @@ use crate::database::DB;
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
@@ -21,7 +21,7 @@ pub enum ScimAction {
 }
 
 impl FromStr for ScimAction {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = if s.starts_with("uc_") {
@@ -74,7 +74,7 @@ pub struct FailedScimTask {
 }
 
 impl FailedScimTask {
-    pub async fn find_count_grouped_by_client() -> Result<Vec<(String, i64)>, ErrorResponse> {
+    pub async fn find_count_grouped_by_client() -> Result<Vec<(String, i64)>, Error> {
         let sql =
             sql!("SELECT client_id, COUNT(*) AS count FROM failed_scim_tasks GROUP BY client_id");
         let counts = if is_hiqlite() {
@@ -94,13 +94,13 @@ impl FailedScimTask {
         Ok(counts)
     }
 
-    pub async fn upsert(action: &ScimAction, client_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn upsert(action: &ScimAction, client_id: &str) -> Result<(), Error> {
         let sql = sql!(
             r"
-INSERT INTO failed_scim_tasks (client_id, action, retry_count)
+INSERT INTO failed_scim_tasks AS f (client_id, action, retry_count)
 VALUES ($1, $2, 0)
 ON CONFLICT (client_id, action)
-DO UPDATE SET retry_count = retry_count + 1"
+DO UPDATE SET retry_count = f.retry_count + 1"
         );
 
         if is_hiqlite() {
@@ -114,7 +114,7 @@ DO UPDATE SET retry_count = retry_count + 1"
         Ok(())
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(FailedScimTask, "SELECT * FROM failed_scim_tasks");
 
         let res = if is_hiqlite() {
@@ -126,7 +126,7 @@ DO UPDATE SET retry_count = retry_count + 1"
         Ok(res)
     }
 
-    pub async fn delete(&self) -> Result<(), ErrorResponse> {
+    pub async fn delete(&self) -> Result<(), Error> {
         let sql = sql!("DELETE FROM failed_scim_tasks WHERE client_id = $1 AND action = $2");
         let action = self.action.to_string();
 
@@ -139,5 +139,54 @@ DO UPDATE SET retry_count = retry_count + 1"
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::init_test_postgres;
+    use crate::entity::users::User;
+    use pretty_assertions::assert_eq;
+
+    /// The user sync and the retry of a failed task, called directly on Postgres.
+    /// Run with `RAUTHY_TEST_PG_URL=postgres://.. cargo test -p rauthy-data -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs Postgres via RAUTHY_TEST_PG_URL"]
+    async fn test_scim_queries_postgres() {
+        let schema = init_test_postgres("scim").await;
+        DB::pg_execute(
+            r"
+INSERT INTO users
+(id, email, given_name, roles, enabled, email_verified, created_at, language)
+VALUES ('u1', 'u1@example.com', 'U', '', true, true, 100, 'en')",
+            &[],
+        )
+        .await
+        .unwrap();
+
+        let has_user = User::find_for_scim_sync(0, "", 10)
+            .await
+            .map(|users| users.iter().any(|(user, _)| user.id == "u1"));
+
+        let action = ScimAction::UserCreateUpdate("u1".to_string());
+        let retry_counts = async {
+            FailedScimTask::upsert(&action, "rauthy").await?;
+            FailedScimTask::upsert(&action, "rauthy").await?;
+            let tasks = FailedScimTask::find_all().await?;
+            Ok::<_, Error>(tasks.iter().map(|t| t.retry_count).collect::<Vec<_>>())
+        }
+        .await;
+
+        DB::pg_execute(&format!("DROP SCHEMA {schema} CASCADE"), &[])
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                has_user.map_err(|err| err.message),
+                retry_counts.map_err(|err| err.message)
+            ),
+            (Ok(true), Ok(vec![1]))
+        );
     }
 }

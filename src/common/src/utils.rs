@@ -1,12 +1,13 @@
+use crate::cidr::{Cidr, CidrLookup};
 use crate::constants::{PEER_IP_HEADER_NAME, PROXY_MODE, TRUSTED_PROXIES};
-use actix_web::HttpRequest;
 use actix_web::dev::ServiceRequest;
 use actix_web::http::header::{AsHeaderName, HeaderMap, HeaderName};
+use actix_web::{HttpMessage, HttpRequest};
 use base64::engine::general_purpose;
 use base64::{Engine as _, engine};
 use gethostname::gethostname;
 use rand::RngExt;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::fmt::Debug;
 use std::net::{IpAddr, Ipv4Addr};
 use std::str::FromStr;
@@ -53,17 +54,17 @@ pub fn base64_encode(input: &[u8]) -> String {
 }
 
 #[inline(always)]
-pub fn base64_decode(b64: &str) -> Result<Vec<u8>, ErrorResponse> {
+pub fn base64_decode(b64: &str) -> Result<Vec<u8>, Error> {
     B64_STD
         .decode(b64)
-        .map_err(|_| ErrorResponse::new(ErrorResponseType::BadRequest, "B64 decoding error"))
+        .map_err(|_| Error::bad_request("B64 decoding error"))
 }
 
 #[inline(always)]
-pub fn base64_decode_buf(b64: &str, buf: &mut Vec<u8>) -> Result<(), ErrorResponse> {
+pub fn base64_decode_buf(b64: &str, buf: &mut Vec<u8>) -> Result<(), Error> {
     B64_STD
         .decode_vec(b64, buf)
-        .map_err(|_| ErrorResponse::new(ErrorResponseType::BadRequest, "B64 decoding error"))
+        .map_err(|_| Error::bad_request("B64 decoding error"))
 }
 
 // Returns the given input as a base64 URL Encoded String
@@ -93,27 +94,24 @@ pub fn base64_url_no_pad_encode_buf(input: &[u8], buf: &mut String) {
 }
 
 #[inline(always)]
-pub fn base64_url_decode(b64: &str) -> Result<Vec<u8>, ErrorResponse> {
+pub fn base64_url_decode(b64: &str) -> Result<Vec<u8>, Error> {
     B64_URL_SAFE
         .decode(b64)
-        .map_err(|_| ErrorResponse::new(ErrorResponseType::BadRequest, "B64 URL decoding error"))
+        .map_err(|_| Error::bad_request("B64 URL decoding error"))
 }
 
 #[inline(always)]
-pub fn base64_url_no_pad_decode(b64: &str) -> Result<Vec<u8>, ErrorResponse> {
-    B64_URL_SAFE_NO_PAD.decode(b64).map_err(|_| {
-        ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "B64 URL NO PAD decoding error",
-        )
-    })
+pub fn base64_url_no_pad_decode(b64: &str) -> Result<Vec<u8>, Error> {
+    B64_URL_SAFE_NO_PAD
+        .decode(b64)
+        .map_err(|_| Error::bad_request("B64 URL NO PAD decoding error"))
 }
 
 #[inline(always)]
-pub fn base64_url_no_pad_decode_buf(b64: &str, buf: &mut Vec<u8>) -> Result<(), ErrorResponse> {
+pub fn base64_url_no_pad_decode_buf(b64: &str, buf: &mut Vec<u8>) -> Result<(), Error> {
     B64_URL_SAFE_NO_PAD
         .decode_vec(b64, buf)
-        .map_err(|_| ErrorResponse::new(ErrorResponseType::BadRequest, "B64 decoding error"))
+        .map_err(|_| Error::bad_request("B64 decoding error"))
 }
 
 #[inline(always)]
@@ -138,8 +136,38 @@ pub struct UseDummyAddress;
 const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RealIp(pub IpAddr);
+
+/// Returns true for private, loopback, link-local, and unspecified IP addresses.
+#[must_use]
+pub fn is_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified()
+        }
+        IpAddr::V6(ip) => {
+            if ip.is_unique_local()
+                || ip.is_loopback()
+                || ip.is_unicast_link_local()
+                || ip.is_unspecified()
+            {
+                return true;
+            }
+            if let Some(ip) = ip.to_ipv4() {
+                return is_private_ip(IpAddr::V4(ip));
+            }
+            false
+        }
+    }
+}
+
 #[inline(always)]
-pub fn real_ip_from_req<T: RealIpRequest>(req: &T) -> Result<IpAddr, ErrorResponse> {
+pub fn real_ip_from_req<T: RealIpRequest>(req: &T) -> Result<IpAddr, Error> {
+    if let Some(ip) = req.real_ip_from_extensions() {
+        return Ok(ip);
+    }
+
     real_ip(
         *PROXY_MODE.get().unwrap(),
         TRUSTED_PROXIES.get().unwrap(),
@@ -154,13 +182,16 @@ pub fn real_ip_from_req<T: RealIpRequest>(req: &T) -> Result<IpAddr, ErrorRespon
 /// and middlewares alike. `HttpRequest::connection_info()` hands out a `Ref` guard, so the peer
 /// address is parsed inside the request type's method and returned as an owned value.
 pub trait RealIpRequest {
-    fn peer_ip(&self) -> Result<IpAddr, ErrorResponse>;
+    fn peer_ip(&self) -> Result<IpAddr, Error>;
     fn headers(&self) -> &HeaderMap;
     fn dummy_addr_enabled(&self) -> bool;
+    fn real_ip_from_extensions(&self) -> Option<IpAddr> {
+        None
+    }
 }
 
 impl RealIpRequest for HttpRequest {
-    fn peer_ip(&self) -> Result<IpAddr, ErrorResponse> {
+    fn peer_ip(&self) -> Result<IpAddr, Error> {
         parse_peer_addr(
             self.connection_info().peer_addr(),
             self.dummy_addr_enabled(),
@@ -173,11 +204,15 @@ impl RealIpRequest for HttpRequest {
 
     fn dummy_addr_enabled(&self) -> bool {
         self.app_data::<UseDummyAddress>().is_some()
+    }
+
+    fn real_ip_from_extensions(&self) -> Option<IpAddr> {
+        self.extensions().get::<RealIp>().map(|real_ip| real_ip.0)
     }
 }
 
 impl RealIpRequest for ServiceRequest {
-    fn peer_ip(&self) -> Result<IpAddr, ErrorResponse> {
+    fn peer_ip(&self) -> Result<IpAddr, Error> {
         parse_peer_addr(
             self.connection_info().peer_addr(),
             self.dummy_addr_enabled(),
@@ -190,6 +225,10 @@ impl RealIpRequest for ServiceRequest {
 
     fn dummy_addr_enabled(&self) -> bool {
         self.app_data::<UseDummyAddress>().is_some()
+    }
+
+    fn real_ip_from_extensions(&self) -> Option<IpAddr> {
+        self.extensions().get::<RealIp>().map(|real_ip| real_ip.0)
     }
 }
 
@@ -199,12 +238,12 @@ impl RealIpRequest for ServiceRequest {
 /// The real client of an `X-Forwarded-For` chain is its first value.
 fn real_ip(
     proxy_mode: bool,
-    trusted_proxies: &[cidr::IpCidr],
+    trusted_proxies: &CidrLookup,
     custom_header: Option<&str>,
     peer_ip: IpAddr,
     headers: &HeaderMap,
     use_dummy_addr: bool,
-) -> Result<IpAddr, ErrorResponse> {
+) -> Result<IpAddr, Error> {
     if !proxy_mode {
         return Ok(peer_ip);
     }
@@ -217,24 +256,22 @@ fn real_ip(
     Ok(from_hdr.unwrap_or(peer_ip))
 }
 
-fn parse_peer_addr(peer_addr: Option<&str>, use_dummy_addr: bool) -> Result<IpAddr, ErrorResponse> {
+fn parse_peer_addr(peer_addr: Option<&str>, use_dummy_addr: bool) -> Result<IpAddr, Error> {
     match peer_addr {
         None => {
             if use_dummy_addr {
                 Ok(DUMMY_ADDRESS)
             } else {
-                Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
+                Err(Error::bad_request(
                     "No IP Addr in Connection Info - this should only happen in tests",
                 ))
             }
         }
         Some(peer) => match IpAddr::from_str(peer) {
             Ok(ip) => Ok(ip),
-            Err(err) => Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("Cannot parse peer IP address: {err}"),
-            )),
+            Err(err) => Err(Error::bad_request(format!(
+                "Cannot parse peer IP address: {err}"
+            ))),
         },
     }
 }
@@ -242,33 +279,28 @@ fn parse_peer_addr(peer_addr: Option<&str>, use_dummy_addr: bool) -> Result<IpAd
 #[inline(always)]
 fn check_trusted_proxy(
     peer_ip: &IpAddr,
-    trusted_proxies: &[cidr::IpCidr],
+    trusted_proxies: &CidrLookup,
     use_dummy_addr: bool,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     if use_dummy_addr && *peer_ip == DUMMY_ADDRESS {
         return Ok(());
     }
-    for cidr in trusted_proxies {
-        if cidr.contains(peer_ip) {
-            return Ok(());
-        }
+    if trusted_proxies.contains(*peer_ip) {
+        return Ok(());
     }
 
     error!(
         "Invalid request from IP {} which is not a trusted proxy",
         peer_ip
     );
-    Err(ErrorResponse::new(
-        ErrorResponseType::BadRequest,
-        "Invalid IP Address",
-    ))
+    Err(Error::bad_request("Invalid IP Address"))
 }
 
 #[must_use]
-pub fn build_trusted_proxies(proxies: &[String]) -> Vec<cidr::IpCidr> {
+pub fn build_trusted_proxies(proxies: &[String]) -> CidrLookup {
     let mut proxies = proxies
         .iter()
-        .map(|range| match cidr::IpCidr::from_str(range.trim()) {
+        .map(|range| match Cidr::from_str(range.trim()) {
             Ok(cidr) => cidr,
             Err(err) => {
                 panic!("Cannot parse trusted proxy entry {range} to CIDR: {err}");
@@ -279,7 +311,7 @@ pub fn build_trusted_proxies(proxies: &[String]) -> Vec<cidr::IpCidr> {
     // will never increase and is static afterward
     proxies.shrink_to_fit();
 
-    proxies
+    CidrLookup::from_cidrs(proxies)
 }
 
 /// A custom header name has the highest priority because some CDNs add their own header with
@@ -333,31 +365,36 @@ fn ip_from_hdr_value(value: &str) -> Option<IpAddr> {
 }
 
 #[inline]
-pub fn serialize<T>(value: &T) -> Result<Vec<u8>, ErrorResponse>
+pub fn serialize<T>(value: &T) -> Result<Vec<u8>, Error>
 where
     T: Debug + serde::Serialize,
 {
-    bincode_next::serde::encode_to_vec(value, bincode_next::config::legacy()).map_err(|err| {
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("Cannot serialize value: {err:?}"),
-        )
-    })
+    bincode_next::serde::encode_to_vec(value, bincode_next::config::legacy())
+        .map_err(|err| Error::internal(format!("Cannot serialize value: {err:?}")))
 }
 
 #[inline]
-pub fn deserialize<T>(value: &[u8]) -> Result<T, ErrorResponse>
+pub fn deserialize<T>(value: &[u8]) -> Result<T, Error>
 where
     T: Debug + serde::de::DeserializeOwned,
 {
     let (bytes, _) = bincode_next::serde::decode_from_slice(value, bincode_next::config::legacy())
-        .map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("Cannot deserialize value: {err:?}"),
-            )
-        })?;
+        .map_err(|err| Error::internal(format!("Cannot deserialize value: {err:?}")))?;
     Ok(bytes)
+}
+
+/// Trims a name and rejects values that are empty afterwards.
+///
+/// # Errors
+///
+/// Returns `BadRequest` when no non-whitespace characters remain.
+pub fn non_empty(name: &str) -> Result<&str, Error> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        Err(Error::bad_request("Name must not be empty"))
+    } else {
+        Ok(trimmed)
+    }
 }
 
 /// Removes `item` from a comma-separated list, comparing whole entries only.
@@ -382,8 +419,40 @@ pub fn csv_rename(list: &str, old: &str, new: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use actix_web::HttpMessage;
     use actix_web::http::header::HeaderValue;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn real_ip_extension_is_preferred() {
+        let req = actix_web::test::TestRequest::default().to_http_request();
+        let ip: IpAddr = "192.168.1.1".parse().unwrap();
+        req.extensions_mut().insert(RealIp(ip));
+
+        assert_eq!(real_ip_from_req(&req).unwrap(), ip);
+    }
+
+    #[test]
+    fn private_ip_classification() {
+        for ip in [
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "::1",
+            "fc00::1",
+            "fe80::1",
+            "::ffff:192.168.1.1",
+        ] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(is_private_ip(ip), "{ip}");
+        }
+
+        for ip in ["8.8.8.8", "2001:4860:4860::8888"] {
+            assert!(!is_private_ip(ip.parse().unwrap()), "{ip}");
+        }
+    }
 
     #[test]
     fn test_csv_remove_rename_whole_entries() {
@@ -421,7 +490,7 @@ mod tests {
         assert_eq!(rnd.len(), 1024);
     }
 
-    fn cidrs() -> Vec<cidr::IpCidr> {
+    fn cidrs() -> CidrLookup {
         build_trusted_proxies(&[
             "192.168.100.0/24".to_string(),
             "192.168.0.96/28".to_string(),

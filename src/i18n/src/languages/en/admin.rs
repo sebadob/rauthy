@@ -52,6 +52,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 preview: "Preview",
                 assets: "Logo and favicon",
                 logo: "Logo",
+                logo_dark_desc: "Optional. Without it, the normal logo is used for the dark theme as well.",
                 advanced: "Advanced CSS",
                 reset_theme: "Reset theme",
                 reset_theme_confirm: "Restore the default colors and corner radius?",

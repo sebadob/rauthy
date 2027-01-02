@@ -1,9 +1,9 @@
 // Copyright 2026 Sebastian Dobe <sebastiandobe@mailbox.org>
 
 use crate::rauthy_config::{RauthyConfig, Vars};
-use cidr::{Ipv4Cidr, Ipv6Cidr};
+use rauthy_common::cidr::{Cidr, CidrLookup, CidrV6};
 use rauthy_common::constants::{APPLICATION_JSON, RAUTHY_VERSION};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use reqwest::{Certificate, Url, tls};
@@ -290,19 +290,15 @@ impl GuardedFetcher {
     /// Fetches a document from a user-provided URL, at most `max_size` bytes.
     /// Upstream 5xx maps to `Connection`; upstream 4xx, transport and policy failures (DNS,
     /// timeout, refused address or redirect) map to `BadRequest`.
-    pub(crate) async fn fetch_bounded(
-        &self,
-        url: Url,
-        max_size: usize,
-    ) -> Result<Vec<u8>, ErrorResponse> {
+    pub(crate) async fn fetch_bounded(&self, url: Url, max_size: usize) -> Result<Vec<u8>, Error> {
         let guarded = self.client_for(&url).await;
         let label = guarded.policy.label;
         guarded.policy.check_literal_host(&url)?;
 
         let too_many = || {
             warn!("Too many concurrent {label} lookups, rejecting {url}");
-            ErrorResponse::new(
-                ErrorResponseType::ServiceUnavailable(jiff::Timestamp::now().as_second() + 1),
+            Error::service_unavailable(
+                jiff::Timestamp::now().as_second() + 1,
                 format!("too many concurrent {label} lookups"),
             )
         };
@@ -320,10 +316,7 @@ impl GuardedFetcher {
             .await
             .map_err(|err| {
                 warn!("Cannot fetch {label} document: {err:?}");
-                ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("cannot fetch {label} document"),
-                )
+                Error::bad_request(format!("cannot fetch {label} document"))
             })?;
 
         // the final URL after redirects, used for logging only
@@ -334,24 +327,15 @@ impl GuardedFetcher {
                 "{label} URL {url} answered with a redirect ({}) that was not followed",
                 res.status()
             );
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("cannot fetch {label} document"),
-            ));
+            return Err(Error::bad_request(format!("cannot fetch {label} document")));
         }
         let status = res.status();
         if !status.is_success() {
             warn!("Cannot fetch {label} document from {url}: status {status}");
             return Err(if status.is_client_error() {
-                ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("{label} document not available"),
-                )
+                Error::bad_request(format!("{label} document not available"))
             } else {
-                ErrorResponse::new(
-                    ErrorResponseType::Connection,
-                    format!("cannot fetch {label} document"),
-                )
+                Error::connection(format!("cannot fetch {label} document"))
             });
         }
 
@@ -444,27 +428,25 @@ impl SsfPushClient {
         url: &str,
         body: String,
         authorization: HeaderValue,
-    ) -> Result<u16, ErrorResponse> {
-        let url = Url::parse(url)
-            .map_err(|_| ErrorResponse::bad_request("invalid SSF push endpoint URL"))?;
+    ) -> Result<u16, Error> {
+        let url =
+            Url::parse(url).map_err(|_| Error::bad_request("invalid SSF push endpoint URL"))?;
         if !matches!(url.scheme(), "http" | "https")
             || !url.username().is_empty()
             || url.password().is_some()
             || url.fragment().is_some()
         {
-            return Err(ErrorResponse::bad_request("invalid SSF push endpoint URL"));
+            return Err(Error::bad_request("invalid SSF push endpoint URL"));
         }
         if url.scheme() == "http" && !self.allow_http {
-            return Err(ErrorResponse::bad_request(
-                "SSF push endpoint requires HTTPS",
-            ));
+            return Err(Error::bad_request("SSF push endpoint requires HTTPS"));
         }
         self.guarded.policy.check_literal_host(&url)?;
 
         let Ok(Ok(_permit)) =
             tokio::time::timeout(SSF_PUSH_ACQUIRE_TIMEOUT, self.semaphore.acquire()).await
         else {
-            return Err(ErrorResponse::new(
+            return Err(Error::new(
                 ErrorResponseType::ServiceUnavailable(jiff::Timestamp::now().as_second() + 1),
                 "too many concurrent SSF push requests",
             ));
@@ -482,7 +464,7 @@ impl SsfPushClient {
             .await
             .map_err(|err| {
                 warn!("Cannot deliver SSF push to {url}: {err:?}");
-                ErrorResponse::new(
+                Error::new(
                     ErrorResponseType::Connection,
                     "cannot deliver SSF push request",
                 )
@@ -514,7 +496,7 @@ fn host_literal(url: &Url) -> Option<IpAddr> {
 }
 
 /// Fetches a document from a user-provided URL via the global [`GuardedFetcher`].
-pub(crate) async fn fetch_bounded(url: Url, max_size: usize) -> Result<Vec<u8>, ErrorResponse> {
+pub(crate) async fn fetch_bounded(url: Url, max_size: usize) -> Result<Vec<u8>, Error> {
     EPHEMERAL_FETCHER.fetch_bounded(url, max_size).await
 }
 
@@ -526,12 +508,8 @@ pub(crate) trait ReqwestResponseExt {
     /// # Errors
     ///
     /// `BadRequest` if the body is larger than `max_bytes` or cannot be read.
-    async fn body_collect(
-        self,
-        url: &str,
-        max_bytes: usize,
-        label: &str,
-    ) -> Result<Vec<u8>, ErrorResponse>;
+    async fn body_collect(self, url: &str, max_bytes: usize, label: &str)
+    -> Result<Vec<u8>, Error>;
 }
 
 impl ReqwestResponseExt for reqwest::Response {
@@ -540,13 +518,10 @@ impl ReqwestResponseExt for reqwest::Response {
         url: &str,
         max_bytes: usize,
         label: &str,
-    ) -> Result<Vec<u8>, ErrorResponse> {
+    ) -> Result<Vec<u8>, Error> {
         let too_large = || {
             warn!("{label} document from {url} exceeds {max_bytes} bytes");
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("{label} document exceeds {max_bytes} bytes"),
-            )
+            Error::bad_request(format!("{label} document exceeds {max_bytes} bytes"))
         };
         if self
             .content_length()
@@ -562,10 +537,7 @@ impl ReqwestResponseExt for reqwest::Response {
         ));
         while let Some(chunk) = self.chunk().await.map_err(|err| {
             warn!("Cannot read {label} document from {url}: {err:?}");
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("cannot read {label} document"),
-            )
+            Error::bad_request(format!("cannot read {label} document"))
         })? {
             if bytes.len() + chunk.len() > max_bytes {
                 return Err(too_large());
@@ -651,25 +623,25 @@ const EMBEDDED_V4_LOW: [&str; 2] = ["64:ff9b::/96", "::ffff:0:0:0/96"];
 /// 6to4: the IPv4 address sits in bits 16..48.
 const SIX_TO_FOUR: &str = "2002::/16";
 
-struct ForbiddenRanges {
-    v4: Vec<Ipv4Cidr>,
-    v6: Vec<Ipv6Cidr>,
-    embedded_v4_low: Vec<Ipv6Cidr>,
-    six_to_four: Ipv6Cidr,
-}
-
-static FORBIDDEN: LazyLock<ForbiddenRanges> = LazyLock::new(|| {
-    let v6 = |range: &str| Ipv6Cidr::from_str(range).expect("valid IPv6 CIDR");
-    ForbiddenRanges {
-        v4: FORBIDDEN_V4
+static FORBIDDEN: LazyLock<CidrLookup> = LazyLock::new(|| {
+    CidrLookup::from_cidrs(
+        FORBIDDEN_V4
             .iter()
-            .map(|range| Ipv4Cidr::from_str(range).expect("valid IPv4 CIDR"))
-            .collect(),
-        v6: FORBIDDEN_V6.iter().map(|range| v6(range)).collect(),
-        embedded_v4_low: EMBEDDED_V4_LOW.iter().map(|range| v6(range)).collect(),
-        six_to_four: v6(SIX_TO_FOUR),
-    }
+            .chain(FORBIDDEN_V6.iter())
+            .map(|range| Cidr::from_str(range).expect("valid CIDR")),
+    )
 });
+
+static FORBIDDEN_EMBEDDED_V4_LOW: LazyLock<CidrLookup> = LazyLock::new(|| {
+    CidrLookup::from_cidrs(
+        EMBEDDED_V4_LOW
+            .iter()
+            .map(|range| Cidr::from_str(range).expect("valid IPv6 CIDR")),
+    )
+});
+
+static SIX_TO_FOUR_CIDR: LazyLock<CidrV6> =
+    LazyLock::new(|| CidrV6::from_str(SIX_TO_FOUR).expect("valid IPv6 CIDR"));
 
 /// `true` if the address must never be contacted when fetching user-provided URLs: see
 /// [`FORBIDDEN_V4`] and [`FORBIDDEN_V6`]. An IPv4 address embedded in IPv6 (mapped
@@ -683,24 +655,20 @@ pub(crate) fn is_forbidden_addr(addr: IpAddr) -> bool {
 }
 
 fn is_forbidden_v4(addr: Ipv4Addr) -> bool {
-    FORBIDDEN.v4.iter().any(|cidr| cidr.contains(&addr))
+    FORBIDDEN.contains(IpAddr::V4(addr))
 }
 
 fn is_forbidden_v6(addr: &Ipv6Addr) -> bool {
-    if FORBIDDEN.v6.iter().any(|cidr| cidr.contains(addr)) {
+    if FORBIDDEN.contains(IpAddr::V6(*addr)) {
         return true;
     }
 
     let seg = addr.segments();
-    let embedded_v4 = if FORBIDDEN
-        .embedded_v4_low
-        .iter()
-        .any(|cidr| cidr.contains(addr))
-    {
+    let embedded_v4 = if FORBIDDEN_EMBEDDED_V4_LOW.contains(IpAddr::V6(*addr)) {
         Some(Ipv4Addr::from(
             (u32::from(seg[6]) << 16) | u32::from(seg[7]),
         ))
-    } else if FORBIDDEN.six_to_four.contains(addr) {
+    } else if SIX_TO_FOUR_CIDR.matches(*addr) {
         Some(Ipv4Addr::from(
             (u32::from(seg[1]) << 16) | u32::from(seg[2]),
         ))
@@ -763,25 +731,21 @@ impl AddrPolicy {
 
     /// Rejects IP-literal hosts pointing to a non-public address; names are checked by the
     /// resolver.
-    fn check_literal_host(self, url: &Url) -> Result<(), ErrorResponse> {
+    fn check_literal_host(self, url: &Url) -> Result<(), Error> {
         let label = self.label;
         let literal = match host_literal(url) {
             Some(addr) => addr,
             None if url.domain().is_some() => return Ok(()),
             None => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    format!("{label} URL has no host"),
-                ));
+                return Err(Error::bad_request(format!("{label} URL has no host")));
             }
         };
 
         if !self.allow_private && is_forbidden_addr(literal) {
             warn!("Refusing {label} lookup from {url}: non-public address");
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("{label} URL points to a non-public address"),
-            ));
+            return Err(Error::bad_request(format!(
+                "{label} URL points to a non-public address"
+            )));
         }
         Ok(())
     }
@@ -793,6 +757,7 @@ mod tests {
     use crate::rauthy_config::{Vars, validate_max_document_bytes};
     use actix_web::ResponseError;
     use actix_web::http::StatusCode;
+    use rauthy_error::ErrorResponseType;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -909,10 +874,7 @@ mod tests {
         assert!(validate_max_document_bytes(65536).is_ok());
     }
 
-    fn assert_err(
-        res: Result<Vec<u8>, ErrorResponse>,
-        expected: &ErrorResponseType,
-    ) -> ErrorResponse {
+    fn assert_err(res: Result<Vec<u8>, Error>, expected: &ErrorResponseType) -> Error {
         match res {
             Err(err) => {
                 assert_eq!(&err.error, expected, "{err:?}");
@@ -922,7 +884,7 @@ mod tests {
         }
     }
 
-    fn assert_bad_request(res: Result<Vec<u8>, ErrorResponse>) -> ErrorResponse {
+    fn assert_bad_request(res: Result<Vec<u8>, Error>) -> Error {
         assert_err(res, &ErrorResponseType::BadRequest)
     }
 

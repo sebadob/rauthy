@@ -52,6 +52,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 preview: "プレビュー",
                 assets: "ロゴとファビコン",
                 logo: "ロゴ",
+                logo_dark_desc: "任意です。未設定の場合、ダークテーマでも通常のロゴが使用されます。",
                 advanced: "高度な CSS",
                 reset_theme: "テーマをリセット",
                 reset_theme_confirm: "既定の色と角の丸みを復元しますか？",

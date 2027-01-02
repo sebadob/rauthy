@@ -5,7 +5,7 @@ use hiqlite::macros::{SqlShape, params, sql, sql_map};
 use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::new_store_id;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use serde::{Deserialize, Serialize};
 
 /// The slot is always 0 since each client has at most one SSF stream.
@@ -77,14 +77,14 @@ impl From<tokio_postgres::Row> for SsfStream {
 
 impl SsfStream {
     /// Creates a new SSF stream for a client. Fails if a stream already exists.
-    pub async fn create(input: SsfStreamNew) -> Result<Self, ErrorResponse> {
+    pub async fn create(input: SsfStreamNew) -> Result<Self, Error> {
         // Serialize creation per client to avoid TOCTOU races.
         let lock_key = format!("ssf-stream-write:{}", input.client_id);
         let _lock = DB::hql().lock(lock_key).await?;
 
         // Fail if a stream already exists for this client
         if Self::find_for_client(&input.client_id).await?.is_some() {
-            return Err(ErrorResponse::new(
+            return Err(Error::new(
                 ErrorResponseType::BadRequest,
                 format!("SSF stream already exists for client {}", input.client_id),
             ));
@@ -141,16 +141,13 @@ VALUES ($1, $2, $3, $4, $5, $6)"
     }
 
     /// Creates or updates the single SSF stream for a client.
-    pub async fn upsert(input: SsfStreamNew) -> Result<Self, ErrorResponse> {
+    pub async fn upsert(input: SsfStreamNew) -> Result<Self, Error> {
         let key_id = &EncKeys::get_static().enc_key_active;
         Self::upsert_with_key_id(input, key_id).await
     }
 
     /// Creates or updates the single SSF stream using a specific encryption key.
-    pub async fn upsert_with_key_id(
-        input: SsfStreamNew,
-        key_id: &str,
-    ) -> Result<Self, ErrorResponse> {
+    pub async fn upsert_with_key_id(input: SsfStreamNew, key_id: &str) -> Result<Self, Error> {
         let lock_key = format!("ssf-stream-write:{}", input.client_id);
         let _lock = DB::hql().lock(lock_key).await?;
 
@@ -207,7 +204,7 @@ RETURNING *"
         Ok(slf)
     }
 
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = sql_map!(SsfStream, "SELECT * FROM ssf_streams ORDER BY client_id");
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!()).await?
@@ -218,7 +215,7 @@ RETURNING *"
     }
 
     /// Returns the single SSF stream for a client, or `None` if none exists.
-    pub async fn find_for_client(client_id: &str) -> Result<Option<Self>, ErrorResponse> {
+    pub async fn find_for_client(client_id: &str) -> Result<Option<Self>, Error> {
         let sql = sql_map!(
             SsfStream,
             "SELECT * FROM ssf_streams WHERE client_id = $1 LIMIT 1"
@@ -233,13 +230,13 @@ RETURNING *"
         Ok(res)
     }
 
-    pub fn decrypt_credentials(encrypted: Vec<u8>) -> Result<String, ErrorResponse> {
+    pub fn decrypt_credentials(encrypted: Vec<u8>) -> Result<String, Error> {
         let bytes = EncValue::try_from(encrypted)?.decrypt()?;
         Ok(String::from_utf8_lossy(bytes.as_ref()).to_string())
     }
 
     /// Deletes the SSF stream for a client.
-    pub async fn delete(client_id: &str) -> Result<(), ErrorResponse> {
+    pub async fn delete(client_id: &str) -> Result<(), Error> {
         let lock_key = format!("ssf-stream-write:{client_id}");
         let _lock = DB::hql().lock(lock_key).await?;
         let bit = 1_i64 << SINGLE_STREAM_SLOT;
@@ -278,7 +275,7 @@ WHERE client_id = $2
         Ok(())
     }
 
-    async fn notify_streams_changed(client_id: &str) -> Result<(), ErrorResponse> {
+    async fn notify_streams_changed(client_id: &str) -> Result<(), Error> {
         // Notify all cluster nodes so their SSF actors reconcile immediately.
         // ClientSsfUpdate is a transient sync signal and is not persisted as an audit event.
         let event = Event {
@@ -295,7 +292,7 @@ WHERE client_id = $2
     }
 }
 
-fn encrypt_credentials(credentials: &[u8], key_id: &str) -> Result<Vec<u8>, ErrorResponse> {
+fn encrypt_credentials(credentials: &[u8], key_id: &str) -> Result<Vec<u8>, Error> {
     Ok(
         EncValue::encrypt_with_key_id(credentials, key_id.to_string())?
             .into_bytes()
@@ -308,10 +305,10 @@ mod tests {
     use super::encrypt_credentials;
     use crate::{TEST_ENC_KEY_ID, TEST_ENC_KEY_ID_ACTIVE, init_test_enc_keys};
     use cryptr::{EncKeys, EncValue};
-    use rauthy_error::ErrorResponse;
+    use rauthy_error::Error;
 
     #[test]
-    fn encrypt_credentials_uses_requested_key() -> Result<(), ErrorResponse> {
+    fn encrypt_credentials_uses_requested_key() -> Result<(), Error> {
         init_test_enc_keys();
         assert_eq!(EncKeys::get_static().enc_key_active, TEST_ENC_KEY_ID_ACTIVE);
 

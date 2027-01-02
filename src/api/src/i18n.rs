@@ -4,7 +4,7 @@ use actix_web::http::header::{CACHE_CONTROL, HeaderValue};
 use actix_web::{HttpResponse, get, web};
 use rauthy_common::constants::{APPLICATION_JSON, VARY_ENCODING};
 use rauthy_common::language::Language;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use rauthy_i18n::{I18nAdmin, I18nCommon};
 use std::borrow::Cow;
 use std::str::FromStr;
@@ -29,7 +29,7 @@ const MAX_AGE_SIX_MONTHS: HeaderValue = HeaderValue::from_static("max-age=155520
 pub async fn get_i18n_common(
     lang: web::Path<String>,
     accept_encoding: web::Header<header::AcceptEncoding>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let lang = Language::from_str(&lang.into_inner())?;
     let accept_encoding = accept_encoding.into_inner();
 
@@ -69,7 +69,7 @@ pub async fn get_i18n_common(
 pub async fn get_i18n_admin(
     lang: web::Path<String>,
     accept_encoding: web::Header<header::AcceptEncoding>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let lang = Language::from_str(&lang.into_inner())?;
     // Polish has no admin translation and falls back to English.
     let lang = if lang == Language::Pl {

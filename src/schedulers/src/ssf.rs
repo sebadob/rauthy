@@ -3,7 +3,7 @@ use jiff::Timestamp;
 use rauthy_common::is_hiqlite;
 use rauthy_data::database::DB;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tokio::time;
 use tracing::{debug, error};
 
@@ -30,7 +30,7 @@ pub async fn ssf_cleanup() {
             DB::hql()
                 .execute(expire_sql, params!(retention_cutoff))
                 .await
-                .map_err(ErrorResponse::from)
+                .map_err(Error::from)
         } else {
             DB::pg_execute(expire_sql, &[&retention_cutoff]).await
         };
@@ -42,10 +42,7 @@ pub async fn ssf_cleanup() {
                    (delivery_status = 1 AND \
                     (ack_mask & expected_mask) = expected_mask)";
         let res = if is_hiqlite() {
-            DB::hql()
-                .execute(sql, params!())
-                .await
-                .map_err(ErrorResponse::from)
+            DB::hql().execute(sql, params!()).await.map_err(Error::from)
         } else {
             DB::pg_execute(sql, &[]).await
         };

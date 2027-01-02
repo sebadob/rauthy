@@ -10,7 +10,7 @@ use rauthy_api_types::users::PasskeyResponse;
 use rauthy_common::constants::IDX_WEBAUTHN;
 use rauthy_common::is_hiqlite;
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
 use std::ops::Add;
@@ -63,7 +63,7 @@ impl PasskeyEntity {
         user_verified: bool,
         resident_key: Option<bool>,
         aaguid: Option<Vec<u8>>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         // json, because bincode does not support deserialize from any, which would be the case here
         let passkey = serde_json::to_string(&pk)?;
         let now = Timestamp::now().as_second();
@@ -166,7 +166,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
         Ok(())
     }
 
-    pub async fn count_for_user(user_id: String) -> Result<i64, ErrorResponse> {
+    pub async fn count_for_user(user_id: String) -> Result<i64, Error> {
         let sql = sql!("SELECT COUNT (*) AS count FROM passkeys WHERE user_id = $1");
         let count: i64 = if is_hiqlite() {
             DB::hql()
@@ -180,7 +180,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
         Ok(count)
     }
 
-    pub async fn delete(user_id: String, name: String) -> Result<(), ErrorResponse> {
+    pub async fn delete(user_id: String, name: String) -> Result<(), Error> {
         // if we delete a passkey, we must check if this is the last existing one for the user
         let pk_count = Self::count_for_user(user_id.clone()).await?;
 
@@ -241,7 +241,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
         user_id: &str,
         name: &str,
         txn: &deadpool_postgres::Transaction<'_>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         DB::pg_txn_append(
             txn,
             "DELETE FROM passkeys WHERE user_id = $1 AND name = $2",
@@ -263,7 +263,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
         user_id: &str,
         user_email: Option<String>,
         name: &str,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         let client = DB::hql();
 
         if let Some(email) = user_email {
@@ -286,7 +286,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
         Ok(())
     }
 
-    pub async fn find(user_id: &str, name: &str) -> Result<Self, ErrorResponse> {
+    pub async fn find(user_id: &str, name: &str) -> Result<Self, Error> {
         let idx = Self::cache_idx_single(user_id, name);
         let client = DB::hql();
 
@@ -310,7 +310,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
         Ok(slf)
     }
 
-    pub async fn find_rk_by_cred_id(cred_id: &[u8]) -> Result<Self, ErrorResponse> {
+    pub async fn find_rk_by_cred_id(cred_id: &[u8]) -> Result<Self, Error> {
         let sql = sql_map!(
             PasskeyEntity,
             r"
@@ -321,19 +321,17 @@ SELECT * FROM passkeys WHERE credential_id = $1 AND resident_key = true"
             DB::hql()
                 .query_map_one(sql, params!(cred_id))
                 .await
-                .map_err(|_| {
-                    ErrorResponse::new(ErrorResponseType::NotFound, "Unknown Resident Key")
-                })?
+                .map_err(|_| Error::not_found("Unknown Resident Key"))?
         } else {
-            DB::pg_query_one(sql, &[&cred_id]).await.map_err(|_| {
-                ErrorResponse::new(ErrorResponseType::NotFound, "Unknown Resident Key")
-            })?
+            DB::pg_query_one(sql, &[&cred_id])
+                .await
+                .map_err(|_| Error::not_found("Unknown Resident Key"))?
         };
 
         Ok(slf)
     }
 
-    pub async fn find_cred_ids_for_user(user_id: &str) -> Result<Vec<CredentialID>, ErrorResponse> {
+    pub async fn find_cred_ids_for_user(user_id: &str) -> Result<Vec<CredentialID>, Error> {
         let idx = Self::cache_idx_creds(user_id);
         let client = DB::hql();
 
@@ -364,7 +362,7 @@ SELECT * FROM passkeys WHERE credential_id = $1 AND resident_key = true"
         Ok(creds)
     }
 
-    pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_for_user(user_id: &str) -> Result<Vec<Self>, Error> {
         let idx = Self::cache_idx_user(user_id);
         let client = DB::hql();
 
@@ -385,7 +383,7 @@ SELECT * FROM passkeys WHERE credential_id = $1 AND resident_key = true"
         Ok(pks)
     }
 
-    pub async fn find_for_user_with_uv(user_id: &str) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_for_user_with_uv(user_id: &str) -> Result<Vec<Self>, Error> {
         let idx = Self::cache_idx_user_with_uv(user_id);
         let client = DB::hql();
 
@@ -411,9 +409,7 @@ SELECT * FROM passkeys WHERE user_id = $1 AND user_verified = true"
         Ok(pks)
     }
 
-    pub async fn find_for_user_with_details(
-        user_id: &str,
-    ) -> Result<Vec<PasskeyResponse>, ErrorResponse> {
+    pub async fn find_for_user_with_details(user_id: &str) -> Result<Vec<PasskeyResponse>, Error> {
         let passkeys = Self::find_for_user(user_id).await?;
         let mut res = Vec::with_capacity(passkeys.len());
 
@@ -441,7 +437,7 @@ SELECT * FROM passkeys WHERE user_id = $1 AND user_verified = true"
         Ok(res)
     }
 
-    pub async fn update_passkey(&self) -> Result<(), ErrorResponse> {
+    pub async fn update_passkey(&self) -> Result<(), Error> {
         let client = DB::hql();
 
         let sql = sql!(

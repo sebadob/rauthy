@@ -5,7 +5,7 @@ use rauthy_common::utils::base64_decode_buf;
 use rauthy_data::entity::clients::Client;
 use rauthy_data::entity::issued_tokens::IssuedToken;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_jwt::claims::{JwtAccessClaims, JwtCommonClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
 use std::time::Duration;
@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub async fn get_token_info(
     req: &HttpRequest,
     token: &str,
-) -> Result<(String, Option<(HeaderName, HeaderValue)>), ErrorResponse> {
+) -> Result<(String, Option<(HeaderName, HeaderValue)>), Error> {
     let mut buf = Vec::with_capacity(512);
     if JwtToken::validate_claims_into(
         token,
@@ -104,7 +104,7 @@ async fn check_client_auth(
     req: &HttpRequest,
     client_id: String,
     buf: &mut Vec<u8>,
-) -> Result<Client, ErrorResponse> {
+) -> Result<Client, Error> {
     debug_assert!(buf.is_empty());
 
     let claims_client = find_enabled_client(client_id).await?;
@@ -118,8 +118,8 @@ async fn check_client_auth(
     }
 
     let Some(header_value) = req.headers().get(AUTHORIZATION) else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("authorization-header-missing".to_string()),
+        return Err(Error::www_authenticate(
+            "authorization-header-missing".to_string(),
             "Authorization header is missing",
         ));
     };
@@ -148,8 +148,8 @@ async fn check_client_auth(
         base64_decode_buf(basic, buf)?;
         let decoded = String::from_utf8_lossy(buf);
         let Some((id_header, secret)) = decoded.split_once(':') else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::WWWAuthenticate("invalid-authorization-header".to_string()),
+            return Err(Error::www_authenticate(
+                "invalid-authorization-header".to_string(),
                 "invalid Authorization header: cannot split into client_id:client_secret",
             ));
         };
@@ -164,26 +164,26 @@ async fn check_client_auth(
 
         Ok(client)
     } else {
-        Err(ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("invalid-authorization-header".to_string()),
+        Err(Error::www_authenticate(
+            "invalid-authorization-header".to_string(),
             "invalid AUTHORIZATION header",
         ))
     }
 }
 
 #[inline]
-async fn find_enabled_client(id: String) -> Result<Client, ErrorResponse> {
+async fn find_enabled_client(id: String) -> Result<Client, Error> {
     let client = Client::find(id).await.map_err(|_| {
-        ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("client-not-found".to_string()),
+        Error::www_authenticate(
+            "client-not-found".to_string(),
             "client does not exist anymore",
         )
     })?;
     if client.enabled {
         Ok(client)
     } else {
-        Err(ErrorResponse::new(
-            ErrorResponseType::WWWAuthenticate("client-disabled".to_string()),
+        Err(Error::www_authenticate(
+            "client-disabled".to_string(),
             "client has been disabled",
         ))
     }

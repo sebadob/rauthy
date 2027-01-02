@@ -9,7 +9,7 @@ use rauthy_data::entity::api_keys::{AccessGroup, AccessRights};
 use rauthy_data::entity::ssf::event::{SsfDeliveryFailure, SsfDeliveryStatus, SsfEvent};
 use rauthy_data::entity::ssf::stream::SsfStream;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_service::oidc::helpers::get_bearer_token_from_header;
 use rauthy_service::ssf::validate_poll_token;
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ const SSF_DELIVERY_METHODS: [&str; 2] = ["urn:ietf:rfc:8935", "urn:ietf:rfc:8936
 const SSF_CRITICAL_SUBJECT_MEMBERS: [&str; 4] = ["user", "device", "session", "application"];
 
 #[get("/.well-known/ssf-configuration")]
-pub async fn get_ssf_configuration() -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_ssf_configuration() -> Result<HttpResponse, Error> {
     ssf_configuration_response()
 }
 
@@ -66,10 +66,7 @@ struct EventResponse {
 }
 
 #[get("/ssf/events/{jti}")]
-pub async fn get_event(
-    principal: ReqPrincipal,
-    jti: Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_event(principal: ReqPrincipal, jti: Path<String>) -> Result<HttpResponse, Error> {
     ensure_ssf_enabled()?;
 
     principal.validate_api_key_or_admin_session(AccessGroup::Events, AccessRights::Read)?;
@@ -87,7 +84,7 @@ pub async fn get_event(
 pub async fn get_poll_events(
     req: HttpRequest,
     client_id: Path<String>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     ensure_ssf_enabled()?;
 
     let client_id = client_id.into_inner();
@@ -107,7 +104,7 @@ pub async fn post_poll_events(
     req: HttpRequest,
     client_id: Path<String>,
     Json(payload): Json<PollRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     ensure_ssf_enabled()?;
     content_len_limit(&req, 1)?;
 
@@ -133,7 +130,7 @@ pub async fn post_poll_ack(
     req: HttpRequest,
     client_id: Path<String>,
     Json(payload): Json<PollAckRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     ensure_ssf_enabled()?;
     content_len_limit(&req, 1)?;
 
@@ -154,7 +151,7 @@ async fn find_poll_response(
     client_id: &str,
     max_events: Option<usize>,
     return_immediately: bool,
-) -> Result<(HashMap<String, String>, bool), ErrorResponse> {
+) -> Result<(HashMap<String, String>, bool), Error> {
     let deadline = Instant::now() + POLL_TIMEOUT;
     loop {
         let mut tokens = find_poll_tokens(client_id).await?;
@@ -173,7 +170,7 @@ async fn find_poll_response(
     }
 }
 
-async fn find_poll_tokens(client_id: &str) -> Result<Vec<(String, String)>, ErrorResponse> {
+async fn find_poll_tokens(client_id: &str) -> Result<Vec<(String, String)>, Error> {
     let events = SsfEvent::find_unacked_for_client(client_id).await?;
     Ok(events
         .into_iter()
@@ -185,12 +182,12 @@ async fn process_poll_acknowledgements(
     client_id: &str,
     req: &HttpRequest,
     payload: &PollRequest,
-) -> Result<(), ErrorResponse> {
+) -> Result<(), Error> {
     if let Some(errors) = &payload.set_errs
         && !errors.is_empty()
     {
         if req.headers().get(CONTENT_LANGUAGE).is_none() {
-            return Err(ErrorResponse::bad_request(
+            return Err(Error::bad_request(
                 "SSF poll errors require a Content-Language header",
             ));
         }
@@ -200,13 +197,11 @@ async fn process_poll_acknowledgements(
                 || error.err.len() > MAX_POLL_ERROR_LENGTH
                 || error.description.len() > MAX_POLL_ERROR_LENGTH
             {
-                return Err(ErrorResponse::bad_request(
-                    "SSF poll error values are invalid",
-                ));
+                return Err(Error::bad_request("SSF poll error values are invalid"));
             }
             let event = find_event_for_client(client_id, jti).await?;
             if event.delivery_status != SsfDeliveryStatus::Pending {
-                return Err(ErrorResponse::bad_request(
+                return Err(Error::bad_request(
                     "SSF poll errors require a pending event",
                 ));
             }
@@ -225,7 +220,7 @@ async fn process_poll_acknowledgements(
     Ok(())
 }
 
-async fn find_event_for_client(client_id: &str, jti: &str) -> Result<SsfEvent, ErrorResponse> {
+async fn find_event_for_client(client_id: &str, jti: &str) -> Result<SsfEvent, Error> {
     let event = SsfEvent::find_by_jti(jti)
         .await?
         .ok_or_else(|| event_not_found(jti))?;
@@ -235,24 +230,24 @@ async fn find_event_for_client(client_id: &str, jti: &str) -> Result<SsfEvent, E
     Ok(event)
 }
 
-fn ensure_event_not_dropped(event: &SsfEvent) -> Result<(), ErrorResponse> {
+fn ensure_event_not_dropped(event: &SsfEvent) -> Result<(), Error> {
     if event.delivery_status == SsfDeliveryStatus::Dropped {
-        return Err(ErrorResponse::bad_request("SSF event was dropped"));
+        return Err(Error::bad_request("SSF event was dropped"));
     }
     Ok(())
 }
 
-async fn authenticate_client(client_id: &str, req: &HttpRequest) -> Result<(), ErrorResponse> {
+async fn authenticate_client(client_id: &str, req: &HttpRequest) -> Result<(), Error> {
     let token = get_bearer_token_from_header(req.headers())?;
     validate_poll_token(client_id, &token).await
 }
 
-async fn validate_poll_stream(client_id: &str) -> Result<(), ErrorResponse> {
+async fn validate_poll_stream(client_id: &str) -> Result<(), Error> {
     let stream = SsfStream::find_for_client(client_id)
         .await?
         .ok_or_else(|| stream_not_found(client_id))?;
     if stream.is_push {
-        return Err(ErrorResponse::new(
+        return Err(Error::new(
             ErrorResponseType::Forbidden,
             format!("SSF stream for client {client_id} is not poll-based"),
         ));
@@ -260,18 +255,15 @@ async fn validate_poll_stream(client_id: &str) -> Result<(), ErrorResponse> {
     Ok(())
 }
 
-pub(crate) fn ensure_ssf_enabled() -> Result<(), ErrorResponse> {
+pub(crate) fn ensure_ssf_enabled() -> Result<(), Error> {
     if RauthyConfig::get().vars.ssf.enable {
         Ok(())
     } else {
-        Err(ErrorResponse::new(
-            ErrorResponseType::Disabled,
-            "SSF is disabled",
-        ))
+        Err(Error::new(ErrorResponseType::Disabled, "SSF is disabled"))
     }
 }
 
-fn ssf_configuration_response() -> Result<HttpResponse, ErrorResponse> {
+fn ssf_configuration_response() -> Result<HttpResponse, Error> {
     ensure_ssf_enabled()?;
     let issuer = &RauthyConfig::get().issuer;
     let configuration = SsfConfiguration {
@@ -285,15 +277,15 @@ fn ssf_configuration_response() -> Result<HttpResponse, ErrorResponse> {
     Ok(HttpResponse::Ok().json(configuration))
 }
 
-fn stream_not_found(client_id: &str) -> ErrorResponse {
-    ErrorResponse::new(
+fn stream_not_found(client_id: &str) -> Error {
+    Error::new(
         ErrorResponseType::NotFound,
         format!("SSF stream for client {client_id} does not exist"),
     )
 }
 
-fn event_not_found(jti: &str) -> ErrorResponse {
-    ErrorResponse::new(
+fn event_not_found(jti: &str) -> Error {
+    Error::new(
         ErrorResponseType::NotFound,
         format!("SSF event {jti} does not exist"),
     )

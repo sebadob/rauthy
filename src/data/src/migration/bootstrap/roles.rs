@@ -7,14 +7,14 @@ use hiqlite::macros::params;
 use rauthy_common::constants::IDX_ROLES;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::new_store_id;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use tracing::info;
 
-pub async fn load() -> Result<Vec<Role>, ErrorResponse> {
+pub async fn load() -> Result<Vec<Role>, Error> {
     Ok(bootstrap_data!(Role, "roles"))
 }
 
-pub async fn bootstrap() -> Result<(), ErrorResponse> {
+pub async fn bootstrap() -> Result<(), Error> {
     let roles = load().await?;
 
     let len = roles.len();
@@ -28,7 +28,7 @@ pub async fn bootstrap() -> Result<(), ErrorResponse> {
 }
 
 /// Creates missing and renames changed roles. Never deletes anything.
-pub async fn reconcile(roles: Vec<Role>) -> Result<(), ErrorResponse> {
+pub async fn reconcile(roles: Vec<Role>) -> Result<(), Error> {
     let existing = RoleEntity::find_all().await?;
     let mut created = 0;
     let mut updated = 0;
@@ -69,7 +69,7 @@ pub async fn reconcile(roles: Vec<Role>) -> Result<(), ErrorResponse> {
     Ok(())
 }
 
-async fn insert(role: Role) -> Result<(), ErrorResponse> {
+async fn insert(role: Role) -> Result<(), Error> {
     let sql = "INSERT INTO roles (id, name) VALUES ($1, $2)";
     let id = role.id.unwrap_or_else(new_store_id);
 

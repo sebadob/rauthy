@@ -52,6 +52,7 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 preview: "미리 보기",
                 assets: "로고 및 파비콘",
                 logo: "로고",
+                logo_dark_desc: "선택 사항입니다. 없으면 어두운 테마에도 일반 로고가 사용됩니다.",
                 advanced: "고급 CSS",
                 reset_theme: "테마 재설정",
                 reset_theme_confirm: "기본 색상과 모서리 반경을 복원할까요?",

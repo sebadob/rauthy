@@ -1,10 +1,10 @@
-use crate::ipgeo::LookupResponse;
+use crate::ipgeo::{LookupResponse, country_code_from_alpha_2};
 use crate::rauthy_config::RauthyConfig;
 use arc_swap::ArcSwap;
 use flate2::bufread;
 use maxminddb::geoip2;
 use rauthy_common::http_client;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
@@ -92,7 +92,7 @@ impl DownloadSource {
 }
 
 /// Loads a manually managed database file from `ip2location_db_path`.
-pub(super) async fn init_from_path(db_path: &str) -> Result<(), ErrorResponse> {
+pub(super) async fn init_from_path(db_path: &str) -> Result<(), Error> {
     info!("Initializing IP2Location DB from {db_path}");
 
     let reader = build_reader(db_path.to_string()).await?;
@@ -103,7 +103,7 @@ pub(super) async fn init_from_path(db_path: &str) -> Result<(), ErrorResponse> {
 }
 
 /// Downloads the configured database into `ip2location_db_dir` and keeps it updated.
-pub(super) async fn init_auto() -> Result<(), ErrorResponse> {
+pub(super) async fn init_auto() -> Result<(), Error> {
     let source = download_source()?;
     info!(
         "Initializing IP2Location DB {} with automatic updates",
@@ -138,16 +138,13 @@ pub fn auto_update_enabled() -> bool {
     AUTO_UPDATE.get().copied().unwrap_or(false)
 }
 
-fn download_source() -> Result<DownloadSource, ErrorResponse> {
+fn download_source() -> Result<DownloadSource, Error> {
     let geo = &RauthyConfig::get().vars.geo;
     let db = Ip2LocationDb::from_code(&geo.ip2location_db_code).ok_or_else(|| {
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!(
-                "Unsupported geolocation.ip2location_db_code '{}'",
-                geo.ip2location_db_code
-            ),
-        )
+        Error::internal(format!(
+            "Unsupported geolocation.ip2location_db_code '{}'",
+            geo.ip2location_db_code
+        ))
     })?;
 
     match geo.ip2location_download_token.as_deref() {
@@ -156,13 +153,10 @@ fn download_source() -> Result<DownloadSource, ErrorResponse> {
             db,
         }),
         _ if db.is_lite() => Ok(DownloadSource::LiteDirect(db)),
-        _ => Err(ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!(
-                "geolocation.ip2location_download_token is required to download {}",
-                db.code()
-            ),
-        )),
+        _ => Err(Error::internal(format!(
+            "geolocation.ip2location_download_token is required to download {}",
+            db.code()
+        ))),
     }
 }
 
@@ -174,7 +168,7 @@ fn version_file_path() -> String {
     format!("{}/version", BASE_DIR.get().unwrap())
 }
 
-pub async fn update_db() -> Result<(), ErrorResponse> {
+pub async fn update_db() -> Result<(), Error> {
     let source = download_source()?;
     info!("Updating IP2Location DB {}", source.db().code());
 
@@ -222,7 +216,7 @@ pub async fn update_db() -> Result<(), ErrorResponse> {
     let db_file_clone = db_file.clone();
     task::spawn_blocking(move || extract_mmdb(&archive, &base_dir, &db_file_clone))
         .await
-        .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))??;
+        .map_err(|err| Error::internal(err.to_string()))??;
 
     if let Some(version) = version.filter(|v| !v.is_empty()) {
         fs::write(&version_path, version).await?;
@@ -250,7 +244,7 @@ async fn download_archive(
     client: &reqwest::Client,
     token_url: &str,
     source: &DownloadSource,
-) -> Result<(Vec<u8>, Option<String>), ErrorResponse> {
+) -> Result<(Vec<u8>, Option<String>), Error> {
     let res = match source {
         DownloadSource::Token { token, db } => {
             client
@@ -262,17 +256,17 @@ async fn download_archive(
         DownloadSource::LiteDirect(db) => client.get(db.lite_url().unwrap()).send().await,
     }
     .map_err(|err| {
-        ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error downloading IP2Location DB: {}", err.without_url()),
-        )
+        Error::connection(format!(
+            "Error downloading IP2Location DB: {}",
+            err.without_url()
+        ))
     })?;
 
     if !res.status().is_success() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error downloading IP2Location DB: HTTP {}", res.status()),
-        ));
+        return Err(Error::connection(format!(
+            "Error downloading IP2Location DB: HTTP {}",
+            res.status()
+        )));
     }
 
     let etag = res
@@ -288,10 +282,10 @@ async fn download_archive(
         .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("text/"));
 
     let archive = res.bytes().await.map_err(|err| {
-        ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error downloading IP2Location DB: {}", err.without_url()),
-        )
+        Error::connection(format!(
+            "Error downloading IP2Location DB: {}",
+            err.without_url()
+        ))
     })?;
 
     // The download endpoint answers with HTTP 200 and a text body (often `text/html`) when the
@@ -304,10 +298,9 @@ async fn download_archive(
         } else {
             msg
         };
-        return Err(ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error downloading IP2Location DB: {detail}"),
-        ));
+        return Err(Error::connection(format!(
+            "Error downloading IP2Location DB: {detail}"
+        )));
     }
 
     Ok((archive.to_vec(), etag))
@@ -316,24 +309,19 @@ async fn download_archive(
 /// Returns a value that changes when a new version of the database is published, or `None` if it
 /// cannot be determined. For direct LITE downloads this is the ETag of the ZIP file, for token
 /// downloads the database version reported by `download-info`.
-async fn remote_version(source: &DownloadSource) -> Result<Option<String>, ErrorResponse> {
+async fn remote_version(source: &DownloadSource) -> Result<Option<String>, Error> {
     match source {
         DownloadSource::LiteDirect(db) => {
             let res = http_client()
                 .head(db.lite_url().unwrap())
                 .send()
                 .await
-                .map_err(|err| {
-                    ErrorResponse::new(ErrorResponseType::Connection, err.without_url().to_string())
-                })?;
+                .map_err(|err| Error::connection(err.without_url().to_string()))?;
             if !res.status().is_success() {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Connection,
-                    format!(
-                        "Error checking IP2Location DB version: HTTP {}",
-                        res.status()
-                    ),
-                ));
+                return Err(Error::connection(format!(
+                    "Error checking IP2Location DB version: HTTP {}",
+                    res.status()
+                )));
             }
             Ok(res
                 .headers()
@@ -348,9 +336,7 @@ async fn remote_version(source: &DownloadSource) -> Result<Option<String>, Error
                 .form(&[("token", token.as_str()), ("productcode", db.code())])
                 .send()
                 .await
-                .map_err(|err| {
-                    ErrorResponse::new(ErrorResponseType::Connection, err.without_url().to_string())
-                })?;
+                .map_err(|err| Error::connection(err.without_url().to_string()))?;
             if !res.status().is_success() {
                 return Ok(None);
             }
@@ -372,30 +358,28 @@ async fn remote_version(source: &DownloadSource) -> Result<Option<String>, Error
 
 /// CAUTION: Blocking!
 /// Extracts the `.mmdb` entry from the downloaded ZIP archive and writes it to `db_file`.
-fn extract_mmdb(archive: &[u8], base_dir: &str, db_file: &str) -> Result<(), ErrorResponse> {
-    let err = |msg: String| ErrorResponse::new(ErrorResponseType::Internal, msg);
-
+fn extract_mmdb(archive: &[u8], base_dir: &str, db_file: &str) -> Result<(), Error> {
     let (offset, compressed_size, uncompressed_size, method) = find_mmdb_entry(archive)
-        .map_err(|e| err(format!("Invalid IP2Location ZIP archive: {e}")))?;
+        .map_err(|e| Error::internal(format!("Invalid IP2Location ZIP archive: {e}")))?;
 
     let mut reader = Cursor::new(archive);
     reader
         .seek(SeekFrom::Start(offset))
-        .map_err(|e| err(e.to_string()))?;
+        .map_err(|e| Error::internal(e.to_string()))?;
     let mut header = [0u8; 30];
     reader
         .read_exact(&mut header)
-        .map_err(|e| err(format!("Invalid IP2Location ZIP archive: {e}")))?;
+        .map_err(|e| Error::internal(format!("Invalid IP2Location ZIP archive: {e}")))?;
     if header[..4] != [0x50, 0x4b, 0x03, 0x04] {
-        return Err(err(
-            "Invalid IP2Location ZIP archive: bad local header".into()
+        return Err(Error::internal(
+            "Invalid IP2Location ZIP archive: bad local header",
         ));
     }
     let name_len = i64::from(u16::from_le_bytes([header[26], header[27]]));
     let extra_len = i64::from(u16::from_le_bytes([header[28], header[29]]));
     reader
         .seek(SeekFrom::Current(name_len + extra_len))
-        .map_err(|e| err(e.to_string()))?;
+        .map_err(|e| Error::internal(e.to_string()))?;
     let mut data = reader.take(compressed_size);
 
     let tmp_file = format!("{base_dir}/db.mmdb.tmp");
@@ -407,7 +391,7 @@ fn extract_mmdb(archive: &[u8], base_dir: &str, db_file: &str) -> Result<(), Err
             &mut out,
         )?,
         m => {
-            return Err(err(format!(
+            return Err(Error::internal(format!(
                 "Invalid IP2Location ZIP archive: unsupported compression method {m}"
             )));
         }
@@ -417,15 +401,15 @@ fn extract_mmdb(archive: &[u8], base_dir: &str, db_file: &str) -> Result<(), Err
 
     if written != uncompressed_size {
         let _ = std::fs::remove_file(&tmp_file);
-        return Err(err(
-            "Invalid IP2Location ZIP archive: unexpected size of the extracted database".into(),
+        return Err(Error::internal(
+            "Invalid IP2Location ZIP archive: unexpected size of the extracted database",
         ));
     }
 
     // Make sure the extracted file is a database the reader can open before replacing the old one.
     if let Err(e) = maxminddb::Reader::open_readfile(&tmp_file) {
         let _ = std::fs::remove_file(&tmp_file);
-        return Err(err(format!(
+        return Err(Error::internal(format!(
             "Downloaded IP2Location DB cannot be opened: {e}"
         )));
     }
@@ -498,16 +482,15 @@ fn find_mmdb_entry(archive: &[u8]) -> Result<(u64, u64, u64, u16), String> {
 }
 
 #[inline]
-async fn build_reader(db_file: String) -> Result<maxminddb::Reader<Vec<u8>>, ErrorResponse> {
+async fn build_reader(db_file: String) -> Result<maxminddb::Reader<Vec<u8>>, Error> {
     task::spawn_blocking(move || {
-        maxminddb::Reader::open_readfile(&db_file)
-            .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))
+        maxminddb::Reader::open_readfile(&db_file).map_err(|err| Error::internal(err.to_string()))
     })
     .await
-    .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))?
+    .map_err(|err| Error::internal(err.to_string()))?
 }
 
-pub(super) fn get_location(ip: IpAddr) -> Result<Option<LookupResponse>, ErrorResponse> {
+pub(super) fn get_location(ip: IpAddr) -> Result<Option<LookupResponse>, Error> {
     let Some(rdr) = GEO_DB.get() else {
         return Ok(None);
     };
@@ -515,27 +498,24 @@ pub(super) fn get_location(ip: IpAddr) -> Result<Option<LookupResponse>, ErrorRe
     lookup(&rdr.load(), ip)
 }
 
-fn lookup(
-    rdr: &maxminddb::Reader<Vec<u8>>,
-    ip: IpAddr,
-) -> Result<Option<LookupResponse>, ErrorResponse> {
+fn lookup(rdr: &maxminddb::Reader<Vec<u8>>, ip: IpAddr) -> Result<Option<LookupResponse>, Error> {
     let res = rdr
         .lookup(ip)
-        .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))?;
+        .map_err(|err| Error::internal(err.to_string()))?;
     if !res.has_data() {
         return Ok(None);
     }
     let city: Option<geoip2::City> = res
         .decode()
-        .map_err(|err| ErrorResponse::new(ErrorResponseType::Internal, err.to_string()))?;
+        .map_err(|err| Error::internal(err.to_string()))?;
 
     if let Some(city) = city {
-        let Some(alpha_2_code) = city.country.iso_code else {
+        let Some(alpha_2_code) = city.country.iso_code.and_then(country_code_from_alpha_2) else {
             return Ok(None);
         };
 
         return Ok(Some(LookupResponse {
-            alpha_2_code: alpha_2_code.to_string(),
+            alpha_2_code,
             country: city.country.names.english.unwrap_or_default().to_string(),
             city: city.city.names.english.map(String::from),
         }));
@@ -546,6 +526,7 @@ fn lookup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rauthy_error::ErrorResponseType;
 
     fn open(path: &str) -> maxminddb::Reader<Vec<u8>> {
         maxminddb::Reader::open_readfile(path).expect("cannot open IP2Location MMDB")

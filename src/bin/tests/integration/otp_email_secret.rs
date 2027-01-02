@@ -30,20 +30,20 @@ use rauthy_api_types::users::{
 use rauthy_common::language::Language;
 use rauthy_common::sha256;
 use rauthy_common::utils::{base64_url_encode, new_store_id};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use reqwest::header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderValue, SET_COOKIE};
 use reqwest::{Client, StatusCode};
-use std::error::Error;
+use std::error::Error as StdError;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 const PKCE_VERIFIER: &str = "Ajk3hfdVsDu8DpYuZeYbUfNIWSYdq5sKjpDcTWgM7RBsXQEkSmTNXV6wLvHUmJYQ";
 /// The password of the user these tests create. The seeded password policy has a minimum length,
 /// and this satisfies it with all of its likely `include_*` rules.
-const PASSWORD_ONLY: &str = "OtpSecret!#$%&Regression0123";
+pub(super) const PASSWORD_ONLY: &str = "OtpSecret!#$%&Regression0123";
 /// The user of these tests carries a random suffix: it is created, updated and logged in by email,
 /// and two runs on one backend must not share the account.
-static SUFFIX: LazyLock<String> = LazyLock::new(|| new_store_id().to_lowercase());
+pub(super) static SUFFIX: LazyLock<String> = LazyLock::new(|| new_store_id().to_lowercase());
 static OTP_USER: LazyLock<String> =
     LazyLock::new(|| format!("otp-secret-user-{}@localhost", *SUFFIX));
 /// The name inside `BOOTSTRAP_API_KEY` - the very key the `mfa_assurance` suite documents.
@@ -56,7 +56,7 @@ static FIXTURE_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::On
 
 /// The headers of the API key all fixture work runs on. An `ApiKey` is not a session, so it is not
 /// affected by any of the session checks, and `Users / Read` covers the `last_used` disclosure.
-fn fixture_headers() -> Result<HeaderMap, Box<dyn Error>> {
+pub(super) fn fixture_headers() -> Result<HeaderMap, Box<dyn StdError>> {
     let secret = std::env::var("BOOTSTRAP_API_KEY_SECRET").map_err(
         |_| "BOOTSTRAP_API_KEY_SECRET must be set for both the test backend and these tests",
     )?;
@@ -72,20 +72,20 @@ fn fixture_headers() -> Result<HeaderMap, Box<dyn Error>> {
 
 /// The OTP entry of the `AwaitMfa` body of a `POST /oidc/authorize`, as far as a ceremony needs.
 #[derive(serde::Deserialize)]
-struct OtpChallenge {
-    code: String,
-    active_otps: Vec<ActiveOtp>,
+pub(super) struct OtpChallenge {
+    pub(super) code: String,
+    pub(super) active_otps: Vec<ActiveOtp>,
 }
 
 #[derive(serde::Deserialize)]
-struct ActiveOtp {
-    otp_id: String,
+pub(super) struct ActiveOtp {
+    pub(super) otp_id: String,
 }
 
 /// The code the pre-fix derivation produced for a stored secret, for the very `step` the backend
 /// validates against: `HMAC(secret, step)` with the raw bytes of the `secret` column. The empty
 /// secret every `OtpKind::Email` row used to have is `&[]`, which is why these tests pass `&[]`.
-fn code_from_secret(secret: &[u8], step: i64) -> String {
+pub(super) fn code_from_secret(secret: &[u8], step: i64) -> String {
     let algorithm = match DIGEST_LEN {
         256 => hmac::HMAC_SHA256,
         384 => hmac::HMAC_SHA384,
@@ -106,7 +106,7 @@ fn code_from_secret(secret: &[u8], step: i64) -> String {
 }
 
 /// Opens a session in `Init` state and returns its cookie + CSRF headers.
-async fn init_session() -> Result<HeaderMap, Box<dyn Error>> {
+pub(super) async fn init_session() -> Result<HeaderMap, Box<dyn StdError>> {
     let res = Client::new()
         .post(format!("{}/oidc/session", get_backend_url()))
         .send()
@@ -141,7 +141,7 @@ async fn login_request(
 }
 
 /// Password login of a user on an existing session, as the raw `POST /oidc/authorize` response.
-async fn login(email: &str, password: &str, session: &HeaderMap) -> reqwest::Response {
+pub(super) async fn login(email: &str, password: &str, session: &HeaderMap) -> reqwest::Response {
     let backend = get_backend_url();
     let challenge = base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes()));
     let url_auth = format!(
@@ -154,7 +154,7 @@ async fn login(email: &str, password: &str, session: &HeaderMap) -> reqwest::Res
 
 /// Creates the test user with a password, re-using and re-setting a left-over of a prior run,
 /// because a delete would tear down the sessions of any test running in parallel on that user.
-async fn create_test_user(email: &str) -> Result<String, Box<dyn Error>> {
+pub(super) async fn create_test_user(email: &str) -> Result<String, Box<dyn StdError>> {
     let _fixture = FIXTURE_LOCK.get_or_init(Default::default).lock().await;
     let backend = get_backend_url();
     let admin = fixture_headers()?;
@@ -222,7 +222,7 @@ async fn create_test_user(email: &str) -> Result<String, Box<dyn Error>> {
 
 /// The OTP code the backend has emailed to the user right now. This is the dev-only endpoint that
 /// is compiled out of release builds and gated behind `dev_mode`.
-async fn dev_otp_code(user_id: &str) -> Result<String, Box<dyn Error>> {
+pub(super) async fn dev_otp_code(user_id: &str) -> Result<String, Box<dyn StdError>> {
     let res = Client::new()
         .post(format!("{}/dev/otp_code", get_backend_url()))
         .json(&serde_json::json!({ "user_id": user_id }))
@@ -234,7 +234,7 @@ async fn dev_otp_code(user_id: &str) -> Result<String, Box<dyn Error>> {
 
 /// The rows of this user's OTPs, as an admin (`Users / Read`) via the fixture API key. This is the
 /// `last_used` disclosure the attack uses as a convenience.
-async fn otp_rows(user_id: &str) -> Result<Vec<OtpGetResponse>, Box<dyn Error>> {
+pub(super) async fn otp_rows(user_id: &str) -> Result<Vec<OtpGetResponse>, Box<dyn StdError>> {
     let res = Client::new()
         .get(format!("{}/users/{user_id}/otp", get_backend_url()))
         .headers(fixture_headers()?)
@@ -245,7 +245,7 @@ async fn otp_rows(user_id: &str) -> Result<Vec<OtpGetResponse>, Box<dyn Error>> 
 }
 
 /// Makes sure the user has an active email OTP, enrolling one over its own login if needed.
-async fn ensure_otp(user_id: &str, email: &str) -> Result<(), Box<dyn Error>> {
+pub(super) async fn ensure_otp(user_id: &str, email: &str) -> Result<(), Box<dyn StdError>> {
     let _fixture = FIXTURE_LOCK.get_or_init(Default::default).lock().await;
     let backend = get_backend_url();
     let session = init_session().await?;
@@ -303,10 +303,10 @@ async fn ensure_otp(user_id: &str, email: &str) -> Result<(), Box<dyn Error>> {
 }
 
 /// Starts the ceremony for the given challenge on this session and returns the ceremony's code.
-async fn otp_start(
+pub(super) async fn otp_start(
     session: &HeaderMap,
     challenge: &OtpChallenge,
-) -> Result<String, Box<dyn Error>> {
+) -> Result<String, Box<dyn StdError>> {
     let res = Client::new()
         .post(format!("{}/users/otp_start", get_backend_url()))
         .headers(session.clone())
@@ -323,11 +323,11 @@ async fn otp_start(
 
 /// `POST /users/otp_finish` with the given code. For a login ceremony, a `202` is the response
 /// that finalizes the login: `LoggedIn` with the callback `Location`.
-async fn otp_finish(
+pub(super) async fn otp_finish(
     session: &HeaderMap,
     start_code: &str,
     otp_code: &str,
-) -> Result<reqwest::Response, Box<dyn Error>> {
+) -> Result<reqwest::Response, Box<dyn StdError>> {
     Ok(Client::new()
         .post(format!("{}/users/otp_finish", get_backend_url()))
         .headers(session.clone())
@@ -342,7 +342,7 @@ async fn otp_finish(
 /// Password login that stops at the 2nd factor and starts its ceremony. A login that needs the
 /// 2nd factor answers `200` with the `AwaitMfa` body; the login itself only completes with the
 /// `202` of a finished ceremony.
-async fn start_ceremony(email: &str) -> Result<(HeaderMap, String), Box<dyn Error>> {
+async fn start_ceremony(email: &str) -> Result<(HeaderMap, String), Box<dyn StdError>> {
     let session = init_session().await?;
     let res = login(email, PASSWORD_ONLY, &session).await;
     let [challenge] = expect_status_json!(res, 200, [OtpChallenge; 1]);
@@ -353,7 +353,7 @@ async fn start_ceremony(email: &str) -> Result<(HeaderMap, String), Box<dyn Erro
 
 /// `true` when these tests can run: the fixture API key is available and `otp.enable` is on. The
 /// disabled feature answers `403` on any OTP endpoint, which is the cheapest way to detect it.
-async fn gated_suite_ready() -> Result<bool, Box<dyn Error>> {
+pub(super) async fn gated_suite_ready() -> Result<bool, Box<dyn StdError>> {
     let skip = |why: &str| {
         println!("skipping the otp_secret suite: {why}");
         false
@@ -380,7 +380,7 @@ async fn gated_suite_ready() -> Result<bool, Box<dyn Error>> {
 /// every `OtpKind::Email` row used to have - and must not complete the login with it. A rejected
 /// code deletes the pending ceremony, so the login restarts at the password.
 #[tokio::test]
-async fn test_otp_secret_predictable_code_is_rejected() -> Result<(), Box<dyn Error>> {
+async fn test_otp_secret_predictable_code_is_rejected() -> Result<(), Box<dyn StdError>> {
     if !gated_suite_ready().await? {
         return Ok(());
     }
@@ -409,7 +409,7 @@ async fn test_otp_secret_predictable_code_is_rejected() -> Result<(), Box<dyn Er
 /// the login. Together with the test above this pins both sides: a predictable code is rejected,
 /// a real one works.
 #[tokio::test]
-async fn test_otp_secret_mailed_code_completes_login() -> Result<(), Box<dyn Error>> {
+async fn test_otp_secret_mailed_code_completes_login() -> Result<(), Box<dyn StdError>> {
     if !gated_suite_ready().await? {
         return Ok(());
     }
@@ -429,7 +429,7 @@ static OTP_CONSENT_USER: LazyLock<String> =
     LazyLock::new(|| format!("otp-consent-user-{}@localhost", *SUFFIX));
 
 /// The user's consents, as the fixture API key sees them.
-async fn consents(user_id: &str) -> Result<Vec<UserConsentResponse>, Box<dyn Error>> {
+async fn consents(user_id: &str) -> Result<Vec<UserConsentResponse>, Box<dyn StdError>> {
     let res = Client::new()
         .get(format!("{}/users/{user_id}/consents", get_backend_url()))
         .headers(fixture_headers()?)
@@ -450,7 +450,7 @@ fn mfa_cookie_of(res: &reqwest::Response) -> String {
 
 /// A fresh `Init` session that carries the given MFA cookie, as a browser with an expired session
 /// sends it.
-async fn session_with_mfa_cookie(mfa_cookie: &str) -> Result<HeaderMap, Box<dyn Error>> {
+async fn session_with_mfa_cookie(mfa_cookie: &str) -> Result<HeaderMap, Box<dyn StdError>> {
     let mut session = init_session().await?;
     let cookie = session.get(COOKIE).unwrap().to_str()?.to_string();
     session.insert(
@@ -466,7 +466,7 @@ async fn login_mfa_cookie(
     email: &str,
     session: &HeaderMap,
     consent: Option<LoginConsent>,
-) -> Result<reqwest::Response, Box<dyn Error>> {
+) -> Result<reqwest::Response, Box<dyn StdError>> {
     let req = login_request(email, None, consent).await;
     Ok(Client::new()
         .post(format!("{}/oidc/authorize", get_backend_url()))
@@ -478,7 +478,7 @@ async fn login_mfa_cookie(
 
 /// `GET /oidc/authorize` of the `rauthy` client with the same PKCE as [`login_request`], and the
 /// HTML of its login page.
-async fn login_page(headers: &HeaderMap) -> Result<String, Box<dyn Error>> {
+async fn login_page(headers: &HeaderMap) -> Result<String, Box<dyn StdError>> {
     let backend = get_backend_url();
     let challenge = base64_url_encode(sha256!(PKCE_VERIFIER.as_bytes()));
     let res = Client::new()
@@ -497,7 +497,7 @@ async fn login_page(headers: &HeaderMap) -> Result<String, Box<dyn Error>> {
 /// only after the OTP ceremony proved the user. The MFA cookie proves the first factor, so once the
 /// grant exists it covers the request, and it is shown when a consent is refused.
 #[tokio::test]
-async fn test_otp_consent_waits_for_the_ceremony() -> Result<(), Box<dyn Error>> {
+async fn test_otp_consent_waits_for_the_ceremony() -> Result<(), Box<dyn StdError>> {
     if !gated_suite_ready().await? {
         return Ok(());
     }
@@ -581,7 +581,7 @@ async fn test_otp_consent_waits_for_the_ceremony() -> Result<(), Box<dyn Error>>
 /// user never logs in another one without a password, while its own user signs in with the consent
 /// grant the cookie proves.
 #[tokio::test]
-async fn test_otp_consent_mfa_cookie_proves_only_its_own_user() -> Result<(), Box<dyn Error>> {
+async fn test_otp_consent_mfa_cookie_proves_only_its_own_user() -> Result<(), Box<dyn StdError>> {
     if !gated_suite_ready().await? {
         return Ok(());
     }
@@ -600,7 +600,7 @@ async fn test_otp_consent_mfa_cookie_proves_only_its_own_user() -> Result<(), Bo
     let body = expect_status_json!(
         login_mfa_cookie(&other_user, &session, None).await?,
         400,
-        ErrorResponse
+        Error
     );
     assert_eq!(body.error, ErrorResponseType::PasswordRequired, "{body:?}");
 

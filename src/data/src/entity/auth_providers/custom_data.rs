@@ -1,5 +1,5 @@
 use rauthy_common::utils::{deserialize, serialize};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 
 const TYP_APPLE: u8 = 1;
@@ -26,21 +26,20 @@ pub struct AppleCustomData {
 }
 
 impl ProviderCustomDataInner {
-    pub fn to_bytes(&self) -> Result<Vec<u8>, ErrorResponse> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
         let (typ, data) = match self {
             Self::Apple(data) => (TYP_APPLE, serialize(data)?),
         };
         serialize(&ProviderCustomData { typ, data })
     }
 
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ErrorResponse> {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let ProviderCustomData { typ, data } = deserialize(bytes)?;
         match typ {
             TYP_APPLE => Ok(Self::Apple(deserialize(&data)?)),
-            _ => Err(ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("Unknown type of provider custom data: {typ}"),
-            )),
+            _ => Err(Error::internal(format!(
+                "Unknown type of provider custom data: {typ}"
+            ))),
         }
     }
 }
@@ -50,7 +49,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_provider_custom_data() -> Result<(), ErrorResponse> {
+    fn test_provider_custom_data() -> Result<(), Error> {
         let apple = ProviderCustomDataInner::Apple(AppleCustomData {
             team_id: "TEAM123456".to_string(),
             key_id: "KEY1234567".to_string(),

@@ -1,6 +1,8 @@
 import { expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { injectTemplates, launchChromium, readBuiltHtml, serveUi } from './helpers/browser.mjs';
 
 /** @type {Awaited<ReturnType<typeof launchChromium>>} */
@@ -54,3 +56,52 @@ for (const showOptionalLinks of [true, false]) {
         }
     });
 }
+
+test('the client logos on the dashboard follow the theme', async t => {
+    const context = await browser.newContext({ locale: 'en-US', colorScheme: 'dark' });
+    t.after(() => context.close());
+    /** @type {string[]} */
+    const logoRequests = [];
+    const svg = fileURLToPath(new URL('../../assets/logo/rauthy_dark.svg', import.meta.url));
+    const client = { client_uri: 'https://client.example.com' };
+
+    await serveUi({
+        context,
+        documentPath,
+        html: injectTemplates(html, { tpl_dashboard_enabled: 'true' }),
+        requests: [],
+        handle: (_, _request, url) => {
+            if (url.pathname === '/auth/v1/dashboard_data') {
+                return {
+                    json: [
+                        { ...client, id: 'both', logo_updated: 42, logo_updated_dark: 43 },
+                        { ...client, id: 'light', logo_updated: 44 },
+                        { ...client, id: 'dark', logo_updated_dark: 45 },
+                        { ...client, id: 'none' },
+                    ],
+                };
+            }
+            if (url.pathname.endsWith('/logo')) {
+                logoRequests.push(url.pathname.split('/')[4] + url.search);
+                return { path: svg };
+            }
+        },
+    });
+
+    const page = await context.newPage();
+    await page.goto(`http://localhost${documentPath}`);
+    const logo = (/** @type {string} */ id) =>
+        page.getByRole('link', { name: id, exact: true }).locator('img');
+    await expect(logo('dark')).toHaveJSProperty('complete', true);
+    await expect.poll(() => logoRequests.length).toBe(3);
+    // the light logo is only requested if there is no dark one
+    assert.deepEqual(logoRequests.toSorted(), [
+        'both?updated=43&theme=dark',
+        'dark?updated=45&theme=dark',
+        'light?updated=44',
+    ]);
+
+    await page.getByRole('button', { name: 'Change Theme' }).click();
+    await expect(logo('both')).toHaveAttribute('src', '/auth/v1/clients/both/logo?updated=42');
+    await expect(logo('light')).toHaveAttribute('src', '/auth/v1/clients/light/logo?updated=44');
+});

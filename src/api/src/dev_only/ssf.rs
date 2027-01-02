@@ -10,7 +10,7 @@ use rauthy_data::entity::principal::Principal;
 use rauthy_data::entity::ssf::event::{SsfEvent, SsfEventNew};
 use rauthy_data::entity::ssf::stream::SsfStream;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_service::oidc::helpers::get_bearer_token_from_header;
 use rauthy_service::ssf;
 use serde::{Deserialize, Serialize};
@@ -64,27 +64,27 @@ struct ReceivedPush<'a> {
     received_at: i64,
 }
 
-pub async fn receive_push(req: &HttpRequest, bytes: &[u8]) -> Result<HttpResponse, ErrorResponse> {
+pub async fn receive_push(req: &HttpRequest, bytes: &[u8]) -> Result<HttpResponse, Error> {
     ensure_ssf_enabled()?;
 
     let query = serde_urlencoded::from_str::<ClientRequest>(req.query_string())?;
     let stream = SsfStream::find_for_client(&query.client_id)
         .await?
         .ok_or_else(|| {
-            ErrorResponse::new(
+            Error::new(
                 ErrorResponseType::NotFound,
                 format!("SSF stream for client {} does not exist", query.client_id),
             )
         })?;
     let secret = get_bearer_token_from_header(req.headers())?;
     if !constant_time_eq::constant_time_eq(secret.as_bytes(), stream.credentials.as_bytes()) {
-        return Err(ErrorResponse::new(
+        return Err(Error::new(
             ErrorResponseType::Unauthorized,
             "Invalid SSF push credential",
         ));
     }
     if !stream.is_push {
-        return Err(ErrorResponse::new(
+        return Err(Error::new(
             ErrorResponseType::Forbidden,
             format!(
                 "SSF stream for client {} is not push-based",
@@ -94,11 +94,9 @@ pub async fn receive_push(req: &HttpRequest, bytes: &[u8]) -> Result<HttpRespons
     }
 
     let payload = std::str::from_utf8(bytes)
-        .map_err(|_| ErrorResponse::bad_request("SSF push payload must be valid UTF-8"))?;
+        .map_err(|_| Error::bad_request("SSF push payload must be valid UTF-8"))?;
     if payload.is_empty() {
-        return Err(ErrorResponse::bad_request(
-            "SSF push payload must not be empty",
-        ));
+        return Err(Error::bad_request("SSF push payload must not be empty"));
     }
     let content_type = req
         .headers()
@@ -129,11 +127,7 @@ pub async fn receive_push(req: &HttpRequest, bytes: &[u8]) -> Result<HttpRespons
     Ok(HttpResponse::Accepted().finish())
 }
 
-pub async fn handle(
-    typ: &str,
-    bytes: &[u8],
-    principal: &Principal,
-) -> Result<HttpResponse, ErrorResponse> {
+pub async fn handle(typ: &str, bytes: &[u8], principal: &Principal) -> Result<HttpResponse, Error> {
     match typ {
         "ssf_emit" => {
             ensure_ssf_enabled()?;

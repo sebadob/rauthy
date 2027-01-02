@@ -1,13 +1,13 @@
 use rauthy_common::language::Language;
 use rauthy_common::utils::get_rand;
 use rauthy_data::entity::users::User;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use std::time::Duration;
 use tracing::info;
 
 // TODO keep around until internal benchmarking is finished
 #[allow(dead_code)]
-pub async fn insert_dummy_data(amount: u32) -> Result<(), ErrorResponse> {
+pub async fn insert_dummy_data(amount: u32) -> Result<(), Error> {
     tokio::time::sleep(Duration::from_secs(1)).await;
     info!(
         r"

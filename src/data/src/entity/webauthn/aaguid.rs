@@ -7,7 +7,7 @@
 //! [`attested_aaguid`] gates the extraction on the attestation level webauthn-rs determined:
 //! a non-`NULL` stored AAGUID means "attested device".
 
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::Deserialize;
 use webauthn_rs::prelude::ParsedAttestationData;
 
@@ -35,13 +35,10 @@ struct AttestationObject<'a> {
 /// `authData` is too short / does not have the `ATTESTED_DATA` flag set (in which case no
 /// AAGUID is present). An all-zero AAGUID means "unknown" per the WebAuthn spec and is also
 /// returned as `None`.
-pub fn extract_aaguid(attestation_object: &[u8]) -> Result<Option<[u8; 16]>, ErrorResponse> {
+pub fn extract_aaguid(attestation_object: &[u8]) -> Result<Option<[u8; 16]>, Error> {
     let att_obj =
         serde_cbor_2::from_slice::<AttestationObject<'_>>(attestation_object).map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                format!("Could not parse attestation object CBOR: {err:?}"),
-            )
+            Error::bad_request(format!("Could not parse attestation object CBOR: {err:?}"))
         })?;
 
     if att_obj.auth_data.len() < AAGUID_OFFSET + AAGUID_LEN {
@@ -72,7 +69,7 @@ pub fn extract_aaguid(attestation_object: &[u8]) -> Result<Option<[u8; 16]>, Err
 pub fn attested_aaguid(
     attestation_data: &ParsedAttestationData,
     attestation_object: &[u8],
-) -> Result<Option<[u8; 16]>, ErrorResponse> {
+) -> Result<Option<[u8; 16]>, Error> {
     match attestation_data {
         ParsedAttestationData::Basic(_)
         | ParsedAttestationData::AttCa(_)

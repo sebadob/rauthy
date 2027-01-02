@@ -12,7 +12,7 @@ use crate::entity::users::MembershipChangeTracking;
 use crate::migration::bootstrap::types::{Client, Group, Role, Scope};
 use crate::rauthy_config::RauthyConfig;
 use rauthy_common::constants::RAUTHY_ADMIN_ROLE;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::Deserialize;
 use tracing::{debug, info};
 
@@ -48,7 +48,7 @@ fn path(file: &str) -> String {
 }
 
 /// Reads and validates `managed.json`. Without the file, nothing is ever deleted.
-pub async fn load() -> Result<Option<Managed>, ErrorResponse> {
+pub async fn load() -> Result<Option<Managed>, Error> {
     let path = path("managed");
     let Ok(content) = tokio::fs::read(&path).await else {
         debug!("No '{path}', nothing will be pruned");
@@ -170,7 +170,7 @@ fn find_entry<'a, T>(
 impl Prune {
     /// Deletes the entries, clients first, so that deleting a scope never updates a client that
     /// is deleted anyway.
-    pub async fn execute(self) -> Result<(), ErrorResponse> {
+    pub async fn execute(self) -> Result<(), Error> {
         let mut deleted = 0;
 
         if !self.clients.is_empty() {
@@ -199,13 +199,10 @@ impl Prune {
                 };
                 // a scope listed by id may still be a default one
                 if !ScopeEntity::is_custom(&scope.name) {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        format!(
-                            "the default OIDC scope `{}` must not be deleted",
-                            scope.name
-                        ),
-                    ));
+                    return Err(Error::bad_request(format!(
+                        "the default OIDC scope `{}` must not be deleted",
+                        scope.name
+                    )));
                 }
                 ScopeEntity::delete(&scope.id).await?;
                 info!(

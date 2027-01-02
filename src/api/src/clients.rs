@@ -20,12 +20,12 @@ use rauthy_data::entity::clients::{Client, DashboardClient, validate_dyn_client_
 use rauthy_data::entity::clients_dyn::ClientDyn;
 use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::failed_backchannel_logout::FailedBackchannelLogout;
-use rauthy_data::entity::logos::{Logo, LogoRes, LogoType};
+use rauthy_data::entity::logos::{Logo, LogoType};
 use rauthy_data::entity::ssf::stream::SsfStream;
 use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_service::oidc::{helpers, logout};
 use rauthy_service::ssf::SsfActor;
 use rauthy_service::{client, forward_auth};
@@ -53,7 +53,7 @@ use validator::Validate;
 )]
 #[tracing::instrument(skip_all)]
 #[get("/clients")]
-pub async fn get_clients(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_clients(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Read)?;
 
     let clients = Client::find_all().await?;
@@ -77,7 +77,7 @@ pub async fn get_clients(principal: ReqPrincipal) -> Result<HttpResponse, ErrorR
     responses((status = 200, description = "Ok", body = [DashboardClientResponse])),
 )]
 #[get("/dashboard_data")]
-pub async fn get_dashboard_data(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_dashboard_data(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     let config = &RauthyConfig::get().vars.clients_dashboard;
 
     if config.disable {
@@ -134,7 +134,7 @@ pub async fn get_dashboard_data(principal: ReqPrincipal) -> Result<HttpResponse,
 pub async fn get_client_by_id(
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Read)?;
 
     let client = Client::find(path.into_inner()).await?;
@@ -171,7 +171,7 @@ pub async fn get_client_by_id(
 pub async fn get_client_secret(
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Secrets, AccessRights::Read)?;
 
     client::get_client_secret(path.into_inner())
@@ -200,7 +200,7 @@ pub async fn get_client_secret(
 pub async fn post_clients(
     Json(payload): Json<NewClientRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Create)?;
     payload.validate()?;
 
@@ -227,7 +227,7 @@ pub async fn post_clients(
 pub async fn post_clients_dyn(
     Json(payload): Json<DynamicClientRequest>,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if !RauthyConfig::get().vars.dynamic_clients.enable {
         warn!("Dynamic Clients are disabled - rejecting request");
         return Ok(HttpResponse::NotFound().finish());
@@ -289,7 +289,7 @@ pub async fn post_clients_dyn(
 pub async fn get_clients_dyn(
     id: web::Path<String>,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if !RauthyConfig::get().vars.dynamic_clients.enable {
         return Ok(HttpResponse::NotFound().finish());
     }
@@ -323,7 +323,7 @@ pub async fn put_clients_dyn(
     Json(payload): Json<DynamicClientRequest>,
     id: web::Path<String>,
     req: HttpRequest,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     if !RauthyConfig::get().vars.dynamic_clients.enable {
         return Ok(HttpResponse::NotFound().finish());
     }
@@ -360,7 +360,7 @@ pub async fn put_clients(
     Json(payload): Json<UpdateClientRequest>,
     path: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Update)?;
     if payload.ssf.is_some() {
         ssf::ensure_ssf_enabled()?;
@@ -399,22 +399,22 @@ pub async fn put_clients(
     params(LogoParams),
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[get("/clients/{id}/logo")]
 pub async fn get_client_logo(
     id: web::Path<String>,
     params: Query<LogoParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let id = id.into_inner();
 
-    let logo = if let Ok(logo) = Logo::find_cached(&id, &LogoType::Client).await {
+    let logo = if let Ok(logo) = Logo::find_cached(&id, &LogoType::Client, params.theme).await {
         logo
     } else if id != "rauthy"
-        && let Ok(logo) = Logo::find_cached("rauthy", &LogoType::Client).await
+        && let Ok(logo) = Logo::find_cached("rauthy", &LogoType::Client, params.theme).await
     {
         // use the rauthy logo as fallback
         logo
@@ -448,18 +448,16 @@ fn client_image_response(logo: Logo, updated: Option<i64>) -> HttpResponse {
 
 async fn extract_multipart_data(
     mut payload: actix_multipart::Multipart,
-) -> Result<(Vec<u8>, actix_web::mime::Mime), ErrorResponse> {
+) -> Result<(Vec<u8>, actix_web::mime::Mime), Error> {
     // we only accept a single field from the Multipart upload -> no looping here
     let Some(part) = payload.next().await else {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "multipart payload is empty",
-        ));
+        return Err(Error::bad_request("multipart payload is empty"));
     };
     let mut field = part?;
-    let content_type = field.content_type().cloned().ok_or_else(|| {
-        ErrorResponse::new(ErrorResponseType::BadRequest, "content_type is missing")
-    })?;
+    let content_type = field
+        .content_type()
+        .cloned()
+        .ok_or_else(|| Error::bad_request("content_type is missing"))?;
     debug!("content_type: {:?}", content_type);
 
     let mut data = Vec::with_capacity(128 * 1024);
@@ -479,25 +477,34 @@ async fn extract_multipart_data(
     put,
     path = "/clients/{id}/logo",
     tag = "clients",
+    params(LogoParams),
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/clients/{id}/logo")]
 pub async fn put_client_logo(
     id: web::Path<String>,
+    params: Query<LogoParams>,
     req: HttpRequest,
     principal: ReqPrincipal,
     payload: actix_multipart::Multipart,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Update)?;
     content_len_limit(&req, 10)?;
 
     let (data, content_type) = extract_multipart_data(payload).await?;
-    Logo::upsert(id.into_inner(), data, content_type, LogoType::Client).await?;
+    Logo::upsert(
+        id.into_inner(),
+        data,
+        content_type,
+        LogoType::Client,
+        params.theme,
+    )
+    .await?;
 
     Ok(HttpResponse::Ok()
         .insert_header(("Clear-Site-Data", "cache"))
@@ -512,20 +519,22 @@ pub async fn put_client_logo(
 delete,
     path = "/clients/{id}/logo",
     tag = "clients",
+    params(LogoParams),
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/clients/{id}/logo")]
 pub async fn delete_client_logo(
     id: web::Path<String>,
+    params: Query<LogoParams>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Update)?;
 
-    Logo::delete_client_logo(id.as_str()).await?;
+    Logo::delete_client_logo(id.as_str(), params.theme).await?;
 
     Ok(HttpResponse::Ok().finish())
 }
@@ -545,8 +554,8 @@ pub async fn delete_client_logo(
 pub async fn get_client_favicon(
     id: web::Path<String>,
     params: Query<LogoParams>,
-) -> Result<HttpResponse, ErrorResponse> {
-    match Logo::find(id.as_str(), LogoRes::Favicon, &LogoType::Client).await {
+) -> Result<HttpResponse, Error> {
+    match Logo::find_client_favicon(id.as_str()).await {
         Ok(favicon) => Ok(client_image_response(favicon, params.updated)),
         Err(err) if err.error == ErrorResponseType::NotFound => {
             Ok(HttpResponse::NotFound().finish())
@@ -565,9 +574,9 @@ pub async fn get_client_favicon(
     tag = "clients",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[put("/clients/{id}/favicon")]
@@ -576,19 +585,12 @@ pub async fn put_client_favicon(
     req: HttpRequest,
     principal: ReqPrincipal,
     payload: actix_multipart::Multipart,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Update)?;
     content_len_limit(&req, 10)?;
 
     let (data, content_type) = extract_multipart_data(payload).await?;
-    Logo::upsert_with_res(
-        id.into_inner(),
-        data,
-        content_type,
-        LogoType::Client,
-        LogoRes::Favicon,
-    )
-    .await?;
+    Logo::upsert_client_favicon(id.into_inner(), data, content_type).await?;
 
     Ok(HttpResponse::Ok()
         .insert_header(("Clear-Site-Data", "cache"))
@@ -605,17 +607,17 @@ pub async fn put_client_favicon(
     tag = "clients",
     responses(
         (status = 200, description = "Ok"),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[delete("/clients/{id}/favicon")]
 pub async fn delete_client_favicon(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Update)?;
-    Logo::delete_res(id.as_str(), &LogoType::Client, LogoRes::Favicon).await?;
+    Logo::delete_client_favicon(id.as_str()).await?;
 
     Ok(HttpResponse::Ok().finish())
 }
@@ -633,10 +635,10 @@ pub async fn delete_client_favicon(
     tag = "clients",
     responses(
         (status = 200, description = "Ok", body = ClientSecretResponse),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[put("/clients/{id}/secret")]
@@ -644,7 +646,7 @@ pub async fn put_generate_client_secret(
     id: web::Path<String>,
     principal: ReqPrincipal,
     payload: Option<Json<ClientSecretRequest>>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Secrets, AccessRights::Update)?;
     let payload = if let Some(p) = payload {
         p.into_inner()
@@ -668,24 +670,23 @@ pub async fn put_generate_client_secret(
     tag = "clients",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[delete("/clients/{id}")]
 pub async fn delete_client(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Delete)?;
 
     let id = id.into_inner();
 
     if id == "rauthy" {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "The `rauthy` client must not be deleted",
         ));
     }
@@ -728,7 +729,7 @@ pub async fn delete_client(
     params(ForwardAuthParams),
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
     ),
 )]
 #[tracing::instrument(level = "debug", skip(req))]
@@ -737,7 +738,7 @@ pub async fn get_forward_auth_oidc(
     id: web::Path<String>,
     req: HttpRequest,
     params: Query<ForwardAuthParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     params.validate()?;
 
     match forward_auth::get_forward_auth_client(id.into_inner(), req, params.into_inner()).await {
@@ -759,7 +760,7 @@ pub async fn get_forward_auth_oidc(
     params(ForwardAuthCallbackParams),
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
     ),
 )]
 #[tracing::instrument(level = "debug", skip(req))]
@@ -768,7 +769,7 @@ pub async fn get_forward_auth_callback(
     id: web::Path<String>,
     req: HttpRequest,
     params: Query<ForwardAuthCallbackParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     params.validate()?;
 
     match forward_auth::get_forward_auth_client_callback(id.into_inner(), req, params.into_inner())
@@ -789,16 +790,16 @@ pub async fn get_forward_auth_callback(
     tag = "clients",
     responses(
         (status = 200, description = "Ok"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[post("/clients/validate_uri")]
 pub async fn post_client_validate_uri(
     payload: Json<ClientValidateRedirectUriRequest>,
     _: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     payload.validate()?;
 
     // Keep consistent with the register and password-reset flows, which only validate against

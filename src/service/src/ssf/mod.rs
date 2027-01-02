@@ -9,7 +9,7 @@ use rauthy_data::entity::ssf::stream::SsfStream;
 use rauthy_data::events::event::{Event, EventLevel, EventType};
 use rauthy_data::http_client::ssf_push_client;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_jwt::ssf::{
     SsfAudience, SsfComplexSubject, SsfComplexSubjectFormat, SsfEvent as CaepEvent, SsfSet,
     SsfSetRef, SsfSubject, SsfSubjectIdentifier,
@@ -136,7 +136,7 @@ impl ActorState {
         }
     }
 
-    async fn refresh_streams(&mut self) -> Result<(), ErrorResponse> {
+    async fn refresh_streams(&mut self) -> Result<(), Error> {
         let receivers = SsfStream::find_all().await?;
         self.online = receivers
             .iter()
@@ -152,7 +152,7 @@ impl ActorState {
         Ok(())
     }
 
-    async fn reconcile(&mut self, force: bool) -> Result<(), ErrorResponse> {
+    async fn reconcile(&mut self, force: bool) -> Result<(), Error> {
         self.refresh_streams().await?;
         for event in SsfEvent::find_unacked().await? {
             if let Err(err) = self.process_event(event, force).await {
@@ -162,7 +162,7 @@ impl ActorState {
         Ok(())
     }
 
-    async fn refresh_client_streams(&mut self, client_id: &str) -> Result<(), ErrorResponse> {
+    async fn refresh_client_streams(&mut self, client_id: &str) -> Result<(), Error> {
         let stream = SsfStream::find_for_client(client_id).await?;
         self.receivers
             .retain(|stream| stream.client_id != client_id);
@@ -191,7 +191,7 @@ impl ActorState {
         }
     }
 
-    async fn handle_event(&mut self, event: SsfEvent) -> Result<(), ErrorResponse> {
+    async fn handle_event(&mut self, event: SsfEvent) -> Result<(), Error> {
         let receivers = std::mem::take(&mut self.receivers);
         let result = self.handle_event_with_receivers(event, &receivers).await;
         self.receivers = receivers;
@@ -202,7 +202,7 @@ impl ActorState {
         &mut self,
         event: SsfEvent,
         receivers: &[SsfStream],
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         self.push_event_trigger(&event);
         self.process_event_with_receivers(event, receivers, false)
             .await
@@ -212,7 +212,7 @@ impl ActorState {
         &mut self,
         event: SsfEvent,
         stream: &SsfStream,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         self.push_event_trigger(&event);
         self.process_event_for_stream(event, stream, false).await
     }
@@ -227,11 +227,7 @@ impl ActorState {
         );
     }
 
-    async fn emit_event(
-        &mut self,
-        target: SsfEventTarget,
-        event: CaepEvent,
-    ) -> Result<(), ErrorResponse> {
+    async fn emit_event(&mut self, target: SsfEventTarget, event: CaepEvent) -> Result<(), Error> {
         if self.receivers.is_empty() {
             return Ok(());
         }
@@ -310,7 +306,7 @@ impl ActorState {
         }
     }
 
-    async fn emit_raw_event(&mut self, input: SsfEventNew) -> Result<SsfEvent, ErrorResponse> {
+    async fn emit_raw_event(&mut self, input: SsfEventNew) -> Result<SsfEvent, Error> {
         let expected_mask = self
             .receivers
             .iter()
@@ -322,7 +318,7 @@ impl ActorState {
         Ok(event)
     }
 
-    async fn process_event(&mut self, event: SsfEvent, force: bool) -> Result<(), ErrorResponse> {
+    async fn process_event(&mut self, event: SsfEvent, force: bool) -> Result<(), Error> {
         let receivers = std::mem::take(&mut self.receivers);
         let result = self
             .process_event_with_receivers(event, &receivers, force)
@@ -336,7 +332,7 @@ impl ActorState {
         event: SsfEvent,
         receivers: &[SsfStream],
         force: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if event.delivery_status != SsfDeliveryStatus::Pending {
             self.upsert_event(event);
             return Ok(());
@@ -356,7 +352,7 @@ impl ActorState {
         event: SsfEvent,
         stream: &SsfStream,
         force: bool,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if event.delivery_status != SsfDeliveryStatus::Pending {
             self.upsert_event(event);
             return Ok(());
@@ -403,7 +399,7 @@ impl ActorState {
         Ok(())
     }
 
-    async fn prepare_event(&self, event: &SsfEvent) -> Result<Option<SsfEvent>, ErrorResponse> {
+    async fn prepare_event(&self, event: &SsfEvent) -> Result<Option<SsfEvent>, Error> {
         if event.set_token.is_some() {
             return Ok(None);
         }
@@ -411,7 +407,7 @@ impl ActorState {
         SsfEvent::store_set_token(&event.jti, token).await.map(Some)
     }
 
-    async fn build_set_token(event: &SsfEvent) -> Result<String, ErrorResponse> {
+    async fn build_set_token(event: &SsfEvent) -> Result<String, Error> {
         let set: SsfSet = serde_json::from_str(&event.payload)?;
         set.into_token_from_json(JwkKeyPairAlg::default(), &event.payload)
             .await
@@ -513,13 +509,13 @@ pub struct RetryState {
 struct SsfEmitRequest {
     target: SsfEventTarget,
     event: CaepEvent,
-    tx: flume::Sender<Result<(), ErrorResponse>>,
+    tx: flume::Sender<Result<(), Error>>,
 }
 
 enum SsfRequest {
     EmitRaw {
         input: SsfEventNew,
-        tx: flume::Sender<Result<SsfEvent, ErrorResponse>>,
+        tx: flume::Sender<Result<SsfEvent, Error>>,
     },
     ActorState {
         client_id: String,
@@ -527,7 +523,7 @@ enum SsfRequest {
     },
     RetryClient {
         client_id: String,
-        tx: flume::Sender<Result<(), ErrorResponse>>,
+        tx: flume::Sender<Result<(), Error>>,
     },
 }
 
@@ -569,9 +565,9 @@ impl SsfActor {
         tokio::spawn(Self::actor_loop(event_rx, request_rx, emission_rx));
     }
 
-    pub async fn emit_event(input: SsfEventNew) -> Result<SsfEvent, ErrorResponse> {
+    pub async fn emit_event(input: SsfEventNew) -> Result<SsfEvent, Error> {
         if !Self::is_active() {
-            return Err(ErrorResponse::new(
+            return Err(Error::new(
                 ErrorResponseType::Disabled,
                 "SSF actor is not active",
             ));
@@ -582,13 +578,13 @@ impl SsfActor {
             .send_async(SsfRequest::EmitRaw { input, tx })
             .await
             .map_err(|err| {
-                ErrorResponse::new(
+                Error::new(
                     ErrorResponseType::Internal,
                     format!("Cannot send raw SSF event to actor: {err}"),
                 )
             })?;
         rx.recv_async().await.map_err(|err| {
-            ErrorResponse::new(
+            Error::new(
                 ErrorResponseType::Internal,
                 format!("SSF actor stopped during raw event emission: {err}"),
             )
@@ -601,10 +597,7 @@ impl SsfActor {
         is_ssf_actor_active()
     }
 
-    pub(super) async fn emit(
-        target: SsfEventTarget,
-        event: CaepEvent,
-    ) -> Result<(), ErrorResponse> {
+    pub(super) async fn emit(target: SsfEventTarget, event: CaepEvent) -> Result<(), Error> {
         if !Self::is_active() {
             return Ok(());
         }
@@ -614,24 +607,24 @@ impl SsfActor {
             .send_async(SsfEmitRequest { target, event, tx })
             .await
             .map_err(|err| {
-                ErrorResponse::new(
+                Error::new(
                     ErrorResponseType::Internal,
                     format!("Cannot send SSF event to actor: {err}"),
                 )
             })?;
         rx.recv_async().await.map_err(|err| {
-            ErrorResponse::new(
+            Error::new(
                 ErrorResponseType::Internal,
                 format!("SSF actor stopped during event emission: {err}"),
             )
         })?
     }
 
-    fn normalize_event_input(mut input: SsfEventNew) -> Result<SsfEventNew, ErrorResponse> {
+    fn normalize_event_input(mut input: SsfEventNew) -> Result<SsfEventNew, Error> {
         let mut set: SsfSet = serde_json::from_str(&input.payload)?;
         if let Some(jti) = input.jti.take() {
             if !set.jti.is_empty() && set.jti != jti {
-                return Err(ErrorResponse::bad_request(
+                return Err(Error::bad_request(
                     "SSF event jti does not match the SET jti",
                 ));
             }
@@ -649,7 +642,7 @@ impl SsfActor {
         Ok(input)
     }
 
-    pub async fn actor_state(client_id: &str) -> Result<ActorState, ErrorResponse> {
+    pub async fn actor_state(client_id: &str) -> Result<ActorState, Error> {
         let channels = Self::channels();
         let (response_tx, response_rx) = flume::bounded(1);
         channels
@@ -660,20 +653,20 @@ impl SsfActor {
             })
             .await
             .map_err(|err| {
-                ErrorResponse::new(
+                Error::new(
                     ErrorResponseType::Internal,
                     format!("Cannot query SSF actor state: {err}"),
                 )
             })?;
         response_rx.recv_async().await.map_err(|err| {
-            ErrorResponse::new(
+            Error::new(
                 ErrorResponseType::Internal,
                 format!("SSF actor stopped during state query: {err}"),
             )
         })
     }
 
-    pub async fn sync_streams(client_id: &str) -> Result<Option<SsfStream>, ErrorResponse> {
+    pub async fn sync_streams(client_id: &str) -> Result<Option<SsfStream>, Error> {
         // Notify all cluster nodes so their SSF actors reconcile immediately.
         // ClientSsfUpdate is a transient sync signal and is not persisted as an audit event.
         let event = Event {
@@ -690,7 +683,7 @@ impl SsfActor {
     }
 
     /// Refreshes the local actor and waits until the new receiver snapshot is active.
-    pub async fn sync_local_streams(client_id: &str) -> Result<Option<SsfStream>, ErrorResponse> {
+    pub async fn sync_local_streams(client_id: &str) -> Result<Option<SsfStream>, Error> {
         let channels = Self::channels();
         let (ack_tx, ack_rx) = flume::bounded(1);
         channels
@@ -701,7 +694,7 @@ impl SsfActor {
             })
             .await
             .map_err(|err| {
-                ErrorResponse::new(
+                Error::new(
                     ErrorResponseType::Internal,
                     format!("Cannot synchronize SSF streams: {err}"),
                 )
@@ -709,20 +702,20 @@ impl SsfActor {
         time::timeout(Duration::from_secs(5), ack_rx.recv_async())
             .await
             .map_err(|_| {
-                ErrorResponse::new(
+                Error::new(
                     ErrorResponseType::Internal,
                     "SSF stream synchronization timed out",
                 )
             })?
             .map_err(|err| {
-                ErrorResponse::new(
+                Error::new(
                     ErrorResponseType::Internal,
                     format!("SSF actor stopped during synchronization: {err}"),
                 )
             })?
     }
 
-    pub async fn retry_offline(client_id: &str) -> Result<RetryState, ErrorResponse> {
+    pub async fn retry_offline(client_id: &str) -> Result<RetryState, Error> {
         let channels = Self::channels();
         // Acquire a distributed lock to serialize retry operations for this stream.
         // The lock is held for the duration of the stream re-read and actor refresh.
@@ -734,7 +727,7 @@ impl SsfActor {
         let stream = SsfStream::find_for_client(client_id)
             .await?
             .ok_or_else(|| {
-                ErrorResponse::new(
+                Error::new(
                     ErrorResponseType::NotFound,
                     format!("SSF stream for client {client_id} does not exist"),
                 )
@@ -748,13 +741,13 @@ impl SsfActor {
             })
             .await
             .map_err(|err| {
-                ErrorResponse::new(
+                Error::new(
                     ErrorResponseType::Internal,
                     format!("Cannot refresh SSF streams: {err}"),
                 )
             })?;
         let refresh_result = response_rx.recv_async().await.map_err(|err| {
-            ErrorResponse::new(
+            Error::new(
                 ErrorResponseType::Internal,
                 format!("SSF actor stopped during stream refresh: {err}"),
             )
@@ -902,7 +895,7 @@ async fn deliver_push(event: SsfEvent, stream: SsfStream) -> SsfDeliveryResult {
 async fn deliver_push_inner(
     event: &SsfEvent,
     stream: &SsfStream,
-) -> Result<Option<SsfDeliveryResult>, ErrorResponse> {
+) -> Result<Option<SsfDeliveryResult>, Error> {
     let lock_key = format!("ssf-delivery:{}", event.jti);
     let _lock = DB::hql().lock(lock_key).await?;
     let Some(current) = SsfEvent::find_by_jti(&event.jti).await? else {
@@ -918,7 +911,7 @@ async fn deliver_push_inner(
         }));
     }
     let Some(token) = current.set_token.clone() else {
-        return Err(ErrorResponse::new(
+        return Err(Error::new(
             ErrorResponseType::Internal,
             format!("SSF event {} has no signed SET", current.jti),
         ));
@@ -932,7 +925,7 @@ async fn deliver_push_inner(
         error: None,
     };
     let authorization = HeaderValue::from_str(&format!("Bearer {}", stream.credentials))
-        .map_err(|_| ErrorResponse::bad_request("invalid SSF push authorization header"))?;
+        .map_err(|_| Error::bad_request("invalid SSF push authorization header"))?;
     let result = ssf_push_client()
         .post(&stream.push_uri, token, authorization)
         .await;
@@ -982,7 +975,7 @@ async fn record_push_failure(
     event: &SsfEvent,
     kind: DeliveryFailureKind,
     message: String,
-) -> Result<SsfEvent, ErrorResponse> {
+) -> Result<SsfEvent, Error> {
     let failure = if matches!(kind, DeliveryFailureKind::Permanent)
         || event.delivery_attempts.saturating_add(1) >= MAX_DELIVERY_ATTEMPTS
     {

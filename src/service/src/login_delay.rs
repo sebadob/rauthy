@@ -6,7 +6,7 @@ use rauthy_data::entity::ip_blacklist::IpBlacklist;
 use rauthy_data::events::event::Event;
 use rauthy_data::html::templates::TooManyRequestsHtml;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_metrics::LOGIN_FAILED;
 use std::cmp::{max, min};
 use std::net::IpAddr;
@@ -17,9 +17,9 @@ use tracing::{debug, warn};
 
 /// Logs a server error and returns a generic response for clients.
 #[must_use]
-pub fn generic_server_error(error: &ErrorResponse) -> ErrorResponse {
+pub fn generic_server_error(error: &Error) -> Error {
     warn!("Server error during login: {:?}", error);
-    ErrorResponse::internal("Internal server error")
+    Error::internal("Internal server error")
 }
 
 /// Handles the login delay.
@@ -34,11 +34,11 @@ pub fn generic_server_error(error: &ErrorResponse) -> ErrorResponse {
 pub async fn handle_login_delay<T>(
     peer_ip: IpAddr,
     start: Instant,
-    res: Result<T, ErrorResponse>,
+    res: Result<T, Error>,
     has_password_been_hashed: bool,
     user_failed_logins: Option<i64>,
     ip_checks: bool,
-) -> Result<T, ErrorResponse> {
+) -> Result<T, Error> {
     if let Err(err) = &res
         && err.is_server_error()
     {
@@ -127,7 +127,7 @@ fn sleep_time(failed_logins: u64, sleep_time_median: u64, blacklist: bool) -> Re
     Ok(ms)
 }
 
-async fn build_send_event<T>(peer_ip: &IpAddr, nbf_seconds: u64) -> Result<T, ErrorResponse> {
+async fn build_send_event<T>(peer_ip: &IpAddr, nbf_seconds: u64) -> Result<T, Error> {
     let nbf = Duration::from_secs(nbf_seconds);
     let not_before = Timestamp::now().add(nbf);
     let ts = not_before.as_second();
@@ -140,10 +140,7 @@ async fn build_send_event<T>(peer_ip: &IpAddr, nbf_seconds: u64) -> Result<T, Er
         .unwrap();
     IpBlacklist::put(peer_ip.to_string(), nbf).await?;
 
-    Err(ErrorResponse::new(
-        ErrorResponseType::TooManyRequests(ts),
-        html,
-    ))
+    Err(Error::too_many_requests(ts, html))
 }
 
 #[cfg(test)]
@@ -151,6 +148,7 @@ mod tests {
     use super::*;
     use actix_web::ResponseError;
     use actix_web::http::StatusCode;
+    use rauthy_error::ErrorResponseType;
 
     #[test]
     fn sleep_time_blacklist_steps() {
@@ -181,45 +179,35 @@ mod tests {
 
     #[test]
     fn server_error_classification() {
-        for typ in [
-            ErrorResponseType::Connection,
-            ErrorResponseType::Database,
-            ErrorResponseType::DatabaseIo,
-            ErrorResponseType::Internal,
-            ErrorResponseType::Timeout,
+        for err in [
+            Error::connection("sensitive details"),
+            Error::database("sensitive details"),
+            Error::database_io("sensitive details"),
+            Error::internal("sensitive details"),
+            Error::timeout("sensitive details"),
         ] {
-            let err = ErrorResponse::new(typ, "sensitive details");
-            assert!(
-                err.is_server_error(),
-                "expected server error: {:?}",
-                err.error
-            );
+            assert!(err.is_server_error(), "expected server error: {err:?}");
         }
 
-        for typ in [
-            ErrorResponseType::BadRequest,
-            ErrorResponseType::Forbidden,
-            ErrorResponseType::NotFound,
-            ErrorResponseType::Unauthorized,
-            ErrorResponseType::PasswordExpired,
-            ErrorResponseType::Disabled,
-            ErrorResponseType::InvalidCredentials,
-            ErrorResponseType::PasswordRequired,
-            ErrorResponseType::PasswordRefresh,
-            ErrorResponseType::ServiceUnavailable(0),
+        for err in [
+            Error::bad_request("sensitive details"),
+            Error::forbidden("sensitive details"),
+            Error::not_found("sensitive details"),
+            Error::unauthorized("sensitive details"),
+            Error::password_expired("sensitive details"),
+            Error::disabled("sensitive details"),
+            Error::invalid_credentials("sensitive details"),
+            Error::password_required("sensitive details"),
+            Error::password_refresh("sensitive details"),
+            Error::service_unavailable(0, "sensitive details"),
         ] {
-            let err = ErrorResponse::new(typ, "sensitive details");
-            assert!(
-                !err.is_server_error(),
-                "expected non-server error: {:?}",
-                err.error
-            );
+            assert!(!err.is_server_error(), "expected non-server error: {err:?}");
         }
     }
 
     #[tokio::test]
     async fn server_errors_bypass_delay() -> Result<(), Box<dyn std::error::Error>> {
-        let err = ErrorResponse::new(ErrorResponseType::Connection, "sensitive leader details");
+        let err = Error::connection("sensitive leader details");
         let result = handle_login_delay(
             "127.0.0.1".parse()?,
             std::time::Instant::now(),

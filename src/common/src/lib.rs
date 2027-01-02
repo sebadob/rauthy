@@ -2,6 +2,7 @@
 
 use std::sync::OnceLock;
 
+pub mod cidr;
 pub mod compression;
 pub mod constants;
 pub mod content_hash;

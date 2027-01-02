@@ -3,7 +3,7 @@ use crate::rauthy_config::RauthyConfig;
 use cryptr::utils::secure_random_alnum;
 use jiff::Timestamp;
 use rauthy_common::sha256;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -15,7 +15,7 @@ pub struct PamRemotePassword {
 
 impl PamRemotePassword {
     /// Returns `(Self, plain_password)`
-    pub async fn create(username: String) -> Result<(Self, String), ErrorResponse> {
+    pub async fn create(username: String) -> Result<(Self, String), Error> {
         let config = &RauthyConfig::get().vars.pam;
         let password_plain = secure_random_alnum(config.remote_password_len as usize);
         let now = Timestamp::now().as_second();
@@ -37,19 +37,13 @@ impl PamRemotePassword {
         Ok((slf, password_plain))
     }
 
-    pub async fn get(username: String) -> Result<Self, ErrorResponse> {
+    pub async fn get(username: String) -> Result<Self, Error> {
         match DB::hql().get::<_, _, Self>(Cache::PAM, username).await? {
-            None => Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "No PAM password exists",
-            )),
+            None => Err(Error::unauthorized("No PAM password exists")),
             Some(slf) => {
                 // this should never be possible, because the TTL is matched during insert
                 if slf.exp < Timestamp::now().as_second() {
-                    Err(ErrorResponse::new(
-                        ErrorResponseType::Unauthorized,
-                        "Password has expired",
-                    ))
+                    Err(Error::unauthorized("Password has expired"))
                 } else {
                     Ok(slf)
                 }
@@ -57,14 +51,11 @@ impl PamRemotePassword {
         }
     }
 
-    pub fn compare_password(&self, password: &[u8]) -> Result<(), ErrorResponse> {
+    pub fn compare_password(&self, password: &[u8]) -> Result<(), Error> {
         if constant_time_eq::constant_time_eq(self.password.as_slice(), sha256!(password)) {
             Ok(())
         } else {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid Credentials",
-            ))
+            Err(Error::unauthorized("Invalid Credentials"))
         }
     }
 }

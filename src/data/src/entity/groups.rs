@@ -10,9 +10,9 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use rauthy_api_types::groups::{GroupRequest, GroupResponse};
 use rauthy_common::constants::{CACHE_TTL_APP, IDX_GROUPS};
 use rauthy_common::is_hiqlite;
-use rauthy_common::utils::new_store_id;
+use rauthy_common::utils::{new_store_id, non_empty};
 use rauthy_derive::FromPgRow;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -34,7 +34,7 @@ pub struct GroupUpdate {
 
 // CRUD
 impl Group {
-    pub async fn count() -> Result<i64, ErrorResponse> {
+    pub async fn count() -> Result<i64, Error> {
         let client = DB::hql();
         let sql = sql!("SELECT COUNT(*) AS count FROM groups");
         let count: i64 = if is_hiqlite() {
@@ -50,13 +50,11 @@ impl Group {
     }
 
     // Inserts a new group into the database
-    pub async fn create(group_req: GroupRequest) -> Result<Self, ErrorResponse> {
+    pub async fn create(mut group_req: GroupRequest) -> Result<Self, Error> {
+        group_req.group = non_empty(&group_req.group)?.to_string();
         for group in Group::find_all().await? {
             if group.name == group_req.group {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::BadRequest,
-                    "Group already exists",
-                ));
+                return Err(Error::bad_request("Group already exists"));
             }
         }
 
@@ -94,7 +92,7 @@ impl Group {
     pub async fn delete(
         id: String,
         tracking: MembershipChangeTracking,
-    ) -> Result<Vec<UserMembershipChange>, ErrorResponse> {
+    ) -> Result<Vec<UserMembershipChange>, Error> {
         let group = Group::find(id).await?;
         let users = User::find_with_group(&group.name).await?;
         let should_track = tracking.is_enabled();
@@ -153,7 +151,7 @@ impl Group {
     }
 
     // Returns a single group by id
-    pub async fn find(id: String) -> Result<Self, ErrorResponse> {
+    pub async fn find(id: String) -> Result<Self, Error> {
         let sql = sql_map!(Group, "SELECT * FROM groups WHERE id = $1");
         let res = if is_hiqlite() {
             DB::hql().query_map_one(sql, params!(id)).await?
@@ -165,7 +163,7 @@ impl Group {
     }
 
     // Returns all existing groups
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let client = DB::hql();
         if let Some(slf) = client.get(Cache::App, IDX_GROUPS).await? {
             return Ok(slf);
@@ -191,7 +189,8 @@ impl Group {
         new_name: String,
         meta: Option<serde_json::Value>,
         tracking: MembershipChangeTracking,
-    ) -> Result<GroupUpdate, ErrorResponse> {
+    ) -> Result<GroupUpdate, Error> {
+        let new_name = non_empty(&new_name)?.to_string();
         let client = DB::hql();
         let group = Group::find(id).await?;
 
@@ -299,17 +298,17 @@ impl Group {
 impl Group {
     // Sanitizes any bad data from an API request for adding / modifying groups and silently
     // dismissed all bad data.
-    pub async fn sanitize(
-        groups_opt: Option<Vec<String>>,
-    ) -> Result<Option<String>, ErrorResponse> {
-        if groups_opt.is_none() {
+    pub async fn sanitize(groups_opt: Option<Vec<String>>) -> Result<Option<String>, Error> {
+        let Some(groups) = groups_opt else {
             return Ok(None);
-        }
-
-        let groups = groups_opt.unwrap();
+        };
+        let requested = groups
+            .iter()
+            .filter_map(|group| non_empty(group).ok())
+            .collect::<ahash::HashSet<_>>();
         let mut res = String::with_capacity(groups.len() * 8);
         Group::find_all().await?.into_iter().for_each(|g| {
-            if groups.contains(&g.name) {
+            if requested.contains(g.name.as_str()) {
                 res.push_str(g.name.as_str());
                 res.push(',');
             }

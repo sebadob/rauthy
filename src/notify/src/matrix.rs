@@ -2,7 +2,7 @@ use crate::{Notification, Notify};
 use async_trait::async_trait;
 use rauthy_common::constants::RAUTHY_VERSION;
 use rauthy_common::utils::get_rand;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use ruma_client::http_client;
 use ruma_client::ruma::events::room::message::RoomMessageEventContent;
 use ruma_client::ruma::{OwnedDeviceId, OwnedRoomId, OwnedTransactionId, OwnedUserId};
@@ -33,19 +33,13 @@ impl NotifierMatrix {
         user_password: Option<String>,
         disable_tls_validation: bool,
         root_ca_path: Option<&str>,
-    ) -> Result<Self, ErrorResponse> {
+    ) -> Result<Self, Error> {
         // init variables
         let user_id = OwnedUserId::from_str(user_id).map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("Cannot parse the EVENT_MATRIX_USER_ID: {err:?}"),
-            )
+            Error::internal(format!("Cannot parse the EVENT_MATRIX_USER_ID: {err:?}"))
         })?;
         let room_id = OwnedRoomId::from_str(room_id).map_err(|err| {
-            ErrorResponse::new(
-                ErrorResponseType::Internal,
-                format!("Cannot parse the EVENT_MATRIX_ROOM_ID: {err:?}"),
-            )
+            Error::internal(format!("Cannot parse the EVENT_MATRIX_ROOM_ID: {err:?}"))
         })?;
 
         let rauthy_notifier = format!("Rauthy v{RAUTHY_VERSION} Notifier");
@@ -58,12 +52,7 @@ impl NotifierMatrix {
             .access_token(access_token.clone())
             .http_client(http_client)
             .await
-            .map_err(|err| {
-                ErrorResponse::new(
-                    ErrorResponseType::Connection,
-                    format!("Matrix connect: {:?}", err),
-                )
-            })?;
+            .map_err(|err| Error::connection(format!("Matrix connect: {:?}", err)))?;
 
         if disable_tls_validation {
             warn!("Matrix Event Notifier client has TLS validation disabled");
@@ -97,7 +86,7 @@ impl NotifierMatrix {
         Ok(slf)
     }
 
-    async fn login(&self) -> Result<(), ErrorResponse> {
+    async fn login(&self) -> Result<(), Error> {
         // check if we maybe are logged in already
         if self.logged_in_check_sync().await.is_ok() {
             return Ok(());
@@ -111,12 +100,7 @@ impl NotifierMatrix {
                     ruma_client::ruma::api::client::session::refresh_token::v3::Request::new(token),
                 )
                 .await
-                .map_err(|err| {
-                    ErrorResponse::new(
-                        ErrorResponseType::Connection,
-                        format!("Matrix refresh token: {:?}", err),
-                    )
-                })?;
+                .map_err(|err| Error::connection(format!("Matrix refresh token: {:?}", err)))?;
 
             {
                 let mut lock = self.access_token.lock().await;
@@ -133,8 +117,7 @@ impl NotifierMatrix {
         }
 
         if self.user_password.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Connection,
+            return Err(Error::connection(
                 "Cannot connect to Matrix with auth token and EVENT_MATRIX_USER_PASSWORD is empty",
             ));
         }
@@ -148,12 +131,7 @@ impl NotifierMatrix {
                 Some("Rauthy Events"),
             )
             .await
-            .map_err(|err| {
-                ErrorResponse::new(
-                    ErrorResponseType::Connection,
-                    format!("Matrix login: {:?}", err),
-                )
-            })?;
+            .map_err(|err| Error::connection(format!("Matrix login: {:?}", err)))?;
 
         {
             let mut lock = self.access_token.lock().await;
@@ -168,27 +146,22 @@ impl NotifierMatrix {
             return Ok(());
         }
 
-        Err(ErrorResponse::new(
-            ErrorResponseType::Connection,
-            "Unable to Login to Matrix",
-        ))
+        Err(Error::connection("Unable to Login to Matrix"))
     }
 
-    async fn logged_in_check_sync(&self) -> Result<(), ErrorResponse> {
+    async fn logged_in_check_sync(&self) -> Result<(), Error> {
         let resp = self
             .client
             .send_request(ruma_client::ruma::api::client::account::whoami::v3::Request::new())
             .await
             .map_err(|err| {
-                ErrorResponse::new(
-                    ErrorResponseType::Connection,
-                    format!("Matrix Notifications Client is not logged in: {err:?}"),
-                )
+                Error::connection(format!(
+                    "Matrix Notifications Client is not logged in: {err:?}"
+                ))
             })?;
 
         if resp.user_id != self.user_id {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Connection,
+            return Err(Error::connection(
                 "Matrix Notifications Client is not logged in",
             ));
         }
@@ -197,19 +170,14 @@ impl NotifierMatrix {
         Ok(())
     }
 
-    async fn check_room_config(&self) -> Result<(), ErrorResponse> {
+    async fn check_room_config(&self) -> Result<(), Error> {
         let resp = self
             .client
             .send_request(
                 ruma_client::ruma::api::client::membership::joined_rooms::v3::Request::new(),
             )
             .await
-            .map_err(|err| {
-                ErrorResponse::new(
-                    ErrorResponseType::Connection,
-                    format!("Matrix join room: {:?}", err),
-                )
-            })?;
+            .map_err(|err| Error::connection(format!("Matrix join room: {:?}", err)))?;
 
         debug!(
             "Looking for Matrix room id {} in joined rooms: {:?}",
@@ -230,12 +198,7 @@ impl NotifierMatrix {
                     ),
                 )
                 .await
-                .map_err(|err| {
-                    ErrorResponse::new(
-                        ErrorResponseType::Connection,
-                        format!("Matrix join room: {:?}", err),
-                    )
-                })?;
+                .map_err(|err| Error::connection(format!("Matrix join room: {:?}", err)))?;
             assert_eq!(resp.room_id, self.room_id);
         }
 
@@ -245,7 +208,7 @@ impl NotifierMatrix {
 
 #[async_trait]
 impl Notify for NotifierMatrix {
-    async fn notify(&self, notification: &Notification) -> Result<(), ErrorResponse> {
+    async fn notify(&self, notification: &Notification) -> Result<(), Error> {
         debug!("Sending message to Matrix");
 
         let send_msg = || {
@@ -287,10 +250,9 @@ impl Notify for NotifierMatrix {
                         }
                         Err(err) => {
                             if i == retries {
-                                return Err(ErrorResponse::new(
-                                    ErrorResponseType::Connection,
-                                    format!("Unable to log in to Matrix after {retries} retries"),
-                                ));
+                                return Err(Error::connection(format!(
+                                    "Unable to log in to Matrix after {retries} retries"
+                                )));
                             }
 
                             error!(
@@ -303,10 +265,9 @@ impl Notify for NotifierMatrix {
 
                 match send_msg().await {
                     Ok(_) => Ok(()),
-                    Err(err) => Err(ErrorResponse::new(
-                        ErrorResponseType::Connection,
-                        format!("Unable to post message to matrix after re-login: {err}"),
-                    )),
+                    Err(err) => Err(Error::connection(format!(
+                        "Unable to post message to matrix after re-login: {err}"
+                    ))),
                 }
             }
         }

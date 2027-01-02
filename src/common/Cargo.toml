@@ -17,7 +17,6 @@ async-compression = { workspace = true }
 base64 = { workspace = true }
 bincode-next = { workspace = true }
 blake2 = { workspace = true }
-cidr = { workspace = true }
 gethostname = { workspace = true }
 hex = { workspace = true }
 jiff = { workspace = true }

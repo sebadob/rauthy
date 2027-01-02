@@ -10,7 +10,7 @@ use rauthy_data::entity::webauthn::passkey::PasskeyEntity;
 use rauthy_data::fido_mds::masks::AttachmentHint;
 use rauthy_data::fido_mds::mds_entry::MdsEntrySimple;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_jwt::claims::AddressClaim;
 use rauthy_jwt::ssf::{
     AssuranceChangeDirection, AssuranceLevelChangeEvent, AssuranceNamespace, CaepOptionalClaims,
@@ -38,7 +38,7 @@ impl SsfAssuranceLevel {
     /// # Errors
     ///
     /// Returns an error when the user's passkeys cannot be loaded.
-    pub async fn find_for_user(user: &User, acr: Acr) -> Result<Self, ErrorResponse> {
+    pub async fn find_for_user(user: &User, acr: Acr) -> Result<Self, Error> {
         let passkeys = if acr == Acr::Six {
             PasskeyEntity::find_for_user(&user.id).await?
         } else {
@@ -79,7 +79,7 @@ impl SsfActor {
     /// # Errors
     ///
     /// Returns an error when event persistence or local actor notification fails.
-    async fn emit_user(user_id: String, event: SsfEvent) -> Result<(), ErrorResponse> {
+    async fn emit_user(user_id: String, event: SsfEvent) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -95,7 +95,7 @@ impl SsfActor {
         user_id: String,
         session_id: String,
         event: SsfEvent,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -114,10 +114,7 @@ impl SsfActor {
     /// # Errors
     ///
     /// Returns an error when event persistence or local actor notification fails.
-    pub async fn session_revoked(
-        user_id: String,
-        session_id: Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn session_revoked(user_id: String, session_id: Option<String>) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -136,7 +133,7 @@ impl SsfActor {
     pub async fn session_revoked_for_device(
         user_id: String,
         device_id: String,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -152,10 +149,7 @@ impl SsfActor {
     /// # Errors
     ///
     /// Returns an error when event persistence or local actor notification fails.
-    pub async fn token_claims_change(
-        user_id: String,
-        claims: SsfClaims,
-    ) -> Result<(), ErrorResponse> {
+    pub async fn token_claims_change(user_id: String, claims: SsfClaims) -> Result<(), Error> {
         if !SsfActor::is_active() || claims.is_empty() {
             return Ok(());
         }
@@ -180,7 +174,7 @@ impl SsfActor {
         current: &User,
         previous_values: Option<&UserValues>,
         current_values: Option<&UserValues>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -286,7 +280,7 @@ impl SsfActor {
     /// Returns an error when event persistence or local actor notification fails.
     pub async fn group_membership_changes(
         membership_changes: Vec<UserMembershipChange>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -314,7 +308,7 @@ impl SsfActor {
     /// Returns an error when event persistence or local actor notification fails.
     pub async fn role_membership_changes(
         membership_changes: Vec<UserMembershipChange>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -366,7 +360,7 @@ impl SsfActor {
         previous_session: Option<Session>,
         user_id: String,
         session_id: String,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -384,7 +378,7 @@ impl SsfActor {
         let session = Session::find(session_id).await?;
         if let Some(previous_acr) = previous_acr {
             let current_acr = session.acr().ok_or_else(|| {
-                ErrorResponse::new(
+                Error::new(
                     ErrorResponseType::Internal,
                     format!("Authenticated session {} has no ACR", session.id),
                 )
@@ -422,7 +416,7 @@ impl SsfActor {
     pub async fn credential_change(
         user_id: String,
         mut event: CredentialChangeEvent,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -441,7 +435,7 @@ impl SsfActor {
     pub async fn otp_credential_change(
         otp: &OneTimePassword,
         change_type: CredentialChangeType,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -469,7 +463,7 @@ impl SsfActor {
     pub async fn passkey_credential_change(
         passkey: &PasskeyEntity,
         change_type: CredentialChangeType,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -503,7 +497,7 @@ impl SsfActor {
         user_id: String,
         previous: Option<SsfAssuranceLevel>,
         current: SsfAssuranceLevel,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -522,12 +516,12 @@ impl SsfActor {
     ///
     /// Returns an error when the session has no assurance level, the cache claim fails, or event
     /// persistence or local actor notification fails.
-    pub async fn session_established(user: &User, session: &Session) -> Result<(), ErrorResponse> {
+    pub async fn session_established(user: &User, session: &Session) -> Result<(), Error> {
         if !SsfActor::is_active() || !RauthyConfig::get().vars.ssf.session_events {
             return Ok(());
         }
         let acr = session.acr().ok_or_else(|| {
-            ErrorResponse::new(
+            Error::new(
                 ErrorResponseType::Internal,
                 format!("Authenticated session {} has no ACR", session.id),
             )
@@ -550,10 +544,7 @@ impl SsfActor {
     ///
     /// Returns an error when the cache claim fails, or event persistence or local actor
     /// notification fails.
-    pub(crate) async fn session_established_for_user(
-        user: &User,
-        acr: Acr,
-    ) -> Result<(), ErrorResponse> {
+    pub(crate) async fn session_established_for_user(user: &User, acr: Acr) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -577,7 +568,7 @@ impl SsfActor {
     pub(crate) async fn session_established_for_device(
         user: &User,
         device_id: String,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() {
             return Ok(());
         }
@@ -602,7 +593,7 @@ impl SsfActor {
     ///
     /// Returns an error when the cache claim fails, or event persistence or local actor
     /// notification fails.
-    pub async fn session_presented(user: &User, session: &Session) -> Result<(), ErrorResponse> {
+    pub async fn session_presented(user: &User, session: &Session) -> Result<(), Error> {
         if !SsfActor::is_active() || !RauthyConfig::get().vars.ssf.session_events {
             return Ok(());
         }
@@ -629,7 +620,7 @@ impl SsfActor {
     pub(crate) async fn session_presented_by_id(
         user: &User,
         session_id: String,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() || !RauthyConfig::get().vars.ssf.session_events {
             return Ok(());
         }
@@ -657,7 +648,7 @@ impl SsfActor {
         target: SsfEventTarget,
         acr: Option<Acr>,
         ext_id: Option<String>,
-    ) -> Result<(), ErrorResponse> {
+    ) -> Result<(), Error> {
         if !SsfActor::is_active() || !RauthyConfig::get().vars.ssf.session_events {
             return Ok(());
         }
@@ -677,7 +668,7 @@ impl SsfActor {
         })
     }
 
-    async fn claim_session_event(user_id: &str) -> Result<bool, ErrorResponse> {
+    async fn claim_session_event(user_id: &str) -> Result<bool, Error> {
         let key = format!("{SESSION_EVENT_CACHE_PREFIX}{user_id}");
         let client = DB::hql();
         Ok(!(client.get_bytes(Cache::Session, &key).await?.is_some()
@@ -816,7 +807,7 @@ fn preferred_username_claim<'a>(user: &'a User, values: Option<&'a UserValues>) 
     }
 }
 
-fn address_claim(user: &User, values: Option<&UserValues>) -> Result<Value, ErrorResponse> {
+fn address_claim(user: &User, values: Option<&UserValues>) -> Result<Value, Error> {
     let Some(values) = values else {
         return Ok(Value::Null);
     };
@@ -828,7 +819,7 @@ fn address_claim(user: &User, values: Option<&UserValues>) -> Result<Value, Erro
 
 async fn find_passkey_credential_type(
     passkey: &PasskeyEntity,
-) -> Result<Option<CredentialType>, ErrorResponse> {
+) -> Result<Option<CredentialType>, Error> {
     let Some(aaguid) = passkey.aaguid.as_deref() else {
         return Ok(None);
     };

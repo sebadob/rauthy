@@ -1,7 +1,7 @@
 use crate::database::DB;
 use hiqlite::macros::{FromRow, params};
 use rauthy_common::is_hiqlite;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 
 #[derive(Debug, FromRow)]
 pub struct PamGroupUserLink {
@@ -21,7 +21,7 @@ impl From<tokio_postgres::Row> for PamGroupUserLink {
 }
 
 impl PamGroupUserLink {
-    pub async fn find_all() -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_all() -> Result<Vec<Self>, Error> {
         let sql = "SELECT * FROM pam_rel_groups_users";
 
         let res = if is_hiqlite() {
@@ -33,7 +33,7 @@ impl PamGroupUserLink {
         Ok(res)
     }
 
-    pub async fn find_for_group(gid: u32) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_for_group(gid: u32) -> Result<Vec<Self>, Error> {
         let sql = "SELECT * FROM pam_rel_groups_users WHERE gid = $1";
 
         let res: Vec<Self> = if is_hiqlite() {
@@ -45,7 +45,7 @@ impl PamGroupUserLink {
         Ok(res)
     }
 
-    pub async fn find_for_user(uid: u32) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_for_user(uid: u32) -> Result<Vec<Self>, Error> {
         let sql = "SELECT * FROM pam_rel_groups_users WHERE uid = $1";
 
         let res: Vec<Self> = if is_hiqlite() {

@@ -22,7 +22,7 @@ use rauthy_data::entity::users::User;
 use rauthy_data::entity::webauthn::passkey::PasskeyEntity;
 use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_jwt::claims::{JwtAmrValue, JwtRefreshClaims, JwtTokenType};
 use rauthy_jwt::token::JwtToken;
 use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
@@ -39,7 +39,7 @@ pub async fn validate_auth_code_req_params(
     redirect_uri: &str,
     code_challenge: &Option<String>,
     code_challenge_method: &Option<String>,
-) -> Result<(Client, Option<(HeaderName, HeaderValue)>), ErrorResponse> {
+) -> Result<(Client, Option<(HeaderName, HeaderValue)>), Error> {
     let client = Client::find_maybe_ephemeral(String::from(client_id))
         .await
         .map_err(|mut err| {
@@ -56,10 +56,7 @@ pub async fn validate_auth_code_req_params(
 
     if client.challenge.is_some() {
         if code_challenge.is_none() {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "'code_challenge' is missing",
-            ));
+            return Err(Error::bad_request("'code_challenge' is missing"));
         }
         // 'plain' is the default method to be assumed by the OAuth specification when it is not
         // further specified.
@@ -82,7 +79,7 @@ pub async fn validate_and_refresh_token(
     refresh_token: &str,
     resource: Option<&str>,
     req: &HttpRequest,
-) -> Result<(TokenSet, Option<String>), ErrorResponse> {
+) -> Result<(TokenSet, Option<String>), Error> {
     let clock_skew = RauthyConfig::get().vars.lifetimes.refresh_token_grace_time;
     let mut buf = Vec::with_capacity(256);
     // A usage before the `nbf` is the leak signal the `nbf` exists for. It is validated here like
@@ -110,10 +107,7 @@ pub async fn validate_and_refresh_token(
     // However, doing this additional check is a bit safer.
     // TODO use `std::hint::unlikely` as soon as it's part of stable rust
     if refresh_token.len() < REFRESH_TOKEN_VALIDATION_LEN {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
-            "Invalid refresh token",
-        ));
+        return Err(Error::invalid_grant("Invalid refresh token"));
     }
     let (_, validation_str) =
         refresh_token.split_at(refresh_token.len() - REFRESH_TOKEN_VALIDATION_LEN);
@@ -146,18 +140,14 @@ pub async fn validate_and_refresh_token(
         if let Err(err) = deleted {
             error!(?err, "deleting the refresh token of a failed refresh");
         }
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidGrant,
-            "Mismatch in client.id",
-        ));
+        return Err(Error::invalid_grant("Mismatch in client.id"));
     }
 
     // RFC 8707: a refresh can never widen or switch the granted resource
     if let Some(requested) = resource
         && claims.resource != Some(requested)
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::InvalidTarget,
+        return Err(Error::invalid_target(
             "the requested `resource` was not granted to the refresh token",
         ));
     }
@@ -170,16 +160,14 @@ pub async fn validate_and_refresh_token(
         if let Some(proof) = DPoPProof::opt_validated_from(req, &header_origin).await? {
             let fingerprint = proof.jwk_fingerprint()?;
             if fingerprint != cnf.jkt {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Forbidden,
+                return Err(Error::forbidden(
                     "The refresh token is bound to a missing DPoP proof",
                 ));
             }
             debug!("DPoP-Bound refresh token accepted");
             (Some(DpopFingerprint(fingerprint)), proof.claims.nonce)
         } else {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
+            return Err(Error::forbidden(
                 "The refresh token is bound to a missing DPoP proof",
             ));
         }
@@ -200,7 +188,7 @@ async fn rotate_refresh_token(
     validation_str: &str,
     clock_skew: Duration,
     dpop_fingerprint: Option<DpopFingerprint>,
-) -> Result<TokenSet, ErrorResponse> {
+) -> Result<TokenSet, Error> {
     enum Source {
         Token(RefreshToken),
         Device(RefreshTokenDevice),
@@ -224,28 +212,14 @@ async fn rotate_refresh_token(
     let (rt_scope, session_id, source) = if let Some(device_id) = claims.common.did {
         let mut rt = RefreshTokenDevice::find_opt(validation_str)
             .await?
-            .ok_or_else(|| {
-                ErrorResponse::new(
-                    ErrorResponseType::NotFound,
-                    "Device Refresh Token not found",
-                )
-            })?;
+            .ok_or_else(|| Error::not_found("Device Refresh Token not found"))?;
 
         let check = if rt.exp < now_plus_skew {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Device Refresh Token has expired",
-            ))
+            Err(Error::forbidden("Device Refresh Token has expired"))
         } else if rt.device_id != device_id {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "'device_id' does not match",
-            ))
+            Err(Error::forbidden("'device_id' does not match"))
         } else if rt.user_id != user.id {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "'user_id' does not match",
-            ))
+            Err(Error::forbidden("'user_id' does not match"))
         } else {
             Ok(())
         };
@@ -261,10 +235,7 @@ async fn rotate_refresh_token(
                 if let Err(err) = rt.delete().await {
                     error!(?err, "deleting the refresh token of a failed refresh");
                 }
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Unauthorized,
-                    "Invalid refresh token",
-                ));
+                return Err(Error::unauthorized("Invalid refresh token"));
             }
             Err(err) => return Err(err),
             Ok(device) => device,
@@ -277,10 +248,7 @@ async fn rotate_refresh_token(
                     error!(?err, "deleting the refresh token of a failed refresh");
                 }
             }
-            return Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid refresh token",
-            ));
+            return Err(Error::unauthorized("Invalid refresh token"));
         }
 
         // Keep the device's expiries in line with the rotated tokens, like the initial grant
@@ -294,40 +262,23 @@ async fn rotate_refresh_token(
             if let Err(err) = rt.delete().await {
                 error!(?err, "deleting the refresh token of a revoked device");
             }
-            return Err(ErrorResponse::new(
-                ErrorResponseType::NotFound,
-                "Device Refresh Token not found",
-            ));
+            return Err(Error::not_found("Device Refresh Token not found"));
         }
 
         (rt.scope.take(), None, Source::Device(rt))
     } else {
         let mut rt = RefreshToken::find_opt(validation_str)
             .await?
-            .ok_or_else(|| {
-                ErrorResponse::new(ErrorResponseType::NotFound, "Refresh Token not found")
-            })?;
+            .ok_or_else(|| Error::not_found("Refresh Token not found"))?;
 
         let check = if rt.exp < now_plus_skew {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "Refresh Token has expired",
-            ))
+            Err(Error::forbidden("Refresh Token has expired"))
         } else if rt.user_id != user.id {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "'user_id' does not match",
-            ))
+            Err(Error::forbidden("'user_id' does not match"))
         } else if rt.client_id != client.id {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Forbidden,
-                "'client_id' does not match",
-            ))
+            Err(Error::forbidden("'client_id' does not match"))
         } else if !rt.is_for_client(&client) {
-            Err(ErrorResponse::new(
-                ErrorResponseType::Unauthorized,
-                "Invalid refresh token",
-            ))
+            Err(Error::unauthorized("Invalid refresh token"))
         } else {
             Ok(())
         };
@@ -343,20 +294,14 @@ async fn rotate_refresh_token(
         let rt_scope = if vars.enable && consent == ConsentCheck::Required {
             if vars.missing_required_resource(&client, claims.resource) {
                 tracing::warn!("refresh token without a `resource` for a client that requires one");
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::InvalidGrant,
-                    "a `resource` is required",
-                ));
+                return Err(Error::invalid_grant("a `resource` is required"));
             }
             let Some(grant) = UserConsent::find(&user.id, &client.id, claims.resource).await?
             else {
                 tracing::warn!("no consent grant for the refresh token");
                 // it may have escaped a revocation and must not come back with a new consent
                 RefreshToken::discard(&rt.id).await?;
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::InvalidGrant,
-                    "no consent grant for this client",
-                ));
+                return Err(Error::invalid_grant("no consent grant for this client"));
             };
             // `None` means the client's `default_scopes`, which the grant never narrows
             match rt_scope {
@@ -367,8 +312,7 @@ async fn rotate_refresh_token(
                         tracing::warn!(
                             "no scope of the refresh token is covered by the consent grant"
                         );
-                        return Err(ErrorResponse::new(
-                            ErrorResponseType::InvalidGrant,
+                        return Err(Error::invalid_grant(
                             "the consent grant covers no scope of the refresh token",
                         ));
                     }
@@ -467,18 +411,13 @@ async fn rotate_refresh_token(
                 .len()
                 .checked_sub(REFRESH_TOKEN_VALIDATION_LEN)
                 .and_then(|start| replacement.get(start..))
-                .ok_or_else(|| {
-                    ErrorResponse::new(ErrorResponseType::Internal, "Invalid rotated refresh token")
-                })
+                .ok_or_else(|| Error::internal("Invalid rotated refresh token"))
         })
         .transpose()?;
     match source {
         Source::Token(rt) => {
             let Some(replacement_id) = replacement_id else {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    "Missing rotated refresh token",
-                ));
+                return Err(Error::internal("Missing rotated refresh token"));
             };
             rt.finish_rotation(replacement_id).await?;
         }
@@ -632,7 +571,7 @@ async fn invalidate_early_usage(refresh_token: &str) {
 }
 
 /// RFC 6749 §5.2: a grant rejection is `invalid_grant`, a 5xx stays an infrastructure error.
-fn refresh_error_as_invalid_grant(mut err: ErrorResponse) -> ErrorResponse {
+fn refresh_error_as_invalid_grant(mut err: Error) -> Error {
     use actix_web::ResponseError;
 
     if err.status_code().is_client_error() {
@@ -648,21 +587,21 @@ mod tests {
 
     #[test]
     fn test_refresh_error_as_invalid_grant() {
-        for typ in [
-            ErrorResponseType::BadRequest,
-            ErrorResponseType::Forbidden,
-            ErrorResponseType::Unauthorized,
+        for err in [
+            Error::bad_request("some message"),
+            Error::forbidden("some message"),
+            Error::unauthorized("some message"),
         ] {
-            let err = refresh_error_as_invalid_grant(ErrorResponse::new(typ, "some message"));
+            let err = refresh_error_as_invalid_grant(err);
             assert_eq!(err.error, ErrorResponseType::InvalidGrant);
             assert_eq!(err.message, "some message");
         }
 
-        for typ in [ErrorResponseType::Database, ErrorResponseType::Internal] {
-            assert_eq!(
-                refresh_error_as_invalid_grant(ErrorResponse::new(typ.clone(), "x")).error,
-                typ
-            );
+        for (err, expected) in [
+            (Error::database("x"), ErrorResponseType::Database),
+            (Error::internal("x"), ErrorResponseType::Internal),
+        ] {
+            assert_eq!(refresh_error_as_invalid_grant(err).error, expected);
         }
     }
 }

@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use rauthy_api_types::events::EventResponse;
 use rauthy_common::is_hiqlite;
 use rauthy_common::utils::{get_local_hostname, get_rand};
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use rauthy_notify::{Notification, NotificationLevel};
 use serde::{Deserialize, Serialize};
 use std::cmp::max;
@@ -75,7 +75,7 @@ impl Display for EventLevel {
 }
 
 impl FromStr for EventLevel {
-    type Err = ErrorResponse;
+    type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let slf = match s {
@@ -84,10 +84,7 @@ impl FromStr for EventLevel {
             "warning" => Self::Warning,
             "critical" => Self::Critical,
             _ => {
-                return Err(ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    "Cannot parse EventLevel",
-                ));
+                return Err(Error::internal("Cannot parse EventLevel"));
             }
         };
         Ok(slf)
@@ -674,7 +671,7 @@ impl Display for Event {
 }
 
 impl Event {
-    pub async fn insert(&self) -> Result<(), ErrorResponse> {
+    pub async fn insert(&self) -> Result<(), Error> {
         let level = self.level.value();
         let typ = self.typ.value();
 
@@ -721,7 +718,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)";
         mut until: i64,
         level: EventLevel,
         typ: Option<EventType>,
-    ) -> Result<Vec<Self>, ErrorResponse> {
+    ) -> Result<Vec<Self>, Error> {
         let level = level.value();
 
         // Events are special inside Rauthy -> they use ms precision.
@@ -761,7 +758,7 @@ ORDER BY timestamp DESC";
         Ok(res)
     }
 
-    pub async fn find_latest(limit: i64) -> Result<Vec<Self>, ErrorResponse> {
+    pub async fn find_latest(limit: i64) -> Result<Vec<Self>, Error> {
         let sql = "SELECT * FROM events ORDER BY timestamp DESC LIMIT $1";
         let res = if is_hiqlite() {
             DB::hql().query_map(sql, params!(limit)).await?
@@ -1370,15 +1367,14 @@ impl Event {
     }
 
     #[inline(always)]
-    pub async fn send(self) -> Result<(), ErrorResponse> {
+    pub async fn send(self) -> Result<(), Error> {
         match RauthyConfig::get().tx_events.send_async(self).await {
             Ok(()) => Ok(()),
             Err(err) => {
                 error!(?err, "Event::send()");
-                Err(ErrorResponse::new(
-                    ErrorResponseType::Internal,
-                    format!("Error sending event internally: {err:?}"),
-                ))
+                Err(Error::internal(format!(
+                    "Error sending event internally: {err:?}"
+                )))
             }
         }
     }

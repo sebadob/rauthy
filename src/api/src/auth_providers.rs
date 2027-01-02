@@ -21,7 +21,7 @@ use rauthy_data::entity::pow::PowEntity;
 use rauthy_data::entity::theme::ThemeCssFull;
 use rauthy_data::entity::users::User;
 use rauthy_data::html::HtmlCached;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::{Error, ErrorResponseType};
 use rauthy_metrics::POW_SOLVE_DURATION;
 use rauthy_service::oidc::auth_providers;
 use rauthy_service::oidc::auth_providers::login_start::ProviderLoginStart;
@@ -39,12 +39,12 @@ use validator::Validate;
     tag = "providers",
     responses(
         (status = 200, description = "OK", body = [ProviderResponse]),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/providers")]
-pub async fn post_providers(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn post_providers(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::AuthProviders, AccessRights::Read)?;
 
     let providers = AuthProvider::find_all().await?;
@@ -67,29 +67,25 @@ pub async fn post_providers(principal: ReqPrincipal) -> Result<HttpResponse, Err
     request_body = ProviderRequest,
     responses(
         (status = 200, description = "OK", body = ProviderResponse),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[post("/providers/create")]
 pub async fn post_provider(
     Json(payload): Json<ProviderRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal
         .validate_api_key_or_admin_session(AccessGroup::AuthProviders, AccessRights::Create)?;
     payload.validate()?;
 
     if payload.issuer == PROVIDER_ATPROTO {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Must not contain a reserved name",
-        ));
+        return Err(Error::bad_request("Must not contain a reserved name"));
     }
 
     if !payload.use_pkce && payload.client_secret.is_none() && payload.apple.is_none() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "Must at least be a confidential client or use PKCE",
         ));
     }
@@ -111,8 +107,8 @@ pub async fn post_provider(
     request_body = ProviderLookupRequest,
     responses(
         (status = 200, description = "OK", body = ProviderLookupResponse),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[post("/providers/lookup")]
@@ -123,7 +119,7 @@ pub async fn post_provider(
 pub async fn post_provider_lookup(
     Json(payload): Json<ProviderLookupRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::AuthProviders, AccessRights::Read)?;
     payload.validate()?;
 
@@ -144,9 +140,9 @@ pub async fn post_provider_lookup(
     request_body = ProviderLoginRequest,
     responses(
         (status = 202, description = "Accepted"),
-        (status = 400, description = "BadRequest, or `ConsentRequired` carrying the consent content to ask for", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
-        (status = 503, description = "`ServiceUnavailable`: the consent fetcher is busy, retry after the `x-retry-not-before` timestamp", body = ErrorResponse),
+        (status = 400, description = "BadRequest, or `ConsentRequired` carrying the consent content to ask for", body = Error),
+        (status = 404, description = "NotFound", body = Error),
+        (status = 503, description = "`ServiceUnavailable`: the consent fetcher is busy, retry after the `x-retry-not-before` timestamp", body = Error),
     ),
 )]
 #[post("/providers/login")]
@@ -154,7 +150,7 @@ pub async fn post_provider_login(
     req: HttpRequest,
     Json(payload): Json<ProviderLoginRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth_or_init()?;
     payload.validate()?;
 
@@ -190,13 +186,13 @@ pub async fn post_provider_login(
     ),
     responses(
         (status = 303, description = "SeeOther"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
     ),
 )]
 #[post("/providers/form_post")]
 pub async fn post_provider_form_post(
     Form(payload): Form<ProviderFormPostRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let location = auth_providers::form_post::form_post(payload).await?;
     Ok(HttpResponse::SeeOther()
         .insert_header((LOCATION, location))
@@ -204,7 +200,7 @@ pub async fn post_provider_form_post(
 }
 
 #[get("/providers/callback")]
-pub async fn get_provider_callback_html(req: HttpRequest) -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_provider_callback_html(req: HttpRequest) -> Result<HttpResponse, Error> {
     HtmlCached::AuthProviderCallback
         .handle(req, ThemeCssFull::find_theme_ts_rauthy().await?, true)
         .await
@@ -223,8 +219,8 @@ pub async fn get_provider_callback_html(req: HttpRequest) -> Result<HttpResponse
     responses(
         (status = 200, description = "Correct credentials, but needs to continue with MFA Login, one entry per method the user may choose", body = Vec<LoginResponse>),
         (status = 202, description = "Correct credentials and no MFA Login required, adds Location header"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[post("/providers/callback")]
@@ -236,7 +232,7 @@ pub async fn post_provider_callback(
     req: HttpRequest,
     Json(payload): Json<ProviderCallbackRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     post_provider_callback_handle(req, payload, principal).await
 }
 
@@ -246,7 +242,7 @@ pub async fn post_provider_callback_handle(
     req: HttpRequest,
     payload: ProviderCallbackRequest,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_session_auth_or_init()?;
     payload.validate()?;
 
@@ -272,10 +268,7 @@ pub async fn post_provider_callback_handle(
 
     let mut resp = map_auth_step(auth_step, &req, new_user_created).await?;
     resp.add_cookie(&cookie).map_err(|err| {
-        ErrorResponse::new(
-            ErrorResponseType::Internal,
-            format!("Error adding cookie after map_auth_step: {err}"),
-        )
+        Error::internal(format!("Error adding cookie after map_auth_step: {err}"))
     })?;
     Ok(resp)
 }
@@ -291,11 +284,11 @@ pub async fn post_provider_callback_handle(
     tag = "providers",
     responses(
         (status = 200, description = "OK", body = UserResponse),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
     ),
 )]
 #[delete("/providers/link")]
-pub async fn delete_provider_link(principal: ReqPrincipal) -> Result<HttpResponse, ErrorResponse> {
+pub async fn delete_provider_link(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_session_auth()?;
 
     let user_id = principal.user_id()?.to_string();
@@ -316,7 +309,7 @@ pub async fn delete_provider_link(principal: ReqPrincipal) -> Result<HttpRespons
     ),
 )]
 #[get("/providers/minimal")]
-pub async fn get_providers_minimal() -> Result<HttpResponse, ErrorResponse> {
+pub async fn get_providers_minimal() -> Result<HttpResponse, Error> {
     // unauthorized - does not leak any sensitive information other than shown in the
     // default login page anyway
     let tpl = AuthProviderTemplate::get_all_json_template().await?;
@@ -333,8 +326,8 @@ pub async fn get_providers_minimal() -> Result<HttpResponse, ErrorResponse> {
     tag = "providers",
     request_body = ProviderRequest,
     responses(
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[put("/providers/{id}")]
@@ -342,29 +335,24 @@ pub async fn put_provider(
     id: web::Path<String>,
     Json(payload): Json<ProviderRequest>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal
         .validate_api_key_or_admin_session(AccessGroup::AuthProviders, AccessRights::Update)?;
     payload.validate()?;
 
     if payload.issuer == PROVIDER_ATPROTO {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "Must not contain a reserved name",
-        ));
+        return Err(Error::bad_request("Must not contain a reserved name"));
     }
 
     if !payload.use_pkce && payload.client_secret.is_none() && payload.apple.is_none() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "Must at least be a confidential client or use PKCE",
         ));
     }
     if payload.client_secret.is_some()
         && !(payload.client_secret_basic || payload.client_secret_post)
     {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
+        return Err(Error::bad_request(
             "A confidential client must have a least one of 'client_secret_basic | client_secret_post'",
         ));
     }
@@ -382,14 +370,14 @@ pub async fn put_provider(
     path = "/providers/{id}",
     tag = "providers",
     responses(
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[delete("/providers/{id}")]
 pub async fn delete_provider(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal
         .validate_api_key_or_admin_session(AccessGroup::AuthProviders, AccessRights::Delete)?;
 
@@ -408,7 +396,7 @@ pub async fn delete_provider(
     path = "/providers/{id}/delete_safe",
     tag = "providers",
     responses(
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 404, description = "NotFound", body = Error),
         (
             status = 406,
             description = "NotAcceptable - linked users to this provider",
@@ -420,7 +408,7 @@ pub async fn delete_provider(
 pub async fn get_provider_delete_safe(
     id: web::Path<String>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::AuthProviders, AccessRights::Read)?;
 
     let linked_users = AuthProvider::find_linked_users(&id.into_inner()).await?;
@@ -439,16 +427,16 @@ pub async fn get_provider_delete_safe(
     params(LogoParams),
     responses(
         (status = 200, description = "Ok"),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[get("/providers/{id}/img")]
 pub async fn get_provider_img(
     id: web::Path<String>,
     params: Query<LogoParams>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let id = id.into_inner();
-    let logo = Logo::find_cached(&id, &LogoType::AuthProvider).await?;
+    let logo = Logo::find_cached(&id, &LogoType::AuthProvider, params.theme).await?;
 
     // we only cache the response if the client properly used the updated param
     // to never run into issues otherwise
@@ -477,18 +465,20 @@ pub async fn get_provider_img(
     put,
     path = "/providers/{id}/img",
     tag = "providers",
+    params(LogoParams),
     responses(
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[put("/providers/{id}/img")]
 pub async fn put_provider_img(
     id: web::Path<String>,
+    params: Query<LogoParams>,
     req: HttpRequest,
     principal: ReqPrincipal,
     mut payload: actix_multipart::Multipart,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     principal
         .validate_api_key_or_admin_session(AccessGroup::AuthProviders, AccessRights::Update)?;
     content_len_limit(&req, 10)?;
@@ -506,10 +496,7 @@ pub async fn put_provider_img(
                     content_type = Some(mime.clone());
                 }
                 None => {
-                    return Err(ErrorResponse::new(
-                        ErrorResponseType::BadRequest,
-                        "content_type is missing",
-                    ));
+                    return Err(Error::bad_request("content_type is missing"));
                 }
             }
 
@@ -519,10 +506,7 @@ pub async fn put_provider_img(
             }
         }
         None => {
-            return Err(ErrorResponse::new(
-                ErrorResponseType::BadRequest,
-                "missing upload part",
-            ));
+            return Err(Error::bad_request("missing upload part"));
         }
     }
 
@@ -532,6 +516,7 @@ pub async fn put_provider_img(
         buf,
         content_type.unwrap(),
         LogoType::AuthProvider,
+        params.theme,
     )
     .await?;
 
@@ -546,23 +531,26 @@ pub async fn put_provider_img(
     delete,
     path = "/providers/{id}/img",
     tag = "providers",
+    params(LogoParams),
     responses(
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 404, description = "NotFound", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 404, description = "NotFound", body = Error),
     ),
 )]
 #[delete("/providers/{id}/img")]
 pub async fn delete_provider_img(
     id: web::Path<String>,
+    params: Query<LogoParams>,
     principal: ReqPrincipal,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     // Clearing the logo only mutates the provider's image, it does not remove the
     // provider, so it maps to `Update` (mirroring `put_provider_img`). `Delete` is
     // reserved for removing the provider entity itself.
     principal
         .validate_api_key_or_admin_session(AccessGroup::AuthProviders, AccessRights::Update)?;
 
-    Logo::delete(&id.into_inner(), &LogoType::AuthProvider).await?;
+    Logo::delete(&id.into_inner(), &LogoType::AuthProvider, params.theme).await?;
+    AuthProviderTemplate::update_cache().await?;
     Ok(HttpResponse::Ok().finish())
 }
 
@@ -577,9 +565,9 @@ pub async fn delete_provider_img(
     request_body = ProviderLoginRequest,
     responses(
         (status = 200, description = "OK"),
-        (status = 400, description = "BadRequest", body = ErrorResponse),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
-        (status = 403, description = "Forbidden", body = ErrorResponse),
+        (status = 400, description = "BadRequest", body = Error),
+        (status = 401, description = "Unauthorized", body = Error),
+        (status = 403, description = "Forbidden", body = Error),
     ),
 )]
 #[post("/providers/{id}/link")]
@@ -587,7 +575,7 @@ pub async fn post_provider_link(
     provider_id: web::Path<String>,
     principal: ReqPrincipal,
     Json(payload): Json<ProviderLoginRequest>,
-) -> Result<HttpResponse, ErrorResponse> {
+) -> Result<HttpResponse, Error> {
     let session_id = principal.validate_session_auth()?.id.clone();
     payload.validate()?;
 
@@ -598,10 +586,7 @@ pub async fn post_provider_link(
     }
 
     if payload.provider_id != provider_id.as_str() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "provider id mismatch",
-        ));
+        return Err(Error::bad_request("provider id mismatch"));
     }
 
     let user_id = principal.user_id()?.to_string();
@@ -609,10 +594,7 @@ pub async fn post_provider_link(
 
     // make sure the user is currently un-linked
     if user.auth_provider_id.is_some() {
-        return Err(ErrorResponse::new(
-            ErrorResponseType::BadRequest,
-            "user is already federated",
-        ));
+        return Err(Error::bad_request("user is already federated"));
     }
 
     // The link intent is bound to this user and session inside the single-use callback.

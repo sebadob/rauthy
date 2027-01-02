@@ -5,7 +5,7 @@ use crate::events::event::Event;
 use crate::rauthy_config::RauthyConfig;
 use lettre::message;
 use rauthy_common::HTTP_CLIENT;
-use rauthy_error::{ErrorResponse, ErrorResponseType};
+use rauthy_error::Error;
 use serde::Serialize;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -150,7 +150,7 @@ pub async fn sender_microsoft_graph(mut rx: mpsc::Receiver<(EMail, EMailCallback
     }
 }
 
-async fn send_email(email: &MicrosoftMessage<'_>) -> Result<(), ErrorResponse> {
+async fn send_email(email: &MicrosoftMessage<'_>) -> Result<(), Error> {
     let token = SmtpOauthToken::get()
         .await
         .expect("Error retrieving SMTP OAuth Token");
@@ -194,9 +194,8 @@ async fn send_email(email: &MicrosoftMessage<'_>) -> Result<(), ErrorResponse> {
     } else {
         let status = res.status();
         let body = res.text().await.unwrap_or_default();
-        Err(ErrorResponse::new(
-            ErrorResponseType::Connection,
-            format!("Error sending E-Mail via Microsoft Graph to '{to}': HTTP {status} {body}"),
-        ))
+        Err(Error::connection(format!(
+            "Error sending E-Mail via Microsoft Graph to '{to}': HTTP {status} {body}"
+        )))
     }
 }

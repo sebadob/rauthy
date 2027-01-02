@@ -4,7 +4,7 @@ use rauthy_api_types::clients::SsfStreamRequestResponse;
 pub use rauthy_api_types::ssf::SsfDefaultSubjects;
 use rauthy_common::regex::RE_URI;
 use rauthy_common::validation::validate_https_url;
-use rauthy_error::ErrorResponse;
+use rauthy_error::Error;
 use rauthy_jwt::ssf::SsfAudience;
 use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
@@ -26,7 +26,7 @@ pub enum SsfDelivery {
 }
 
 impl SsfDelivery {
-    fn validate(&self) -> Result<(), ErrorResponse> {
+    fn validate(&self) -> Result<(), Error> {
         match self {
             Self::Push {
                 endpoint_url,
@@ -36,7 +36,7 @@ impl SsfDelivery {
                 if let Some(header) = authorization_header
                     && (header.is_empty() || HeaderValue::from_str(header).is_err())
                 {
-                    return Err(ErrorResponse::bad_request(
+                    return Err(Error::bad_request(
                         "SSF `authorization_header` must be a valid HTTP header value",
                     ));
                 }
@@ -49,9 +49,7 @@ impl SsfDelivery {
 
 /// Validates the admin representation of the single client-owned stream.
 /// Poll streams ignore and clear both push-only fields on write.
-pub(crate) fn validate_stream_request(
-    request: &SsfStreamRequestResponse,
-) -> Result<(), ErrorResponse> {
+pub(crate) fn validate_stream_request(request: &SsfStreamRequestResponse) -> Result<(), Error> {
     if !request.is_push {
         return Ok(());
     }
@@ -60,27 +58,23 @@ pub(crate) fn validate_stream_request(
     let credentials = request.credentials.trim();
 
     if endpoint.is_empty() {
-        return Err(ErrorResponse::bad_request(
-            "SSF push streams require `push_uri`",
-        ));
+        return Err(Error::bad_request("SSF push streams require `push_uri`"));
     }
     if !endpoint.is_empty() {
         validate_endpoint_url(endpoint)?;
     }
 
     if credentials.is_empty() {
-        return Err(ErrorResponse::bad_request(
-            "SSF push streams require `credentials`",
-        ));
+        return Err(Error::bad_request("SSF push streams require `credentials`"));
     }
     if !credentials.is_empty() {
         if !RE_URI.is_match(credentials) {
-            return Err(ErrorResponse::bad_request(
+            return Err(Error::bad_request(
                 "SSF `credentials` contains invalid characters",
             ));
         }
         HeaderValue::from_str(&format!("Bearer {credentials}")).map_err(|_| {
-            ErrorResponse::bad_request("SSF `credentials` must be a valid bearer credential")
+            Error::bad_request("SSF `credentials` must be a valid bearer credential")
         })?;
     }
 
@@ -114,11 +108,9 @@ impl SsfStreamConfig {
     ///
     /// Returns an error for invalid required values, non-HTTPS endpoints outside local development,
     /// invalid authorization headers, or event delivery outside the supported and requested sets.
-    pub fn validate(&self) -> Result<(), ErrorResponse> {
+    pub fn validate(&self) -> Result<(), Error> {
         if self.stream_id.is_empty() {
-            return Err(ErrorResponse::bad_request(
-                "SSF `stream_id` must not be empty",
-            ));
+            return Err(Error::bad_request("SSF `stream_id` must not be empty"));
         }
         validate_issuer(&self.iss)?;
         self.aud.validate()?;
@@ -132,7 +124,7 @@ impl SsfStreamConfig {
                 .iter()
                 .any(|event| !events.contains(event))
             {
-                return Err(ErrorResponse::bad_request(
+                return Err(Error::bad_request(
                     "SSF `events_delivered` must be a subset of `events_supported`",
                 ));
             }
@@ -144,7 +136,7 @@ impl SsfStreamConfig {
                 .iter()
                 .any(|event| !events.contains(event))
             {
-                return Err(ErrorResponse::bad_request(
+                return Err(Error::bad_request(
                     "SSF `events_delivered` must be a subset of `events_requested`",
                 ));
             }
@@ -153,13 +145,13 @@ impl SsfStreamConfig {
     }
 }
 
-fn validate_event_list(events: &[String], field: &str) -> Result<(), ErrorResponse> {
+fn validate_event_list(events: &[String], field: &str) -> Result<(), Error> {
     for event in events {
         if event.is_empty()
             || event.chars().any(char::is_whitespace)
             || reqwest::Url::parse(event).is_err()
         {
-            return Err(ErrorResponse::bad_request(format!(
+            return Err(Error::bad_request(format!(
                 "SSF `{field}` contains an invalid event type URI"
             )));
         }
@@ -167,26 +159,26 @@ fn validate_event_list(events: &[String], field: &str) -> Result<(), ErrorRespon
     Ok(())
 }
 
-fn validate_issuer(value: &str) -> Result<(), ErrorResponse> {
+fn validate_issuer(value: &str) -> Result<(), Error> {
     validate_endpoint_url(value)?;
-    let url = reqwest::Url::parse(value)
-        .map_err(|_| ErrorResponse::bad_request("invalid SSF issuer URL"))?;
+    let url =
+        reqwest::Url::parse(value).map_err(|_| Error::bad_request("invalid SSF issuer URL"))?;
     if url.query().is_some() {
-        return Err(ErrorResponse::bad_request(
+        return Err(Error::bad_request(
             "SSF `iss` must not contain a query component",
         ));
     }
     Ok(())
 }
 
-fn validate_endpoint_url(value: &str) -> Result<(), ErrorResponse> {
+fn validate_endpoint_url(value: &str) -> Result<(), Error> {
     #[cfg(debug_assertions)]
     if is_local_http_url(value) {
         return Ok(());
     }
     validate_https_url(value)
         .map(|_| ())
-        .map_err(|err| ErrorResponse::bad_request(format!("invalid SSF endpoint URL: {err}")))
+        .map_err(|err| Error::bad_request(format!("invalid SSF endpoint URL: {err}")))
 }
 
 #[cfg(debug_assertions)]
@@ -237,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn delivery_methods_round_trip() -> Result<(), ErrorResponse> {
+    fn delivery_methods_round_trip() -> Result<(), Error> {
         let push = SsfDelivery::Push {
             endpoint_url: "https://receiver.example.com/ssf".to_string(),
             authorization_header: Some("Bearer secret".to_string()),
