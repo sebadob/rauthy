@@ -22,7 +22,11 @@ impl FromStr for Cidr {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let (base, prefix) = s.rsplit_once('/').unwrap_or((s, ""));
+        let (base, prefix) = match s.rsplit_once('/') {
+            Some((_, "")) => return Err(Error::bad_request("Cannot parse CIDR prefix as u8")),
+            Some((base, prefix)) => (base, prefix),
+            None => (s, ""),
+        };
 
         if let Ok(ip) = Ipv4Addr::from_str(base) {
             let prefix = if prefix.is_empty() {
@@ -594,6 +598,8 @@ mod tests {
             "192.168.1.0/300", // prefix does not even fit a u8
             "/32",             // missing address
             "256.0.0.1/24",    // octet out of range
+            "192.168.1.0/",    // empty IPv4 prefix
+            "2001:db8::/",     // empty IPv6 prefix
         ];
         for input in bad {
             assert!(
