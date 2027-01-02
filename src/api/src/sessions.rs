@@ -15,6 +15,7 @@ use rauthy_data::events::event::Event;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::Error;
 use rauthy_service::oidc::logout;
+use rauthy_service::ssf::SsfActor;
 use std::cmp::max;
 use std::str::FromStr;
 use tokio::task;
@@ -142,13 +143,20 @@ pub async fn get_sessions(
 pub async fn delete_sessions(principal: ReqPrincipal) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Sessions, AccessRights::Delete)?;
 
-    Session::invalidate_all().await?;
+    let ssf_active = SsfActor::is_active();
+    let revoked_user_ids = Session::invalidate_all().await?;
     // device tokens first, see `RefreshTokenDevice::invalidate_with_refresh_tokens_for_user`
     if RauthyConfig::get().vars.access.token_revoke_device_tokens {
         RefreshTokenDevice::invalidate_all().await?;
     }
     RefreshToken::invalidate_all().await?;
     IssuedToken::revoke_all().await?;
+
+    for user_id in revoked_user_ids {
+        if ssf_active && let Err(err) = SsfActor::session_revoked(user_id, None).await {
+            error!(?err, "Could not emit SSF session-revoked for global logout");
+        }
+    }
 
     // This task should run async in the background, as it could take quite a long time to finish.
     task::spawn(async move {
@@ -198,6 +206,11 @@ pub async fn delete_sessions_for_user(
     RefreshTokenDevice::invalidate_with_refresh_tokens_for_user(&user.id, revoke_device_tokens)
         .await?;
     IssuedToken::revoke_for_user(&user.id, revoke_device_tokens).await?;
+    if SsfActor::is_active()
+        && let Err(err) = SsfActor::session_revoked(user.id.clone(), None).await
+    {
+        error!(?err, "Could not emit SSF session-revoked for user logout");
+    }
     logout::execute_backchannel_logout(None, Some(user.id)).await?;
 
     Event::force_logout(user.email).send().await?;
@@ -235,6 +248,15 @@ pub async fn delete_session_by_id(
     session.delete().await?;
     RefreshToken::delete_by_sid(sid.clone()).await?;
     IssuedToken::revoke_for_session(&sid, true).await?;
+    if SsfActor::is_active()
+        && let Some(user_id) = uid.clone()
+        && let Err(err) = SsfActor::session_revoked(user_id, Some(sid.clone())).await
+    {
+        error!(
+            ?err,
+            "Could not emit SSF session-revoked for session logout"
+        );
+    }
     logout::execute_backchannel_logout(Some(sid), uid).await?;
 
     Ok(HttpResponse::Ok().finish())

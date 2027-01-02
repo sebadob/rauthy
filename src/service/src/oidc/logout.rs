@@ -1,4 +1,5 @@
 use crate::oidc::bcl_logout_token::LogoutToken;
+use crate::ssf::SsfActor;
 use actix_web::cookie::SameSite;
 use actix_web::http::header::{ACCESS_CONTROL_ALLOW_METHODS, HeaderValue};
 use actix_web::http::{StatusCode, header};
@@ -92,6 +93,11 @@ pub async fn post_logout_handle(
     let token_revoke_device_tokens = RauthyConfig::get().vars.access.token_revoke_device_tokens;
 
     let sid = session.as_ref().map(|s| s.id.clone());
+    let revoked_user_id = session
+        .as_ref()
+        .and_then(|s| s.user_id.clone())
+        .or_else(|| user.as_ref().map(|u| u.id.clone()));
+    let is_user_logout = user.is_some();
     if let Some(session) = session {
         let uid = session.user_id.clone();
         if token_revoke {
@@ -116,6 +122,15 @@ pub async fn post_logout_handle(
         }
         Session::invalidate_for_user(&user.id).await?;
         execute_backchannel_logout(None, Some(user.id)).await?;
+    }
+
+    if SsfActor::is_active()
+        && let Some(user_id) = revoked_user_id
+        && let Err(err) =
+            SsfActor::session_revoked(user_id, if is_user_logout { None } else { sid.clone() })
+                .await
+    {
+        error!(?err, "Could not emit SSF session-revoked");
     }
 
     if is_backchannel {

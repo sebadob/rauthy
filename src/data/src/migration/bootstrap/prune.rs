@@ -8,6 +8,7 @@ use crate::entity::groups::Group as GroupEntity;
 use crate::entity::roles::Role as RoleEntity;
 use crate::entity::scopes::Scope as ScopeEntity;
 use crate::entity::user_login_states::UserLoginState;
+use crate::entity::users::MembershipChangeTracking;
 use crate::migration::bootstrap::types::{Client, Group, Role, Scope};
 use crate::rauthy_config::RauthyConfig;
 use rauthy_common::constants::RAUTHY_ADMIN_ROLE;
@@ -220,7 +221,7 @@ impl Prune {
                     continue;
                 };
                 // refuses `rauthy_admin`, also when it is listed by id
-                RoleEntity::delete(&role.id).await?;
+                RoleEntity::delete(&role.id, MembershipChangeTracking::Disabled).await?;
                 info!(
                     "Pruned role '{}', it was removed from roles.json",
                     role.name
@@ -240,7 +241,7 @@ impl Prune {
                 for client in &scim_clients {
                     client.delete_group(group.clone(), None).await?;
                 }
-                GroupEntity::delete(group.id.clone()).await?;
+                GroupEntity::delete(group.id.clone(), MembershipChangeTracking::Disabled).await?;
                 info!(
                     "Pruned group '{}', it was removed from groups.json",
                     group.name

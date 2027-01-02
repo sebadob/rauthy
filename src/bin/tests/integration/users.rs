@@ -2055,6 +2055,7 @@ async fn test_user_consent_resource() -> Result<(), Box<dyn Error>> {
         consent: None,
         actor_same_client: false,
         scim: None,
+        ssf: None,
     };
     let res = client
         .put(&url_client)

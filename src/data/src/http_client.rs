@@ -3,9 +3,9 @@
 use crate::rauthy_config::{RauthyConfig, Vars};
 use rauthy_common::cidr::{Cidr, CidrLookup, CidrV6};
 use rauthy_common::constants::{APPLICATION_JSON, RAUTHY_VERSION};
-use rauthy_error::Error;
+use rauthy_error::{Error, ErrorResponseType};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use reqwest::header::ACCEPT;
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use reqwest::{Certificate, Url, tls};
 use std::cmp::min;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -138,6 +138,19 @@ pub(crate) const LABEL_CONSENT: &str = "consent source";
 const CONSENT_FETCH_PERMITS: usize = 8;
 /// Request timeout of a consent source fetch. A login waits for it, so it is short.
 pub(crate) const CONSENT_FETCH_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Maximum number of concurrent SSF push requests in one process.
+const SSF_PUSH_PERMITS: usize = 8;
+/// How long an SSF push waits for a free permit before it is rejected.
+const SSF_PUSH_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Label used in SSF push logs and errors.
+const LABEL_SSF_PUSH: &str = "SSF push receiver";
+
+/// Guarded HTTP client for SSF push delivery.
+static SSF_PUSH_CLIENT: LazyLock<SsfPushClient> = LazyLock::new(|| {
+    SsfPushClient::from_vars(&RauthyConfig::get().vars)
+        .expect("Cannot build HTTP client for SSF push delivery")
+});
 
 /// Forced at startup via [`init_ephemeral_fetcher`] so a bad config fails the boot.
 static EPHEMERAL_FETCHER: LazyLock<GuardedFetcher> = LazyLock::new(|| {
@@ -336,18 +349,39 @@ impl GuardedClient {
         policy: AddrPolicy,
         dns_timeout: Duration,
     ) -> reqwest::Result<Self> {
+        Self::build_with_redirect(builder, policy, dns_timeout, true)
+    }
+
+    fn build_no_redirect(
+        builder: reqwest::ClientBuilder,
+        policy: AddrPolicy,
+        dns_timeout: Duration,
+    ) -> reqwest::Result<Self> {
+        Self::build_with_redirect(builder, policy, dns_timeout, false)
+    }
+
+    fn build_with_redirect(
+        builder: reqwest::ClientBuilder,
+        policy: AddrPolicy,
+        dns_timeout: Duration,
+        follow_redirects: bool,
+    ) -> reqwest::Result<Self> {
         let label = policy.label;
-        let client = builder
-            .redirect(reqwest::redirect::Policy::custom(
-                move |attempt| match policy.check_redirect(attempt.url(), attempt.previous().len())
-                {
+        let redirect = if follow_redirects {
+            reqwest::redirect::Policy::custom(move |attempt| {
+                match policy.check_redirect(attempt.url(), attempt.previous().len()) {
                     Ok(()) => attempt.follow(),
                     Err(reason) => {
                         warn!("Refusing {label} redirect to {}: {reason}", attempt.url());
                         attempt.error(reason)
                     }
-                },
-            ))
+                }
+            })
+        } else {
+            reqwest::redirect::Policy::none()
+        };
+        let client = builder
+            .redirect(redirect)
             .no_proxy()
             .referer(false)
             .dns_resolver(GuardedResolver {
@@ -357,6 +391,98 @@ impl GuardedClient {
             .build()?;
         Ok(Self { client, policy })
     }
+}
+
+/// Guarded HTTP client for authenticated SSF push requests.
+pub struct SsfPushClient {
+    guarded: GuardedClient,
+    semaphore: Semaphore,
+    allow_http: bool,
+}
+
+impl SsfPushClient {
+    fn from_vars(vars: &Vars) -> reqwest::Result<Self> {
+        let guarded = GuardedClient::build_no_redirect(
+            http_client_builder(),
+            AddrPolicy {
+                allow_private: vars.dev.dev_mode,
+                label: LABEL_SSF_PUSH,
+            },
+            vars.http_client.connect_timeout,
+        )?;
+        Ok(Self {
+            guarded,
+            semaphore: Semaphore::new(SSF_PUSH_PERMITS),
+            allow_http: vars.dev.dev_mode || vars.http_client.danger_unencrypted,
+        })
+    }
+
+    /// Posts a signed SET with the SSF media type and a bounded request policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid or non-public endpoint, transport failure, or concurrency
+    /// limit exhaustion. HTTP error statuses are returned to the caller for retry classification.
+    pub async fn post(
+        &self,
+        url: &str,
+        body: String,
+        authorization: HeaderValue,
+    ) -> Result<u16, Error> {
+        let url =
+            Url::parse(url).map_err(|_| Error::bad_request("invalid SSF push endpoint URL"))?;
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(Error::bad_request("invalid SSF push endpoint URL"));
+        }
+        if url.scheme() == "http" && !self.allow_http {
+            return Err(Error::bad_request("SSF push endpoint requires HTTPS"));
+        }
+        self.guarded.policy.check_literal_host(&url)?;
+
+        let Ok(Ok(_permit)) =
+            tokio::time::timeout(SSF_PUSH_ACQUIRE_TIMEOUT, self.semaphore.acquire()).await
+        else {
+            return Err(Error::new(
+                ErrorResponseType::ServiceUnavailable(jiff::Timestamp::now().as_second() + 1),
+                "too many concurrent SSF push requests",
+            ));
+        };
+
+        let res = self
+            .guarded
+            .client
+            .post(url.clone())
+            .header(CONTENT_TYPE, "application/secevent+jwt")
+            .header(ACCEPT, APPLICATION_JSON)
+            .header(AUTHORIZATION, authorization)
+            .body(body)
+            .send()
+            .await
+            .map_err(|err| {
+                warn!("Cannot deliver SSF push to {url}: {err:?}");
+                Error::new(
+                    ErrorResponseType::Connection,
+                    "cannot deliver SSF push request",
+                )
+            })?;
+        Ok(res.status().as_u16())
+    }
+}
+
+/// Initializes the SSF push client during startup.
+pub fn init_ssf_push_client() {
+    LazyLock::force(&SSF_PUSH_CLIENT);
+    LazyLock::force(&FORBIDDEN);
+}
+
+/// Returns the process-wide guarded SSF push client.
+#[must_use]
+pub fn ssf_push_client() -> &'static SsfPushClient {
+    &SSF_PUSH_CLIENT
 }
 
 /// The address of an IP-literal host, `None` for a name or without a host.

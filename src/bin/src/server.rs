@@ -20,7 +20,7 @@ use rauthy_handlers::swagger_ui::{OPENAPI_CONFIG, OPENAPI_JSON};
 use rauthy_handlers::{
     api_keys, atproto, auth_providers, backup, blacklist, clients, cors_preflight, dev_only, email,
     events, fed_cm, generic, groups, html, i18n, kv, metrics, oidc, pam, roles, scopes, sessions,
-    swagger_ui, themes, tos, users,
+    ssf, swagger_ui, themes, tos, users,
 };
 use rauthy_middlewares::csrf_protection::CsrfProtectionMiddleware;
 use rauthy_middlewares::ip_blacklist::RauthyIpBlacklistMiddleware;
@@ -134,6 +134,9 @@ pub async fn run(
         rx_events_router,
         rx_events,
     ));
+
+    debug!("Starting SsfActor");
+    rauthy_service::ssf::SsfActor::start();
 
     debug!("Starting health watch");
     tokio::spawn(watch_health());
@@ -258,6 +261,7 @@ async fn run_server() -> std::io::Result<()> {
             .service(oidc::get_well_known_oauth)
             .service(oidc::get_well_known_oauth_rfc8414)
             .service(oidc::get_well_known_oauth_rfc8414_trailing)
+            .service(ssf::get_ssf_configuration)
             .service(fed_cm::get_fed_cm_well_known)
             .service(web::resource("/metrics").route(web::get().to(metrics::get_metrics)))
             // Important: Do not move this middleware do need the least amount of computing
@@ -448,6 +452,10 @@ fn api_services() -> actix_web::Scope {
                 .service(events::post_events)
                 .service(events::sse_events)
                 .service(events::post_event_test)
+                .service(ssf::get_event)
+                .service(ssf::get_poll_events)
+                .service(ssf::post_poll_events)
+                .service(ssf::post_poll_ack)
                 .service(dev_only::get_template)
                 .service(dev_only::get_dev_consent)
                 .service(dev_only::post_dev_only_endpoints)
@@ -673,6 +681,7 @@ fn api_services() -> actix_web::Scope {
                 .service(themes::delete_theme)
                 .service(oidc::get_well_known)
                 .service(oidc::get_well_known_oauth)
+                .service(ssf::get_ssf_configuration)
                 .service(generic::get_health)
                 .service(web::resource("/metrics").route(web::get().to(metrics::get_metrics)))
                 .service(generic::get_i18n_config)

@@ -1,4 +1,5 @@
 use crate::oidc::consent_grant::{consent_as_invalid_grant, exists_consent_grant};
+use crate::ssf::SsfActor;
 use crate::token_set::{
     AuthCodeFlow, AuthTime, ConsentCheck, DeviceCodeFlow, DpopFingerprint, SessionId, TokenNonce,
     TokenScopes, TokenSet,
@@ -25,7 +26,7 @@ use rauthy_error::{Error, ErrorResponseType};
 use rauthy_metrics::{TOKENS_ISSUED, TokenFlow};
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
-use tracing::warn;
+use tracing::{error, warn};
 
 #[tracing::instrument(
     skip_all,
@@ -213,6 +214,9 @@ pub async fn grant_type_authorization_code(
             .acr()
             .expect("the session of an issued auth code always carries its assurance level");
         slf.set_authenticated(&user, acr).await?;
+        if let Err(err) = SsfActor::session_presented(&user, &slf).await {
+            error!(?err, "Could not emit SSF session-presented");
+        }
     }
 
     if client.is_dynamic() {

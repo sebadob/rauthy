@@ -33,6 +33,17 @@ const HEADER_RETRY_NOT_BEFORE: &str = "x-retry-not-before";
 const HEADER_SESSION_EXPIRED: &str = "x-session-expired";
 
 impl Error {
+    pub fn new<C>(error: ErrorResponseType, message: C) -> Self
+    where
+        C: Into<Cow<'static, str>>,
+    {
+        Self {
+            timestamp: OffsetDateTime::now_utc().unix_timestamp(),
+            error,
+            message: message.into(),
+        }
+    }
+
     #[must_use]
     pub fn with_message(mut self, message: impl Into<Cow<'static, str>>) -> Self {
         self.timestamp = OffsetDateTime::now_utc().unix_timestamp();

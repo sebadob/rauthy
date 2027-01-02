@@ -52,6 +52,7 @@ pub mod scim_types;
 pub mod scopes;
 pub mod sessions;
 pub mod sponsor_reminder;
+pub mod ssf;
 pub mod theme;
 pub mod tos;
 pub mod tos_user_accept;

@@ -26,6 +26,7 @@ export type EventType =
     | 'ConsentRevoked'
     | 'LdapLogin'
     | 'ConsentGranted'
+    | 'ClientSsfUpdate'
     | 'GroupCreated'
     | 'GroupUpdated'
     | 'GroupDeleted'

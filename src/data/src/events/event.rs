@@ -177,6 +177,8 @@ pub enum EventType {
     UserGroupsChanged,
     UserRolesChanged,
     UserDeleted,
+    /// Transient SSF stream configuration signal for cluster reconciliation, not an audit event.
+    ClientSsfUpdate,
 }
 
 impl Display for EventType {
@@ -209,6 +211,7 @@ impl Display for EventType {
             Self::ConsentRevoked => write!(f, "User consent revoked"),
             Self::LdapLogin => write!(f, "LDAP login"),
             Self::ConsentGranted => write!(f, "User consent granted"),
+            Self::ClientSsfUpdate => write!(f, "Client SSF update"),
             Self::GroupCreated => write!(f, "Group created"),
             Self::GroupUpdated => write!(f, "Group updated"),
             Self::GroupDeleted => write!(f, "Group deleted"),
@@ -254,6 +257,7 @@ impl From<rauthy_api_types::events::EventType> for EventType {
             rauthy_api_types::events::EventType::ConsentRevoked => Self::ConsentRevoked,
             rauthy_api_types::events::EventType::LdapLogin => Self::LdapLogin,
             rauthy_api_types::events::EventType::ConsentGranted => Self::ConsentGranted,
+            rauthy_api_types::events::EventType::ClientSsfUpdate => Self::ClientSsfUpdate,
             rauthy_api_types::events::EventType::GroupCreated => Self::GroupCreated,
             rauthy_api_types::events::EventType::GroupUpdated => Self::GroupUpdated,
             rauthy_api_types::events::EventType::GroupDeleted => Self::GroupDeleted,
@@ -297,6 +301,7 @@ impl From<EventType> for rauthy_api_types::events::EventType {
             EventType::ConsentRevoked => Self::ConsentRevoked,
             EventType::LdapLogin => Self::LdapLogin,
             EventType::ConsentGranted => Self::ConsentGranted,
+            EventType::ClientSsfUpdate => Self::ClientSsfUpdate,
             EventType::GroupCreated => Self::GroupCreated,
             EventType::GroupUpdated => Self::GroupUpdated,
             EventType::GroupDeleted => Self::GroupDeleted,
@@ -361,6 +366,7 @@ impl EventType {
             Self::ConsentRevoked => "ConsentRevoked",
             Self::LdapLogin => "LdapLogin",
             Self::ConsentGranted => "ConsentGranted",
+            Self::ClientSsfUpdate => "ClientSsfUpdate",
             Self::GroupCreated => "GroupCreated",
             Self::GroupUpdated => "GroupUpdated",
             Self::GroupDeleted => "GroupDeleted",
@@ -373,9 +379,8 @@ impl EventType {
         }
     }
 
-    // CAUTION: DO NOT change the order of these values! If new types should be added, always
-    // add them to the end! To save space in the DB, these are not saved as String's but
-    // as integers instead and deserialization of older events will fail, if the order is mixed up!
+    // CAUTION: Append new variants to the enum and new values here. DB values and bincode variant
+    // indices must keep their existing order for stored events and cluster notifications.
     #[must_use]
     pub fn value(&self) -> i16 {
         match self {
@@ -415,6 +420,7 @@ impl EventType {
             EventType::UserGroupsChanged => 33,
             EventType::UserRolesChanged => 34,
             EventType::UserDeleted => 35,
+            EventType::ClientSsfUpdate => 36,
         }
     }
 }
@@ -449,6 +455,7 @@ impl From<String> for EventType {
             "ConsentRevoked" => Self::ConsentRevoked,
             "LdapLogin" => Self::LdapLogin,
             "ConsentGranted" => Self::ConsentGranted,
+            "ClientSsfUpdate" => Self::ClientSsfUpdate,
             "GroupCreated" => Self::GroupCreated,
             "GroupUpdated" => Self::GroupUpdated,
             "GroupDeleted" => Self::GroupDeleted,
@@ -513,6 +520,7 @@ impl From<i64> for EventType {
             33 => EventType::UserGroupsChanged,
             34 => EventType::UserRolesChanged,
             35 => EventType::UserDeleted,
+            36 => EventType::ClientSsfUpdate,
             _ => EventType::Test,
         }
     }
@@ -603,6 +611,7 @@ impl From<&Event> for Notification {
             | EventType::ConsentRevoked
             | EventType::LdapLogin
             | EventType::ConsentGranted
+            | EventType::ClientSsfUpdate
             | EventType::GroupCreated
             | EventType::GroupUpdated
             | EventType::GroupDeleted
@@ -1344,6 +1353,7 @@ impl Event {
             | EventType::ConsentRevoked
             | EventType::LdapLogin
             | EventType::ConsentGranted
+            | EventType::ClientSsfUpdate
             | EventType::GroupCreated
             | EventType::GroupUpdated
             | EventType::GroupDeleted
@@ -1472,8 +1482,22 @@ mod tests {
                 "User roles changed",
             ),
             (EventType::UserDeleted, 35, "UserDeleted", "User deleted"),
+            (
+                EventType::ClientSsfUpdate,
+                36,
+                "ClientSsfUpdate",
+                "Client SSF update",
+            ),
         ] {
             assert_eq!(typ.value(), value);
+            let wire = bincode_next::serde::encode_to_vec(&typ, bincode_next::config::legacy())
+                .expect("event type wire encoding");
+            let wire_value = u32::from_le_bytes(wire[..4].try_into().expect("variant index bytes"));
+            assert_eq!(
+                wire_value,
+                u32::try_from(value).expect("non-negative event type value"),
+                "{typ:?}"
+            );
             assert_eq!(EventType::from(typ.value()), typ);
             assert_eq!(EventType::from(i64::from(typ.value())), typ);
             assert_eq!(typ.as_str(), name);

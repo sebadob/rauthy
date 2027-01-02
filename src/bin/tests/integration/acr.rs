@@ -507,6 +507,7 @@ async fn test_token_exchange_carries_acr_forward() -> Result<(), Box<dyn Error>>
             actor_same_client: false,
             scim: None,
             consent: None,
+            ssf: None,
         },
     )
     .await?;

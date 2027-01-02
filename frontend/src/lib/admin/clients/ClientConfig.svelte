@@ -10,6 +10,7 @@
     import Form from '#lib/form/Form.svelte';
     import LabeledValue from '#lib/LabeledValue.svelte';
     import Section from '#lib/Section.svelte';
+    import Tooltip from '#lib/Tooltip.svelte';
     import {
         PATTERN_CLIENT_NAME,
         PATTERN_CLIENT_REDIRECT_URI,
@@ -26,6 +27,7 @@
         AuthFlowTokenExchange,
         type ClientResponse,
         type ScimClientRequestResponse,
+        type SsfStreamRequestResponse,
         type UpdateClientRequest,
     } from '#api/types/clients.ts';
     import type { JwkKeyPairAlg } from '#api/types/oidc.ts';
@@ -121,13 +123,11 @@
     );
 
     let scimEnabled = $state(initialClient.scim !== undefined);
-    let scim: ScimClientRequestResponse = $state({
-        base_uri: initialClient.scim?.base_uri || '',
-        bearer_token: initialClient.scim?.bearer_token || '',
-        // group sync defaults to on only when SCIM is not configured yet
-        sync_groups: initialClient.scim ? initialClient.scim.sync_groups : true,
-        group_sync_prefix: initialClient.scim?.group_sync_prefix || '',
-    });
+    let scim: ScimClientRequestResponse = $state(scimOf(initialClient));
+
+    let ssfGloballyEnabled = $state(initialClient.ssf_globally_enabled);
+    let ssfEnabled = $state(initialClient.ssf !== undefined);
+    let ssf: SsfStreamRequestResponse = $state(ssfOf(initialClient));
 
     let flows = $state({
         authorizationCode: initialClient.flows_enabled.includes('authorization_code'),
@@ -200,6 +200,10 @@
     let scimOrig = $state(scimOf(initialClient));
     let scimEnabledOrig = $state(initialClient.scim !== undefined);
 
+    // SSF is only in the detail GET, so its baseline comes from that response
+    let ssfOrig = $state(ssfOf(initialClient));
+    let ssfEnabledOrig = $state(initialClient.ssf !== undefined);
+
     function selectedScopes(items: SelectItem[]): string[] {
         return items
             .filter(s => s.selected)
@@ -231,6 +235,14 @@
             bearer_token: client.scim?.bearer_token || '',
             sync_groups: client.scim ? client.scim.sync_groups : true,
             group_sync_prefix: client.scim?.group_sync_prefix || '',
+        };
+    }
+
+    function ssfOf(client: ClientResponse): SsfStreamRequestResponse {
+        return {
+            push_uri: client.ssf?.push_uri || '',
+            is_push: client.ssf?.is_push ?? true,
+            credentials: client.ssf?.credentials || '',
         };
     }
 
@@ -271,8 +283,12 @@
         claimsAtRoot = client.claims_at_root;
         actorSameClient = client.actor_same_client;
 
-        scim = scimOrig;
+        scim = { ...scimOrig };
         scimEnabled = scimEnabledOrig;
+
+        ssfGloballyEnabled = client.ssf_globally_enabled;
+        ssf = { ...ssfOrig };
+        ssfEnabled = ssfEnabledOrig;
     }
 
     function consentModeOf(client: ClientResponse): string {
@@ -283,10 +299,46 @@
         return isConsentUrl(client.consent) ? client.consent || '' : '';
     }
 
+    let formClientId = $state('');
+    let prevClientId = $state('');
+    // plain variable: we only compare references inside the effect, never render from it
+    let prevClientRef = untrack(() => client);
+
+    // `scopesAll` loads asynchronously: initialize the scope selections once it arrives
     $effect(() => {
-        if (client.id) {
-            resetForm();
-            fetchClientDetails();
+        if (scopesAll.length && scopes.length === 0 && client.id) {
+            scopes = scopesAll.map(n => ({ name: n, selected: client.scopes.includes(n) }));
+            defaultScopes = scopesAll.map(n => ({
+                name: n,
+                selected: client.default_scopes.includes(n),
+            }));
+        }
+    });
+
+    $effect(() => {
+        const currentId = client.id;
+        if (client !== prevClientRef) {
+            prevClientRef = client;
+            if (currentId === prevClientId && currentId) {
+                // same client, new object reference: a refresh after save. reset the form
+                // and re-fetch details to sync with the server-persisted values
+                resetForm();
+                fetchClientDetails();
+            }
+        }
+        // only reset when the id actually changes, not when the client object reference
+        // changes (e.g. after a save triggers a list refresh with the same client)
+        if (currentId && currentId !== prevClientId) {
+            prevClientId = currentId;
+            // Since we have separated local signals for SCIM and SSF, the first update already
+            // triggers a re-render, while the 2nd one is not finished yet. This frame await is
+            // necessary to prevent and infinite fetch loop.
+            formClientId = '';
+            requestAnimationFrame(() => {
+                resetForm();
+                formClientId = currentId;
+                fetchClientDetails();
+            });
         }
     });
 
@@ -331,13 +383,42 @@
             { value: actorSameClient, original: client.actor_same_client },
             { value: scimEnabled, original: scimEnabledOrig },
             { value: scim, original: scimOrig },
+            { value: ssfEnabled, original: ssfEnabledOrig },
+            { value: ssf, original: ssfOrig },
         ];
     });
 
     // the parent owns navigation guards, so it needs to know about the form state
     $effect(() => {
+        // skip while the form is being reset for a newly selected client: the `client` prop
+        // already changed but the form values still hold the previous client, which would
+        // trigger a false-positive unsaved-changes dialog
+        if (formClientId !== client.id) {
+            return;
+        }
         fields = watched;
         reset = resetForm;
+
+        // debug helper
+        // for (let i = 0; i < watched.length; i++) {
+        //     const f = watched[i];
+        //     const same =
+        //         f.value === f.original ||
+        //         (typeof f.value === 'object' &&
+        //             typeof f.original === 'object' &&
+        //             JSON.stringify(f.value) === JSON.stringify(f.original));
+        //     if (!same) {
+        //         console.log(
+        //             'UNSAVED field pos',
+        //             i,
+        //             ':',
+        //             JSON.stringify(f.value),
+        //             '->',
+        //             JSON.stringify(f.original),
+        //         );
+        //     }
+        // }
+
         // watched values describe the form that is mounted right now: leaving the tab destroys
         // this form, and a guard that keeps the old snapshot would block the next tab switch
         return () => (fields = []);
@@ -351,20 +432,27 @@
         let res = await fetchGet<ClientResponse>(`/auth/v1/clients/${client.id}`);
         if (res.body) {
             let resp = res.body;
-            // The only real difference here can be the `client.scim`, as all the rest is already included in the
-            // GET all endpoint
+            // The only real difference here can be the `client.scim` and `client.ssf`,
+            // as all the rest is already included in the GET all endpoint
             scimEnabled = !!resp.scim;
             if (resp.scim) {
-                scim = {
-                    base_uri: resp.scim.base_uri,
-                    bearer_token: resp.scim.bearer_token,
-                    sync_groups: resp.scim.sync_groups,
-                    group_sync_prefix: resp.scim.group_sync_prefix || '',
-                };
+                scim = scimOf(resp);
+            } else {
+                scim = { base_uri: '', bearer_token: '', sync_groups: true, group_sync_prefix: '' };
             }
-            // the SCIM baseline only exists after this fetch
+            // the SCIM and SSF baselines only exists after this fetch
             scimEnabledOrig = scimEnabled;
-            scimOrig = scim;
+            scimOrig = { ...scim };
+
+            ssfEnabled = !!resp.ssf;
+            if (resp.ssf) {
+                ssf = ssfOf(resp);
+            } else {
+                ssf = { push_uri: '', is_push: true, credentials: '' };
+            }
+            ssfGloballyEnabled = resp.ssf_globally_enabled;
+            ssfEnabledOrig = ssfEnabled;
+            ssfOrig = { ...ssf };
         } else {
             console.error(res.error);
         }
@@ -452,10 +540,27 @@
             };
         }
 
+        if (ssfEnabled && ssfGloballyEnabled) {
+            payload.ssf = {
+                push_uri: ssf.is_push ? ssf.push_uri.trim() : '',
+                is_push: ssf.is_push,
+                credentials: ssf.is_push ? ssf.credentials.trim() : '',
+            };
+        }
+
         let res = await fetchPut(form.action, payload);
         if (res.error) {
             err = res.error.message;
         } else {
+            if (ssfEnabled && ssfGloballyEnabled && !ssf.is_push) {
+                ssf.push_uri = '';
+                ssf.credentials = '';
+            }
+            // update the baselines so the guard does not fire on the refresh triggered by onSave
+            scimOrig = { ...scim };
+            scimEnabledOrig = scimEnabled;
+            ssfOrig = { ...ssf };
+            ssfEnabledOrig = ssfEnabled;
             success = true;
             onSave();
             setTimeout(() => {
@@ -910,6 +1015,63 @@
                     </details>
                 {/if}
             </Section>
+
+            <fieldset class="ssf-fieldset" disabled={!ssfGloballyEnabled}>
+                <Section title="SSF (Shared Signals Framework)">
+                    {#snippet actions()}
+                        <InputCheckbox
+                            ariaLabel={ta.clients.ssf.enable}
+                            disabled={client.id === 'rauthy'}
+                            bind:checked={ssfEnabled}
+                        >
+                            {ta.clients.ssf.enable}
+                        </InputCheckbox>
+                    {/snippet}
+
+                    <p class="settings-hint">
+                        {@html ta.clients.ssf.desc.replace(
+                            '{{ SSF_LINK }}',
+                            '<a href="https://openid.net/specs/openid-shared-signals-framework-1_0.html" target="_blank" rel="noopener noreferrer">SSF 1.0</a>',
+                        )}
+                    </p>
+
+                    {#if !ssfGloballyEnabled}
+                        <p class="settings-hint">{ta.clients.ssf.globallyDisabled}</p>
+                    {/if}
+
+                    {#if ssfEnabled}
+                        <InputCheckbox ariaLabel={ta.clients.ssf.isPush} bind:checked={ssf.is_push}>
+                            {ta.clients.ssf.isPush}
+                        </InputCheckbox>
+                        {#if ssf.is_push}
+                            <div class="ssf-stream-fields">
+                                <Input
+                                    typ="url"
+                                    bind:value={ssf.push_uri}
+                                    autocomplete="off"
+                                    label={ta.clients.ssf.pushUri}
+                                    placeholder="https://"
+                                    width={inputWidth}
+                                    pattern={PATTERN_CLIENT_URI}
+                                    required={ssfEnabled}
+                                />
+                                <InputPassword
+                                    bind:value={ssf.credentials}
+                                    autocomplete="off"
+                                    label={ta.clients.ssf.credentials}
+                                    placeholder={ta.clients.ssf.credentials}
+                                    width={inputWidth}
+                                    pattern={PATTERN_URI}
+                                    maxLength={2048}
+                                    required={ssfEnabled}
+                                />
+                            </div>
+                        {:else}
+                            <p class="settings-hint">{ta.clients.ssf.pollDesc}</p>
+                        {/if}
+                    {/if}
+                </Section>
+            </fieldset>
         </section>
         <div class="flex gap-05 admin-save-bar">
             <Button type="submit">
@@ -1043,6 +1205,11 @@
         border-top: 1px solid var(--ui-outline);
     }
 
+    .ssf-stream-fields {
+        display: grid;
+        gap: var(--ui-space);
+    }
+
     .scim-compatibility {
         padding: 0.625rem 0.75rem;
         border-radius: var(--border-radius);
@@ -1067,6 +1234,13 @@
     .admin-client-config > :global(form) > :global(section) {
         margin: 20px 0;
     }
+    .ssf-fieldset {
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+    }
+
     .admin-save-bar {
         display: flex;
         align-items: center;

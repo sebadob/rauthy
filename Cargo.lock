@@ -5051,8 +5051,10 @@ dependencies = [
 name = "rauthy-jwt"
 version = "0.39.0-20261226"
 dependencies = [
+ "ahash",
  "ed25519-compact",
  "jiff 1.1.1",
+ "language-tags",
  "rauthy-api-types",
  "rauthy-common",
  "rauthy-data",
@@ -5146,6 +5148,7 @@ dependencies = [
  "aws-lc-rs",
  "constant_time_eq",
  "cryptr",
+ "flume",
  "jiff 1.1.1",
  "percent-encoding",
  "rauthy-api-types",

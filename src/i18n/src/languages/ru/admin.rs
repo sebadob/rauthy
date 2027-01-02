@@ -107,6 +107,18 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "Как минимум должны поддерживаться эндпоинты <code>/Users</code> с <code>filter=externalId eq \"*\"</code> и <code>filter=userName eq \"*\"</code>.".into(),
                 req_li3: "Если группы должны быть синхронизированы, <code>/Groups</code> также должен поддерживать <code>filter=displayName eq \"*\"</code>.".into(),
             },
+            ssf: ClientsSsf {
+                desc: "Configure SSF streams.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                poll_desc: "В режиме опроса используется токен доступа client_credentials для этого клиента. URI отправки и учётные данные очищаются и не используются.",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "Разрешённые области",
                 default: "Области по умолчанию",

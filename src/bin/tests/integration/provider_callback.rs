@@ -185,6 +185,7 @@ async fn test_provider_callback_single_use() -> Result<(), Box<dyn StdError>> {
             consent: None,
             actor_same_client: false,
             scim: None,
+            ssf: None,
         })
         .send()
         .await?;

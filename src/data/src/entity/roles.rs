@@ -1,7 +1,11 @@
 use crate::database::{Cache, DB};
 use crate::entity::refresh_tokens_devices::RefreshTokenDevice;
 use crate::entity::sessions::Session;
-use crate::entity::users::{User, is_any_admin_role};
+use crate::entity::users::{
+    MembershipChangeTracking, SQL_UPDATE_MEMBERSHIPS_HQL, SQL_UPDATE_MEMBERSHIPS_PG, User,
+    UserMembership, UserMembershipChange, UserMembershipUpdate, is_any_admin_role,
+    membership_updates_json,
+};
 use crate::events::event::Event;
 use deadpool_postgres::GenericClient;
 use hiqlite::Params;
@@ -27,6 +31,13 @@ pub struct Role {
     // We don't want to store `serde_json::Value` directly, because it might produce a
     // `Bincode: Serde(AnyNotSupported)`
     pub meta: Option<Vec<u8>>,
+}
+
+/// A role update and the membership changes it caused.
+#[derive(Debug)]
+pub struct RoleUpdate {
+    pub role: Role,
+    pub membership_changes: Vec<UserMembershipChange>,
 }
 
 // CRUD
@@ -86,40 +97,62 @@ impl Role {
         Ok(new_role)
     }
 
-    pub async fn delete(id: &str) -> Result<(), Error> {
+    pub async fn delete(
+        id: &str,
+        tracking: MembershipChangeTracking,
+    ) -> Result<Vec<UserMembershipChange>, Error> {
         let role = Role::find(id).await?;
 
         Self::deny_admin(&role.name)?;
 
         let users = User::find_with_role(&role.name).await?;
+        let should_track = tracking.is_enabled();
+        let mut membership_changes = if should_track {
+            Vec::with_capacity(users.len())
+        } else {
+            Vec::new()
+        };
         let session_user_ids = if is_any_admin_role(&role.name) {
             users.iter().map(|user| user.id.clone()).collect::<Vec<_>>()
         } else {
             Vec::new()
         };
+        let mut membership_updates = Vec::with_capacity(users.len());
 
+        for mut user in users {
+            let previous = should_track.then(|| UserMembership::from(&user));
+            user.delete_role(&role.name);
+            if let Some(previous) = previous {
+                let current = UserMembership::from(&user);
+                membership_changes.push(UserMembershipChange { previous, current });
+            }
+            membership_updates.push(UserMembershipUpdate::from(user));
+        }
+
+        let membership_count = membership_updates.len();
+        let membership_json = membership_updates_json(&membership_updates)?;
         let sql = sql!("DELETE FROM roles WHERE id = $1");
         if is_hiqlite() {
-            let mut txn: Vec<(&str, Params)> = Vec::with_capacity(users.len() + 1);
+            let mut txn: Vec<(&str, Params)> = Vec::with_capacity(2);
 
-            for mut user in users {
-                user.delete_role(&role.name);
-                user.save_txn_append(&mut txn);
+            if let Some(json) = membership_json {
+                txn.push((sql!(SQL_UPDATE_MEMBERSHIPS_HQL), params!(json)));
             }
-
             txn.push((sql, params!(role.id.clone())));
 
-            for res in DB::hql().txn(txn).await? {
-                let rows_affected = res?;
-                debug_assert_eq!(rows_affected, 1);
+            let mut results = DB::hql().txn(txn).await?.into_iter();
+            if membership_count > 0 {
+                let rows_affected = results.next().expect("membership batch result missing")?;
+                debug_assert_eq!(rows_affected, membership_count);
             }
+            let rows_affected = results.next().expect("role delete result missing")?;
+            debug_assert_eq!(rows_affected, 1);
         } else {
             let mut cl = DB::pg().await?;
             let txn = cl.transaction().await?;
 
-            for mut user in users {
-                user.delete_role(&role.name);
-                user.save_txn(&txn).await?;
+            if let Some(json) = membership_json {
+                DB::pg_txn_append(&txn, SQL_UPDATE_MEMBERSHIPS_PG, &[&json]).await?;
             }
             DB::pg_txn_append(&txn, sql, &[&id]).await?;
 
@@ -131,7 +164,7 @@ impl Role {
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
         let _ = Event::role_deleted(role.name).send().await;
-        Ok(())
+        Ok(membership_changes)
     }
 
     pub async fn find(id: &str) -> Result<Self, Error> {
@@ -170,12 +203,12 @@ impl Role {
         id: String,
         new_name: String,
         meta: Option<serde_json::Value>,
-    ) -> Result<Self, Error> {
+        tracking: MembershipChangeTracking,
+    ) -> Result<RoleUpdate, Error> {
         let new_name = non_empty(&new_name)?.to_string();
         Self::deny_admin(&new_name)?;
 
         let role = Role::find(&id).await?;
-        let users = User::find_with_role(&role.name).await?;
 
         let new_role = Self {
             id: role.id.clone(),
@@ -197,24 +230,45 @@ impl Role {
 
             DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES))]).await?;
             let _ = Event::role_updated(&role.name, &new_role.name).send().await;
-            return Ok(new_role);
+            return Ok(RoleUpdate {
+                role: new_role,
+                membership_changes: Vec::new(),
+            });
         }
 
+        let users = User::find_with_role(&role.name).await?;
+        let should_track = tracking.is_enabled();
+        let mut membership_changes = if should_track {
+            Vec::with_capacity(users.len())
+        } else {
+            Vec::new()
+        };
         let session_user_ids = if is_any_admin_role(&role.name) {
             users.iter().map(|user| user.id.clone()).collect::<Vec<_>>()
         } else {
             Vec::new()
         };
+        let mut membership_updates = Vec::with_capacity(users.len());
 
+        for mut user in users {
+            let previous = should_track.then(|| UserMembership::from(&user));
+            user.rename_role(&role.name, &new_role.name);
+            if let Some(previous) = previous {
+                let current = UserMembership::from(&user);
+                membership_changes.push(UserMembershipChange { previous, current });
+            }
+            membership_updates.push(UserMembershipUpdate::from(user));
+        }
+
+        let membership_count = membership_updates.len();
+        let membership_json = membership_updates_json(&membership_updates)?;
         let sql = sql!("UPDATE roles SET name = $1, meta = $2 WHERE id = $3");
         if is_hiqlite() {
-            let mut txn: Vec<(&str, Params)> = Vec::with_capacity(users.len() + 1);
+            let mut txn: Vec<(&str, Params)> = Vec::with_capacity(2);
 
-            for mut user in users {
-                user.rename_role(&role.name, &new_role.name);
-                user.save_txn_append(&mut txn);
+            if let Some(json) = membership_json {
+                txn.push((sql!(SQL_UPDATE_MEMBERSHIPS_HQL), params!(json)));
             }
-
             txn.push((
                 sql,
                 params!(
@@ -224,17 +278,19 @@ impl Role {
                 ),
             ));
 
-            for res in DB::hql().txn(txn).await? {
-                let rows_affected = res?;
-                debug_assert_eq!(rows_affected, 1);
+            let mut results = DB::hql().txn(txn).await?.into_iter();
+            if membership_count > 0 {
+                let rows_affected = results.next().expect("membership batch result missing")?;
+                debug_assert_eq!(rows_affected, membership_count);
             }
+            let rows_affected = results.next().expect("role update result missing")?;
+            debug_assert_eq!(rows_affected, 1);
         } else {
             let mut cl = DB::pg().await?;
             let txn = cl.transaction().await?;
 
-            for mut user in users {
-                user.rename_role(&role.name, &new_role.name);
-                user.save_txn(&txn).await?;
+            if let Some(json) = membership_json {
+                DB::pg_txn_append(&txn, SQL_UPDATE_MEMBERSHIPS_PG, &[&json]).await?;
             }
             DB::pg_txn_append(&txn, sql, &[&new_role.name, &new_role.meta, &new_role.id]).await?;
 
@@ -246,7 +302,10 @@ impl Role {
         DB::cache_delete_delayed([(Cache::App, Some(IDX_ROLES)), (Cache::User, None)]).await?;
 
         let _ = Event::role_updated(&role.name, &new_role.name).send().await;
-        Ok(new_role)
+        Ok(RoleUpdate {
+            role: new_role,
+            membership_changes,
+        })
     }
 }
 

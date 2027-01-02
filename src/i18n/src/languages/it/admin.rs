@@ -107,6 +107,18 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "Le risorse <code>/Users</code> devono supportare almeno <code>filter=externalId eq \"*\"</code> e <code>filter=userName eq \"*\"</code>.".into(),
                 req_li3: "Per sincronizzare i gruppi, le risorse <code>/Groups</code> devono supportare <code>filter=displayName eq \"*\"</code>.".into(),
             },
+            ssf: ClientsSsf {
+                desc: "Configure SSF streams.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                poll_desc: "La modalità poll utilizza un token di accesso client_credentials per questo client. L’URI di push e le credenziali vengono cancellati e non utilizzati.",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "Ambiti consentiti",
                 default: "Ambiti predefiniti",

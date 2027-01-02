@@ -275,6 +275,7 @@ export function toUpdate(/** @type {any} */ c) {
         allowed_resources: c.allowed_resources,
         default_aud: c.default_aud,
         scim: c.scim,
+        ssf: c.ssf,
     };
 }
 

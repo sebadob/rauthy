@@ -14,7 +14,7 @@ use rauthy_error::Error;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Debug, Formatter};
 use std::ops::Add;
-use webauthn_rs::prelude::{CredentialID, Passkey, Uuid};
+use webauthn_rs::prelude::{Credential, CredentialID, Passkey, Uuid};
 
 #[derive(Clone, Deserialize, Serialize, FromRow, FromPgRow)]
 pub struct PasskeyEntity {
@@ -491,6 +491,19 @@ impl PasskeyEntity {
         serde_json::from_str(&self.passkey).unwrap()
     }
 
+    /// Returns whether this credential may be backed up or synchronized.
+    #[must_use]
+    pub fn backup_eligible(&self) -> bool {
+        let credential: Credential = self.get_pk().into();
+        credential.backup_eligible
+    }
+
+    /// Returns the authenticator AAGUID in its canonical string form.
+    #[must_use]
+    pub fn aaguid_string(&self) -> Option<String> {
+        self.aaguid.as_deref().map(format_aaguid)
+    }
+
     /// Index for a single passkey for a user
     #[inline]
     fn cache_idx_single(user_id: &str, name: &str) -> String {
@@ -551,6 +564,7 @@ mod tests {
         let plain_cred =
             Credential::from(serde_json::from_str::<Passkey>(&plain_roundtrip).unwrap());
         assert!(plain_cred.user_verified);
+        assert!(plain_cred.backup_eligible);
         assert_eq!(plain_cred.counter, 42);
         assert!(matches!(
             plain_cred.attestation.data,
@@ -563,6 +577,7 @@ mod tests {
         let attested_cred =
             Credential::from(serde_json::from_str::<Passkey>(&attested_roundtrip).unwrap());
         assert!(attested_cred.user_verified);
+        assert!(!attested_cred.backup_eligible);
         assert_eq!(attested_cred.counter, 7);
         assert!(matches!(
             &attested_cred.attestation.data,

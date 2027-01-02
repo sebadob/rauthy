@@ -1,3 +1,4 @@
+use crate::ssf::SsfActor;
 use actix_web::HttpRequest;
 use actix_web::http::header;
 use rauthy_api_types::oidc::TokenRevocationRequest;
@@ -13,6 +14,7 @@ use rauthy_jwt::token::JwtToken;
 use rauthy_metrics::TOKENS_REVOKED;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use tracing::error;
 
 #[inline(always)]
 pub async fn handle_token_revocation(
@@ -89,17 +91,31 @@ pub async fn handle_token_revocation(
 
         if claims.did.is_some() {
             if let Some(rt) = RefreshTokenDevice::find_opt(validation_str).await? {
+                let ssf_ids =
+                    SsfActor::is_active().then(|| (rt.user_id.clone(), rt.device_id.clone()));
                 rt.delete().await?;
                 if let Some(jti) = rt.access_token_jti {
                     IssuedToken::revoke(jti).await?;
                     TOKENS_REVOKED.fetch_add(1, Ordering::Relaxed);
                 }
+                if let Some((user_id, device_id)) = ssf_ids
+                    && let Err(err) = SsfActor::session_revoked_for_device(user_id, device_id).await
+                {
+                    error!(?err, "Could not emit SSF session-revoked for device token");
+                }
             }
         } else if let Some(rt) = RefreshToken::find_opt(validation_str).await? {
+            let ssf_ids =
+                SsfActor::is_active().then(|| (rt.user_id.clone(), rt.session_id.clone()));
             rt.delete().await?;
             if let Some(jti) = rt.access_token_jti {
                 IssuedToken::revoke(jti).await?;
                 TOKENS_REVOKED.fetch_add(1, Ordering::Relaxed);
+            }
+            if let Some((user_id, session_id)) = ssf_ids
+                && let Err(err) = SsfActor::session_revoked(user_id, session_id).await
+            {
+                error!(?err, "Could not emit SSF session-revoked for refresh token");
             }
         }
     } else {

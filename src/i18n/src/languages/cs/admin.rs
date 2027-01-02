@@ -107,6 +107,18 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "Musí být podporované aspoň koncové body <code>/Users</code> s <code>filter=externalId eq \"*\"</code> a <code>filter=userName eq \"*\"</code>.".into(),
                 req_li3: "Mají-li se synchronizovat skupiny, musí i <code>/Groups</code> podporovat <code>filter=displayName eq \"*\"</code>.".into(),
             },
+            ssf: ClientsSsf {
+                desc: "Configure SSF streams.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                poll_desc: "Režim poll používá pro tohoto klienta přístupový token client_credentials. Push URI a přihlašovací údaje se vymažou a nepoužijí.",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "Povolené rozsahy",
                 default: "Výchozí rozsahy",

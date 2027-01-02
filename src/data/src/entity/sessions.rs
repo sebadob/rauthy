@@ -16,6 +16,7 @@ use crate::rauthy_config::RauthyConfig;
 use actix_web::cookie::SameSite;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use actix_web::{HttpRequest, cookie, web};
+use ahash::{HashSet, HashSetExt};
 use hiqlite::macros::{FromRow, params, sql, sql_map};
 use jiff::Timestamp;
 use rauthy_api_types::generic::SearchParamsIdx;
@@ -352,22 +353,44 @@ OFFSET $3"
         Ok((res, token))
     }
 
-    /// Invalidates all sessions by setting the expiry to `now()`
-    pub async fn invalidate_all() -> Result<(), Error> {
+    /// Invalidates all sessions by setting the expiry to `now()` and returns distinct user IDs.
+    pub async fn invalidate_all() -> Result<HashSet<String>, Error> {
         let now = Timestamp::now().as_second() - 1;
-        let sql = sql!("UPDATE sessions SET exp = $1 WHERE exp > $1");
+        let sql = sql!("UPDATE sessions SET exp = $1 WHERE exp > $1 RETURNING user_id");
 
-        let rows_affected = if is_hiqlite() {
-            DB::hql().execute(sql, params!(now)).await?
+        let user_ids = if is_hiqlite() {
+            let rows = DB::hql().execute_returning(sql, params!(now)).await?;
+            // at least the session used to invalidate all will always exist
+            debug_assert!(
+                !rows.is_empty(),
+                "global session invalidation returned no rows"
+            );
+            let mut user_ids = HashSet::with_capacity(rows.len());
+            for row in rows {
+                let mut row = row?;
+                if let Some(user_id) = row.get("user_id") {
+                    user_ids.insert(user_id);
+                }
+            }
+            user_ids
         } else {
-            DB::pg_execute(sql, &[&now]).await?
+            let rows = DB::pg_query_rows(sql, &[&now], 0).await?;
+            debug_assert!(
+                !rows.is_empty(),
+                "global session invalidation returned no rows"
+            );
+            let mut user_ids = HashSet::with_capacity(rows.len());
+            for row in rows {
+                if let Some(user_id) = row.get("user_id") {
+                    user_ids.insert(user_id);
+                }
+            }
+            user_ids
         };
-        // at least the session used to invalidate all will always exist
-        debug_assert!(rows_affected > 0);
 
         DB::cache_delete_delayed([(Cache::Session, None::<String>)]).await?;
 
-        Ok(())
+        Ok(user_ids)
     }
 
     /// Returns `Vec<SessionId>`

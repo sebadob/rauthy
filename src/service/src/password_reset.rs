@@ -1,3 +1,4 @@
+use crate::ssf::SsfActor;
 use actix_web::http::header::LOCATION;
 use actix_web::{HttpRequest, HttpResponse, cookie};
 use jiff::Timestamp;
@@ -17,10 +18,14 @@ use rauthy_data::entity::theme::ThemeCssFull;
 use rauthy_data::entity::users::User;
 use rauthy_data::entity::webauthn;
 use rauthy_data::entity::webauthn::auth_req::WebauthnServiceReq;
+use rauthy_data::entity::webauthn::passkey::PasskeyEntity;
 use rauthy_data::events::event::Event;
 use rauthy_data::html::templates::{PwdResetHtml, TplPasswordReset};
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::Error;
+use rauthy_jwt::ssf::{
+    CaepOptionalClaims, CredentialChangeEvent, CredentialChangeType, CredentialType,
+};
 use tracing::{debug, error};
 
 /// Returns `(response body, set-cookie)`
@@ -117,7 +122,19 @@ pub async fn handle_put_user_passkey_finish(
         MagicLinkUsage::try_from(&ml.usage),
         Ok(MagicLinkUsage::NewUser(_))
     );
+    let passkey_name = req_data.passkey_name.clone();
     webauthn::register::reg_finish(user_id.clone(), req_data, is_new_user).await?;
+    if SsfActor::is_active() {
+        let passkey = PasskeyEntity::find(&user_id, &passkey_name).await?;
+        if let Err(err) =
+            SsfActor::passkey_credential_change(&passkey, CredentialChangeType::Create).await
+        {
+            error!(
+                ?err,
+                "Could not emit SSF credential-change for magic-link passkey"
+            );
+        }
+    }
 
     // validate csrf token
     match req.headers().get(PWD_CSRF_HEADER) {
@@ -210,6 +227,33 @@ pub async fn handle_put_user_password_reset<'a>(
 
     // delete all existing user sessions to have a clean flow
     Session::invalidate_for_user(&user.id).await?;
+
+    if SsfActor::is_active()
+        && let Err(err) = SsfActor::session_revoked(user.id.clone(), None).await
+    {
+        error!(
+            ?err,
+            "Could not emit SSF session-revoked after password reset"
+        );
+    }
+    if SsfActor::is_active()
+        && let Err(err) = SsfActor::credential_change(
+            user.id.clone(),
+            CredentialChangeEvent {
+                common: CaepOptionalClaims::default(),
+                credential_type: CredentialType::Password,
+                change_type: CredentialChangeType::Update,
+                friendly_name: None,
+                fido2_aaguid: None,
+            },
+        )
+        .await
+    {
+        error!(
+            ?err,
+            "Could not emit SSF credential-change after password reset"
+        );
+    }
 
     // reset password exp reminder emails
     PasswordExpMail::delete(user.id).await?;

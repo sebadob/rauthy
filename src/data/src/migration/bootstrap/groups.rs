@@ -1,5 +1,6 @@
 use crate::database::{Cache, DB};
 use crate::entity::groups::Group as GroupEntity;
+use crate::entity::users::MembershipChangeTracking;
 use crate::migration::bootstrap::types::Group;
 use crate::migration::bootstrap::{bootstrap_data, find_existing_entry};
 use hiqlite::macros::params;
@@ -43,7 +44,13 @@ pub async fn reconcile(groups: Vec<Group>) -> Result<(), Error> {
                     .meta
                     .as_deref()
                     .and_then(|m| serde_json::from_slice(m).ok());
-                GroupEntity::update(e.id.clone(), group.name, meta).await?;
+                GroupEntity::update(
+                    e.id.clone(),
+                    group.name,
+                    meta,
+                    MembershipChangeTracking::Disabled,
+                )
+                .await?;
                 updated += 1;
             }
             None => {

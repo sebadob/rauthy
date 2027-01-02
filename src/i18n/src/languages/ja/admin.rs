@@ -107,6 +107,18 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "少なくとも <code>/Users</code> のエンドポイントが <code>filter=externalId eq \"*\"</code> と <code>filter=userName eq \"*\"</code> に対応していること。".into(),
                 req_li3: "グループを同期する場合は、<code>/Groups</code> も <code>filter=displayName eq \"*\"</code> に対応していること。".into(),
             },
+            ssf: ClientsSsf {
+                desc: "Configure SSF streams.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                poll_desc: "ポーリングモードでは、このクライアントの client_credentials アクセストークンを使用します。Push URI と認証情報はクリアされ、使用されません。",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "許可する Scope",
                 default: "既定の Scope",

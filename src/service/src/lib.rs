@@ -7,6 +7,7 @@ pub mod login_delay;
 pub mod oidc;
 pub mod password_login;
 pub mod password_reset;
+pub mod ssf;
 pub mod suspicious_request_block;
 pub mod token_set;
 pub mod user_values_validator;

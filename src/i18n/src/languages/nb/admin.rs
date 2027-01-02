@@ -107,6 +107,18 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "Minst <code>/Users</code> endepunkter med <code>filter=externalId eq \"*\"</code> og <code>filter=userName eq \"*\"</code> må støttes.".into(),
                 req_li3: "Hvis grupper skal synkroniseres, må i tillegg under <code>/Groups</code> <code>filter=displayName eq \"*\"</code> støttes.".into(),
             },
+            ssf: ClientsSsf {
+                desc: "Configure SSF streams.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                poll_desc: "Poll-modus bruker et client_credentials-tilgangstoken for denne klienten. Push-URI og legitimasjon slettes og brukes ikke.",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "Tillatte Scopes",
                 default: "Standard Scopes",

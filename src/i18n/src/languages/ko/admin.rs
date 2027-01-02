@@ -107,6 +107,18 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "At least <code>/Users</code> endpoints with <code>filter=externalId eq \"*\"</code> and <code>filter=userName eq \"*\"</code> must be supported.".into(),
                 req_li3: "If groups should be synchronized, <code>/Groups</code> must also support <code>filter=displayName eq \"*\"</code>.".into(),
             },
+            ssf: ClientsSsf {
+                desc: "Configure SSF streams.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                poll_desc: "폴링 모드는 이 클라이언트의 client_credentials 액세스 토큰을 사용합니다. 푸시 URI와 자격 증명은 지워지며 사용되지 않습니다.",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "허용된 범위",
                 default: "기본 범위",

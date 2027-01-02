@@ -21,7 +21,7 @@ use hiqlite::macros::{FromRow, params, sql, sql_map};
 use jiff::Timestamp;
 use rauthy_api_types::clients::{
     ClientResponse, DashboardClientResponse, DynamicClientRequest, DynamicClientResponse,
-    EphemeralClientRequest, NewClientRequest, ScimClientRequestResponse,
+    EphemeralClientRequest, NewClientRequest, ScimClientRequestResponse, SsfStreamRequestResponse,
 };
 use rauthy_api_types::generic::LogoTheme;
 use rauthy_api_types::oidc::GrantType;
@@ -1956,6 +1956,8 @@ DELETE FROM refresh_tokens_devices
 WHERE device_id IN (SELECT id FROM devices WHERE client_id = $1)
 RETURNING access_token_jti",
         "DELETE FROM refresh_tokens WHERE client_id = $1 RETURNING access_token_jti",
+        "DELETE FROM ssf_events WHERE client_id = $1",
+        "DELETE FROM ssf_streams WHERE client_id = $1",
         "DELETE FROM clients WHERE id = $1",
     ]
 }
@@ -1986,6 +1988,8 @@ UPDATE issued_tokens SET revoked = true
 WHERE jti IN (SELECT access_token_jti FROM refresh_tokens WHERE client_id = $1)"
         ),
         sql!("DELETE FROM refresh_tokens WHERE client_id = $1"),
+        sql!("DELETE FROM ssf_events WHERE client_id = $1"),
+        sql!("DELETE FROM ssf_streams WHERE client_id = $1"),
         sql!("DELETE FROM clients WHERE id = $1"),
     ]
 }
@@ -2098,7 +2102,11 @@ impl Client {
 
 impl Client {
     #[must_use]
-    pub fn into_response(self, scim: Option<ClientScim>) -> ClientResponse {
+    pub fn into_response(
+        self,
+        scim: Option<ClientScim>,
+        ssf: Option<crate::entity::ssf::stream::SsfStream>,
+    ) -> ClientResponse {
         let redirect_uris = self.get_redirect_uris();
         let post_logout_redirect_uris = self.get_post_logout_uris();
         let allowed_origins = self.get_allowed_origins();
@@ -2153,6 +2161,12 @@ impl Client {
                 base_uri: scim.base_uri,
                 sync_groups: scim.sync_groups,
                 group_sync_prefix: scim.group_sync_prefix,
+            }),
+            ssf_globally_enabled: RauthyConfig::get().vars.ssf.enable,
+            ssf: ssf.map(|s| SsfStreamRequestResponse {
+                push_uri: s.push_uri,
+                is_push: s.is_push,
+                credentials: s.credentials,
             }),
         }
     }

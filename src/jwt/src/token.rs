@@ -28,6 +28,8 @@ pub enum JwtHeaderType {
     /// `oauth-id-jag+jwt` for an ID-JAG. Never accepted by `validate_claims_into()`, so an ID-JAG
     /// cannot be used against Rauthy itself.
     IdJag,
+    /// `secevent+jwt` for SSF Security Event Tokens.
+    SeceventJwt,
 }
 
 impl JwtHeaderType {
@@ -37,6 +39,7 @@ impl JwtHeaderType {
             Self::Jwt => "JWT",
             Self::AtJwt => "at+jwt",
             Self::IdJag => "oauth-id-jag+jwt",
+            Self::SeceventJwt => "secevent+jwt",
         }
     }
 }
@@ -47,6 +50,20 @@ impl JwtToken {
     pub fn build<C: Debug + Serialize>(
         jwk: &JwkKeyPair,
         claims: &C,
+        typ: JwtHeaderType,
+    ) -> Result<String, Error> {
+        let claims = serde_json::to_string(claims)?;
+        Self::build_from_json(jwk, &claims, typ)
+    }
+
+    /// Signs an already serialized JSON claims object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when signing fails.
+    pub fn build_from_json(
+        jwk: &JwkKeyPair,
+        claims_json: &str,
         typ: JwtHeaderType,
     ) -> Result<String, Error> {
         let mut token = String::with_capacity(1024);
@@ -60,8 +77,7 @@ impl JwtToken {
         base64_url_no_pad_encode_buf(header.as_bytes(), &mut token);
         token.push('.');
 
-        let claims = serde_json::to_string(claims)?;
-        base64_url_no_pad_encode_buf(claims.as_bytes(), &mut token);
+        base64_url_no_pad_encode_buf(claims_json.as_bytes(), &mut token);
 
         let sig = jwk.sign(token.as_bytes())?;
         token.push('.');

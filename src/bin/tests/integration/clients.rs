@@ -285,6 +285,7 @@ async fn test_clients() -> Result<(), Box<dyn Error>> {
         consent: None,
         actor_same_client: false,
         scim: None,
+        ssf: None,
     };
 
     let url_id = format!("{}/clients/{}", backend_url, client.id);

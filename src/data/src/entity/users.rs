@@ -162,6 +162,28 @@ impl PgDelete {
     }
 }
 
+/// Updates all membership rows in one statement inside a group or role transaction.
+pub(crate) const SQL_UPDATE_MEMBERSHIPS_HQL: &str = r"
+UPDATE users AS u
+SET roles = v.roles,
+    groups = v.groups
+FROM (
+    SELECT value->>'id' AS id,
+           value->>'roles' AS roles,
+           value->>'groups' AS groups
+    FROM json_each($1)
+) AS v
+WHERE u.id = v.id";
+
+/// Postgres equivalent of [`SQL_UPDATE_MEMBERSHIPS_HQL`]. The text cast keeps the parameter
+/// compatible with a Rust `String` before Postgres parses it as JSONB.
+pub(crate) const SQL_UPDATE_MEMBERSHIPS_PG: &str = r"
+UPDATE users AS u
+SET roles = v.roles,
+    groups = v.groups
+FROM jsonb_to_recordset($1::text::jsonb) AS v(id text, roles text, groups text)
+WHERE u.id = v.id";
+
 static SQL_SAVE: &str = r"
 UPDATE USERS SET
 email = $1, given_name = $2, family_name = $3, password = $4, roles = $5, groups = $6, enabled = $7,
@@ -241,6 +263,75 @@ pub struct User {
     pub federation_uid: Option<String>,
     /// Updated only by [`Self::set_picture_id`]: [`Self::save`] does not write it.
     pub picture_id: Option<String>,
+}
+
+/// Controls whether membership mutations return before and after snapshots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MembershipChangeTracking {
+    Disabled,
+    Enabled,
+}
+
+impl MembershipChangeTracking {
+    #[must_use]
+    pub(crate) fn is_enabled(self) -> bool {
+        matches!(self, Self::Enabled)
+    }
+}
+
+/// The membership fields needed to compare a user before and after a mutation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserMembership {
+    pub id: String,
+    pub roles: Vec<String>,
+    pub groups: Vec<String>,
+    pub is_admin: bool,
+}
+
+impl From<&User> for UserMembership {
+    fn from(user: &User) -> Self {
+        Self {
+            id: user.id.clone(),
+            roles: user.get_roles(),
+            groups: user.get_groups(),
+            is_admin: user.is_admin(),
+        }
+    }
+}
+
+/// Owned membership data from both sides of a user mutation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserMembershipChange {
+    pub previous: UserMembership,
+    pub current: UserMembership,
+}
+
+/// Only the membership columns needed by the batch update, never the complete user row.
+#[derive(Serialize)]
+pub(crate) struct UserMembershipUpdate {
+    id: String,
+    roles: String,
+    groups: Option<String>,
+}
+
+impl From<User> for UserMembershipUpdate {
+    fn from(user: User) -> Self {
+        Self {
+            id: user.id,
+            roles: user.roles,
+            groups: user.groups,
+        }
+    }
+}
+
+pub(crate) fn membership_updates_json(
+    updates: &[UserMembershipUpdate],
+) -> Result<Option<String>, Error> {
+    if updates.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(serde_json::to_string(updates)?))
+    }
 }
 
 impl Debug for User {
@@ -784,8 +875,7 @@ ORDER BY created_at ASC"
         let mut res: Vec<Self> = if is_hiqlite() {
             DB::hql().query_map(sql, params!(like)).await?
         } else {
-            let count = Self::count().await? as usize;
-            DB::pg_query(sql, &[&like], count).await?
+            DB::pg_query(sql, &[&like], 0).await?
         };
         // LIKE matches substrings - keep only real members
         res.retain(|u| u.groups_iter().any(|g| g == group_name));
@@ -801,8 +891,7 @@ ORDER BY created_at ASC"
         let mut res: Vec<Self> = if is_hiqlite() {
             DB::hql().query_map(sql, params!(like)).await?
         } else {
-            let count = Self::count().await? as usize;
-            DB::pg_query(sql, &[&like], count).await?
+            DB::pg_query(sql, &[&like], 0).await?
         };
         // LIKE matches substrings - keep only real members
         res.retain(|u| u.roles_iter().any(|r| r == role_name));

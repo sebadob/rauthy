@@ -43,6 +43,7 @@ mod resource_indicators;
 mod roles;
 mod scim;
 mod scopes;
+mod ssf_foundation;
 mod token_exchange;
 mod totp;
 mod users;

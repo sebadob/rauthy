@@ -120,6 +120,12 @@ difficulty = 10
 bearer_token = 'integration_metrics_token'
 basic_auth = 'integration:123SuperSafe'
 
+[ssf]
+enable = true
+session_events = false
+sweep_interval = 600
+retry_interval = 30
+
 [server]
 port_http = 8081
 port_https = 8444

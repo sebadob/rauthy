@@ -1,5 +1,6 @@
 use crate::database::DB;
-use crate::events::event::{Event, EventLevel};
+use crate::entity::ssf::event::{SsfActorMsg, is_ssf_actor_active, send_ssf_actor_msg};
+use crate::events::event::{Event, EventLevel, EventType};
 use crate::events::notifier::EventNotifier;
 use crate::rauthy_config::RauthyConfig;
 use actix_sse as sse;
@@ -47,7 +48,7 @@ impl EventListener {
         debug!("EventListener::listen has been started");
 
         tokio::spawn(Self::router(rx_router));
-        tokio::spawn(Self::raft_events_listener(tx_router));
+        tokio::spawn(Self::cluster_listener(tx_router));
 
         while let Ok(event) = rx_event.recv_async().await {
             tokio::spawn(Self::handle_event(event));
@@ -86,22 +87,29 @@ impl EventListener {
     }
 
     #[tracing::instrument(level = "debug", skip_all)]
-    async fn raft_events_listener(tx: flume::Sender<EventRouterMsg>) {
-        debug!("EventListener::router_ha has been started");
+    async fn cluster_listener(tx: flume::Sender<EventRouterMsg>) {
+        debug!("EventListener::cluster_listener has been started");
 
         while let Ok(event) = DB::hql().listen::<Event>().await {
-            debug!(?event);
+            if event.typ == EventType::ClientSsfUpdate
+                && let Some(client_id) = event.text.clone()
+                && is_ssf_actor_active()
+            {
+                let actor_msg = SsfActorMsg::SyncStreams {
+                    client_id,
+                    ack: None,
+                };
+                if let Err(err) = send_ssf_actor_msg(actor_msg).await {
+                    error!(?err, "Error forwarding SSF stream sync to actor");
+                }
+            }
 
-            // forward to event router -> payload is already an Event in JSON format
             if let Err(err) = tx.send_async(EventRouterMsg::Event(event)).await {
-                error!(
-                    ?err,
-                    "Error sending Event internally - this should never happen!",
-                );
+                error!(?err, "Error forwarding Hiqlite notification internally");
             }
         }
 
-        info!("raft_events_listener exiting");
+        info!("cluster_listener exiting");
     }
 
     /// The router that will listen to Events coming in via Hiqlite and listen for Client

@@ -290,6 +290,8 @@ pub struct UpdateClientRequest {
     pub actor_same_client: bool,
     #[validate(nested)]
     pub scim: Option<ScimClientRequestResponse>,
+    #[validate(nested)]
+    pub ssf: Option<SsfStreamRequestResponse>,
 }
 
 #[derive(Default, Validate, Deserialize, ToSchema)]
@@ -338,6 +340,25 @@ pub struct ScimClientRequestResponse {
     pub group_sync_prefix: Option<String>,
 }
 
+/// SSF stream configuration for a client.
+///
+/// SSF (Shared Signals Framework) allows a client to receive security event
+/// notifications from the Rauthy IdP. Each client has at most one stream.
+/// Push streams require an endpoint and credentials. Poll streams use a
+/// `client_credentials` access token for the same client instead.
+#[derive(Debug, Serialize, Deserialize, ToSchema, Validate)]
+pub struct SsfStreamRequestResponse {
+    /// Push endpoint URI. Required for push streams and cleared for poll streams.
+    #[serde(default)]
+    pub push_uri: String,
+    /// `true` for push mode (Rauthy pushes events immediately),
+    /// `false` for poll mode (client pulls events)
+    pub is_push: bool,
+    /// Bearer credential for push delivery. Cleared for poll streams.
+    #[serde(default)]
+    pub credentials: String,
+}
+
 #[derive(Serialize, ToSchema)]
 #[cfg_attr(debug_assertions, derive(Debug, Deserialize))]
 pub struct ClientResponse {
@@ -381,6 +402,10 @@ pub struct ClientResponse {
     pub consent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scim: Option<ScimClientRequestResponse>,
+    /// Whether SSF is enabled globally. Stream controls are read-only when false.
+    pub ssf_globally_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssf: Option<SsfStreamRequestResponse>,
 }
 
 /// A client row for the landing page dashboard. `restrict_group_prefix` is deliberately not

@@ -44,6 +44,7 @@ pub mod pam;
 pub mod roles;
 pub mod scopes;
 pub mod sessions;
+pub mod ssf;
 pub mod swagger_ui;
 pub mod themes;
 pub mod tos;

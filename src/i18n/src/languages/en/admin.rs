@@ -107,6 +107,18 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "At least <code>/Users</code> endpoints with <code>filter=externalId eq \"*\"</code> and <code>filter=userName eq \"*\"</code> must be supported.".into(),
                 req_li3: "If groups should be synchronized, <code>/Groups</code> must also support <code>filter=displayName eq \"*\"</code>.".into(),
             },
+            ssf: ClientsSsf {
+                desc: "If this client supports {{ SSF_LINK }}, you can configure event streams here. SSF allows the client to receive security event notifications from the Rauthy IdP.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                poll_desc: "Poll mode uses a client_credentials access token for this client. Push URI and credentials are cleared and not used.",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "Allowed Scopes",
                 default: "Default Scopes",

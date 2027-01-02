@@ -39,6 +39,15 @@ export interface ScimClientRequestResponse {
     group_sync_prefix?: string;
 }
 
+export interface SsfStreamRequestResponse {
+    /// Push endpoint URI. Required for push streams and cleared for poll streams
+    push_uri: string;
+    /// `true` for push mode, `false` for poll mode
+    is_push: boolean;
+    /// Bearer credential for push delivery. Cleared for poll streams, which use a client token
+    credentials: string;
+}
+
 export interface UpdateClientRequest {
     /// Validation: PATTERN_CLIENT_NAME
     name?: string;
@@ -89,6 +98,7 @@ export interface UpdateClientRequest {
     /// RFC 8693: an `actor_token` in a token exchange must have been issued to this client.
     actor_same_client?: boolean;
     scim?: ScimClientRequestResponse;
+    ssf?: SsfStreamRequestResponse;
 }
 
 export interface ClientSecretRequest {
@@ -124,6 +134,9 @@ export interface ClientResponse {
     consent?: string;
     actor_same_client: boolean;
     scim?: ScimClientRequestResponse;
+    /// Whether SSF is enabled globally. Stream controls are read-only when false
+    ssf_globally_enabled: boolean;
+    ssf?: SsfStreamRequestResponse;
 }
 
 export interface DashboardClientResponse {

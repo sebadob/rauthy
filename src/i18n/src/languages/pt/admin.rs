@@ -107,6 +107,18 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "Têm de ser suportados pelo menos os endpoints <code>/Users</code> com <code>filter=externalId eq \"*\"</code> e <code>filter=userName eq \"*\"</code>.".into(),
                 req_li3: "Se os grupos forem sincronizados, <code>/Groups</code> também tem de suportar <code>filter=displayName eq \"*\"</code>.".into(),
             },
+            ssf: ClientsSsf {
+                desc: "Configure SSF streams.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                poll_desc: "O modo de sondagem utiliza um token de acesso client_credentials para este cliente. O URI de envio e as credenciais são apagados e não utilizados.",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "Scopes permitidos",
                 default: "Scopes predefinidos",

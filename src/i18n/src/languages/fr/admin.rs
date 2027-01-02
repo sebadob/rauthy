@@ -107,6 +107,18 @@ pub(crate) fn build() -> I18nAdmin<'static> {
                 req_li2: "Au moins les points de terminaison <code>/Users</code> avec <code>filter=externalId eq \"*\"</code> et <code>filter=userName eq \"*\"</code> doivent être pris en charge.".into(),
                 req_li3: "Si les groupes doivent être synchronisés, <code>/Groups</code> doit également prendre en charge <code>filter=displayName eq \"*\"</code>.".into(),
             },
+            ssf: ClientsSsf {
+                desc: "Configure SSF streams.",
+                enable: "Enable SSF",
+                push_uri: "Push URI",
+                credentials: "Credentials",
+                is_push: "Push mode",
+                poll_desc: "Le mode interrogation utilise un jeton d’accès client_credentials pour ce client. L’URI de publication et les identifiants sont effacés et ne sont pas utilisés.",
+                add_stream: "Add Stream",
+                remove_stream: "Remove",
+                globally_disabled: "SSF is disabled in the global configuration.",
+
+            },
             scopes: ClientsScopes {
                 allowed: "Portées autorisées",
                 default: "Portées par défaut",

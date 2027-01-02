@@ -40,6 +40,7 @@ pub enum EventType {
     ConsentRevoked,
     LdapLogin,
     ConsentGranted,
+    ClientSsfUpdate,
     GroupCreated,
     GroupUpdated,
     GroupDeleted,

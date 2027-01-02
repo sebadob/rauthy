@@ -1,5 +1,5 @@
 use crate::users::validate_reg_redirect_uri;
-use crate::{ReqPrincipal, content_len_limit};
+use crate::{ReqPrincipal, content_len_limit, ssf};
 use actix_web::http::header::{
     ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, ORIGIN,
     WWW_AUTHENTICATE,
@@ -21,11 +21,13 @@ use rauthy_data::entity::clients_dyn::ClientDyn;
 use rauthy_data::entity::clients_scim::ClientScim;
 use rauthy_data::entity::failed_backchannel_logout::FailedBackchannelLogout;
 use rauthy_data::entity::logos::{Logo, LogoType};
+use rauthy_data::entity::ssf::stream::SsfStream;
 use rauthy_data::entity::user_login_states::UserLoginState;
 use rauthy_data::entity::users::User;
 use rauthy_data::rauthy_config::RauthyConfig;
 use rauthy_error::{Error, ErrorResponseType};
 use rauthy_service::oidc::{helpers, logout};
+use rauthy_service::ssf::SsfActor;
 use rauthy_service::{client, forward_auth};
 use tracing::{debug, error, warn};
 use validator::Validate;
@@ -58,7 +60,7 @@ pub async fn get_clients(principal: ReqPrincipal) -> Result<HttpResponse, Error>
 
     let mut res = Vec::new();
     for c in clients {
-        res.push(c.into_response(None));
+        res.push(c.into_response(None, None));
     }
 
     Ok(HttpResponse::Ok().json(res))
@@ -137,8 +139,13 @@ pub async fn get_client_by_id(
 
     let client = Client::find(path.into_inner()).await?;
     let scim = ClientScim::find_opt(client.id.clone()).await?;
+    let ssf = if RauthyConfig::get().vars.ssf.enable {
+        SsfStream::find_for_client(&client.id).await?
+    } else {
+        None
+    };
 
-    Ok(HttpResponse::Ok().json(client.into_response(scim)))
+    Ok(HttpResponse::Ok().json(client.into_response(scim, ssf)))
 }
 
 /// Returns the secret in cleartext for a given client by its *id*.
@@ -200,7 +207,7 @@ pub async fn post_clients(
     // The `NewClientRequest` does not allow setting up SCIM immediately - no need to trigger here
 
     let client = Client::create(payload).await?;
-    Ok(HttpResponse::Ok().json(client.into_response(None)))
+    Ok(HttpResponse::Ok().json(client.into_response(None, None)))
 }
 
 /// OIDC Dynamic Client Registration (if enabled)
@@ -355,21 +362,30 @@ pub async fn put_clients(
     principal: ReqPrincipal,
 ) -> Result<HttpResponse, Error> {
     principal.validate_api_key_or_admin_session(AccessGroup::Clients, AccessRights::Update)?;
+    if payload.ssf.is_some() {
+        ssf::ensure_ssf_enabled()?;
+    }
     payload.validate()?;
 
     let client_id = path.into_inner();
     let (client, scim) = client::update_client(client_id, payload).await?;
     debug!("scim: {:?}", scim);
 
+    let ssf = if RauthyConfig::get().vars.ssf.enable {
+        SsfStream::find_for_client(&client.id).await?
+    } else {
+        None
+    };
+
     let resp = if let Some((scim, needs_sync)) = scim {
-        let resp = client.into_response(Some(scim.clone()));
+        let resp = client.into_response(Some(scim.clone()), ssf);
         debug!("scim needs sync: {:?}", needs_sync);
         if needs_sync {
             scim.sync_full().await?;
         }
         resp
     } else {
-        client.into_response(None)
+        client.into_response(None, ssf)
     };
 
     Ok(HttpResponse::Ok().json(resp))
@@ -694,6 +710,9 @@ pub async fn delete_client(
     }
 
     client.delete().await?;
+    if SsfActor::is_active() {
+        SsfActor::sync_streams(&client.id).await?;
+    }
 
     Ok(HttpResponse::Ok().finish())
 }
