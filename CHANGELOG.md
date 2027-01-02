@@ -71,7 +71,19 @@ of an suspicious request flag by accident.
 # default: []
 # overwritten by: ADMIN_CIDR_ALLOWLIST - single String, \n separated values
 cidr_allowlist = ['192.168.0.0/24']
-country_allowlist = ['DE', 'FR']
+
+# Alpha-2 country codes allowed to access the Admin API. If empty, no country
+# restriction is applied. Codes are normalized to uppercase.
+#
+# default: []
+# overwritten by: ADMIN_COUNTRY_ALLOWLIST - single String, \n separated values
+country_allowlist = ['DE', 'ES']
+
+# If true, admin and API-key access is denied for unknown geolocation when
+# country_allowlist is non-empty.
+#
+# default: false
+# overwritten by: ADMIN_COUNTRY_BLOCK_UNKNOWN
 country_block_unknown = false
 
 [suspicious_requests]

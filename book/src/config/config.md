@@ -351,14 +351,15 @@ order matches their location in the reference config below.
 # overwritten by: ADMIN_CIDR_ALLOWLIST - single String, \n separated values
 #cidr_allowlist = []
 
-# Alpha-2 country codes allowed to access the Admin API. If empty, no country restriction is applied.
-# Codes are normalized to uppercase.
+# Alpha-2 country codes allowed to access the Admin API. If empty, no country
+# restriction is applied. Codes are normalized to uppercase.
 #
 # default: []
 # overwritten by: ADMIN_COUNTRY_ALLOWLIST - single String, \n separated values
 #country_allowlist = []
 
-# If true, admin and API-key access is denied for unknown geolocation when country_allowlist is non-empty.
+# If true, admin and API-key access is denied for unknown geolocation when
+# country_allowlist is non-empty.
 #
 # default: false
 # overwritten by: ADMIN_COUNTRY_BLOCK_UNKNOWN
